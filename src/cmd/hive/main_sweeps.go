@@ -145,6 +145,7 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 		Repo:               repo,
 		Number:             pr.Number,
 		HeadSHA:            pr.HeadSHA,
+		HeadRef:            pr.HeadRef,
 		HeadTree:           pr.HeadTree,
 		Red:                red,
 		Pending:            !red && !heldOnly && pr.CIStatus != "success",
@@ -625,93 +626,6 @@ func noPushCapableRedPRFixer(cfg *config.Config, owner string) bool {
 	return resolvePushCapableRedPRFixer(cfg, owner) == ""
 }
 
-// redPRFixOwnSignoffExec is the `git rebase --exec` step the no-dco repair
-// advice names (stagelabels.OwnSignoffRebaseExec): it signs off only the
-// agent's own commits, never a person's (hivecommons/hive#19102).
-const redPRFixOwnSignoffExec = stagelabels.OwnSignoffRebaseExec
-
-// redPRFixKick renders the targeted FIX-BEFORE-NEW kick a re-engagement
-// delivers. It names ONE PR — the stuck one — with its evidence, so the kick is
-// answerable on its own rather than relying on the owner's next cadence kick
-// happening to carry the ci-failing.json block.
-//
-// held says whether the hive's ACMM gate holds the PR for a maintainer
-// (shouldHoldAgentPR): then green CI does not merge it, and the kick must not
-// promise that it will (hivecommons/hive#20044).
-func redPRFixKick(o escalation.Observation, rerouted, held bool) string {
-	return redPRFixKickFor(o, rerouted, false, held)
-}
-
-// redPRFixKickFor is redPRFixKick with the reason a rerouted repair left its
-// owner: ownerCannotPush says the owner's mode cannot push to the branch
-// (hivecommons/hive#20677), so the owner's findings on the PR are input to
-// this repair rather than the repair itself.
-func redPRFixKickFor(o escalation.Observation, rerouted, ownerCannotPush, held bool) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "🔴 FIX-BEFORE-NEW — %s#%d is red and has not moved\n\n", o.Repo, o.Number)
-	switch {
-	case rerouted && ownerCannotPush:
-		fmt.Fprintf(&b, "Its owning agent (%s) cannot push to this branch in its current mode, so this repair is routed to you. Treat any findings it left on the PR as advisory input.\n\n", redPRFixOwner(o.Agent))
-	case rerouted:
-		fmt.Fprintf(&b, "Its owning agent (%s) is not reachable right now, so this repair is routed to you.\n\n", redPRFixOwner(o.Agent))
-	}
-	b.WriteString("Repair it BEFORE claiming new issues or opening any new PR:\n")
-	// `no-dco` is written on every managed repo but gates only where DCO is
-	// enforced (hivecommons/hive#12544): a re-sign is the first repair only
-	// when a DCO check is among the failures. Elsewhere — a Renovate-style
-	// bot branch in a repo with no DCO gate — demanding a force-pushed
-	// re-sign would rewrite a branch nothing asked to change.
-	if slices.Contains(o.Labels, stagelabels.NoDCOLabel) {
-		if slices.ContainsFunc(o.FailingChecks, github.IsDCOContext) {
-			fmt.Fprintf(&b, "  FIRST (required): the PR is %s, a commit is missing its Signed-off-by. Sign off ONLY the commits you authored: gh pr checkout %d --repo %s → git rebase <base> --exec %s → git push --force-with-lease\n", stagelabels.NoDCOLabel, o.Number, o.Repo, redPRFixOwnSignoffExec)
-			b.WriteString("  NEVER add your Signed-off-by to a commit someone else wrote (git rebase --signoff signs every commit in the range, theirs too): leave their commits as they are and comment on the PR asking the author to sign them off.\n")
-			b.WriteString("  THEN fix any failing CI the same way.\n")
-		} else {
-			fmt.Fprintf(&b, "  Note: the PR carries %s, but no DCO check is failing here; re-sign its commits only if this repository asks for it. Fix the failing CI first.\n", stagelabels.NoDCOLabel)
-		}
-	}
-	fmt.Fprintf(&b, "  gh pr checkout %d --repo %s → fix → git commit -s → git push\n", o.Number, o.Repo)
-	// The merge-request re-engagement path reaches this kick for a person's
-	// PR too (hivecommons/hive#19110: a coverage fix pushed as the lane
-	// failed the squash sign-off check), and the hook knows no author.
-	b.WriteString("  If the PR's author is a person, not the hive App or a bot: " + stagelabels.PersonPRAgentCommitRule + "\n")
-	b.WriteString("Push to the SAME branch. Do NOT open a replacement PR.\n")
-	b.WriteString("After the push, STOP: do not watch, poll, or sleep on CI (no gh run watch/view loops).\n")
-	if held {
-		fmt.Fprintf(&b, "At this level the PR carries `%s`, so green CI does not merge it: it merges after a maintainer reviews it and removes that label; if checks are still queued, end the turn.\n", github.ReadyForReviewLabelName())
-	} else {
-		b.WriteString("The automerge sweep merges the PR once it is green; if checks are still queued, end the turn.\n")
-	}
-	// An infra verdict must reach the hive as a marker, not prose: four
-	// "infrastructure, not this change" comments on projectbluefin/common#1647
-	// were invisible to the fix loop, which kicked again until the PR
-	// escalated, and a lane then pushed an empty "retrigger CI" commit.
-	b.WriteString("If the failure is infrastructure, not this change (runner lost, no space left, a package\n")
-	b.WriteString("mirror or download dropping the connection): do NOT push anything — no empty, no-op or\n")
-	b.WriteString("\"retrigger CI\" commit; a push re-arms review fences and can dismiss approvals. Leave ONE\n")
-	fmt.Fprintf(&b, "comment with the evidence that ends with the transient_marker printed by\n  hive-baseline-check.sh %s '<failing check>' %d --json\n", o.Repo, o.Number)
-	b.WriteString("(one per failing check), then end the turn. Once every failing check carries one, Hive\n")
-	b.WriteString("re-runs the failed jobs itself, once.\n")
-	b.WriteString("If the fix needs something only a person can decide (an instruction on the PR rules it out), push nothing: leave one comment that names the decision and ends with \"Reply `/hive decision …` to unblock it.\" (the exact reply), then end the turn. While the PR is parked for that decision, this head is not re-dispatched.\n")
-	if o.HeadSHA != "" {
-		fmt.Fprintf(&b, "\nhead: %s\n", o.HeadSHA)
-	}
-	if len(o.FailingChecks) > 0 {
-		fmt.Fprintf(&b, "failing: %s\n", strings.Join(o.FailingChecks, ", "))
-	}
-	if excerpt := strings.TrimSpace(o.Excerpt); excerpt != "" {
-		if runes := []rune(excerpt); len(runes) > redPRFixKickExcerptRunes {
-			excerpt = string(runes[:redPRFixKickExcerptRunes]) + "…"
-		}
-		fmt.Fprintf(&b, "\nevidence:\n%s\n", excerpt)
-	}
-	return b.String()
-}
-
-// redPRFixKickExcerptRunes bounds the CI evidence carried in a targeted fix
-// kick, matching the FIX-BEFORE-NEW block's own budget.
-const redPRFixKickExcerptRunes = 400
-
 // mergeReEngageHook builds the Fix #2 re-engagement callback for the merge
 // watcher. It normalizes the repo, resolves the PR's owner, DELIVERS a targeted
 // fix kick to it (or to the fallback fixer when the owner is unreachable), and
@@ -743,6 +657,11 @@ func mergeReEngageHook(cfg *config.Config, kicker fixKicker, available func(stri
 			Repo:   full,
 			Number: number,
 			Agent:  owners[escalation.Key(full, number)],
+			// The hook's arguments carry no head branch, so read the one the
+			// eval cycle's ObserveRed last saw red: it lets the delivery
+			// path refuse a forward-merge sync branch (hivecommons/hive
+			// #29094) instead of kicking a fixer at it.
+			HeadRef: getEscalationStore().RedHeadRef(full, number),
 		}
 		// Empty head SHA: reuse the store's tracked current red SHA for this PR
 		// (do not reset the cap counter). The eval cycle records it via
@@ -793,6 +712,18 @@ func deliverReEngagement(
 	available func(string) bool,
 	logger *slog.Logger,
 ) bool {
+	if redPRFixKickRefused(o) {
+		// A forward-merge sync branch (sync/v5-to-v6, a namespaced variant,
+		// topup/…) is carried by its workflow and a maintainer, not a fixer:
+		// this kick's checkout-and-push instructions would have the fixer
+		// sign off other people's commits (hivecommons/hive#29094). Refuse
+		// before anything resolves a fixer or spends budget.
+		if logger != nil {
+			logger.Info("re-engagement refused: forward-merge sync branch",
+				"repo", o.Repo, "pr", o.Number, "head_ref", o.HeadRef)
+		}
+		return false
+	}
 	if store.TransientRerunOwed(o.Repo, o.Number, headSHA) {
 		// An agent already triaged this head's failure as infrastructure;
 		// a fix kick could only produce the same comment again and spend
@@ -830,6 +761,9 @@ func deliverReEngagement(
 	if kicker == nil {
 		return false
 	}
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
 	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
 	if err := kicker.Kick(fixer, kick); err != nil {
@@ -874,6 +808,16 @@ func deliverDiagnosedFix(
 	if !ok || kicker == nil {
 		return
 	}
+	if redPRFixKickRefused(o) {
+		// Same refusal as deliverReEngagement: a forward-merge sync branch is
+		// not a fixer's to repair, whatever a diagnosis names
+		// (hivecommons/hive#29094). The grant is not spent.
+		if logger != nil {
+			logger.Info("diagnosed fix refused: forward-merge sync branch",
+				"repo", o.Repo, "pr", o.Number, "head_ref", o.HeadRef)
+		}
+		return
+	}
 	if note.SHA != "" && o.HeadSHA != "" && note.SHA != o.HeadSHA {
 		if logger != nil {
 			logger.Info("diagnosed fix skipped: head moved since the diagnosis",
@@ -885,6 +829,9 @@ func deliverDiagnosedFix(
 	if fixer == "" {
 		return
 	}
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
 	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
@@ -906,26 +853,6 @@ func deliverDiagnosedFix(
 		logger.Info("escalated PR: one diagnosed fix dispatched",
 			"repo", o.Repo, "pr", o.Number, "agent", fixer, "diagnosed_by", note.Agent)
 	}
-}
-
-// diagnosedFixKickSection tells the fixer why an escalated PR is being
-// dispatched and quotes the diagnosis it must apply.
-func diagnosedFixKickSection(n escalation.AgentNote) string {
-	var b strings.Builder
-	who := "a hive agent"
-	if n.Agent != "" {
-		who = "`" + n.Agent + "`"
-	}
-	fmt.Fprintf(&b, "\nThis PR carries `%s`: the fix loop escalated it at its cap. After the escalation %s posted a FIX_DIFF diagnosis naming the fix, so the hive grants this ONE more fix pass. Apply the diagnosis below, push to the same branch, and leave the `%s` label in place: it comes off by itself once CI is green on the head. If the diagnosis does not hold, comment on the PR saying why and push nothing more; no further automated pass follows.\n\n", escalation.NeedsHumanLabel, who, escalation.NeedsHumanLabel)
-	b.WriteString("Diagnosis:\n\n")
-	for _, line := range strings.Split(n.Text, "\n") {
-		if line == "" {
-			b.WriteString(">\n")
-			continue
-		}
-		b.WriteString("> " + line + "\n")
-	}
-	return b.String()
 }
 
 // reapStuckRedPRs is Fix #4: the governor's backstop sweep. For each
@@ -1582,7 +1509,8 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		}
 		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 			t := cfg.AutoMerge.TrainPullRequest
-			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait(), PartnerWait: t.EffectivePartnerWait(),
+				OnlyWhenFaster: t.OpensOnlyWhenFaster(), SingleMergeTime: t.EffectiveSingleMergeTime(), MinSaving: t.EffectiveMinSaving()}
 		}
 	}
 	return opts
@@ -1711,11 +1639,13 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		supersessionCfg = cfg.SupersessionSweep
 	}
 	result, err := ghClient.SweepSupersededOpenPRs(ctx, github.SupersessionSweepOptions{
-		MaxActions:          github.DefaultSupersessionSweepMaxActions,
-		CloseContributorPRs: supersessionCfg.CloseContributorPRs,
-		GracePeriod:         supersessionCfg.GracePeriod,
-		HumanChangeRequests: review.DefaultHumanChangeRequests(),
-		AutoCloseSuperseded: func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
+		MaxActions:            github.DefaultSupersessionSweepMaxActions,
+		CloseContributorPRs:   supersessionCfg.CloseContributorPRs,
+		CloseHeldDuplicatePRs: supersessionCfg.CloseHeldDuplicatePRs,
+		GracePeriod:           supersessionCfg.GracePeriod,
+		HumanChangeRequests:   review.DefaultHumanChangeRequests(),
+		DuplicateHeldBy:       stagelabels.Shared().DuplicateHeldBy,
+		AutoCloseSuperseded:   func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
 		ACMMLevelForRepo: func(repo string) int {
 			if cfg == nil {
 				return 0
@@ -2953,11 +2883,16 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 // verdict by: the perspectives it may name, which lanes are reviewers, and
 // how a lane resolves to its base agent for the self-approval guard. The
 // GitHub client and the forge relay's verdict client (forge_review_relay.go)
-// share it, so the two cannot drift.
+// share it, so the two cannot drift. The adjudication-lane func beside them
+// keeps the review-request watcher quoting the adjudication marker for every
+// lane but a reviewer or the adjudicator (hivecommons/hive#28781).
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
 		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+	})
+	client.SetAdjudicatorAgentFunc(func(agent string) bool {
+		return reviewAgentCapability(cfg, agent).Adjudicates
 	})
 	client.SetAgentBaseFunc(func(agent string) string {
 		return reviewAuthorBase(cfg, agent)
@@ -3774,6 +3709,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		// original, but its fixes go to the hive's copy: the fix gate must
 		// not read the label as an in-place adoption of this branch.
 		item.SupersedingPR, item.SupersededByHive = reviewSupersedingCopy(fullRepo, pr.Number)
+		item.DuplicateHeldBy = stagelabels.Shared().DuplicateHeldBy(fullRepo, pr.Number)
 		// The base's required checks on this head, for the one re-review of
 		// another bot's changes_requested head after a check that was red
 		// when the verdict arrived has passed.
@@ -4387,7 +4323,7 @@ func auditWithheldReviewFixes(plan review.DispatchPlan, auditor reviewFixAuditor
 		key := reviewFixExcludedWarnKey(x)
 		active[key] = struct{}{}
 		level := reviewFixExcludedWarn.level(key)
-		if x.Reason == review.FixDispatchExcludedNotHiveAuthored || x.Reason == review.FixDispatchExcludedNotHiveAuthoredDCO || x.Reason == review.FixDispatchExcludedOtherBotAuthor || x.Reason == review.FixDispatchExcludedSupersededByHive {
+		if x.Reason == review.FixDispatchExcludedNotHiveAuthored || x.Reason == review.FixDispatchExcludedNotHiveAuthoredDCO || x.Reason == review.FixDispatchExcludedOtherBotAuthor || x.Reason == review.FixDispatchExcludedSupersededByHive || x.Reason == review.FixDispatchExcludedDuplicateHeld {
 			// Policy skip (the hive never pushes to PRs it did not author), not a fault.
 			if level == slog.LevelWarn {
 				level = slog.LevelInfo

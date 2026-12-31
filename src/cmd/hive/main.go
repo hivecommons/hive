@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
@@ -34,7 +33,6 @@ import (
 	"github.com/hivecommons/hive/crux/upstreamproxy"
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/crux/watsonx"
-	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -1238,9 +1236,12 @@ func (b *boot) wireBootClosures() {
 			// The board asks the merge lanes' own rule who is trusted, so it
 			// never calls a trusted author an outsider (hivecommons/hive#28236).
 			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
-			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			// The Flow panel's hourly summary, when the owner asks for it in
+			// Settings → Notifications (hivecommons/hive#28750).
+			FlowSummaryNotify: b.flowSummaryNotify(),
+			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},
@@ -1719,6 +1720,15 @@ func (b *boot) bootGovernor() {
 	// one (#3498). Explicit thresholds are unaffected.
 	b.gov.SetRepoCount(b.cfg.Project.RepoCount())
 	b.sched = scheduler.New(b.cfg, b.logger)
+	// The adjudication lane asks the level in force per repository
+	// (hivecommons/hive#28677): a repository a repo policy holds below the
+	// hive's ACMM level keeps its needs-human queue for people, and one held
+	// below the close-authority level is adjudicated without close authority.
+	// The resolver reads b.cfg on every call, so a config reload takes effect
+	// without a restart.
+	scheduler.SetReviewerLaneRepoLevel(func(repo string) int {
+		return b.cfg.EffectiveACMMLevelForRepo(repo)
+	})
 	b.wireSchedulerTaskMCP()
 	// issues.write_for_floor_tier: the contributor model list the filing
 	// kicks ask agents to write for, from the resolver the issue relay uses.
@@ -2572,6 +2582,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// to add the label was dead code after `exec hive-open-pr`. L1/L2 open no
 	// agent PRs (manual); non-outreach L6 PRs retain their existing automerge
 	// behavior. The red-team lane is held at every level (see shouldHoldAgentPR).
+	// The level is the one in force in the PR's repository
+	// (hivecommons/hive#28677): a repository held below the hive's level is
+	// written at its own level, and its agent PRs are held as they would be if
+	// the whole hive ran at it. The live agent manager's level is the ceiling
+	// the repository's policy lowers.
 	holdLabel := func(agentName, repo string) bool {
 		return shouldHoldAgentPR(agentName, repo, b.cfg.EffectiveACMMLevelForRepoAtLevel(repo, b.agentMgr.GetACMMLevel()), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
 	}
@@ -2638,7 +2653,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 		t := b.cfg.AutoMerge.TrainPullRequest
 		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
-			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait(), PartnerWait: t.EffectivePartnerWait(),
+			OnlyWhenFaster: t.OpensOnlyWhenFaster(), SingleMergeTime: t.EffectiveSingleMergeTime(), MinSaving: t.EffectiveMinSaving()}
 	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
@@ -2783,6 +2799,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			trainAdmission:     relayTrainAdmission(autoMergeOpts),
 			// The merge train's last tested-tree check on the merges this
 			// client lands outside the lanes (the merge relay, the
 			// dashboard's merge-now), so no hive merge puts on a base a tree
@@ -6258,6 +6275,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// Fingerprint only (#17911): the hub re-delivers the webhook
 				// relay key until this matches the key on its record.
 				WebhookRelayKeyFingerprint: github.WebhookRelayKeyFingerprint(),
+				// This build verifies event-bound relay signatures (#29067),
+				// so the hub may bind X-GitHub-Event into relays to it.
+				WebhookRelayEventBound: true,
 				// Report the App this hive believes it authenticates as. The hub
 				// pairs it with the fingerprint above to tell a per-hive key that
 				// is WRONG for this App from one that is deliberately for another.
@@ -8105,67 +8125,6 @@ func curatorConfigFromHive(c config.KnowledgeCurator) knowledge.CuratorConfig {
 	}
 }
 
-// hiveIDFilePath is the persistent file where the Hive ID is stored across
-// restarts: the shared wire contract constant (internal/wirecontract), the
-// same one the dashboard's rename handler and the OpenBao keystore read. A
-// var only so tests can point it at a temp file.
-var hiveIDFilePath = wirecontract.HiveIDFile
-
-func loadOrGenerateHiveID(logger *slog.Logger) string {
-	if envID := os.Getenv("HIVE_ID"); envID != "" {
-		if err := os.WriteFile(hiveIDFilePath, []byte(envID+"\n"), 0o644); err == nil {
-			logger.Info("hive ID set from HIVE_ID env var", "id", envID)
-		}
-		return envID
-	}
-
-	if data, err := os.ReadFile(hiveIDFilePath); err == nil {
-		id := strings.TrimSpace(string(data))
-		if id != "" {
-			logger.Info("hive ID loaded from disk", "id", id)
-			return id
-		}
-	}
-
-	id := "hive-" + randomName()
-
-	if err := os.WriteFile(hiveIDFilePath, []byte(id+"\n"), 0o644); err != nil {
-		logger.Warn("failed to persist hive ID", "error", err)
-	} else {
-		logger.Info("generated new hive ID", "id", id)
-	}
-
-	return id
-}
-
-// randomName generates a Docker-style adjective-noun name.
-func randomName() string {
-	adjectives := []string{
-		"bold", "calm", "cool", "dark", "deep", "fair", "fast", "keen",
-		"kind", "loud", "mild", "neat", "pale", "pure", "rare", "rich",
-		"safe", "slim", "soft", "tall", "thin", "true", "vast", "warm",
-		"wise", "able", "busy", "easy", "epic", "free", "glad", "good",
-		"idle", "just", "lazy", "lean", "live", "long", "lost", "main",
-		"next", "open", "real", "sure", "wild", "worn", "zero", "blue",
-	}
-	nouns := []string{
-		"ant", "ape", "bat", "bee", "cow", "doe", "eel", "elk",
-		"fox", "gnu", "hen", "jay", "kit", "lark", "moth", "newt",
-		"owl", "pug", "ram", "ray", "seal", "swan", "toad", "wren",
-		"bear", "colt", "crow", "deer", "dove", "duck", "fawn", "frog",
-		"goat", "gull", "hare", "hawk", "ibis", "lynx", "mink", "mole",
-		"orca", "pike", "puma", "slug", "stag", "wolf", "yak", "wasp",
-	}
-
-	buf := make([]byte, 2)
-	if _, err := rand.Read(buf); err != nil {
-		return "bold-ant"
-	}
-	adj := adjectives[int(buf[0])%len(adjectives)]
-	noun := nouns[int(buf[1])%len(nouns)]
-	return adj + "-" + noun
-}
-
 // watchdogAuthProbes builds the per-provider credential probes for the
 // watchdog by adapting the rotation package's provider probers (#4608) —
 // the same machinery the #4645 probe rewrite targets, so that rewrite reaches
@@ -8920,22 +8879,6 @@ func agentReasoningEffort(cfg *config.Config, agentName string) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
-}
-
-func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {
-	return inference.ResolveWatsonxGateway(&cfg.Governor.AgentRuntimeGovernorConfig)
-}
-
-func resolveGatewayAuth(gw *config.GatewayConfig, agentName, backend string, logger *slog.Logger) (string, map[string]string) {
-	return inference.ResolveGatewayAuth(gw, agentName, backend, logger)
-}
-
-func superviseLocalLiteLLM(ctx context.Context, logger *slog.Logger) {
-	inference.SuperviseLocalLiteLLM(ctx, logger)
-}
-
-func litellmLocalProxyURL() string {
-	return inference.LocalLiteLLMProxyURL()
 }
 
 func envOrDefault(key, fallback string) string {

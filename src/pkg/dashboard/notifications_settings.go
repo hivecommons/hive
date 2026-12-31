@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -20,6 +21,9 @@ type notificationsExtraBody struct {
 	DiscordFactoryWebhook     *string                     `json:"discordFactoryWebhook"`
 	DiscordRequestsWebhookURL *string                     `json:"discordRequestsWebhookUrl"`
 	GitHubActivity            *githubActivitySettingsBody `json:"githubActivity"`
+	// FlowSummary is notifications.flow_summary: when the Flow panel's hourly
+	// summary is sent (hivecommons/hive#28750).
+	FlowSummary *string `json:"flowSummary"`
 }
 
 type githubActivitySettingsBody struct {
@@ -37,7 +41,7 @@ type githubActivitySettingsBody struct {
 
 func (b notificationsExtraBody) empty() bool {
 	return b.DiscordBotToken == nil && b.DiscordChannelID == nil && b.DiscordRFCChannelID == nil && b.DiscordAllowedUsers == nil &&
-		b.DiscordFactoryWebhook == nil && b.DiscordRequestsWebhookURL == nil && b.GitHubActivity == nil
+		b.DiscordFactoryWebhook == nil && b.DiscordRequestsWebhookURL == nil && b.GitHubActivity == nil && b.FlowSummary == nil
 }
 
 func isMaskedSecretEcho(v string) bool { return strings.HasPrefix(v, "•") }
@@ -82,6 +86,17 @@ func applyNotificationsExtra(cfg *config.Config, body notificationsExtraBody) er
 			if err := validateNotificationURL(strings.TrimSpace(*f.v), f.name); err != nil {
 				return err
 			}
+		}
+	}
+
+	flowSummary := cfg.Notifications.FlowSummary
+	if body.FlowSummary != nil {
+		flowSummary = strings.TrimSpace(*body.FlowSummary)
+		if !slices.Contains(config.FlowSummaryModes, flowSummary) {
+			return fmt.Errorf("flowSummary must be one of %s", strings.Join(config.FlowSummaryModes, ", "))
+		}
+		if flowSummary == config.FlowSummaryOff {
+			flowSummary = ""
 		}
 	}
 
@@ -167,6 +182,7 @@ func applyNotificationsExtra(cfg *config.Config, body notificationsExtraBody) er
 		cfg.Notifications.Discord = &discord
 	}
 	cfg.Notifications.GitHubActivity = activity
+	cfg.Notifications.FlowSummary = flowSummary
 	return nil
 }
 
@@ -181,6 +197,7 @@ func notificationsExtraPayload(cfg *config.Config, out map[string]any) {
 	out["hasDiscordBotToken"] = false
 	out["hasDiscordFactoryWebhook"] = false
 	out["hasDiscordRequestsWebhook"] = false
+	out["flowSummary"] = cfg.Notifications.FlowSummaryMode()
 	if d := cfg.Notifications.Discord; d != nil {
 		out["discordChannelId"] = d.ChannelID
 		out["discordRfcChannelId"] = d.RFCChannelID

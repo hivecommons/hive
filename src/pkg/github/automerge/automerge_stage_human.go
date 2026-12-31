@@ -165,7 +165,7 @@ func (c *Engine) headTrustedApproval(ctx context.Context, tracker *StageTracker,
 }
 
 // headDiffFence returns the contributor lane's merge diff fence for obs's
-// head (contributorLaneMergeFence: workflow / action files as
+// head (contributorLaneMergeFence: the fenced files as
 // workflow_fence_scope scopes them, tests removed), cached per head and
 // scope: a head's diff does not change, a push is a new head, and a change
 // to the scope or the repository's human_merge_paths is re-read. ok is
@@ -221,7 +221,8 @@ func humanVerdict(v ContributorLaneVerdict) stagelabels.VerdictState {
 }
 
 // manualMergeReason reports whether a lane reason leaves no unattended way
-// to merge: CI workflow / action files edited, tests removed, a human-merge
+// to merge: a fenced file edited (CI workflow / action, the boundary
+// guard's rule files, the pinned golden trees), tests removed, a human-merge
 // path touched, or GitHub refusing the merge method the hive must use. An
 // approval or `/hive approve` never overrides these, so the 085 comment says
 // a person must merge (hivecommons/hive#13087).
@@ -665,7 +666,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	if !e.ManualMerge && obs.Lane == stageLaneContributor && obs.HeadSHA != "" {
 		// The lane stops at the first thing that blocks a PR, and a
 		// sentinel alert, a hold label or a requires_human verdict is
-		// reached before the diff fence. A PR that edits workflow files
+		// reached before the diff fence. A PR that edits a fenced file
 		// was then asked for an approval that can never lead to a merge,
 		// and told it is manual-merge only once the first block cleared.
 		// Name the fence from the start.
@@ -711,6 +712,18 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	// The held checks the human route skips: read as a CI failure, the
 	// label's own 085 park became 070 check-failing (hivecommons/hive#26180, #26328).
 	e.HeldChecks = hgithub.HeldPolicyChecks(obs.Labels, summary.Red)
+	// A head the lane holds for an owner's approval of a workflow change
+	// (the workflow-path fence an approval releases, hivecommons/hive#28409)
+	// is that owner's to rule on even when a check the base does not
+	// require is red: such a check often cannot pass before the merge, and
+	// routing it to the fixing stage hid the approval ask behind "the hive
+	// is fixing this head" for hours (hivecommons/hive#29149). The base's
+	// required set decides, read here as the digest's own Missing is: only
+	// when it is known and holds none of the head's red checks does the
+	// approval ask keep the PR, with the red check left in the digest the
+	// 085 comment prints for the owner to weigh. A red required check, or a
+	// set that could not be read, still sends the head to its author.
+	e.ApprovalOverOptionalRed = e.ApprovalReleasesFence && approvalOverOptionalRed(e, c.headRequiredChecks(ctx, tracker, obs, now))
 	if c.hiveSupersedingPR(obs) {
 		e.HiveSuperseder = true
 		e.HiveSupersederHardStop, _ = hiveSupersederHardStop(e, contributorVerdict, c.sentinelAcknowledgedFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))
@@ -777,19 +790,6 @@ func manualMergeRuleReasonFor(reason string, workflowManual bool) bool {
 		return true
 	}
 	return false
-}
-
-// workflowFenceManual reports whether a workflow-path PR at this head is
-// one a person must merge: the owner-approval release is off, or the lane
-// has learnt the App cannot merge the head (unauthorized merge-workflow-path).
-func (c *Engine) workflowFenceManual(owner, repo string, number int, headSHA string) bool {
-	if c == nil {
-		return true
-	}
-	if !c.currentContributorLanePolicy().OwnerApprovalReleasesWorkflowFence {
-		return true
-	}
-	return c.unauthorizedStep(owner, repo, number, headSHA) == unauthorizedStepMergeWorkflowPath
 }
 
 // routeHuman refines a lane's human hand-off into the stage the evidence

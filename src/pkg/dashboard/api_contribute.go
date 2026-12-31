@@ -265,6 +265,10 @@ func (s *Server) registerContributeRoutes() {
 	// The in-pod adjudication lane leaves out rows a farm adjudicator holds
 	// (clanker_adjudication_lane.go).
 	scheduler.SetReviewerLaneFarmClaimed(s.adjudicationFarmClaimed)
+	// The hive's own adjudicator's halves: recommendations through the
+	// review-request drop box, and the items that ask a person on its kick
+	// (clanker_adjudication_recommendation_inpod.go).
+	s.registerInPodAdjudicator()
 	// First put back any profile quarantined by mistake: an allowlisted login,
 	// or one with verified ownership or completed work (#24354). Then
 	// quarantine any bot/app/test contributor profiles that predate the
@@ -334,7 +338,13 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/announcement/dismiss", s.handleContributeAnnouncementDismiss)
 	s.mux.HandleFunc("PUT /api/contribute/help-links", s.handleContributeHelpLinks)
 	s.mux.HandleFunc("GET /api/contribute/activity", s.handleContributeActivity)
-	s.mux.HandleFunc("GET /api/contribute/fleet", s.handleContributeFleet)
+	s.mux.HandleFunc("GET /api/contribute/fleet", gzipJSON(s.handleContributeFleet))
+	// Read-only name + relay-capability projection of the connected fleet
+	// (hivecommons/hive#28841): Settings > Extensions needs only which
+	// contributors support an extension, and used to hydrate from the whole
+	// fleet snapshot to show that short list. Public like the fleet snapshot
+	// it projects — usernames and client-declared capabilities only.
+	s.mux.HandleFunc("GET /api/contribute/relay-peers", s.handleContributeRelayPeers)
 	// Read-only live event stream for the Operations command center. Under the
 	// /api/contribute* prefix, so isPublicPath (server.go) makes it PUBLIC —
 	// anonymous viewers may subscribe to this read-only info. GET only.
@@ -450,7 +460,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/dossier", s.handleContributeDossier)
 	s.mux.HandleFunc("POST /api/contributors/tokens/revoke-all", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/token/revoke", s.handleContributorTokenRevoke)
-	s.mux.HandleFunc("GET /api/contributors", s.handleContributorsList)
+	s.mux.HandleFunc("GET /api/contributors", gzipJSON(s.handleContributorsList))
 	s.mux.HandleFunc("GET /api/contributors/registration-clients", s.handleContributorRegistrationClients)
 	s.mux.HandleFunc("GET /api/contributors/{id}", s.handleContributorGet)
 	s.mux.HandleFunc("POST /api/contributors/{id}/wall-mute", s.handleContributorWallMute)
@@ -557,6 +567,15 @@ func (s *Server) registerContributeRoutes() {
 	// A Clanker-run role reporting a turn's start and finish, the accounting
 	// the governor's cadence is decided from (hivecommons/hive#26195).
 	s.mux.HandleFunc("POST /api/contribute/role-turn", s.workerRoute(s.handleContributeRoleTurn))
+	// The managed repositories a worker role covers, minus those a pause
+	// holds back entirely, with each restricted repository named alongside
+	// its setting (hivecommons/hive#28769): the list the producer
+	// entry point and the lane worker's produce adapter substitute into the
+	// prompt template's repository placeholders, so a worker-side list kept
+	// by hand can no longer narrow a hive's coverage. Tail-registered for the
+	// same file:line reason as the routes above; same public prefix, same
+	// server-side identity and grant gate as producer-allowed.
+	s.mux.HandleFunc("GET /api/contribute/role-repos", s.handleContributeRoleRepos)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -620,19 +639,26 @@ func safeReturnPath(to string) string {
 
 const maxRequestBodyBytes = 4096
 
+// contributeRegisterRequest is the body POST /api/contribute/register decodes.
+// It mirrors the client-side encoders (hivectl's registrationRequest; the
+// terminal UI and web send the same fields); the wire-mirror parity gate
+// holds hivectl's copy in step. force and invite are hub-only surfaces no
+// hivectl register call sends, which the gate's baseline records.
+type contributeRegisterRequest struct {
+	GitHubUsername string `json:"github_username"`
+	Force          bool   `json:"force"`
+	// Invite is an optional trusted invite token (issue #2598). When present
+	// and valid, the new profile records who invited them (InvitedBy). It
+	// NEVER changes the tier — an invitee always joins as "newcomer".
+	Invite string `json:"invite,omitempty"`
+	// Client optionally names the tool the registration came through
+	// (#24544). Kept raw so a malformed value is stored as "unknown"
+	// instead of failing the decode — registration never fails on it.
+	Client json.RawMessage `json:"client,omitempty"`
+}
+
 func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GitHubUsername string `json:"github_username"`
-		Force          bool   `json:"force"`
-		// Invite is an optional trusted invite token (issue #2598). When present
-		// and valid, the new profile records who invited them (InvitedBy). It
-		// NEVER changes the tier — an invitee always joins as "newcomer".
-		Invite string `json:"invite,omitempty"`
-		// Client optionally names the tool the registration came through
-		// (#24544). Kept raw so a malformed value is stored as "unknown"
-		// instead of failing the decode — registration never fails on it.
-		Client json.RawMessage `json:"client,omitempty"`
-	}
+	var req contributeRegisterRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "Invalid request body", http.StatusBadRequest)
@@ -1756,6 +1782,11 @@ func contributorAgentRoleGrantableRoles(cfg *config.Config) []string {
 // Management & Operations tab hydrates. GET only, no side effects: it surfaces
 // the hub's live connection state and the already-configured admission policy.
 func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
+	// The answer varies by the viewer's role (pane tails, operator messages,
+	// the model allowlist are kept or stripped per viewer), and the path is
+	// public, so a shared cache must never store one viewer's copy for
+	// another. Private, like the stage tracker's answer.
+	w.Header().Set("Cache-Control", "private")
 	snap := FleetSnapshot{Clankers: []FleetClanker{}, Work: []FleetWorkItem{}}
 	// cooldownCount = completed issues still within their cooldown window (held out
 	// of the queue); inFlightCount = issues currently held by a live connection.
@@ -1821,6 +1852,19 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		"human_only_count":  humanOnlyCount,
 		"pane_tail_visible": paneVisible,
 	})
+}
+
+// handleContributeRelayPeers serves the tiny connected-relay list the Settings
+// > Extensions tab hydrates (hivecommons/hive#28841): one row per connection
+// with the contributor's public name and the relay capabilities they declared,
+// and nothing else. GET only, no side effects. It carries strictly less than
+// the public fleet snapshot it projects, so it needs no viewer gating.
+func (s *Server) handleContributeRelayPeers(w http.ResponseWriter, r *http.Request) {
+	peers := []RelayPeerSummary{}
+	if s.contributeHub != nil {
+		peers = s.contributeHub.RelayPeers()
+	}
+	jsonResponse(w, map[string]any{"peers": peers})
 }
 
 // handleContributeQueue serves the read-only ready-work QUEUE — the admissible

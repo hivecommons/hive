@@ -515,11 +515,17 @@ func TestSelectTask_DeclaredCapabilitiesDoNotAffectUnrequiredWork(t *testing.T) 
 	}
 
 	// Same contributor, before vs after declaring: the pick must not move. The
-	// held task is released the way the task_failed/complete handlers do (clear
-	// currentTask) WITHOUT recording a failure or completion, so the queue state
-	// seen by the second pass is identical to the first.
+	// held task is released the way the task_failed/complete handlers do —
+	// clear currentTask AND revoke the lease (#29086: a live lease now holds
+	// its item against the holder's own next ask too, so clearing currentTask
+	// alone would leave the pick withheld as in_flight) — WITHOUT recording a
+	// failure or completion, so the queue state seen by the second pass is
+	// identical to the first.
 	conn := mkConn("cap-flip", nil)
 	before := hub.selectTask(conn)
+	if before != nil {
+		hub.revokeLease("c-cap-flip", before.TaskID)
+	}
 	conn.mu.Lock()
 	conn.currentTask = nil
 	conn.mu.Unlock()

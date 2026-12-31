@@ -519,8 +519,10 @@
        chevron rather than being indented twice. The button reaches into the
        item's own left margin by one spacing step and hands it back as a
        negative right margin, so the arrow can sit flush against the icon at
-       the tree rows' gap without moving the icon or the badge. */
-    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }
+       the tree rows' gap without moving the icon or the badge. The row's own
+       padding puts the icon at the edge of an entry without an arrow
+       (hivecommons/hive#28959). */
+    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-grip-w) - var(--sp-7)); }
     .oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }
     .oc-nav-disclosure {
       flex: none; width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);
@@ -558,6 +560,10 @@
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.xp-nav-hidden),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[data-role-hidden="true"]),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.dashboard-section-hidden) { display: none; }
+    /* The menu's first line: which view it shows, and what that view hides. */
+    .oc-nav-view { min-height: 2.75rem; padding: var(--sp-4) 14px var(--sp-0); font-size: var(--fs-xs); line-height: 1.4; color: var(--muted); }
+    .oc-nav-view-action { padding: var(--sp-0); border: 0; background: none; color: var(--blue); font: inherit; text-decoration: underline; cursor: pointer; }
+    .oc-nav-view-action:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
     .oc-nav-child {
       display: flex; align-items: center; gap: var(--sp-3);
       width: calc(100% - 16px); margin: 1px 8px;

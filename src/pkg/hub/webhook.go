@@ -172,7 +172,10 @@ func (s *HubServer) relayWebhookToSpoke(event string, header http.Header, body [
 		s.logger.Debug("ignoring webhook for unmanaged repository", "event", event, "repo", evt.Repository.FullName)
 		return
 	}
-	type relayTarget struct{ hiveID, dashboardURL string }
+	type relayTarget struct {
+		hiveID, dashboardURL string
+		eventBound           bool
+	}
 	targets := make([]relayTarget, 0, len(hives))
 	skipped := 0
 	s.mu.RLock()
@@ -181,7 +184,7 @@ func (s *HubServer) relayWebhookToSpoke(event string, header http.Header, body [
 			skipped++
 			continue
 		}
-		targets = append(targets, relayTarget{h.ID, h.DashboardURL})
+		targets = append(targets, relayTarget{h.ID, h.DashboardURL, h.WebhookRelayEventBound})
 	}
 	s.mu.RUnlock()
 	if skipped > 0 {
@@ -202,7 +205,7 @@ func (s *HubServer) relayWebhookToSpoke(event string, header http.Header, body [
 		payload := append([]byte(nil), body...)
 		hdr := forward.Clone()
 		if relayKey != "" {
-			signWebhookRelayHeaders(hdr, relayKey, time.Now(), delivery, payload)
+			signWebhookRelayHeaders(hdr, relayKey, time.Now(), delivery, relayEventForMAC(event, t.eventBound), payload)
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), webhookPushTimeout)
@@ -593,12 +596,23 @@ func (s *HubServer) checkPendingWebhookMatch(org, hiveID string) {
 	s.pendingWebhooksMu.Lock()
 	key := strings.ToLower(org)
 	pw, ok := s.pendingWebhooks[key]
-	if !ok || time.Since(pw.ReceivedAt) > pendingWebhookExpiry {
+	if !ok {
 		s.pendingWebhooksMu.Unlock()
 		return
 	}
 	delete(s.pendingWebhooks, key)
 	s.pendingWebhooksMu.Unlock()
+
+	if age := time.Since(pw.ReceivedAt); age > pendingWebhookExpiry {
+		s.logger.Warn("dropping expired pending webhook",
+			"hive_id", hiveID,
+			"org", pw.Org,
+			"installation_id", pw.InstallationID,
+			"age", age.Round(time.Second),
+		)
+		globalHubRequestMetrics().recordPendingWebhookDrop(context.Background(), hubPendingDropExpired)
+		return
+	}
 
 	s.mu.RLock()
 	var hive *RegistryEntry
@@ -612,7 +626,8 @@ func (s *HubServer) checkPendingWebhookMatch(org, hiveID string) {
 
 	if hive == nil {
 		s.logger.Warn("pending webhook matched but hive not found",
-			"hive_id", hiveID, "org", org)
+			"hive_id", hiveID, "org", pw.Org, "installation_id", pw.InstallationID)
+		globalHubRequestMetrics().recordPendingWebhookDrop(context.Background(), hubPendingDropNoHive)
 		return
 	}
 

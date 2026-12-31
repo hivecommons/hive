@@ -159,8 +159,14 @@ type repoItemDecisionRequest struct {
 	// Head with decision "merge-now" is the PR head SHA the row showed when
 	// the operator clicked (StageTrackerItem.Head). When set, merge-now refuses
 	// a pull request whose head is no longer this one. Optional: "" skips only
-	// that comparison. With decision "allow-ci" it is required.
+	// that comparison. With decision "allow-ci" it is required. With "approve"
+	// on a pull request it pins the approval to that revision.
 	Head string `json:"head,omitempty"`
+	// Bulk with decision "approve" names one press of the Flow panel's
+	// Approve button, which covers several items. Such an approval goes
+	// through only while the adjudicator recommends it for Head
+	// (flowBulkApproval, hivecommons/hive#28692).
+	Bulk string `json:"bulk,omitempty"`
 	// Chosen is the preview button the operator pressed. The handler does
 	// not act on it: recordOperatorAction reads it from the same body for
 	// the operator action ledger (operatorActionFromBody). It is declared
@@ -185,7 +191,7 @@ func decodeRepoItemDecision(r io.Reader, body *repoItemDecisionRequest) (msg str
 		return "", true
 	}
 	if field, found := strings.CutPrefix(err.Error(), repoItemDecisionUnknownFieldPrefix); found {
-		return "unknown field " + field + ": this endpoint acts at once and has no such option, so nothing was done. Known fields: decision, comment, type, superseded_by, force, to, reply, issue, override_reason, override_review_ids, head, chosen", false
+		return "unknown field " + field + ": this endpoint acts at once and has no such option, so nothing was done. Known fields: decision, comment, type, superseded_by, force, to, reply, issue, override_reason, override_review_ids, head, bulk, chosen", false
 	}
 	return "invalid request body: " + err.Error(), false
 }
@@ -232,7 +238,7 @@ func parseRepoItemSupersededBy(raw, defaultRepo string) (string, error) {
 const (
 	repoItemStatusLandsWithTrain  = "approved-lands-with-merge-train"
 	repoItemOutcomeLandsWithTrain = "Approved, lands with the next merge train."
-	repoItemNextLandsWithTrain    = "Your approval is recorded. This pull request is in line for a merge train: the hive tests it together with the others that are ready, on a temporary branch, and merges exactly what was tested. If merge trains are switched off before then, the hive merges it from its ordinary queue."
+	repoItemNextLandsWithTrain    = "Your approval is recorded. This pull request is in line for a merge train: the hive tests it together with the others that are ready, on a temporary branch, and merges exactly what was tested. If no other one is ready soon, it merges alone. If merge trains are switched off before then, the hive merges it from its ordinary queue."
 )
 
 type repoItemDecisionResponse struct {
@@ -555,6 +561,12 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 	gh := s.deps.GHClient
 	numStr := strconv.Itoa(number)
 
+	adjudicated, refusal, code := flowBulkApproval(s, repoFull, number, itemType, decision, body)
+	if refusal != "" {
+		jsonError(w, refusal, code)
+		return
+	}
+
 	// Built from the same answer as the row (hivecommons/hive#27736).
 	if decision == repoItemDecisionApprove {
 		if why, refused := s.approveRefusal(repoFull, number, itemType); refused {
@@ -609,7 +621,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if itemType == "pr" {
-			s.handlePullRequestDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment)
+			s.handlePullRequestDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment, approvalPin{Head: strings.TrimSpace(body.Head), Bulk: body.Bulk, Adjudicated: adjudicated})
 			return
 		}
 		text := ""
@@ -800,7 +812,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		if decision == repoItemDecisionAdopt {
 			// The engine refuses a forced or requested adoption of a head
-			// that edits workflow files on every pass: say so now rather
+			// that edits a fenced file on every pass: say so now rather
 			// than answer "queued" (hivecommons/hive#23330).
 			fenced, err := s.repoItemAdoptWorkflowFenced(ctx, repoFull, number)
 			if err != nil {
@@ -1223,7 +1235,7 @@ func renderRepoItemDecisionReauthorComment(user, comment string) string {
 const approvalIncompleteStatus = "approval-recorded-incomplete"
 
 // handlePullRequestDecision answers approve / direction on a pull request.
-func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user string, noteActor dashboardActor, decision, comment string) {
+func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user string, noteActor dashboardActor, decision, comment string, pin approvalPin) {
 	gh := s.deps.GHClient
 	numStr := strconv.Itoa(number)
 	var (
@@ -1235,11 +1247,12 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	var parkOpen []string
 	sentinelOpen, prow, prowRejected := false, false, false
 	toContributor := ""
-	hiveFixer, approvalLabels := false, false
+	hiveFixer, approvalLabels, landsWithTrain := false, false, false
 	approvalLabelsRefused := ""
 	if decision == repoItemDecisionApprove {
 		var event ghpkg.PullRequestApprovalEvent
 		event, err = gh.RecordOperatorPullRequestApprovalWith(ctx, repoFull, number, user, ghpkg.PullRequestApprovalOptions{
+			ExpectedHead:        pin.Head,
 			HumanChangeRequests: repoItemDecisionChangeRequests(),
 			LiftNeedsHuman:      true,
 			SentinelLabel:       s.sentinelLabel(),
@@ -1248,6 +1261,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		})
 		head = event.HeadSHA
 		approvalLabels, approvalLabelsRefused = event.ApprovalLabels, event.ApprovalLabelsRefused
+		landsWithTrain = event.LandsWithTrain
 		released, stage, sentinelOpen, prow = repoItemApprovalReleased(event), event.Stage, event.SentinelLabelOpen, event.ProwManaged
 		commandsSkipped, prowRejected = event.CommandsSkipped, event.ProwRejected
 		reportingError, parkOpen = event.ReportingError, event.ParkLabelsOpen
@@ -1262,6 +1276,9 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestClosed):
 		jsonError(w, "pull request is already closed", http.StatusConflict)
+		return
+	case errors.Is(err, ghpkg.ErrApprovalTargetChanged):
+		jsonError(w, flowApprovalMovedHead, http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestNotHiveAuthored):
 		jsonError(w, "the hive did not open this pull request, so it cannot carry a direction to its author; push the change yourself if the pull request is yours, else leave a changes-requested review", http.StatusConflict)
@@ -1288,13 +1305,20 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 			released = append(released, "admitted")
 		}
 	}
-	s.audit.LogRecord(user, action, auditDetail("repo", repoFull, "number", numStr, "type", "pr", "head", head, "decision", comment, "released", strings.Join(released, ","), "stage", stage, "admitted_by", admitted, "commands_skipped", commandsSkipped, "to_contributor", toContributor), "", repoFull, number)
+	detail := []string{"repo", repoFull, "number", numStr, "type", "pr", "head", head, "decision", comment, "released", strings.Join(released, ","), "stage", stage, "admitted_by", admitted, "commands_skipped", commandsSkipped, "to_contributor", toContributor}
+	if pin.Bulk != "" {
+		detail = append(detail, "bulk", pin.Bulk, "adjudicator", pin.Adjudicated)
+	}
+	s.audit.LogRecord(user, action, auditDetail(detail...), "", repoFull, number)
 	if decision == repoItemDecisionApprove {
 		s.noteApprovalReleased(ctx, repoFull, number, noteActor, released)
 	}
 	result := repoItemDecisionResultWith(repoFull, number, "pr", decision, comment, "", "", repoItemApproveFacts{
 		User: user, Released: released, Stage: stage, SentinelOpen: sentinelOpen, SentinelLabel: s.sentinelLabel(), SoakMinutes: s.approveSoakMinutes(admitted != ""), Prow: prow, CommandsSkipped: commandsSkipped != "", ProwRejected: prowRejected, ToContributor: toContributor, HiveFixer: hiveFixer, ApprovalLabels: approvalLabels, ApprovalLabelsRefused: approvalLabelsRefused,
 	})
+	if landsWithTrain {
+		status, result.Outcome, result.Next = repoItemStatusLandsWithTrain, repoItemOutcomeLandsWithTrain, repoItemNextLandsWithTrain
+	}
 	if reportingError != "" {
 		s.audit.LogRecord(user, auditRepoItemDecisionApprove+"_reporting_failed", auditDetail("repo", repoFull, "number", numStr, "head", head, "error", reportingError), "", repoFull, number)
 		result.Next = "Native approval is recorded; external reporting is incomplete: " + reportingError + ". Current merge gates still apply."

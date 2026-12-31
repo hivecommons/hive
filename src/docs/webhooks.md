@@ -359,7 +359,7 @@ Defaults: `src/pkg/config/defaults.go:30-32` (`DefaultEvalIntervalWebhookS`,
 `src/pkg/config/forgestate.go:8` (`DefaultForgeStateReconcileInterval`,
 `DefaultForgeStateFreshnessBound`, `DefaultForgeStateDriftThreshold`),
 `src/pkg/github/webhook_cache.go:17` (`DefaultWebhookHealthWindow`, replaced
-by `SetWebhookHealthWindow` at `src/pkg/github/webhook_cache.go:206` once the
+by `SetWebhookHealthWindow` at `src/pkg/github/webhook_cache.go:245` once the
 governor loop publishes 2 × `eval_interval_s`), and
 `src/pkg/github/webhook_mode.go:38` (`WebhookRecoveryHealthyWindows`). The
 effective tick is composed in `webhookAwareEvalInterval`

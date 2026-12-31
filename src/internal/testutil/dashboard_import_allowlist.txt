@@ -61,10 +61,11 @@ github.com/hivecommons/hive/pkg/acmmadvisor
 # turns the ledger trail plus role-credit markers into the ordered stage list
 # (hivecommons/hive#23935).
 github.com/hivecommons/hive/pkg/actortrail
-# adjudication: the recommendation route (POST /api/contribute/role-work/
-# recommendation) checks an adjudicator's approve against the facts through the
-# same fail-closed record check every reader of the record consumes; a leaf
-# importing only the standard library (hivecommons/hive#28793, #28737).
+# adjudication: the your-turn lane serves the adjudicator's own record, check
+# and track (pkg/adjudication) — the board's asking set, the shadow-mode row,
+# the recommendation route's re-check and the track-record counts all read the
+# one store that route writes; no existing seam carries it
+# (hivecommons/hive#28737, #28793).
 github.com/hivecommons/hive/pkg/adjudication
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
@@ -141,6 +142,15 @@ github.com/hivecommons/hive/pkg/feedbackbundle
 github.com/hivecommons/hive/pkg/filelock
 github.com/hivecommons/hive/pkg/fixqueue
 github.com/hivecommons/hive/pkg/fleetreport
+# forge: the recommendation check reads the change's own facts (head, checks,
+# commits, paths) through the same forge reader the hub uses, so an approval
+# the hive stores is judged on the facts the hive itself reads
+# (hivecommons/hive#28737).
+# forge: the workflow lineage warnings (hivecommons/hive#28760) judge a
+# model's lineage assumptions through the adapters' own fact table
+# (forge.ReportsFact) and name the ingest forge kind, so adding a forge
+# capability cannot drift from what the dashboard warns about; no existing
+# seam reaches the adapters' fact table.
 # forge: ChangeFactsReader is the OPTIONAL seam the recommendation route reads a
 # change request's checks, commits and changed paths through, so the dashboard
 # never reads a forge itself and a forge without a reader refuses every
@@ -151,6 +161,12 @@ github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github
 github.com/hivecommons/hive/pkg/governor
 github.com/hivecommons/hive/pkg/hiveadvisor
+# hivenews: GET /api/news, GET /api/news/{year}/{month}/{day} and the
+# search over every stored edition, GET /api/news/search, serve what the
+# news publisher builds, dates and stores; a leaf importing no dashboard
+# code (pkg/atomicfile beside the standard library), and no existing seam
+# reaches it (hivecommons/hive#28901, search hivecommons/hive#28899).
+github.com/hivecommons/hive/pkg/hivenews
 github.com/hivecommons/hive/pkg/hivestate
 # holdguard: dashboard releases record the reviewed head in the governor's shared hold-guard ledger (hivecommons/hive#20164).
 github.com/hivecommons/hive/pkg/holdguard
@@ -198,15 +214,23 @@ github.com/hivecommons/hive/pkg/policies
 # (hivecommons/hive#25216); a leaf importing config and atomicfile.
 github.com/hivecommons/hive/pkg/prnotice
 github.com/hivecommons/hive/pkg/promptsrc
-# prosefilter: the recommendation check names the commit messages that credit an
-# AI tool with the same shared attribution rule the merge-credit strip and the
-# egress proxy apply, so an approval refused here matches what a merge would
-# have stripped (hivecommons/hive#28737).
+# prosefilter: the recommendation facts carry the change's AI-credit lines
+# through the one shared attribution-line filter (a root-module leaf
+# delegating to crux/prosefilter) that pkg/github and pkg/hub change reads
+# already use, so the adjudicator sees the same credit trail a review turn
+# sees (hivecommons/hive#28737).
 github.com/hivecommons/hive/pkg/prosefilter
 github.com/hivecommons/hive/pkg/rebasemerge
+# redmain: the Flow panel's base-red fallback matches board pull requests by
+# the red-main sweep's own FixesMainLabel instead of a private copy of the
+# fixes-main string, so renaming the label cannot leave the panel matching
+# what the sweep stopped writing (hivecommons/hive#28743).
+github.com/hivecommons/hive/pkg/redmain
 github.com/hivecommons/hive/pkg/releasenotes
 # repoagents: /api/agents/discovered* handlers list and approve the .hive/agents/ discoverer's entries; the discoverer itself routes through Dependencies.RepoAgents (hivecommons/hive#18491).
 github.com/hivecommons/hive/pkg/repoagents
+# repoweight: producer-allowed and GET /api/producers/repo-weights serve the one rule that weighs repositories for producers; a leaf importing no other hive package (hivecommons/hive#28991).
+github.com/hivecommons/hive/pkg/repoweight
 github.com/hivecommons/hive/pkg/resolve
 github.com/hivecommons/hive/pkg/retro
 github.com/hivecommons/hive/pkg/review

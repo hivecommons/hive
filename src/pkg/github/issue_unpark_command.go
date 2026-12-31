@@ -250,6 +250,13 @@ type IssueUnparkEvent struct {
 	CommentURL string
 	ReleaseTag string
 	ReleaseURL string
+	// Command is the accepted command's kind ("approve", "decision", "done",
+	// "fixed", "close", "note", "hold"), set by the sweep that read it off
+	// the forge. A decision the dashboard made carries no command: it is
+	// recorded as an operator action of its own. The adjudicator's track
+	// record reads it to tell what the person's reply amounts to
+	// (hivecommons/hive#28820).
+	Command string
 }
 
 // IssueUnparkSweepOptions configures SweepIssueUnparkCommands.
@@ -429,7 +436,11 @@ func (r *IssueUnparkSweepResult) actions() int {
 //     label goes on and agents stay off it until a person removes that
 //     label; parking labels are left exactly as they were
 //     (hivecommons/hive#27697). On an issue that is not parked it is the
-//     override the hive names when it takes an engineering decision itself;
+//     override the hive names when it takes an engineering decision itself.
+//     A note that starts with a condition (`/hive hold until #N`) is a wait
+//     the hive lifts itself: `blocked` with a marker goes on instead of the
+//     hold label, and on a parked issue the park labels come off too
+//     (issue_hold_until.go);
 //   - `/hive done` — the owner did a step only they could do; the issue
 //     goes back to the queue to be verified and closed;
 //   - `/hive wait-for-run [why]` — on a self-closing workflow issue, parked
@@ -461,6 +472,12 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 	}
 	result := &IssueUnparkSweepResult{}
 	opts.Audit = auditWithUnparkedHook(opts.Audit)
+	// The close paths report to ClosedAudit, not Audit, so it needs the same
+	// chained hook: a `/fixed` or `/hive close` the sweep answered is that
+	// person's decision, and the un-parked hook is what records it in the
+	// adjudicator's track record (hivecommons/hive#28820) and ends the
+	// parked task's completion cooldown, exactly as an un-park does.
+	opts.ClosedAudit = auditWithUnparkedHook(opts.ClosedAudit)
 	if opts.HumanChangeRequests != nil {
 		c.ReconcileSelfDecisionChangeRequests(opts.HumanChangeRequests)
 	}
@@ -609,7 +626,11 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				// Otherwise PRs take one command only, `/hive decision`,
 				// while at 085 or 070, or while the hive's review verdict
 				// asks a person to decide whatever the stage label says
-				// (prOpenDecisionQuestion), and never a notice.
+				// (prOpenDecisionQuestion), and never a notice. A decision
+				// that carries a direction is read on any open PR whatever
+				// the stage labels say (hivecommons/hive#29138): a
+				// maintainer's `/hive note` is work to hand out, not a
+				// comment to drop.
 				atDecisionStage := labelPresent(labels, PRNeedsDecisionStageLabel) || labelPresent(labels, stagelabels.Fixing.Label())
 				var asked prDecisionQuestion
 				prCutoff := cutoff
@@ -629,25 +650,13 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 							prCutoff = parkAskedAt
 						}
 					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
-						// Nothing reads a `/hive decision` here; a trusted
-						// maintainer's gets one reply saying so rather than
-						// silence. Read only for a PR commented on lately,
-						// as the approve reply above is.
-						if issue.GetComments() > 0 && !issue.GetUpdatedAt().Time.Before(cutoff) {
-							replied, err := c.replyPRDecisionNotAsked(ctx, owner, repoName, issue, cutoff, opts)
-							if replied || err != nil {
-								c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
-							}
-							if err != nil {
-								if c.logger != nil {
-									c.logger.Warn("unpark sweep skipped PR decision reply", "repo", repo, "pr", issue.GetNumber(), "error", err)
-								}
-								result.Skipped++
-							} else if replied {
-								result.Replies++
-							}
+						// A `/hive note <text>` that carries a direction is
+						// routed to the decision path below; anything else
+						// keeps the one reply saying the hive is not asking
+						// (hivecommons/hive#29138).
+						if !c.replyOrRoutePRDecisionNotAsked(ctx, repo, owner, repoName, issue, cutoff, opts, result) {
+							continue
 						}
-						continue
 					}
 				}
 				result.Seen++
@@ -917,7 +926,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	// `/hive hold` is the row action Hold (hivecommons/hive#27697). It goes
 	// on before anything below can release the issue to agents; the other
 	// commands are answered on the next pass.
-	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, labelDriven && la.enabled, result); acted || err != nil {
+	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, labelDriven && la.enabled, !labelDriven, result); acted || err != nil {
 		return acted, err
 	}
 
@@ -1112,6 +1121,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		Actor:      actor,
 		Decision:   decision,
 		CommentURL: candidate.GetHTMLURL(),
+		Command:    string(command.Kind),
 	}
 	result.Unparked = append(result.Unparked, event)
 	if audit != nil {
@@ -1319,7 +1329,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	if err := c.postIssueDecisionReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
-	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL()}
+	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL(), Command: string(command.Kind)}
 	result.Unparked = append(result.Unparked, event)
 	if audit != nil {
 		audit(event)
@@ -1586,6 +1596,13 @@ func IssueHasParkingLabel(labels []string) bool { return hasIssueParkingLabel(la
 // re-read after the engine ran no longer finds — so the reply can name
 // exactly what changed.
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) ([]string, error) {
+	return c.clearParkingLabels(ctx, owner, repo, number, labels, actor, liftNeedsHuman, true)
+}
+
+// clearParkingLabels is clearIssueParkingLabels with the approval label left to
+// the caller: a hold ends the hive's question but gives no direction
+// (holdIssueUntil).
+func (c *Client) clearParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman, approve bool) ([]string, error) {
 	var removed, stageLabels []string
 	toClear := append(c.parkingLabelsPresent(labels), c.unparkDoneVerdictLabels()...)
 	// A lifted park no longer waits on anything (hivecommons/hive#23076).
@@ -1614,13 +1631,15 @@ func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string
 			return removed, err
 		}
 	}
-	if !labelPresent(labels, HumanAckLabel) {
-		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
-			return removed, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
+	if approve {
+		if !labelPresent(labels, HumanAckLabel) {
+			if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
+				return removed, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
+			}
 		}
+		c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
+			WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", HumanAckLabel)
 	}
-	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
-		WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", HumanAckLabel)
 	gone, _, err := c.submitUnparkAndVerify(ctx, c.IssueStageRef(owner+"/"+repo, number), actor, stageLabels)
 	if err != nil {
 		return removed, err
@@ -2510,7 +2529,7 @@ func (c *Client) closeParkedIssueByCommand(ctx context.Context, displayRepo, own
 	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkFixedReply(actor, note, removed, viaHiveClose)); err != nil {
 		return false, err
 	}
-	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL()}
+	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL(), Command: string(command.Kind)}
 	result.Closed = append(result.Closed, event)
 	if audit != nil {
 		audit(event)

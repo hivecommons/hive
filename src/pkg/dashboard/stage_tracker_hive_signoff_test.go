@@ -42,7 +42,7 @@ func TestTaskPromptsCarryTheAdoptedCommitRule(t *testing.T) {
 	ref := worksource.Ref{Repo: "acme/widgets", Number: 42}
 	for name, prompt := range map[string]string{
 		"github":  buildTaskPromptForContributorWithIssue(ref, "Fix widgets", "", "v6", nil, true, "", taskPromptRepoHints{}),
-		"forgejo": buildForgejoTaskPrompt(ref, "Fix widgets", "v6", "", "https://forge.example", ""),
+		"forgejo": buildForgejoTaskPrompt(ref, ref.Repo, "Fix widgets", "v6", "", "https://forge.example", "", ""),
 	} {
 		if !strings.Contains(prompt, stagelabels.AdoptedCommitRule) {
 			t.Errorf("%s prompt lacks the adopted-commit rule", name)

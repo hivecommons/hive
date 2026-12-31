@@ -34,7 +34,12 @@ package dashboard
 //   - A failed push together with workflow-scope evidence (the `workflow`
 //     scope behind the refusal, or GitHub's own "refusing to allow ... to
 //     create or update workflow" refusal, which only a refused push prints)
-//     books the hold at once. One clause saying a push to the fork was
+//     books the hold at once. So does a refusal whose stated cause is the
+//     fork being archived (hivecommons/hive#28935, forkPushArchivedRE): that
+//     report also releases the issue without booking anything on it,
+//     remembers the fork in the push-target cache and posts the one comment
+//     on the issue naming the cause and the fix (contribute_push_target.go,
+//     noteForkArchivedRefusal). One clause saying a push to the fork was
 //     refused, with no such evidence, is only a strike: text alone cannot tell GitHub's
 //     refusal from "I ran out of time before pushing", so the hold is booked
 //     when a second such report arrives within 24 hours. The scope merely
@@ -153,6 +158,15 @@ var (
 	forkPushForkRefusedRE = regexp.MustCompile(`(?i)\bfork(?:\s+[\w.-]+/[\w.-]+)?\s+(?:rejected|refused|denied)\s+(?:the|my|this|that)\s+push\b`)
 	// forkPushNamedForkRE finds a fork the reason names as owner/repo.
 	forkPushNamedForkRE = regexp.MustCompile(`(?i)\bfork\s+(?:of\s+)?([\w.-]+)/([\w.-]+)`)
+	// forkPushArchivedRE is a refused push whose stated cause is the fork
+	// being archived (hivecommons/hive#28935): "push failed (fork archived,
+	// 403)", "pushing failed because the contributor's fork is archived", "my
+	// fork is archived so every push to it is refused". The fork and
+	// "archived" must share one clause, so a repository being archived rather
+	// than a fork, or the word archived anywhere else in the reason, is not
+	// this; a reason that only discusses archived forks (an issue about them)
+	// never reaches the classifier's tooling gate in the first place.
+	forkPushArchivedRE = regexp.MustCompile(`(?i)\bfork(?:'s)?\b[^;:,!?]{0,80}\barchived\b|\barchived\b[^;:,!?]{0,80}\bfork(?:'s)?\b`)
 	// forkPushUpstreamGateRE is a refusal by the upstream repository's branch
 	// protection instead.
 	forkPushUpstreamGateRE    = regexp.MustCompile(`(?i)\bbranch protection\b|\bprotected branch\b`)
@@ -245,7 +259,19 @@ const (
 	// forkPushScopeBacked: a failed push together with the missing workflow
 	// scope, the fault this hold exists for. It books the hold at once.
 	forkPushScopeBacked
+	// forkPushArchivedBacked: a refused push whose stated cause is the fork
+	// being archived (hivecommons/hive#28935). It books the hold at once like
+	// scope-backed evidence, and carries the archived-fork handling beyond it:
+	// the push-target cache entry, the tailored notice and the one comment on
+	// the issue (contribute_push_target.go, noteForkArchivedRefusal).
+	forkPushArchivedBacked
 )
+
+// forkPushDirectEvidence reports whether an evidence kind books the hold at
+// once rather than waiting for a second report: workflow-scope or archived.
+func forkPushDirectEvidence(e forkPushEvidence) bool {
+	return e == forkPushScopeBacked || e == forkPushArchivedBacked
+}
 
 // classifyContributorForkPushFailure reads a task's failure or completion
 // reason for the contributor being unable to push to their fork of taskRepo.
@@ -254,6 +280,8 @@ const (
 //
 //   - forkPushScopeBacked: a refused push with workflow-scope evidence
 //     right behind it (forkPushScopeRefusalRE);
+//   - forkPushArchivedBacked: a refused push whose stated cause is the fork
+//     being archived (forkPushArchivedRE, hivecommons/hive#28935);
 //   - forkPushClauseOnly: one clause saying a push to the fork was refused,
 //     with no scope evidence;
 //   - when the reason names a fork as owner/repo, the repository name must
@@ -276,6 +304,8 @@ func classifyContributorForkPushFailure(reason, taskRepo string) forkPushEvidenc
 		evidence = forkPushScopeBacked
 	case !isBlockedVerdictToolingFailure(reason):
 		return forkPushNoEvidence
+	case forkPushArchivedRE.MatchString(reason):
+		evidence = forkPushArchivedBacked
 	case forkPushScopeRefusalRE.MatchString(reason):
 		evidence = forkPushScopeBacked
 	case forkPushRefusedRE.MatchString(reason), forkPushCouldNotRE.MatchString(reason), forkPushForkRefusedRE.MatchString(reason):
@@ -287,12 +317,8 @@ func classifyContributorForkPushFailure(reason, taskRepo string) forkPushEvidenc
 		return evidence
 	}
 	want, named := repoNameOnly(taskRepo), false
-	for _, m := range forkPushNamedForkRE.FindAllStringSubmatch(reason, -1) {
-		owner, name := strings.ToLower(m[1]), strings.TrimSuffix(strings.TrimRight(m[2], "."), ".git")
-		// "fork origin/main" and "the fork and/or ..." name no fork.
-		if owner == "origin" || owner == "upstream" || owner == "refs" || (owner == "and" && strings.EqualFold(name, "or")) {
-			continue
-		}
+	for _, fork := range namedForkRepos(reason) {
+		_, name, _ := strings.Cut(fork, "/")
 		if strings.EqualFold(name, want) {
 			return evidence
 		}
@@ -302,6 +328,24 @@ func classifyContributorForkPushFailure(reason, taskRepo string) forkPushEvidenc
 		return forkPushNoEvidence
 	}
 	return evidence
+}
+
+// namedForkRepos lists the forks a reason names as owner/repo, excluding git
+// refs ("fork origin/main") and "the fork and/or ...", which name no fork —
+// the same exclusions classifyContributorForkPushFailure's repository check
+// makes. noteForkArchivedRefusal reads the first entry as the fork to name
+// on the issue (hivecommons/hive#28935).
+func namedForkRepos(reason string) []string {
+	var forks []string
+	for _, m := range forkPushNamedForkRE.FindAllStringSubmatch(reason, -1) {
+		owner, name := m[1], strings.TrimSuffix(strings.TrimRight(m[2], "."), ".git")
+		if strings.EqualFold(owner, "origin") || strings.EqualFold(owner, "upstream") ||
+			strings.EqualFold(owner, "refs") || (strings.EqualFold(owner, "and") && strings.EqualFold(name, "or")) {
+			continue
+		}
+		forks = append(forks, owner+"/"+name)
+	}
+	return forks
 }
 
 // isContributorForkPushFailure reports whether the reason carries any
@@ -658,116 +702,6 @@ func contributorRepoPushHoldIdleMessage(holds []contributorRepoPushHold) string 
 	sort.Strings(parts)
 	return "Tasks from these repositories are paused for you because your agent could not push to your fork: " +
 		strings.Join(parts, ", ") + ". To fix it, " + contributorRepoPushHoldFix + "."
-}
-
-// repoPushHoldReport is what one terminal report's reason did to the
-// reporting contributor's push hold for the task's repository. The zero
-// value is a report that did nothing.
-type repoPushHoldReport struct {
-	hold    contributorRepoPushHold
-	outcome repoPushFailureOutcome
-}
-
-// booked reports whether the report booked a hold, at once or on the second
-// report.
-func (r repoPushHoldReport) booked() bool {
-	return r.outcome == repoPushHoldBooked || r.outcome == repoPushHoldBookedOnSecond
-}
-
-// releasesIssue reports whether the caller releases the issue instead of
-// failing or completing it: the report booked a hold, or arrived while the
-// account's hold on the repository already stood. Either way this account
-// cannot push to its fork of the repository, which says nothing about the
-// issue, and the hold keeps the account off the repository.
-func (r repoPushHoldReport) releasesIssue() bool {
-	return r.booked() || r.outcome == repoPushInsideHold
-}
-
-// recordRepoPushHoldReport is the first half of the push hold for both
-// terminal reports: a task_failed, and a task_complete booked idle with no
-// pull request. It classifies reason and applies it for c and the task's
-// repository: a failed push with workflow-scope evidence books the hold at
-// once; a refused push with no such evidence is a strike the first time and
-// books the hold the second time within contributorRepoPushStrikeWindow. It
-// changes only the push hold ledger, so the caller can book the issue knowing
-// the outcome: when a hold was booked, or already stood (releasesIssue()),
-// the issue is released (the ten-minute release cooldown,
-// bookReleaseCooldownKey) instead of failed or completed, because the account
-// hold keeps this contributor off the whole repository. The caller then calls
-// announceRepoPushHold.
-func (h *ContributeWSHub) recordRepoPushHoldReport(c *ContributorConnection, task *WSTaskAssign, reason string) repoPushHoldReport {
-	if h == nil || c == nil || c.profile == nil || task == nil || task.Repo == "" {
-		return repoPushHoldReport{}
-	}
-	evidence := classifyContributorForkPushFailure(reason, task.Repo)
-	if evidence == forkPushNoEvidence {
-		return repoPushHoldReport{}
-	}
-	hold, outcome := h.recordContributorRepoPushFailure(c, task.Repo, reason, evidence == forkPushScopeBacked, time.Now())
-	return repoPushHoldReport{hold: hold, outcome: outcome}
-}
-
-// announceRepoPushHold is the second half: it logs a strike; for a report
-// inside a standing hold it logs that the issue was released, and sends
-// nothing; for a hold the report booked it logs it, records the decision and
-// tells the relay in a `notice` frame, a type every relay already prints.
-// Both callers have released the issue by then, so the log lines and the
-// decision say so.
-func (h *ContributeWSHub) announceRepoPushHold(c *ContributorConnection, task *WSTaskAssign, reason string, report repoPushHoldReport) {
-	if h == nil || c == nil || task == nil {
-		return
-	}
-	hold := report.hold
-	fix := task.Kind == taskKindFixPR
-	switch report.outcome {
-	case repoPushNothing:
-		return
-	case repoPushInsideHold:
-		h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": contributor could not push to their fork while their hold on the repository stands; "+pushHoldLetGo(fix)+", hold unchanged",
-			"username", hold.Username, "identity", hold.Identity,
-			"repo", hold.Repo, "task", task.TaskID, "kind", task.Kind,
-			"hold_count", hold.Count, "held_until", hold.Until.UTC().Format(time.RFC3339),
-			"issue_released", !fix,
-			"reason", normalizePushHoldReason(reason))
-		return
-	case repoPushStrike:
-		h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": first report of a refused push to the fork, with no workflow-scope evidence; no hold booked yet, a second report within "+contributorRepoPushStrikeWindow.String()+" books one",
-			"username", hold.Username, "identity", hold.Identity,
-			"repo", hold.Repo, "task", task.TaskID,
-			"reason", normalizePushHoldReason(reason))
-		return
-	}
-	until := hold.Until.UTC().Format(time.RFC3339)
-	// Info, not Warn: this is the hold working as designed, and it repeats
-	// across contributors and repositories.
-	h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": contributor could not push to their fork; repository withheld from this contributor",
-		"username", hold.Username, "identity", hold.Identity,
-		"repo", hold.Repo, "task", task.TaskID, "kind", task.Kind,
-		"hold_count", hold.Count, "held_until", until,
-		"second_report", report.outcome == repoPushHoldBookedOnSecond,
-		"issue_released", !fix,
-		"reason", hold.Reason)
-	h.recordDecision(decisionUsername(c), decisionRefused, task.TaskID, task.Repo, task.Number,
-		contributorRepoPushHoldReason+": the relay reported it could not push to its fork; hold "+
-			strconv.Itoa(hold.Count)+" on "+hold.Repo+" until "+until+"; "+pushHoldLetGo(fix))
-	if c.ws != nil {
-		notice := contributorRepoPushHoldNotice(hold, report.outcome == repoPushHoldBookedOnSecond)
-		if fix {
-			notice = contributorRepoPushHoldFixNotice(hold, report.outcome == repoPushHoldBookedOnSecond)
-		}
-		if err := c.send(WSMessage{Type: "notice", Seq: h.nextSeq(), Message: notice}); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send the push hold notice", "username", hold.Username, "error", err)
-		}
-	}
-}
-
-// pushHoldLetGo says what a report that booked or met a hold let go of: the
-// issue, or for a fix-pr task the contributor's fixes in the repository.
-func pushHoldLetGo(fix bool) string {
-	if fix {
-		return "the contributor's fix-pr work in the repository was withdrawn and its PRs left to adoption or a maintainer"
-	}
-	return "the issue was released for other contributors"
 }
 
 // ContributorRepoPushHoldView is one active hold as GET /api/contributors

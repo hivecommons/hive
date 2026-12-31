@@ -88,8 +88,18 @@ has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
 has "$lane" 'HIVE_SCANNER_REST_SOURCES' "the scanner's REST sources are named"
 has "$lane" 'value: "\*"' "every lane source (no relay shares the lane)"
 has "$lane" 'emptyDir: \{\}' "worker state is pod-local"
+has "$lane" 'ephemeral-storage: "8Gi"' "a lane worker asks for node disk"
+has "$lane" 'ephemeral-storage: "15Gi"' "a lane worker's node disk is bounded"
+HIVE_CLANKER_WORKER_DISK_REQUEST=3Gi HIVE_CLANKER_WORKER_DISK_LIMIT=20Gi "$GENERATOR" guide >"$tmp/disk.yaml" 2>/dev/null || true
+has "$tmp/disk.yaml" 'ephemeral-storage: "3Gi"' "the disk request is a parameter"
+has "$tmp/disk.yaml" 'ephemeral-storage: "20Gi"' "the disk limit is a parameter"
 # No credential is generated and no second scaler ships.
 hasnt "$lane" 'kind: (Secret|HorizontalPodAutoscaler|ScaledObject)' "no Secret and no second scaler"
+
+rev_disk="$tmp/reviewer-disk.yaml"
+"$GENERATOR" reviewer >"$rev_disk" 2>/dev/null || true
+has "$rev_disk" 'HIVE_REVIEWER_FARM_SWEEP_DIR' "a reviewer pod clears leftover checkouts"
+hasnt "$lane" 'HIVE_REVIEWER_FARM_SWEEP_DIR' "the lane worker has no such setting"
 
 # ── 2. replicas and namespace are parameters, not edits ─────────────────────
 lane3="$(env HIVE_CLANKER_WORKER_REPLICAS=3 "$GENERATOR" architect fleet-ns >"$tmp/architect.yaml" 2>/dev/null; printf '%s' "$tmp/architect.yaml")"
@@ -132,6 +142,8 @@ has "$prod" 'HIVE_PRODUCER_ROLE' "the role reaches the entry point"
 has "$prod" 'HIVE_PRODUCER_REPOS' "the repositories are configured"
 has "$prod" 'org/one,org/two' "the repositories are the operator's list"
 has "$prod" 'concurrencyPolicy: Forbid' "one turn of a role at a time"
+has "$prod" 'ephemeral-storage: "2Gi"' "a producer asks for node disk"
+has "$prod" 'ephemeral-storage: "8Gi"' "a producer's node disk is bounded"
 has "$prod" 'schedule: "\*/10 \* \* \* \*"' "the schedule is a polling tick"
 has "$prod" 'restartPolicy: Never' "a CronJob pod never restarts a finished turn"
 has "$prod" 'fsGroup: 1000' "the producer pod's fsGroup can read the 0440 Secret files"
@@ -156,10 +168,26 @@ if cmp -s "$tmp/redteam.md" "$(dirname "$GENERATOR")/../src/deploy/clanker-produ
 else
   bad "the ConfigMap's red-team prompt differs from src/deploy/clanker-producer/prompts/redteam.md"
 fi
+sec="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" sec-check >"$tmp/sec-check.yaml" 2>/dev/null; printf '%s' "$tmp/sec-check.yaml")"
+hasnt "$sec" 'REPLACE THIS PLACEHOLDER' "the shipped sec-check prompt replaces the placeholder"
+sed -n '/^  sec-check\.md: |$/,/^---$/{/^  sec-check\.md: |$/d;/^---$/d;s/^    //;p;}' "$sec" >"$tmp/sec-check.md"
+if cmp -s "$tmp/sec-check.md" "$(dirname "$GENERATOR")/../src/deploy/clanker-producer/prompts/sec-check.md"; then
+  ok "the ConfigMap carries the shipped sec-check prompt unchanged"
+else
+  bad "the ConfigMap's sec-check prompt differs from src/deploy/clanker-producer/prompts/sec-check.md"
+fi
 
 # ── 6. the schedule is a parameter ──────────────────────────────────────────
 prod5="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_WORKER_SCHEDULE="*/5 * * * *" HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" telemetry >"$tmp/telemetry.yaml" 2>/dev/null; printf '%s' "$tmp/telemetry.yaml")"
 has "$prod5" 'schedule: "\*/5 \* \* \* \*"' "the schedule is a parameter"
+
+# A producer needs no worker-side repository list (hivecommons/hive#28769):
+# the entry point takes its repositories from the hive, so a manifest with
+# none set is valid and simply carries no HIVE_PRODUCER_REPOS key — an empty
+# value would read as a configured empty list.
+prod6="$(env HIVE_CLANKER_WORKER_KIND=producer "$GENERATOR" quality >"$tmp/quality-norepos.yaml" 2>/dev/null; printf '%s' "$tmp/quality-norepos.yaml")"
+has "$prod6" '^kind: CronJob$' "a producer with no worker-side repository list is valid"
+hasnt "$prod6" 'HIVE_PRODUCER_REPOS' "an unset fallback list emits no HIVE_PRODUCER_REPOS key"
 
 # ── 7. refusals: no role, no URL, no repositories, never supervisor ─────────
 # ARGS is an array, so it is assigned on its own line before each call:
@@ -197,6 +225,12 @@ ARGS=(scanner)
 HIVE_CLANKER_WORKER_REPLICAS=010 refuses "a replica count with a leading zero (bash (( )) and YAML 1.1 would both read 010 as 8)"
 ARGS=(scanner)
 HIVE_CLANKER_WORKER_REPLICAS=09 refuses "a replica count of 09 (not a decimal number)"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_DISK_REQUEST=8 refuses "a disk request without its unit"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_DISK_LIMIT=$'15Gi"\n  injected: "x' refuses "a disk limit with a second line"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_DISK_REQUEST=16Gi refuses "a disk request above the limit"
 ARGS=(scanner "not a namespace")
 refuses "a namespace outside the object-name alphabet"
 ARGS=(scanner)
@@ -214,8 +248,6 @@ HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS="org/one,not a rep
 ARGS=(quality)
 HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS="org/one" \
   HIVE_CLANKER_PRODUCER_SECRET="two words" refuses "a producer Secret name with a space"
-ARGS=(quality)
-HIVE_CLANKER_WORKER_KIND=producer refuses "a producer without repositories"
 ARGS=(scanner a b)
 refuses "too many arguments"
 

@@ -323,7 +323,7 @@ test('a blocked row says why with the numbers as links: beside a plain marker, o
   // hivecommons/hive#27631: an ask never puts its reason between the pill and
   // the buttons; it is the row's "Why you" line, like every other ask.
   assert.ok(!html({ needs_decision: true }).includes('ham-simple-answer'));
-  assert.match(ctx.stageTrackerSimpleWhyHtml(item, blocked({ needs_decision: true })), new RegExp('^<p class="ham-simple-why"[^>]*>Why you: ' + links.source + '<\\/p>$'));
+  assert.match(ctx.stageTrackerSimpleWhyHtml(item, blocked({ needs_decision: true })), new RegExp('^<p class="ham-simple-why ham-simple-why-you"[^>]*>Why you: ' + links.source + '<\\/p>$'));
   // A step only the owner can take offers no "Let hive decide".
   assert.ok(html({ needs_decision: true }).includes('data-ham-act="decide:delegate"'));
   assert.ok(!html({ needs_decision: true, no_delegate: true }).includes('data-ham-act='));
@@ -413,7 +413,7 @@ test('a chevron too narrow for its words has a short form that keeps the qualifi
   for (const [words, want] of Object.entries({
     'Open · blocked': 'Blocked', 'Open · hold': 'Hold', 'Actionable · hold': 'Hold', 'PR · hold': 'Hold', 'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review · 3/5': '3/5', 'Review · passed': 'Passed', 'Review · changes requested': 'Changes', 'CI · re-running a check': 'Re-running', 'Review · blocked': 'Blocked',
     'CI · 85/86': '85/86', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m',
-    'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', Actionable: '', Claimed: '', CI: '', Review: '', 'Merge queue': '',
+    'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · fenced files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', Actionable: '', Claimed: '', CI: '', Review: '', 'Merge queue': '',
   })) assert.equal(short(words), want, words);
   // The Detailed strip still draws longer words.
   for (const [words, want] of Object.entries({ 'PR in progress · fixing': 'Fixing', 'Review · waits for merge train slot': 'Waiting', 'CI · 85/86 · 1st': '85/86 · 1st', 'Actionable · claim released': 'Released' })) assert.equal(short(words), want, words);

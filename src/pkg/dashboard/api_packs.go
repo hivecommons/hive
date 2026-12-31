@@ -173,7 +173,7 @@ func (s *Server) applyPack(level int, forceGovernor bool) (*ApplyPackResult, err
 			tombstoned = append(tombstoned, pa.Name)
 			continue
 		}
-		if err := config.ValidateAgentNameNotReserved(pa.Name); err != nil {
+		if err := config.ValidateAgentName(pa.Name); err != nil {
 			s.logger.Error("skipping pack agent with a reserved name", "agent", pa.Name, "error", err)
 			continue
 		}

@@ -205,17 +205,62 @@ func stageTrackerApplyMergeTrain(it *StageTrackerItem) {
 // wears needs-decision so "Let hive decide" offers the supersede path.
 func stageTrackerApplyDuplicateHold(it *StageTrackerItem, mt *StageTrackerMergeTrain) {
 	parsed, _ := prstage.ParseMergeTrain(it.Reason)
+	stageTrackerDecorateDuplicateHold(it, parsed.Sentence(), mt.Front, mt.Position)
+}
+
+// stageTrackerDecorateDuplicateHold is the one gate decoration both
+// duplicate holds share — the lane reason's (stageTrackerApplyDuplicateHold)
+// and the stage record's (stageTrackerApplyRecordedDuplicate) — so the two
+// cannot drift.
+func stageTrackerDecorateDuplicateHold(it *StageTrackerItem, sentence string, winner, issue int) {
 	if it.MergeGate == nil {
 		it.MergeGate = &StageTrackerMergeGate{}
 	}
-	it.MergeGate.State = MergeGateStateDuplicateOf(mt.Front)
-	it.MergeGate.Reason = parsed.Sentence()
-	it.MergeGate.DuplicateOf = mt.Front
-	it.MergeGate.DuplicateIssue = mt.Position
+	it.MergeGate.State = MergeGateStateDuplicateOf(winner)
+	it.MergeGate.Reason = sentence
+	it.MergeGate.DuplicateOf = winner
+	it.MergeGate.DuplicateIssue = issue
 	it.MergeTrain = nil
 	if !slices.Contains(it.Modifiers, modNeedsDecision) {
 		it.Modifiers = append(it.Modifiers, modNeedsDecision)
 	}
+}
+
+// stageTrackerApplyRecordedDuplicate keeps a held duplicate reading as one
+// after a push has replaced the lane's reason (hivecommons/hive#29023).
+func stageTrackerApplyRecordedDuplicate(it *StageTrackerItem, rec stagelabels.Record, hasRec bool) {
+	if it == nil || it.Kind != "pr" || !hasRec || rec.DuplicateHold.Winner <= 0 {
+		return
+	}
+	hold := rec.DuplicateHold
+	it.duplicateHeldBy = hold.Winner
+	stageTrackerDecorateDuplicateHold(it,
+		prstage.MergeTrain{State: prstage.MergeTrainStateDuplicateOf, Front: hold.Winner, Position: hold.Issue}.Sentence(),
+		hold.Winner, hold.Issue)
+}
+
+// heldDuplicateOf is the PR this row is held behind as a duplicate of, 0
+// when it is not held. The lane's claim-time re-check reads rows back
+// through the served tracker payload's JSON round-trip, where the
+// unexported duplicateHeldBy is gone, so the answer reads the merge gate
+// the payload does carry (hivecommons/hive#29023).
+func (it StageTrackerItem) heldDuplicateOf() int {
+	if it.duplicateHeldBy > 0 {
+		return it.duplicateHeldBy
+	}
+	if it.MergeGate != nil && strings.HasPrefix(it.MergeGate.State, MergeGateStateDuplicateOfPrefix) {
+		return it.MergeGate.DuplicateOf
+	}
+	return 0
+}
+
+// stageTrackerDuplicateCaption is the row caption of a PR with a recorded
+// duplicate hold, "" for every other row.
+func stageTrackerDuplicateCaption(it *StageTrackerItem) string {
+	if it == nil || it.heldDuplicateOf() <= 0 {
+		return ""
+	}
+	return "held · waits for #" + strconv.Itoa(it.heldDuplicateOf()) + ", which fixes the same issue"
 }
 
 // stageTrackerApplyClaimConflict decorates a PR the sweep held because an

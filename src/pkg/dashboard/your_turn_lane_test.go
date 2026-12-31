@@ -139,8 +139,16 @@ func TestYourTurnWaitsForChecksAndReview(t *testing.T) {
 // documents a clause.
 func TestYourTurnWithheldReasonsAreRegistered(t *testing.T) {
 	for _, reason := range yourTurnWithheldReasons {
-		if got := withheldFilteredKey(reason); got != filterExcluded {
-			t.Errorf("withheldFilteredKey(%q) = %q, want %q", reason, got, filterExcluded)
+		// The in-pod adjudicator's hold is the one in-flight-class code the
+		// lane emits: the hive's own adjudicator actively holds the item for
+		// its hold window, the same class a live claim is, while the other
+		// four say the row is not offered at all at this revision.
+		want := filterExcluded
+		if reason == withheldReasonInPodAdjudicator {
+			want = filterInFlight
+		}
+		if got := withheldFilteredKey(reason); got != want {
+			t.Errorf("withheldFilteredKey(%q) = %q, want %q", reason, got, want)
 		}
 		if short := withheldShortPhrase(AdmissionWithheldItem{Reason: reason}); short == "" || short == reason {
 			t.Errorf("reason %q short = %q, want a clause", reason, short)

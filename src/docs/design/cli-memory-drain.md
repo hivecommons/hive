@@ -192,8 +192,8 @@ inside the session's own lifecycle rather than waiting for the next kick:
 
 Neither CLI documents a hook that fires on a memory write. The manager drains
 their stores itself at the same point #17040 clears them: inside
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:299`), after
-`rotateKickLogOnKickLocked` (`src/crux/agent/manager_kick.go:333`) and
+`deliverKickLocked` (`src/crux/agent/manager_kick.go:349`), after
+`rotateKickLogOnKickLocked` (`src/crux/agent/kick_logs.go:330`) and
 **before** `clearCLIMemoryLocked`.
 
 - **Codex:** `$CODEX_HOME/memories` and `$CODEX_HOME/memories_v2`, the paths

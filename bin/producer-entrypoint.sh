@@ -9,9 +9,11 @@
 #      is in Drain mode and no turn was run (status=drained), OR the
 #      governor's cadence says it is not time (status=cadence_wait) or pauses
 #      the role in the current mode (status=governor_paused), OR a lane
-#      worker already holds the role's due turn (status=turn_claimed)
+#      worker already holds the role's due turn (status=turn_claimed), OR the
+#      hive serves no repository for the role this turn (status=no_repos)
 #   2  the hive refused the role for this identity (role-trust gate), or its
-#      producer check could not be read
+#      producer check could not be read, or it refused the turn's repository
+#      list
 #   3  the agent turn failed or hit the turn deadline
 #   4  setup failure
 #
@@ -56,7 +58,39 @@
 #
 # HIVE_PRODUCER_MAX_ISSUES stays the cap on issues per turn. The governor has
 # no per-mode issue cap; it paces how often a turn runs, not how much one
-# turn files.
+# turn files. The hive may state its own number (governor.producer_max_issues,
+# hivecommons/hive#28748): the producer-allowed answer carries it as
+# producer_max_issues, and the LOWER of the hive's number and this job's
+# HIVE_PRODUCER_MAX_ISSUES is the cap — whoever runs the machine keeps the
+# final say. A hive that states no number, or an older hive whose answer has
+# no such field, changes nothing.
+#
+# THE REPOSITORY LIST (hivecommons/hive#28769). The repositories this
+# entry point rotates over come from the hive:
+# GET /api/contribute/role-repos?role=<role> answers every repository the
+# hive manages for the role, minus those a pause holds back entirely; a
+# repository whose pull-request or auto-merge setting restricts it (pull
+# requests off or workflow-only, auto-merge off) stays in the list —
+# open_prs "off" still allows the analyse-comment-file-issues work this
+# turn is for — and is named in the answer's restricted field. That list is
+# what @@REPOS@@ carries and what the per-run rotation picks @@REPO_OF_RUN@@
+# from. HIVE_PRODUCER_REPOS is only the FALLBACK for a hive that cannot be
+# reached (or one too old to serve the route), and the turn's log says so
+# when it is used. An answer that serves no repository at all is
+# authoritative — status=no_repos, no turn — because the hive may have
+# paused everything; the fallback never overrides it. The list is resolved
+# BEFORE the drain gate below — before any turn is started — so the
+# producer-allowed question that starts the turn already names it, and a
+# no-repository answer skips the tick without consuming the cadence.
+#
+# WHICH REPOSITORY (hivecommons/hive#28991). The resolved list — the hive's,
+# or the worker-side fallback while the hive cannot be reached — is what the
+# producer-allowed question names as repos. While
+# governor.producer_repo_weighting is on, the answer carries repo_weighting:
+# focus_order (where to work, drawn by how much room each repository has)
+# and repos (what the prompt names). Only repositories on the resolved list
+# are used. With no repo_weighting in the answer the run rotates over its
+# list by the clock, as before.
 #
 # GitHub writes go through the image's gh wrapper with
 # HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
@@ -189,6 +223,89 @@ if [ "$GATE_VERDICT" != "True" ]; then
 fi
 echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("github_username"))' "$CFG/role-trust.json" 2>/dev/null || echo unknown))"
 
+# ── Rotation: the hive's managed repositories, one per run ──────────────────
+# The list is the hive's own (hivecommons/hive#28769): every repository the
+# hive manages for this role, minus those a pause holds back entirely; a
+# repository whose pull-request or auto-merge setting restricts it (pull
+# requests off or workflow-only, auto-merge off) stays in the list and is
+# named with its setting so the log can say which writes are held. A worker-side
+# HIVE_PRODUCER_REPOS is only the FALLBACK for a hive that cannot be reached
+# (or one too old to serve the list), and the turn's log says so when it is
+# used; when the hive answers, the worker-side list is not consulted, so a
+# hand-kept list can no longer silently drop managed repositories. The list is
+# resolved here, BEFORE the drain gate below, for two reasons: a role the hive
+# covers nowhere this turn starts no turn at all (no cadence is consumed for
+# the skip), and the producer-allowed question that starts the turn names the
+# resolved list, so the hive's repo weighting weighs the repositories this
+# run really rotates over (hivecommons/hive#28991).
+REPOS_JSON="$CFG/role-repos.json"
+REPOS_HDR="$CFG/role-repos-header.txt"
+printf 'Authorization: Bearer %s\n' "$(cat "$GATE_TOKEN_FILE")" > "$REPOS_HDR"
+chmod 600 "$REPOS_HDR"
+REPOS_CODE="$(curl -sS -o "$REPOS_JSON" -w '%{http_code}' --max-time "$TURN_REPORT_TIMEOUT_S" \
+  -H @"$REPOS_HDR" "$HIVE_URL/api/contribute/role-repos?role=$ROLE" 2>/dev/null || echo 000)"
+rm -f "$REPOS_HDR"
+# REPOS_ANSWERED is set only when the hive returned a readable JSON object:
+# that answer is authoritative (including an empty repository list). A 200
+# whose body does not parse as a JSON object is treated as unreachable, not
+# as "no repositories", so the fallback below cannot mistake a broken answer
+# for a hive that covers nothing (the lane worker's adapter guards the same
+# shape).
+REPOS_ANSWERED=""
+HIVE_REPOS_RESOLVED=""
+HIVE_REPOS_RESTRICTED=""
+if [ "$REPOS_CODE" = "200" ]; then
+  REPOS_ANSWERED="$(python3 -c 'import json,sys
+try:
+    d = json.load(open(sys.argv[1]))
+    print("yes" if isinstance(d, dict) else "")
+except Exception:
+    print("")' "$REPOS_JSON" 2>/dev/null || true)"
+fi
+if [ -n "$REPOS_ANSWERED" ]; then
+  REPOS_REFUSAL="$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+print(d.get("refusal") or "")' "$REPOS_JSON" 2>/dev/null || true)"
+  if [ -n "$REPOS_REFUSAL" ]; then
+    rm -f "$HDR"
+    echo "[producer] the hive refused the repository list for $ROLE: $REPOS_REFUSAL"
+    result refused 2 "reason=role-repos-$REPOS_REFUSAL"
+  fi
+  HIVE_REPOS_RESOLVED="$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+print(",".join(r for r in (d.get("repos") or []) if r))' "$REPOS_JSON" 2>/dev/null || true)"
+  HIVE_REPOS_RESTRICTED="$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+print("; ".join("%s (%s)" % (r.get("repo"), r.get("setting")) for r in (d.get("restricted") or [])))' "$REPOS_JSON" 2>/dev/null || true)"
+fi
+if [ -n "$HIVE_REPOS_RESOLVED" ]; then
+  echo "[producer] repositories from the hive: $HIVE_REPOS_RESOLVED"
+  if [ -n "$HIVE_REPOS_RESTRICTED" ]; then
+    echo "[producer] the hive restricts these managed repositories (a pause holds one out of the rotation; the other settings hold back writes only): $HIVE_REPOS_RESTRICTED"
+  fi
+  # The hive's list wins over any worker-side value: a hand-kept list may
+  # not narrow the hive's coverage (#28769).
+  HIVE_PRODUCER_REPOS="$HIVE_REPOS_RESOLVED"
+elif [ -n "$REPOS_ANSWERED" ]; then
+  # The hive answered and covers nothing for this role: an authoritative
+  # empty list, not an outage, so the worker-side fallback must NOT override
+  # it (the hive may have paused every repository). A quiet skip, like a
+  # drained run: the next scheduled tick asks again.
+  echo "[producer] the hive serves no repository for $ROLE this turn${HIVE_REPOS_RESTRICTED:+ (restricted: $HIVE_REPOS_RESTRICTED)}; not running a turn"
+  rm -f "$HDR"
+  result no_repos 0 "reason=hive-serves-no-repository-for-$ROLE"
+elif [ -n "${HIVE_PRODUCER_REPOS:-}" ]; then
+  echo "[producer] the hive's repository list is unavailable (http $REPOS_CODE); falling back to the worker-side HIVE_PRODUCER_REPOS: $HIVE_PRODUCER_REPOS"
+else
+  echo "[producer] the hive's repository list is unavailable (http $REPOS_CODE) and no worker-side HIVE_PRODUCER_REPOS is set"
+  rm -f "$HDR"
+  result setup_failed 4 "reason=no-repositories-http-$REPOS_CODE"
+fi
+# Indexed by epoch minute so each scheduled run (roles fire at different
+# minutes) lands on a different repository and the pattern shifts each run.
+IFS=',' read -r -a REPOS <<< "$HIVE_PRODUCER_REPOS"
+REPO_OF_RUN="${REPOS[$(( $(date -u +%s) / 60 % ${#REPOS[@]} ))]}"
+
 # ── Drain gate: may a producer turn start now? (hivecommons/hive#26131) ──
 # Asked before any GitHub credential is staged, so a drained run holds none.
 #   allowed=true                      -> run the turn
@@ -210,7 +327,7 @@ echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys
 #                                        for, so the turn is not started blind
 DRAIN_JSON="$CFG/producer-allowed.json"
 DRAIN_CODE="$(curl -sS -o "$DRAIN_JSON" -w '%{http_code}' \
-  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE" 2>/dev/null || echo 000)"
+  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE&repos=$(printf '%s' "${HIVE_PRODUCER_REPOS:-}" | tr -d '[:space:]')" 2>/dev/null || echo 000)"
 rm -f "$HDR"
 drain_field() { # drain_field <dotted.key> ; one line, "" when absent or unreadable
   python3 -c 'import json,sys
@@ -268,6 +385,23 @@ else
   TURN_ID="$(drain_field turn_id)"
   if [ -n "$TURN_ID" ]; then
     echo "[producer] governor: mode=$(drain_field mode) cadence=$(drain_field cadence.cadence) enforced=$(drain_field cadence.enforced) turn=$TURN_ID"
+  fi
+fi
+
+# ── Hive issue cap (hivecommons/hive#28748) ──
+# The producer-allowed answer carries the hive's producer_max_issues for this
+# role (empty when the hive states no number, when the check was skipped as a
+# 404 on an older hive, or when the answer is unreadable). The LOWER of it and
+# the job's own HIVE_PRODUCER_MAX_ISSUES is the cap, so whoever runs the
+# machine keeps the final say.
+GOV_MAX_ISSUES="$(drain_field producer_max_issues)"
+case "$GOV_MAX_ISSUES" in ''|*[!0-9]*) GOV_MAX_ISSUES="" ;; esac
+if [ -n "$GOV_MAX_ISSUES" ] && [ "$GOV_MAX_ISSUES" -gt 0 ]; then
+  if [ "$GOV_MAX_ISSUES" -lt "$MAX_ISSUES" ]; then
+    echo "[producer] hive producer_max_issues=$GOV_MAX_ISSUES caps this turn below the job's HIVE_PRODUCER_MAX_ISSUES=$MAX_ISSUES"
+    MAX_ISSUES="$GOV_MAX_ISSUES"
+  else
+    echo "[producer] hive producer_max_issues=$GOV_MAX_ISSUES; the job's own cap $MAX_ISSUES stays (the lower wins)"
   fi
 fi
 
@@ -358,12 +492,25 @@ if [ ! -d "$WORK/hive/.git" ]; then
   git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$WORK/hive"
 fi
 
-# ── Rotation: one repository per run, even coverage across runs ──
-# Indexed by epoch minute so each scheduled run (roles fire at different
-# minutes) lands on a different repository and the pattern shifts each run.
-HIVE_PRODUCER_REPOS="${HIVE_PRODUCER_REPOS:?HIVE_PRODUCER_REPOS not set}"
-IFS=',' read -r -a REPOS <<< "$HIVE_PRODUCER_REPOS"
-REPO_OF_RUN="${REPOS[$(( $(date -u +%s) / 60 % ${#REPOS[@]} ))]}"
+# ── Weighting: the hive favours repositories with room (hivecommons/hive#28991) ──
+# weighted_repos <key>: that list of the answer's repo_weighting, comma-joined,
+# kept to the run's resolved repositories. "" when the hive sent none.
+weighted_repos() {
+  python3 -c 'import json,sys
+own=[r.strip() for r in sys.argv[2].split(",")]
+sent=(json.load(open(sys.argv[1])).get("repo_weighting") or {}).get(sys.argv[3]) or []
+print(",".join(r for r in sent if r in own))' "$DRAIN_JSON" "$HIVE_PRODUCER_REPOS" "$1" 2>/dev/null || true
+}
+PROMPT_REPOS="$HIVE_PRODUCER_REPOS"
+FOCUS_ORDER="$(weighted_repos focus_order)"
+WEIGHTED_REPOS="$(weighted_repos repos)"
+if [ -n "$FOCUS_ORDER" ] && [ -n "$WEIGHTED_REPOS" ]; then
+  REPO_OF_RUN="${FOCUS_ORDER%%,*}"
+  PROMPT_REPOS="$WEIGHTED_REPOS"
+  # A repository that is held back still gets a turn now and then.
+  case ",$PROMPT_REPOS," in *",$REPO_OF_RUN,"*) ;; *) PROMPT_REPOS="$REPO_OF_RUN,$PROMPT_REPOS" ;; esac
+  echo "[producer] the hive weighs repositories: focus=$REPO_OF_RUN prompt=$PROMPT_REPOS"
+fi
 
 # ── Render the role's producer prompt ──
 PROMPT_FILE="$PROMPTS_DIR/$ROLE.md"
@@ -372,7 +519,7 @@ if [ ! -f "$PROMPT_FILE" ]; then
 fi
 PROMPT_OUT="$CFG/producer-prompt.md"
 sed -e "s|@@ROLE@@|$ROLE|g" \
-    -e "s|@@REPOS@@|$HIVE_PRODUCER_REPOS|g" \
+    -e "s|@@REPOS@@|$PROMPT_REPOS|g" \
     -e "s|@@REPO_OF_RUN@@|$REPO_OF_RUN|g" \
     -e "s|@@MAX_ISSUES@@|$MAX_ISSUES|g" \
     -e "s|@@USERNAME@@|$GIT_USER|g" \

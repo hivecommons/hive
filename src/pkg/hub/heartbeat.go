@@ -402,6 +402,7 @@ type HeartbeatPayload struct {
 	GitHubAppKeyFingerprint      string                          `json:"github_app_key_fingerprint,omitempty"`
 	GitHubAppKeyPerHive          bool                            `json:"github_app_key_per_hive,omitempty"`
 	WebhookRelayKeyFingerprint   string                          `json:"webhook_relay_key_fingerprint,omitempty"`
+	WebhookRelayEventBound       bool                            `json:"webhook_relay_event_bound,omitempty"`
 	GitHubAppID                  int64                           `json:"github_app_id,omitempty"`
 	GitHubAppSlug                string                          `json:"github_app_slug,omitempty"`
 	GitHubInstallationID         int64                           `json:"github_installation_id,omitempty"`
@@ -704,9 +705,9 @@ type HeartbeatUpgradePolicy struct {
 	// instructions from the heartbeat (spoke config auto_upgrade with no
 	// overriding SaaS record). Mutually exclusive with HubManaged.
 	SpokeManaged bool `json:"spoke_managed"`
-	// Schedule is the hub-side cadence: "instant", "daily" or "weekly". An
-	// empty stored mode is the historical instant behaviour and is reported
-	// as such rather than as unknown.
+	// Schedule is the hub-side cadence: "instant", "daily", "weekly" or
+	// "interval". An empty stored mode is the historical instant behaviour
+	// and is reported as such rather than as unknown.
 	Schedule string `json:"schedule,omitempty"`
 	// ScheduleHour is the 24h local hour at/after which scheduled daily/weekly
 	// auto-upgrades may fire. Omitted for instant/manual policies.
@@ -742,10 +743,11 @@ type HeartbeatUpgradePolicy struct {
 	NextUpdateAt     string `json:"next_update_at,omitempty"`
 	NextUpdateStatus string `json:"next_update_status,omitempty"`
 	// CooldownSeconds is the per-hive minimum interval between automatic
-	// upgrades for a hub-managed instant hive (#11825); omitted when the
-	// cooldown does not apply or is disabled. NextEligibleAt (RFC3339 UTC) is
-	// when the hive may next auto-upgrade, present only while it is inside
-	// that cooldown.
+	// upgrades for a hub-managed instant hive (#11825) — and an interval
+	// hive's own minimum (#28744), relayed on the same field; omitted when
+	// the minimum does not apply or is disabled. NextEligibleAt (RFC3339
+	// UTC) is when the hive may next auto-upgrade, present only while it is
+	// inside that minimum.
 	CooldownSeconds int    `json:"cooldown_seconds,omitempty"`
 	NextEligibleAt  string `json:"next_eligible_at,omitempty"`
 	// ScheduledHoldReason is why the hub did not apply this hub-managed

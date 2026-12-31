@@ -38,6 +38,10 @@ import (
 // ErrPullRequestNotFound is returned when the pull request does not exist.
 var ErrPullRequestNotFound = errors.New("pull request not found")
 
+// ErrApprovalTargetChanged is returned when the pull request is no longer the
+// one the approval was given for (PullRequestApprovalOptions.Expected*).
+var ErrApprovalTargetChanged = errors.New("approval target changed since the decision; gather and validate again")
+
 // ErrPullRequestClosed is returned when a decision is pointed at a pull
 // request that is no longer open.
 var ErrPullRequestClosed = errors.New("pull request is closed")
@@ -64,6 +68,9 @@ type PullRequestApprovalEvent struct {
 	// request store as the head-scoped answer the merge lanes and the stage
 	// engine honour (PullRequestApprovalOptions.HumanChangeRequests).
 	Recorded bool
+	// LandsWithTrain is true when the approval put the pull request in line
+	// for a merge train.
+	LandsWithTrain bool
 	// NeedsHumanLifted is true when the PR's `needs-human` label was taken
 	// off by this approval.
 	NeedsHumanLifted bool
@@ -599,7 +606,7 @@ func (c *Client) RecordOperatorPullRequestApprovalWith(ctx context.Context, repo
 	if opts.ExpectedHead != "" && head != opts.ExpectedHead ||
 		opts.ExpectedBodyDigest != "" && target.bodyDigest != opts.ExpectedBodyDigest ||
 		opts.ExpectedAuthor != "" && !strings.EqualFold(target.author, opts.ExpectedAuthor) {
-		return PullRequestApprovalEvent{}, errors.New("approval target changed since the decision; gather and validate again")
+		return PullRequestApprovalEvent{}, ErrApprovalTargetChanged
 	}
 	if opts.VerifyActorWrite {
 		if labelPresent(labels, LegacyHiveHoldLabel) || HasHiveGateLabel(labels) || opts.GuardSentinelLabel != "" && labelPresent(labels, opts.GuardSentinelLabel) {
@@ -693,6 +700,11 @@ func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, n
 	if event.Recorded {
 		event.Stage = c.applyPRDecisionStage(ctx, owner, name, number, head, actor, prDecisionApprove, selfAuthored, false)
 		c.logPRDecision(full, number, head, actor, prDecisionApprove, event.Stage, false)
+	}
+	// Before the commands and the labels, which another merger acts on
+	// (hivecommons/hive#28920).
+	if event.Recorded {
+		event.LandsWithTrain = c.AdmitToTrain(ctx, full, number)
 	}
 	prowRejected, err := c.prowRejectedHiveCommands(ctx, owner, name, number)
 	if err != nil {

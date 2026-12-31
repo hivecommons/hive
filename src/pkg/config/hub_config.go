@@ -571,6 +571,17 @@ type HubConfig struct {
 	// longer than this is counted in the board's health line. Resolved by
 	// EffectivePRRetryPauseMax.
 	PRRetryPauseMax string `yaml:"pr_retry_pause_max,omitempty"`
+	// PRCopyAfter is how long the author of a pull request no worker may push
+	// to has, from the worker's report, before the simple workflow opens the
+	// hive's own pull request on the same commits (default 30m; "off" keeps
+	// offering the head to workers). Resolved by PRCopyAfterWait
+	// (workflow_mode.go, hivecommons/hive#28951).
+	PRCopyAfter string `yaml:"pr_copy_after,omitempty"`
+	// PRStuckAfter is how long such a pull request may stay on offer unchanged,
+	// with nobody able to push it taking it, before the hive takes that step
+	// anyway (default 1h; "off" waits without limit). Resolved by
+	// PRStuckAfterWait.
+	PRStuckAfter string `yaml:"pr_stuck_after,omitempty"`
 	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
 	// it trusts reports that nothing is left and every pull request the report
 	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by

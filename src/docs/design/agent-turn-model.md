@@ -68,15 +68,15 @@ Nothing in the kick path ever spawns a process. `deliverKickLocked`
 
 ### 1.2 A turn starts with simulated keystrokes
 
-`SendKick` (`src/crux/agent/manager_kick.go:119`) is the entry point; it delegates to
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:299`), which:
+`SendKick` (`src/crux/agent/manager_kick.go:133`) is the entry point; it delegates to
+`deliverKickLocked` (`src/crux/agent/manager_kick.go:349`), which:
 
 - clears stale input with `C-c` then `C-u` (Codex uses only `C-u`; Goose skips clearing)
   (`src/crux/agent/manager_kick.go:318-330`),
 - types the prompt literally, chunked, via
-  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:418`, implementation at
+  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:468`, implementation at
   `src/crux/agent/manager_tmux.go:669` → `tmux send-keys -l`),
-- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:448`).
+- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:498`).
 
 Pane writes return errors to the kick caller. A failed clear, prompt chunk, or
 Enter stops delivery, increments the existing undeliverable counter, and leaves
@@ -135,14 +135,17 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   (`AgentCadence`, `src/pkg/governor/governor.go:25`).
 - `Governor.Evaluate` (`src/pkg/governor/governor.go:441`) delegates to
   `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:455`), which computes
-  the due list at `src/pkg/governor/governor.go:561` and returns it.
+  the due list via `agentsDueForKickReport` at `src/pkg/governor/governor.go:561-562` and returns it.
 - The driving loop is a single ticker in `main`:
-  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7580`, loop at
-  `src/cmd/hive/main.go:7991`, evaluation via `deps.runEval` at
-  `src/cmd/hive/main.go:7817` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
-  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1365`
-  (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
-  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1988`.
+  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7602`, loop at
+  `src/cmd/hive/main.go:8005`, evaluation via `deps.runEval` at
+  `src/cmd/hive/main.go:7831` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
+  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1340`
+  (`src/pkg/scheduler/kickmessage.go:449`), and delivery via the
+  context-aware kick send wired into `dispatchAgentKicks` at
+  `src/cmd/hive/main_eval_cycle.go:1993` — the same call parents the
+  delivery span to the cycle's trace and stamps one kick id per attempt
+  (#28931).
 
 This matters for the RFC: the scheduler is already **stateless with respect to
 turns**. It does not hold a continuation, does not await turn *N* before
@@ -164,7 +167,7 @@ CLI subprocess.
 | Watchdog failure count, crash-loop latch, backoff deadline, healthy-since, conditions | same file, `snapshot.PersistedState.Watchdog` | `src/pkg/snapshot/state.go:48`; `watchdog.PersistedAgent` `src/crux/watchdog/reconciler.go:216` |
 | Fleet-breaker engagement + held set | same file, `BreakerState` | `src/pkg/snapshot/state.go:56` |
 | Governor budget/spend/eval history, cadence overrides, ACMM level | same file | `src/pkg/snapshot/state.go:16-42` |
-| **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` (`src/pkg/dashboard/prompt_history.go:390`), wired via `SetRecordPromptCallback` at `src/cmd/hive/main.go:4954` |
+| **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` (`src/pkg/dashboard/prompt_history.go:390`), wired via `SetRecordPromptCallback` at `src/cmd/hive/main.go:4973` |
 | **Rendered terminal scrollback, per kick** | `/data/logs/kicks/<agent>/<ts>-<reason>.log` | `src/crux/agent/kick_logs.go:22` (`defaultKickLogDir`); writer `archiveKickLogLocked` `src/crux/agent/kick_logs.go:170` |
 | Token-usage summary | `/data/token-summary.json` | `src/pkg/tokens/collector.go:202`, `:608-611` |
 | Structured audit trail | `/data/audit.jsonl`, reloaded into a ring at boot | `src/pkg/dashboard/audit.go:23`, `loadFromDisk` `:189` |
@@ -247,7 +250,7 @@ Three things about this are worth stating precisely:
   recreated. Boot reaches both: `main` starts the enabled persistent agents
   through `deps.startAgent` — `agentMgr.Start(ctx, name)` in production
   (`src/cmd/hive/boot_launch_deps.go:70`) — in a staggered startup walk
-  (`src/cmd/hive/main.go:5850`), and the reuse-vs-relaunch decision is taken
+  (`src/cmd/hive/main.go:5864`), and the reuse-vs-relaunch decision is taken
   inside. There is no `Adopt`, `Reattach`, or `RecoverAgents` function;
   searching for one finds only `RestoreBreaker`
   (`src/crux/agent/manager_pause.go:393`), which restores control metadata and is

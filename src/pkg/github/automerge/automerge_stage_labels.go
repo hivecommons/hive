@@ -2500,7 +2500,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			store.NoteTrustedAuthorMerges(key, obs.HeadSHA, trustedHold, now)
 			soakFirstGreen, _ := c.contributorSoak.FirstGreen(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
-			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
+			noteSoak(store, key, soakLaneReason(obs.Reason, obs.LaneReason, verdict.Stage), obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
@@ -2827,16 +2827,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				adoptionRetry = true
 			}
 		}
-		dup := mergeTrainDuplicateOf(obs.Reason)
-		if dup == 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
-			// The lane reason can predate the settlement: a red-CI loser
-			// was parked with check-failing before the duplicate-fix sweep
-			// resolved its pair, and the reason keeps saying that until the
-			// next lane pass records the duplicate-of hold. The sweep's
-			// superseded notice on the PR is the same verdict, read once
-			// per head (hivecommons/hive#26367, pluk 714).
-			dup = c.duplicateFixSupersededOnHead(ctx, obs)
-		}
+		dup := c.trackDuplicateHold(ctx, store, key, obs, want.Stage)
 		if dup > 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
 			// A duplicate held out of the merge queue
 			// (hivecommons/hive#15469) is parked with its author as

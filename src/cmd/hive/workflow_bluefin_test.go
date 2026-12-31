@@ -50,12 +50,20 @@ func bluefinDefault(t *testing.T, st *wfstore.Store) *workflowmodel.Model {
 }
 
 // bluefin-default starts as hive-default under its own name: nothing but the
-// name and what the file says about itself differs.
+// name and what the file says about itself differs. What it says about
+// itself is the copy's record (#28760, #28642): a lineage block naming
+// hive-default as its source — the fixture predates hive-default's own
+// assumptions (#28654), so it inherits none; a duplicate made now inherits
+// them — and the description's "(copy of hive-default@1)".
 func TestBluefinDefaultStartsAsHiveDefault(t *testing.T) {
 	m := bluefinDefault(t, wfstore.Open(t.TempDir()))
 	want := hivedefault.Generate()
 	want.Metadata.Name = bluefinName
 	want.Spec.Meta.Provenance, want.Spec.Meta.Description = m.Spec.Meta.Provenance, m.Spec.Meta.Description
+	want.Metadata.Lineage = &workflowmodel.Lineage{
+		ForkedFrom: &workflowmodel.LineageFork{Name: hivedefault.Name, Version: hivedefault.Version},
+		Made:       &workflowmodel.LineageMade{How: workflowmodel.LineageHowForked, Tool: "workflow-duplicate", Version: "1"},
+	}
 	if !reflect.DeepEqual(want, m) {
 		t.Fatalf("bluefin-default differs from hive-default: %s", workflowmodel.Diff(want, m).Summary)
 	}

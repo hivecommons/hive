@@ -34,6 +34,12 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Governor.StackedPRs.Validate(); err != nil {
 		return err
 	}
+	if err := ValidateProducerMaxIssues(c.Governor); err != nil {
+		return err
+	}
+	if err := c.Governor.ProducerRepoWeighting.Validate(); err != nil {
+		return err
+	}
 	if c.Project.Org == "" {
 		return fmt.Errorf("project.org is required")
 	}
@@ -661,7 +667,7 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		// routes that agent through it, matched case-insensitively to mirror
 		// ResolveGateway.
 		label := agentSourceLabel(name, agent.SourceFile())
-		if err := ValidateAgentNameNotReserved(name); err != nil {
+		if err := ValidateAgentName(name); err != nil {
 			return fmt.Errorf("agent %s: %w", label, err)
 		}
 		if err := c.Governor.ValidateBackend(agent.Backend); err != nil {

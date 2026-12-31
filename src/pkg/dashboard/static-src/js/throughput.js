@@ -314,7 +314,7 @@
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '11rem';
+    const FLOW_PANEL_HEIGHT = '24.5rem', FLOW_PANEL_PHONE_HEIGHT = '38.5rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -323,7 +323,7 @@
       const made = document.createElement('div');
       made.id = 'flow-panel';
       made.className = 'prt-card advisory-subsection-card flow-panel';
-      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.style.minHeight = document.documentElement.getAttribute('data-ff') === 'phone' ? FLOW_PANEL_PHONE_HEIGHT : FLOW_PANEL_HEIGHT;
       made.textContent = 'Reading what the hive produces, works on and merges…';
       counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
       return made;
@@ -332,7 +332,11 @@
       if (d && d.flow) _flowPanelLast = d;
       const card = flowPanelCard();
       if (!card) return;
-      if (window.HiveFlowPanel) { window.HiveFlowPanel.update(card, _flowPanelLast); return; }
+      if (window.HiveFlowPanel) {
+        const repos = [...new Set(((window._lastStatus || {}).repos || []).map(r => r.full || r.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+        window.HiveFlowPanel.update(card, _flowPanelLast, { repo: prtRepo, repos, pick: setPRThroughputRepo });
+        return;
+      }
       if (_flowPanelAsked) return;
       _flowPanelAsked = true;
       const load = () => {

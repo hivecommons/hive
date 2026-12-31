@@ -89,8 +89,20 @@
 #                                   which runs that lane's own turn contract (a
 #                                   verdict, a CI fix, or one cadence turn).
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
-#                                   (owner/name or owner/*). Empty (default)
-#                                   means every repo in the queue.
+#                                   (owner/name or owner/*). The farm's
+#                                   repository coverage itself comes from the
+#                                   hive (hivecommons/hive#28769,
+#                                   resolve_lane_repos): this list may only
+#                                   NARROW the hive's managed repositories —
+#                                   a brokered farm's list is the read
+#                                   boundary the credential broker enforces —
+#                                   and the narrowing is named in the log,
+#                                   never silent. Empty (default) means every
+#                                   repo the hive serves, and the whole list
+#                                   is only the fallback for a hive that
+#                                   cannot be reached (or one too old to
+#                                   serve the route), where it again means
+#                                   every repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60):
 #                                   the wait after a pass that took nothing or
@@ -119,6 +131,12 @@
 #                                   submit the collected array once (default 0:
 #                                   one agent turn reviews every perspective
 #                                   serially, exactly as before)
+#   HIVE_REVIEWER_FARM_SWEEP_DIR    a directory, for example /tmp, that is
+#                                   cleared of leftover git checkouts after
+#                                   each turn. For a container with ONE worker
+#                                   and nothing else that keeps a checkout
+#                                   there. Empty (default) clears nothing but
+#                                   the turn's own scratch directory.
 #   HIVE_REVIEWER_FARM_SOURCES      optional comma-separated allowlist of lane
 #                                   `source` values (issue_lane, fix_ci,
 #                                   fix_review, rework_author_owned,
@@ -138,9 +156,10 @@
 # writes it to a log. A reviewer agent also gets no gh, git or SSH login of the
 # worker's; a scanner agent keeps them, because it pushes.
 #
-# Test seams (do not set in production): HIVE_REVIEWER_FARM_GATE_FILE and
-# HIVE_REVIEWER_FARM_QUEUE_FILE make the gate and queue come from local JSON
-# files instead of the hive.
+# Test seams (do not set in production): HIVE_REVIEWER_FARM_GATE_FILE,
+# HIVE_REVIEWER_FARM_QUEUE_FILE and HIVE_REVIEWER_FARM_ROLE_REPOS_FILE make
+# the gate, the queue and the hive's repository-list answer come from local
+# JSON files instead of the hive.
 set -euo pipefail
 
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -240,7 +259,21 @@ fi
 # reviewable_rows reads it through REPOS to skip queue rows the farm's grant
 # does not cover; the wildcard form matches the broker allowlist the brokered
 # generator hands down, so a whole-owner grant does not filter out every row.
-REPOS="${HIVE_REVIEWER_FARM_REPOS:-}"
+# The worker-side value is read once and kept apart from the live filter
+# below: worker_once re-resolves the live value from the hive every cycle
+# (resolve_lane_repos), and the hive's answer for one cycle must never become
+# a later cycle's "worker-side" list (the same rule bin/scanner-worker.sh
+# keeps for its produce adapter, hivecommons/hive#28852 review).
+REPOS_FALLBACK="${HIVE_REVIEWER_FARM_REPOS:-}"
+REPOS="$REPOS_FALLBACK"
+# REPOS_HIVE_ANSWERED is 1 while REPOS holds the hive's own answer (even an
+# empty one): then an empty list is AUTHORITATIVE — no repository's row is
+# taken — and never the pre-resolution meaning "every repo in the queue",
+# which only an unanswered hive's fallback list keeps.
+REPOS_HIVE_ANSWERED=0
+# LANE_REPOS_SIGNATURE holds the last state resolve_lane_repos logged, so a
+# 60s poll does not repeat the same resolution lines forever.
+LANE_REPOS_SIGNATURE=""
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
 SESSIONS_FILE="$STATE/sessions"
@@ -367,6 +400,7 @@ fi
 # Opt-in only. Off is today's behaviour: one agent turn judges every
 # perspective in one session, serially.
 FANOUT="${HIVE_REVIEWER_FARM_FANOUT:-0}"
+SWEEP_DIR="${HIVE_REVIEWER_FARM_SWEEP_DIR:-}"
 LOG_DIR="$STATE/logs"
 export HIVE_REVIEWER_FARM_STATE="$STATE"
 # The turn's own exit status when the reviewer delivered nothing: the agent
@@ -823,7 +857,11 @@ reviewable_rows() {
     # claim and answers the last as a renewal - skipping any claimed_by
     # outright would strand an item whose holder died, since nobody else
     # sends the claim that prunes it, hivecommons/hive#25896 review), then
-    # the repo allowlist. The order is the one the caller handed in (the
+    # the repo allowlist. An empty allowlist means "every repository" only
+    # while it is the worker-side fallback of a hive that did not answer
+    # (resolve_lane_repos): once the hive has answered, an empty list is its
+    # authoritative "no repository is served for this role", so no row is
+    # taken. The order is the one the caller handed in (the
     # hive's priority, spread per worker inside a tier by lane_claims_order);
     # never sort it here.
     # The row carries the head (set for a PR item, empty for an issue) and
@@ -832,13 +870,17 @@ reviewable_rows() {
     # A pull request somebody else opened is left on the lane: the prompt lets
     # this farm push only to its own login's, so a turn here could only end as
     # not_writable, which parks the pull request for every other worker too.
-    jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
+    # hive_answered takes a default like every other input this function
+    # reads: the function is also eval'd on its own (extracted by tests), far
+    # from the top-level REPOS_HIVE_ANSWERED=0, and an unset value there must
+    # keep meaning "the hive did not answer", not fail the extraction.
+    jq -r --arg repos "${REPOS:-}" --arg hive_answered "${REPOS_HIVE_ANSWERED:-0}" --arg self "${SELF_LOGIN:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
       ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
       | .items[]?
       | select(((.claimed_by // "") == "")
           or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
           or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
-      | select(($allow | length) == 0
+      | select((($allow | length) == 0 and $hive_answered != "1")
           or (.repo as $r | any($allow[]; . == $r
               or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
       | select((.head_sha // "") == "" or $self == "" or (.author // "") == ""
@@ -850,7 +892,7 @@ reviewable_rows() {
       | join("\u001f")'
     return
   fi
-  jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" "$LANE_CLAIMS_EXPIRY_JQ"'
+  jq -r --arg repos "${REPOS:-}" --arg hive_answered "${REPOS_HIVE_ANSWERED:-0}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" "$LANE_CLAIMS_EXPIRY_JQ"'
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
     | select(.reviewed != true or .review_incomplete == true)
@@ -858,7 +900,7 @@ reviewable_rows() {
         or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
         or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
     | select((.pending_since // "") == "")
-    | select(($allow | length) == 0
+    | select((($allow | length) == 0 and $hive_answered != "1")
         or (.repo as $r | any($allow[]; . == $r
             or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
@@ -1002,7 +1044,8 @@ Hard rules:
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
 - Sign off only as the committer (git commit -s does that); never add a
-  Signed-off-by line for a model or a tool.
+  Signed-off-by line for a model, a tool or another person (including a
+  third-party DCO remediation), and never state an approval you cannot cite.
 - For a pull-request item, commit to its branch only when the PR was authored
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
@@ -1279,6 +1322,68 @@ read_scanner_turn_outcome() {
 # reviewer turn's credentials.
 review_turn_dir() { printf '%s/review-turn/%s' "$STATE" "${1:-worker}"; }
 
+# turn_scratch_dir <worker-id> prints the directory one turn's clones and
+# temporary files go to. It is the turn's TMPDIR, the prompt names it, and it
+# goes when the turn ends (hivecommons/hive#29083): review turns used to
+# clone into /tmp and leave every clone there until the node ran out of disk.
+turn_scratch_dir() { printf '%s-scratch' "$(review_turn_dir "$1")"; }
+
+# turn_scratch_note <scratch dir> prints the prompt note that tells the agent
+# where its clones and temporary files go: the scratch directory, its TMPDIR.
+turn_scratch_note() {
+  cat <<NOTE
+Where to put files:
+- Put every clone, worktree and temporary file under this directory (it is also
+  \$TMPDIR), never directly in /tmp or your home directory:
+    $1
+  It is deleted when this turn ends.
+NOTE
+}
+
+# remove_tree <dir> removes a tree that may hold read-only directories, such as
+# a Go module cache. A leftover is logged and never fails a turn.
+remove_tree() {
+  [[ -e "$1" || -L "$1" ]] || return 0
+  rm -rf -- "$1" 2>/dev/null && return 0
+  chmod -R u+rwX -- "$1" 2>/dev/null || true
+  rm -rf -- "$1" 2>/dev/null || log "could not remove $1"
+}
+
+# sweep_checkouts removes leftover git checkouts from SWEEP_DIR: its entries
+# that are a checkout or hold one directly, hidden ones included. Never one
+# this worker runs from or keeps its state in.
+sweep_checkouts() {
+  [[ -n "$SWEEP_DIR" && -d "$SWEEP_DIR" ]] || return 0
+  local entry real keep dir found
+  # The dot patterns also match . and ..; the case guards keep those out.
+  for entry in "$SWEEP_DIR"/*/ "$SWEEP_DIR"/.*/; do
+    entry="${entry%/}"
+    case "${entry##*/}" in .|..) continue ;; esac
+    [[ -d "$entry" && ! -L "$entry" && -O "$entry" ]] || continue
+    found=0
+    for dir in "$entry" "$entry"/* "$entry"/.*; do
+      case "${dir##*/}" in .|..) continue ;; esac
+      [[ ! -e "$dir/.git" ]] || { found=1; break; }
+    done
+    (( found )) || continue
+    real="$(cd "$entry" 2>/dev/null && pwd -P)" || continue
+    for keep in "$ROOT_DIR" "$WORKDIR" "$STATE" "${HOME:-/}" "$PWD"; do
+      keep="$(cd "$keep" 2>/dev/null && pwd -P)" || continue
+      [[ "$keep/" != "$real/"* ]] || continue 2
+    done
+    remove_tree "$entry"
+  done
+}
+
+# end_turn_files <scratch dir> <turn's exit status> clears what the turn left.
+# A review has nothing to keep. A turn that pushes and did not end well may
+# hold work that was not pushed: its files stay until the next turn starts.
+end_turn_files() {
+  [[ "$ROLE" == "reviewer" || "$2" == 0 ]] || return 0
+  remove_tree "$1"
+  sweep_checkouts
+}
+
 # review_turn_check <worker-id> - whether a reviewer turn could start here and
 # sign in to its model: asked before any pull request is claimed. Builds the
 # turn's environment once, for no repository, and removes it again.
@@ -1341,6 +1446,15 @@ run_review() {
   elif (( read_only )); then
     prompt+=$'\n\n'"$(review_turn_prompt_note "$repo")"
   fi
+  local scratch
+  scratch="$(turn_scratch_dir "$id")"
+  remove_tree "$scratch"
+  if ( umask 077 && mkdir -p "$scratch" ); then
+    prompt+=$'\n\n'"$(turn_scratch_note "$scratch")"
+  else
+    log "could not create $scratch; the turn uses the default temporary directory"
+    scratch=""
+  fi
   # There is no spool on this path (hivecommons/hive#25925). The off-pod
   # reviewer delivers over HTTP and the verdict API's answer is the completion
   # signal, so the farm hard-disables the spool shim for the agent
@@ -1392,7 +1506,10 @@ run_review() {
   if (( read_only )); then
     if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
       turn_broker_dir="$turn_dir-broker"
-      review_turn_broker_start "$turn_broker_dir" "$repo" "$(turn_token_file "$id")" || return 78
+      # The scratch directory is already this turn's: leave nothing of it
+      # behind on the way out either.
+      review_turn_broker_start "$turn_broker_dir" "$repo" "$(turn_token_file "$id")" ||
+        { remove_tree "$scratch"; return 78; }
     fi
   else
     turn_env+=(-u HIVE_REVIEWER_TOKEN_FILE)
@@ -1413,12 +1530,14 @@ run_review() {
     if (( read_only )); then
       review_turn_env "$turn_dir" "$turn_broker_dir" "$repo" || exit 78
     fi
+    [[ -z "$scratch" ]] || export TMPDIR="$scratch"
     exec env "${turn_env[@]}" "${agent_cmd[@]}"
   ) <&0 &
   AGENT_PID=$!
   wait "$AGENT_PID" || rc=$?
   AGENT_PID=""
   rm -rf "$turn_dir"
+  end_turn_files "$scratch" "$rc"
   [[ -z "$turn_broker_dir" ]] || review_turn_broker_stop "$turn_broker_dir"
   return "$rc"
 }
@@ -1542,6 +1661,134 @@ rotation_poll_sec() {
   fi
 }
 
+# ROLE_REPOS_BODY and ROLE_REPOS_CODE hold the body and the HTTP status of
+# GET /api/contribute/role-repos role_repos_fetch last answered.
+ROLE_REPOS_BODY=""
+ROLE_REPOS_CODE=""
+
+# role_repos_fetch answers GET /api/contribute/role-repos in ROLE_REPOS_BODY
+# and its HTTP status in ROLE_REPOS_CODE (000 when curl could not answer).
+# Both answers are globals, not stdout: the caller reads the code after a
+# FAILED fetch too, and a command substitution around the call would run this
+# function in a subshell whose assignments never reach the caller — the code
+# read empty and the fallback log said "(http )" with no status. The token
+# rides a curl config on stdin, exactly as auth_curl carries it, so it never
+# appears in the process table.
+role_repos_fetch() {
+  ROLE_REPOS_BODY=""
+  ROLE_REPOS_CODE=""
+  local out
+  if out="$(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN:-}" |
+    curl -sS --connect-timeout 2 --max-time 15 --config - \
+      --write-out '\n%{http_code}' \
+      "$HIVE_URL/api/contribute/role-repos?role=$ROLE" 2>/dev/null)"; then
+    ROLE_REPOS_CODE="${out##*$'\n'}"
+    ROLE_REPOS_BODY="${out%$'\n'*}"
+  else
+    ROLE_REPOS_CODE="000"
+    return 1
+  fi
+}
+
+# resolve_lane_repos sets the farm's repository filter (REPOS, read by
+# reviewable_rows) from the hive (hivecommons/hive#28769): the same
+# GET /api/contribute/role-repos bin/scanner-worker.sh's produce adapter and
+# lane filter read — every repository the hive manages for this role, minus
+# those a pause holds back entirely (write-restricting settings are named in
+# `restricted`, not dropped, because they hold back writes, not the review
+# and fix work a farm turn is for). worker_once calls it every cycle, so a
+# repository added to the hive is covered on the next poll with no
+# worker-side change.
+#
+# The worker-side HIVE_REVIEWER_FARM_REPOS may only NARROW the hive's answer:
+# a brokered farm's list is the read boundary the credential broker
+# enforces, and a claim for a repository the broker does not list is a
+# permanent 403 (bin/clanker-brokered-k8s.sh), so the hive's list cannot
+# replace it. The narrowing is named in the log — reported, not silently
+# honoured — which is the rule the issue states for a worker-side list. When
+# the hive cannot be reached (or is too old to serve the route) the
+# worker-side list is the fallback and the log says so.
+#
+# An answer that serves no repository at all is authoritative (REPOS empty
+# with REPOS_HIVE_ANSWERED=1): the hive may manage nothing for this role or
+# have paused everything, so no repository's row is taken and the fallback
+# must not override it.
+#
+# Resolution lines are logged only when the resolved state changes, so a 60s
+# poll does not repeat them forever.
+resolve_lane_repos() {
+  local body code hive_repos signature
+  if [[ -n "${HIVE_REVIEWER_FARM_ROLE_REPOS_FILE:-}" ]]; then
+    body="$(cat "$HIVE_REVIEWER_FARM_ROLE_REPOS_FILE" 2>/dev/null || true)"
+    code=200
+    [[ -n "$body" ]] || code=404
+  else
+    role_repos_fetch || true
+    body="$ROLE_REPOS_BODY"
+    code="$ROLE_REPOS_CODE"
+  fi
+  local refusal="" readable=0
+  printf '%s' "$body" | jq -e 'type == "object"' >/dev/null 2>&1 && readable=1
+  if [[ "$readable" == "1" ]]; then
+    refusal="$(printf '%s' "$body" | jq -r '.refusal // ""' 2>/dev/null || true)"
+  fi
+  if [[ "$code" != "200" || "$readable" != "1" || -n "$refusal" ]]; then
+    # Unreachable, unreadable, an older hive (404) or a refusal: the
+    # worker-side list is the fallback, exactly as before the hive served
+    # this route, and the log says so.
+    REPOS="$REPOS_FALLBACK"
+    REPOS_HIVE_ANSWERED=0
+    signature="fallback|$code|$refusal|$REPOS_FALLBACK"
+    if [[ "$signature" != "$LANE_REPOS_SIGNATURE" ]]; then
+      if [[ -n "$refusal" ]]; then
+        log "lane repository list refused by the hive ($refusal); keeping the worker-side list: ${REPOS_FALLBACK:-<none, every repository in the queue>}"
+      elif [[ -n "$REPOS_FALLBACK" ]]; then
+        log "lane repository list unavailable from the hive (http $code); keeping the worker-side list: $REPOS_FALLBACK"
+      else
+        log "lane repository list unavailable from the hive (http $code); no worker-side HIVE_REVIEWER_FARM_REPOS is set, so every repository in the queue is allowed"
+      fi
+      LANE_REPOS_SIGNATURE="$signature"
+    fi
+    return 0
+  fi
+  REPOS_HIVE_ANSWERED=1
+  hive_repos="$(printf '%s' "$body" | jq -r '[.repos[]? | strings | select(length > 0)] | join(",")' 2>/dev/null || true)"
+  local dropped=""
+  if [[ -z "$REPOS_FALLBACK" ]]; then
+    REPOS="$hive_repos"
+  else
+    # The worker-side list may only narrow: keep the managed repositories it
+    # matches (owner/name, or owner/* for a whole owner — the same spelling
+    # reviewable_rows matches) and name the ones it drops.
+    REPOS="$(printf '%s' "$body" | jq -r --arg side "$REPOS_FALLBACK" '
+      ($side | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allow
+      | [.repos[]? | strings | select(length > 0)]
+      | map(select(. as $r | any($allow[]; . == $r
+                                   or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
+      | join(",")' 2>/dev/null || true)"
+    dropped="$(printf '%s' "$body" | jq -r --arg side "$REPOS_FALLBACK" '
+      ($side | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allow
+      | [.repos[]? | strings | select(length > 0)]
+      | map(select((. as $r | any($allow[]; . == $r
+                                   or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))) | not))
+      | join(",")' 2>/dev/null || true)"
+  fi
+  signature="hive|$hive_repos|$REPOS_FALLBACK|$REPOS"
+  if [[ "$signature" != "$LANE_REPOS_SIGNATURE" ]]; then
+    [[ -z "$dropped" ]] || log "the worker-side HIVE_REVIEWER_FARM_REPOS narrows the hive's coverage for $ROLE; skipping managed repositories: $dropped"
+    if [[ -n "$REPOS" ]]; then
+      log "lane repositories from the hive: $REPOS"
+    else
+      log "the hive serves no repository for $ROLE: no lane item is taken"
+    fi
+    local restricted
+    restricted="$(printf '%s' "$body" | jq -r '(.restricted // []) | map(.repo + " (" + .setting + ")") | join("; ")' 2>/dev/null || true)"
+    [[ -z "$restricted" ]] || log "the hive restricts these managed repositories (a pause holds one out of the lane; the other settings hold back writes only): $restricted"
+    LANE_REPOS_SIGNATURE="$signature"
+  fi
+  return 0
+}
+
 worker_once() {
   local id="$1" wid="worker-$1"
   TURN_FINISHED=0
@@ -1550,6 +1797,12 @@ worker_once() {
     log "$wid refused: $GATE_REASON"
     return 0
   fi
+  # The lane's repository coverage comes from the hive every cycle
+  # (hivecommons/hive#28769): a repository added to the hive is covered on
+  # the next poll with no worker-side change, and one a setting restricts is
+  # skipped (a pause) or named (the write-restricting settings) exactly as
+  # bin/scanner-worker.sh's lists are.
+  resolve_lane_repos
   local queue
   if ! queue="$(queue_json 2>/dev/null)"; then
     log "$wid could not read the $LANE_NOUN"
@@ -1945,6 +2198,7 @@ cleanup_worker() {
   # A failed removal must not stop the claim release below (set -e).
   rm -rf "$(review_turn_dir "${WORKER_ID:-}")" || log "could not remove the review turn's token directory"
   review_turn_broker_stop "$(review_turn_dir "${WORKER_ID:-}")-broker" || log "could not remove the review turn's broker directory"
+  [[ "$ROLE" != "reviewer" ]] || remove_tree "$(turn_scratch_dir "${WORKER_ID:-}")"
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "$instance" || true
     log "$instance stopping with $CURRENT_REPO#$CURRENT_NUMBER in hand; releasing the claim as $outcome"
@@ -2011,8 +2265,12 @@ hand_over_to_lane_worker() {
   export HIVE_SCANNER_WORKER_STATE="$STATE/lane-worker-$id"
   export HIVE_SCANNER_LEDGER="$STATE/lane-ledger"
   export HIVE_SCANNER_POLL_SEC="$POLL_SEC"
-  # The farm's repo allowlist bounds the lane worker too.
-  export HIVE_SCANNER_REPOS="${REPOS:-${HIVE_SCANNER_REPOS:-}}"
+  # The farm's worker-side repo allowlist bounds the lane worker too. The
+  # FALLBACK value is handed down, never a list this farm resolved from the
+  # hive: the lane worker resolves the hive's answer itself, and this list is
+  # the boundary it narrows that answer by (a brokered farm's list is the
+  # read boundary the broker enforces).
+  export HIVE_SCANNER_REPOS="${REPOS_FALLBACK:-${HIVE_SCANNER_REPOS:-}}"
   export HIVE_SCANNER_CONFIG="${HIVE_SCANNER_CONFIG:-/dev/null}"
   if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
     export HIVE_SCANNER_TOKEN="$HIVE_REVIEWER_TOKEN"

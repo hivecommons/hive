@@ -35,7 +35,9 @@ const (
 )
 
 // isolationFork copies hive-default the way the dashboard's Duplicate does:
-// a new name, version and provenance, and nothing else.
+// a new name, version and provenance, and a lineage block naming the copy's
+// source (#28760). The tool strings mirror the dashboard's duplicate route
+// (api_workflows_lineage.go); the rest of the block is hive-default's own.
 func isolationFork(t *testing.T, st *wfstore.Store, name string) *workflowmodel.Model {
 	t.Helper()
 	m, _, err := st.Get(hivedefault.Name, hivedefault.Version)
@@ -45,6 +47,14 @@ func isolationFork(t *testing.T, st *wfstore.Store, name string) *workflowmodel.
 	m.Metadata.Name = name
 	m.Spec.Meta.Version = isolationVersion
 	m.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
+	lineage := workflowmodel.Lineage{}
+	if m.Metadata.Lineage != nil {
+		lineage = *m.Metadata.Lineage
+	}
+	lineage.ForkedFrom = &workflowmodel.LineageFork{Name: hivedefault.Name, Version: hivedefault.Version}
+	lineage.Made = &workflowmodel.LineageMade{How: workflowmodel.LineageHowForked, Tool: "workflow-duplicate", Version: "1"}
+	lineage.EditedSince = false
+	m.Metadata.Lineage = &lineage
 	return m
 }
 

@@ -19,6 +19,8 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/intent"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -1347,12 +1349,22 @@ func delegatedSecurityFinding(agg review.Aggregate) bool {
 	return false
 }
 
-// delegatedWorkflowPath reports a file under .github/workflows: the adoption
-// fence refuses to publish such edits from the App (no `workflows`
-// permission), so an adopt-supersede on the PR cannot execute
-// (hivecommons/hive#15188).
-func delegatedWorkflowPath(path string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), ".github/workflows/")
+// delegatedWorkflowPath reports whether the pull request's changed files
+// edit a fenced file — the one list every merge path reads
+// (automerge.AdoptionWorkflowFenced): a CI workflow / action definition, a
+// workflow boundary guard rule file, or a pinned workflow golden file,
+// renamed files counting under their old path too. The adoption fence
+// refuses to publish such edits from the hive, so an adopt-supersede on
+// the PR cannot execute (hivecommons/hive#15188, #28724).
+func delegatedWorkflowPath(files []*gh.CommitFile) bool {
+	changed := make([]intent.ChangedFile, 0, len(files))
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		changed = append(changed, intent.ChangedFile{Filename: f.GetFilename(), PreviousFilename: f.GetPreviousFilename()})
+	}
+	return automerge.AdoptionWorkflowFenced(changed)
 }
 
 // delegatedLowRiskPath reports a file whose change the policy calls low-risk:
@@ -1668,8 +1680,10 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 				if unattended {
 					// Nobody asked: it runs under the guards of the hive's own
 					// takeovers and never as an operator's Adopt now
-					// (hivecommons/hive#28269).
-					by = stagelabels.AdoptForcedByAbandoned
+					// (hivecommons/hive#28269). The cause is the elapsed
+					// grace, not a fork nobody may push to, so the mark says
+					// that (hivecommons/hive#28361).
+					by = stagelabels.AdoptForcedByGraceElapsed
 				}
 				store.NoteAdoptionForced(key, by, time.Now())
 				if superseding := s.nudgeSweepAndAwaitAdoption(ctx, store, key, repoFull, number); superseding > 0 {
@@ -1704,100 +1718,4 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 		notes = append(notes, "refused: "+r)
 	}
 	return notes, nil
-}
-
-// delegatedParkLabels are the labels that asked a person to decide and
-// that a resolving delegated decision answers: the needs-human ask and the
-// 085 needs-decision stage label (PR and issue forms). `hold` is never
-// among them.
-var delegatedParkLabels = []string{config.DefaultNeedsHumanLabel, stagelabels.NeedsDecision.Label(), ghpkg.NeedsDecisionStageLabel}
-
-// delegatedDecisionResolves reports whether verdict settles the park
-// (approve / direction / adopt / close); recommend-only, owner-only and
-// refused keep the item with the person.
-func delegatedDecisionResolves(v delegatedecision.Verdict) bool {
-	switch v {
-	case delegatedecision.VerdictApprove, delegatedecision.VerdictDirection, delegatedecision.VerdictAdoptSupersede,
-		delegatedecision.VerdictCloseDuplicate, delegatedecision.VerdictCloseSuperseded,
-		delegatedecision.VerdictQuarantineFlaky, delegatedecision.VerdictAcceptRatchet, delegatedecision.VerdictAcceptProposal,
-		delegatedecision.VerdictNotNow, delegatedecision.VerdictClose:
-		return true
-	}
-	return false
-}
-
-// liftDelegatedParkLabels takes the delegatedParkLabels still on a PR off
-// once the delegate has resolved it (hivecommons/hive#15096 N13: the
-// decision landed, `needs-human` stayed, the label-derived pass re-parked
-// the row in 085 and the popover re-asked). Returns the labels removed; a
-// failed removal is logged, not returned — the decision record stands and
-// the tracker projection ranks it above the stale label.
-//
-// The lift runs last, after the decision's own writes, so the caller's
-// context (the request, or the bounded post-approval reporting window) is
-// often spent by then; hivecommons/hive#19256 saw every lift fail with
-// `context deadline exceeded` and the row re-park in 085. It therefore runs
-// on its own bounded context detached from the caller's cancellation.
-func (s *Server) liftDelegatedParkLabels(ctx context.Context, in delegatedecision.Input, d delegatedecision.Decision) []string {
-	if in.Kind != delegatedecision.KindPR || !delegatedDecisionResolves(d.Verdict) {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), delegatedParkLiftTimeout)
-	defer cancel()
-	var lifted []string
-	for _, label := range delegatedParkLabels {
-		if !slices.ContainsFunc(in.Labels, func(l string) bool { return strings.EqualFold(l, label) }) {
-			continue
-		}
-		if err := delegatedRemoveLabel(ctx, s.deps.GHClient, in.Repo, in.Number, label); err != nil {
-			if s.deps.Logger != nil {
-				s.deps.Logger.Warn("delegated decision: park label not lifted", "repo", in.Repo, "pr", in.Number, "label", label, "error", err)
-			}
-			continue
-		}
-		lifted = append(lifted, label)
-	}
-	return lifted
-}
-
-// delegatedRemoveLabel is the one label-removal write of the delegate: a
-// solicited write (the operator chose Let hive decide), shared by the
-// decision's own label actions and the park-label lift.
-func delegatedRemoveLabel(ctx context.Context, client *ghpkg.Client, repo string, number int, label string) error {
-	return client.RemoveLabel(ctx, repo, number, label)
-}
-
-func delegatedLabelMeta(label string) (color, description string) {
-	switch strings.ToLower(label) {
-	case delegatedecision.LabelNeedsOwner:
-		return delegatedLabelColorNeedsOwner, "Only the hive owner can act on this (secrets, tokens, org permissions)"
-	case delegatedecision.LabelFlakyTest:
-		return delegatedLabelColorFlaky, "Quarantined flaky test: retried, deflake task filed"
-	case delegatedecision.LabelTriageAccepted:
-		return delegatedLabelColorTriage, "Triage accepted by a maintainer"
-	}
-	return "", ""
-}
-
-// delegatedDCOMissing reports whether the delegated decider must treat
-// the PR's sign-off as owed: the park reason names DCO, or the stage
-// store's cached commit check for this exact head counts an unsigned
-// commit or a commit signed by neither its own author nor the PR author,
-// which the contributor lane's DCO gate refuses as contributor-lane:no_dco
-// whatever the row is parked for (hivecommons/hive#25730).
-func delegatedDCOMissing(reason string, rec stagelabels.Record, recOK bool, head string) bool {
-	if strings.Contains(strings.ToLower(reason), "dco") {
-		return true
-	}
-	head = strings.TrimSpace(head)
-	if !recOK || head == "" {
-		return false
-	}
-	if _, unsigned, ok := rec.DCOFor(head); ok && unsigned > 0 {
-		return true
-	}
-	if _, mismatched, ok := rec.DCOSignoffFor(head); ok && mismatched > 0 {
-		return true
-	}
-	return false
 }

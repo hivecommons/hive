@@ -26,7 +26,7 @@ func TestDashboardParityAutoMergeNoCIAndUnprotectedBaseStageFullLists(t *testing
 		`id="am-allow-unprotected-base"`,
 		"amRepoPolicyOptions(am.allow_unprotected_base)",
 		"yamlHint('auto_merge.no_ci_ok')",
-		"no CI checks at all",
+		"no statuses, no check runs and no workflow runs",
 	} {
 		if !strings.Contains(features, want) {
 			t.Fatalf("Settings → Features → Auto-merge has no %q", want)

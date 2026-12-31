@@ -237,6 +237,17 @@ func TestContributorLaneMergeFenceHelpers(t *testing.T) {
 	if !contributorLaneTouchesWorkflowFiles(unlisted) || contributorLaneTouchesWorkflowFiles([]intent.ChangedFile{{Filename: "src/x.go"}}) {
 		t.Fatal("contributorLaneTouchesWorkflowFiles must report every workflow edit, whatever the scope")
 	}
+	// A fenced file renamed away is listed under its new path only
+	// (GHSA-g7f3-mc7r-ffvm): the scoped fence and the held-run guard must
+	// both keep counting it, or the rename would slip it out from under
+	// them.
+	renamedAway := []intent.ChangedFile{{Filename: "src/x.go", PreviousFilename: ".github/workflows/lint.yml", Status: "renamed"}}
+	if !contributorLaneTouchesWorkflowFiles(renamedAway) {
+		t.Fatal("contributorLaneTouchesWorkflowFiles must count a fenced file renamed away")
+	}
+	if got := e.contributorLaneMergeFence(scoped, "acme", "widget", 7, "sha7", renamedAway); got != contributorLaneReasonWorkflowPath {
+		t.Fatalf("scoped, fenced file renamed away = %q, want workflow-path", got)
+	}
 	if e.workflowFenceScopeKey(scoped, "acme", "widget", 7, "sha7") == e.workflowFenceScopeKey(all, "acme", "widget", 7, "sha7") {
 		t.Fatal("the stage cache key must change with the scope")
 	}

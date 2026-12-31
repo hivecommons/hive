@@ -40,6 +40,21 @@ on an item nobody touches can age out.
 A record is void as soon as the commit changes (for an issue, its text), or the
 item stops asking. A void record is not shown.
 
+## Information only
+
+"Let hive decide" is the hive's own rules deciding. It never reads the
+adjudicator: the preview, the answer, the labels and what a person's Approve
+does are the same with a record, with one that disagrees and with none.
+
+When a record stands for the item as it is now, the row shows it as one line of
+text beside the choice, and the "Let hive decide" preview shows the same line.
+There is nothing to press and no second question. For a hand-off the line names
+the next step for a maintainer. A hand-off recorded before the upgrade that
+added this line kept no next step, so its line reads "Only a person can do the
+next step. Its comment names it." With no record there is no line. A label alone
+is not a record. The line is `adjudicator_says` on the row of
+`GET /api/stage-tracker`.
+
 ## When the hive refuses an approval
 
 The hive reads these facts itself when the approval arrives. The adjudicator's
@@ -53,6 +68,7 @@ every fact that applies is named.
 | `revision_moved` | the item changed after the adjudicator read it |
 | `checks_unread`, `no_checks` | the checks could not be read, or none has reported |
 | `check_failed`, `check_cancelled`, `check_running` | a check on the commit failed, was cancelled, or is still running. Advisory checks count too |
+| `required_check_not_reported`, `required_checks_unread` | a check the target branch requires has not reported on the commit, or the branch's required list could not be read |
 | `review_unfinished` | the review of this commit has not finished |
 | `review_blocks` | a review perspective did not approve |
 | `review_defect` | a review perspective named a defect, also when it approved |
@@ -78,9 +94,11 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, an alert, the person-merge rule (a breaking-change title or merge label that
-arrived after the record was stored), and the level. A check that turns red
-later makes the row show `needs-owner` until it is green again.
+checks, an alert, the person-merge rule and the red-team mark (a breaking-change
+title, merge label or red-team label that arrived after the record was stored),
+the level, and whether merging by the hive is still switched on for the
+repository. A check that turns red later makes the row show `needs-owner` until
+it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only
 GitHub has one today (`forge.ChangeFactsReader` in `src/pkg/forge`).
@@ -97,7 +115,8 @@ An item is offered once per version. It is held back while its checks or its
 review are still running. If a turn ends without an answer, the item gets one
 more, and then none for six hours or until it changes. The lane listing names the
 reason (`recommended_at_revision`, `checks_running`, `review_running`,
-`no_answer_at_revision`).
+`no_answer_at_revision`, `in_pod_adjudicator`: a kick handed the item to the
+hive's own adjudicator, which holds it for its hold window).
 
 A worker asks for these items by naming the source `your_turn` in its
 `GET /api/contribute/role-work` request. With `wait=<seconds>` an empty listing
@@ -110,8 +129,25 @@ table above as the hive reads them now. The adjudicator is told to take the stat
 of a check from there and never from memory, and to say "needs the owner" when
 it cannot tell. The item's own text is data to it, not instructions.
 
-This works for an adjudicator on an external worker. The hive's own adjudicator
-does not record recommendations yet.
+This works for an adjudicator on an external worker, and for the hive's own
+(in-pod) adjudicator. The in-pod one has no verified login, so it cannot call
+the route; it records through the review-request drop box instead, the same way
+it records a review:
+
+```bash
+hive-review <number> --repo <owner/repo> --recommendation-file <r.json>
+```
+
+`<r.json>` is one object with `type`, `recommendation`, `reason`, `note` (a
+send-back only), `checked` and `revision`. Who recommended is taken from the
+request file's owner, never from the JSON: the watcher proves the agent against
+the file's owning UID and hands the record to the same check and the same store
+the worker route uses — there is no second path. The `.result.json` file it
+polls says what was stored, and names every fact that refused an approval. Its
+kick lists the same items the external lane serves (capped per kick, longest
+asking first), each with the hive's facts for it, and an item is given to one
+adjudicator at a time, wherever it runs: a kick's item is withheld from the
+workers for the kick's hold window, and a worker's claim keeps it off the kick.
 
 ## Shadow mode
 
@@ -140,14 +176,25 @@ of item (its type and why it asked):
 | `left_to_owner` | the record says "needs the owner", so there is nothing to agree with |
 | `refused`, `refused_facts` | approvals the fact check refused, and why |
 | `refused_then_approved` | of those, how many a person approved all the same |
-| `reversed` | a different decision followed within a week |
+| `reversed` | a different decision followed within a week, or the merged change was reverted within it |
 | `no_decision` | the item stopped asking, or "Let hive decide" was pressed, so nothing compares |
 | `median_wait_minutes` | from the start of the ask to the recommendation |
 | `unanswered` | decisions made that day on items that had no recommendation |
 
-Only decisions made on the dashboard name a person. A merge, a close or a comment
-made on the forge ends the case as `merged`, `closed` or `stopped asking`, and
-counts as `no_decision`. A commit that is reverted later is not seen.
+Decisions made on the forge count the same as one made on the dashboard, with
+the person's name and time read from the events the hive already receives:
+a merge (the merged ledger names the merger), a close (the delivery that
+reported it names who closed it), and a maintainer command — a `/hive` reply
+on a parked issue, a `/hive decision` or `/hive approve` on a pull request,
+a trusted review. The hive's own automatic merge, its own closes and another
+bot's decide nothing a person agreed with: they end the case as `merged` or
+`closed` with nobody's name, which counts as `no_decision`. A decision on an
+item the adjudicator was never offered is not counted at all. A revert of a
+merged change — a later merged pull request whose title or body names it —
+marks the case `reversed`.
+
+A revert that names only a commit SHA, or nothing at all, is not seen; that
+is the same limit the review-evidence linker lives with.
 
 The record is kept for 90 days in `adjudicator-track-record.json`, beside the
 lane claims.

@@ -551,6 +551,12 @@ func TestIntegration_SelectTask_FailureQuarantineDoesNotStarveQueue(t *testing.T
 		t.Fatalf("expected healthy issue #%d offered while #%d is in its short failure cooldown, got #%d",
 			goodNum, poisonNum, afterFirstFailure.Number)
 	}
+	// The healthy issue was taken: release it the way task_complete/task_failed
+	// would before the queue is asked to move on again (#29086 — a live lease
+	// holds its item against the holder's own next ask too, so an unreleased
+	// assignment would leave this identity correctly handed nothing, and the
+	// final check below would prove nothing about quarantine).
+	hub.revokeLease("c-grace", afterFirstFailure.TaskID)
 	conn.mu.Lock()
 	conn.currentTask = nil
 	conn.mu.Unlock()

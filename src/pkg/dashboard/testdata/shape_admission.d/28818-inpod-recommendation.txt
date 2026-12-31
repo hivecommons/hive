@@ -1,0 +1,7 @@
+methods +7
+root-files +1
+clanker_adjudication_recommendation_inpod.go (#28818): the in-pod
+recommendation relay (registerInPodAdjudicator, recordInPodRecommendation,
+the note and your-turn helpers) reads Server state like the
+clanker_adjudication_recommendation.go handlers it wraps, following that
+file's Server-method pattern rather than a subpackage move.

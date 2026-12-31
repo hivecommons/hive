@@ -57,12 +57,19 @@ func withheldHoldItem(cand withheldCandidate, hold string) AdmissionWithheldItem
 // hive/claimed-by-human label with no ledger claim of the requester behind it.
 var issueHoldHumanLabel = humanClaimHoldPrefix + claims.ClaimedByHumanLabel + " label"
 
-// issueHolds returns every issue key held against exceptIdentity ("" for the
-// contributor-neutral queue), mapped to the name of the hold:
+// issueHolds returns every issue key held against a new hand-out, mapped to
+// the name of the hold. The answer is the same whoever asks: the Ready-work
+// queue and every contributor's ask read one set.
 //   - a live relay task on any connection, bundled children included;
-//   - an unexpired lease of another identity (#7773);
-//   - a live claims-ledger claim of another holder (#8380), a person's
-//     claim among them (a kick listing is not a hold);
+//   - an unexpired lease, the requester's own included (#7773, #29086);
+//   - a live claims-ledger claim (#8380), a person's claim among them (a kick
+//     listing is not a hold), and the requester's own claim too
+//     (hivecommons/hive#29114): one contributor identity runs several relay
+//     connections (#24315), so its claim says nothing about which of them is
+//     working the issue, and a second connection asking must not be handed
+//     it. Rework of the identity's own pull request and contributor
+//     continuity hand an item back through the fix queue and the lane rework
+//     path, which never read this set;
 //   - a person's claim on the forge the enumerator carries: the
 //     hive/claimed-by-human label — but only on a hub with no claims ledger,
 //     where the label is the only claim signal there is. With a ledger
@@ -71,7 +78,7 @@ var issueHoldHumanLabel = humanClaimHoldPrefix + claims.ClaimedByHumanLabel + " 
 //
 // The first hold found for a key names it. Both admissionQueueSnapshot and
 // selectTaskPass read this, so the queue never offers what the assigner skips.
-func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo, now time.Time) map[string]string {
+func (h *ContributeWSHub) issueHolds(repos []FrontendRepo, now time.Time) map[string]string {
 	holds := map[string]string{}
 	if h == nil {
 		return holds
@@ -97,12 +104,12 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 	}
 	h.mu.RUnlock()
 
-	for key := range h.leasedIssueKeys(exceptIdentity, now) {
+	for key := range h.leasedIssueKeys(now) {
 		add(key, issueHoldLease)
 	}
 
 	ledger := h.claimsLedger()
-	for key, hold := range ledger.Holds(exceptIdentity) {
+	for key, hold := range ledger.Holds("") {
 		add(key, ledgerHoldName(hold))
 	}
 
@@ -120,9 +127,9 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 			// already added above (ledger.Holds), so a label with no live
 			// ledger claim behind it is debris from a claim that ended and
 			// must not withhold the item (hivecommons/hive#24141, #24407).
-			// The hive labels a contributor's own claim the same way; the
-			// requester is never held off by its own claim, and with a ledger
-			// that claim is filtered out of ledger.Holds above.
+			// The hive labels a contributor's own claim the same way; with a
+			// ledger that claim is a ledger hold above, the requester's own
+			// included (hivecommons/hive#29114).
 			// Without a ledger there is nothing to compare the label with, so
 			// it still holds exactly as before.
 			if ledger != nil {
@@ -226,5 +233,5 @@ func (h *ContributeWSHub) ContributorIssueActive(repo string, number int, now ti
 		}
 	}
 	h.mu.RUnlock()
-	return h.leasedIssueKeys("", now)[key]
+	return h.leasedIssueKeys(now)[key]
 }

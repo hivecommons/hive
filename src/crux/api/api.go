@@ -215,6 +215,14 @@ type KickRequest struct {
 	// Source records the kick's origin on its kick record
 	// (Kicker.SendKickWithSource); empty means unattributed.
 	Source string `json:"source,omitempty"`
+	// KickID optionally carries the caller's kick id
+	// (hivecommons/hive#28931) so a remote runtime stamps the same id on
+	// its agent.send_kick span — and on the queued record, when the kick
+	// lands in the sandbox queue — as the caller stamped on its agent.kick
+	// span and audit records. Empty means the runtime mints its own. Read
+	// only by runtimes implementing crux.ContextKicker, and never on the
+	// async path.
+	KickID string `json:"kick_id,omitempty"`
 }
 
 // AgentResponse is the body of a successful run, kick, stop or other

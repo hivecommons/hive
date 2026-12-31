@@ -12,11 +12,20 @@ import (
 )
 
 const (
-	infoHeartbeatKey        = "hive-heartbeat-v1"
-	infoInviteKey           = "hive-invite-v1"
-	infoCustomerMatchKey    = "hive-customer-match-v1"
-	infoSSOEd25519Seed      = "hive-sso-ed25519-v1"
-	EnvHeartbeatKey         = "HIVE_HEARTBEAT_KEY"
+	infoHeartbeatKey     = "hive-heartbeat-v1"
+	infoInviteKey        = "hive-invite-v1"
+	infoCustomerMatchKey = "hive-customer-match-v1"
+	infoSSOEd25519Seed   = "hive-sso-ed25519-v1"
+	EnvHeartbeatKey      = "HIVE_HEARTBEAT_KEY"
+	// EnvSessionKey names the retired per-hive session signing key. The hub
+	// no longer provisions it (perHiveEnvRemovedNames actively strips it from
+	// every Deployment, audit #3234 N2 follow-up), but the name is still a
+	// cross-side contract: hub_keys.go aliases it, the reconcile sweep names
+	// it when removing it, and the crux tmux credential strip list removes it
+	// from agent panes on legacy spokes whose Deployment still carries one.
+	// Declared here, at the spoke leaf, so the hub side aliases rather than
+	// re-spells it (#29169).
+	EnvSessionKey           = "HIVE_SESSION_KEY"
 	EnvSSOPublicKey         = "HIVE_SSO_PUBLIC_KEY"
 	EnvSSOPublicKeyPrevious = "HIVE_SSO_PUBLIC_KEY_PREV"
 	EnvInviteKey            = "HIVE_INVITE_KEY"

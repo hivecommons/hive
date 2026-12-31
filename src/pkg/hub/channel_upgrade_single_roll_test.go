@@ -217,3 +217,28 @@ func TestChannelFollowerUpgradeSequenceRollsOnce(t *testing.T) {
 		})
 	}
 }
+
+// A settled follower on the per-SHA tag whose running digest is the channel's
+// digest is not rolled onto the channel tag: that restart would be a second
+// rollout for one upgrade request (#28958), even with no sent-pin record.
+func TestHeartbeatNoReArmWhenRunningDigestIsChannelDigest(t *testing.T) {
+	srv := setupEdgeFollower(t, singleRollNew, nil)
+	digest := digestFor("feedbee")
+	stubChannelTargets(t, []ChannelTarget{{Channel: ReleaseChannelEdge, Digest: digest}})
+
+	beat := func(d string) HeartbeatResponse {
+		t.Helper()
+		rec := postHeartbeat(t, srv, `{"hive_id":"`+singleRollHive+`","git_hash":"`+singleRollNew+`","git_branch":"v2","auto_upgrade":true,"upgrading":false,"image_ref":"ghcr.io/hivecommons/hive:`+singleRollNew+`","image_digest":"`+d+`"}`)
+		var resp HeartbeatResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	if r := beat(digest); r.SwitchToTag != "" {
+		t.Errorf("switch_to_tag = %q, want none: running digest is the channel digest", r.SwitchToTag)
+	}
+	if r := beat(digestFor("other00")); r.SwitchToTag != ReleaseChannelEdge {
+		t.Errorf("a different digest is still drift, switch_to_tag = %q, want %q", r.SwitchToTag, ReleaseChannelEdge)
+	}
+}

@@ -298,6 +298,9 @@ dashboard.kick_failure_threshold # deep-health tuning knob, no Settings control 
 dashboard.matrix.enabled # experimental default-off Matrix block; gates the header tab via /api/status, no Settings control (#15862, #16042)
 dashboard.matrix.exclude_paths[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads it yet (#15862)
+dashboard.news.images_per_edition # limit on real pictures in Hive News; owner tuning knob, no Settings control (#28915)
+dashboard.news.image_max_mb # limit on one real picture in Hive News; owner tuning knob, no Settings control (#28915)
+dashboard.news.images_total_mb # limit on all real pictures in Hive News; owner tuning knob, no Settings control (#28915)
 dashboard.work_flow.cache_ttl_s # how long the Throughput chart is served before it is recomputed; tuning knob, no Settings control (#28087)
 dashboard.work_flow.feeds[] # addresses of other tools' flow charts, read hourly; set by the owner in hive.yaml, no Settings control (#28383)
 dashboard.work_flow.stage_history_days # how long every stage change is kept for the Throughput charts; retention knob, no Settings control (#28364)
@@ -373,6 +376,8 @@ good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
 governor.first_timer_welcome.template_path # first-time contributor welcome; yaml-only
 governor.max_open_hive_prs # open-PR backpressure limit; yaml-only
+governor.producer_max_issues # TODO #28748 (the producer issue cap; edited in hive.yaml, published by /api/status as producerMaxIssues and read per turn via GET /api/contribute/producer-allowed, Settings control pending)
+governor.producer_max_issues_by_role.<key> # TODO #28748 (per-role override of governor.producer_max_issues, the producer issue cap; edited in hive.yaml, published by /api/status as producerMaxIssuesByRole and read per role via GET /api/contribute/producer-allowed, Settings control pending)
 governor.ci.rerun_queue_limit # CI re-run back-off (#22615); yaml-only
 governor.stacked_prs.body_convention # stacked PRs (#22615); yaml-only
 governor.stacked_prs.enabled # stacked PRs (#22615); yaml-only
@@ -866,11 +871,11 @@ security.sensitive_paths[] # TODO #15640
 self_experiments.scheduler.enabled # TODO #11854
 self_experiments.scheduler.interval_s # TODO #11854
 self_experiments.scheduler.mode # TODO #11854
-shared_ci_issues.enabled # shared-CI tracking issue sweep; yaml-only
 shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
+supersession_sweep.close_held_duplicate_prs # closes a relay's held duplicate after the winner merges, same guards as close_contributor_prs (#29023); yaml-only
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854
@@ -1147,8 +1152,19 @@ intake.discord.operators[] # TODO #25186 (inbound issue intake; edited in hive.y
 intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 governor.drain_exempt_roles[] # TODO #26131 (roles Drain mode never holds, brainstorm by default; edited in hive.yaml and shown by GET /api/producers/hold as exempt, Settings control pending)
+governor.producer_repo_weighting.enabled # TODO #28991 (producers favour the repositories with room, off by default; reported as state by GET /api/producers/repo-weights; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
+governor.producer_repo_weighting.free_hours # TODO #28991 (hours of work up to which a repository has full weight; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
+governor.producer_repo_weighting.held_hours # TODO #28991 (hours of work from which a repository is held back; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
+governor.producer_repo_weighting.held_weight_percent # TODO #28991 (weight of a repository that is held back; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
+governor.producer_repo_weighting.min_in_flight # TODO #28991 (items below which a repository always has room; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
+governor.producer_repo_weighting.window_hours # TODO #28991 (time over which merges are counted; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
+governor.producer_repo_weighting.full_list_roles[] # TODO #28991 (roles whose prompt always names every repository, sec-check by default; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
 governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
 governor.flow_balance.interval_s # TODO #22459 (spacing of the auto-balancer's alert; edited in hive.yaml. The other flow_balance keys are set on the Flow panel in Throughput, #28692)
+governor.flow_balance.stages.slow_min_items # TODO #28911 (items a stage must hold before it can be called the slowest; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.old_times_usual # TODO #28911 (times the usual stay that makes an item old at a stage; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.old_min_minutes # TODO #28911 (minutes an item must have stood at a stage before it can be called old; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.usual_min_days # TODO #28911 (days of record before a stage's usual time is said; edited in hive.yaml, Settings control pending)
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
