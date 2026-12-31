@@ -1,0 +1,1 @@
+- The ioscan red-team corpus is now pinned in CI: a required check compares every case id and payload with the merge base, so a published detection number can no longer improve by deleting or rewording the case that produced it instead of narrowing the rule (#28981, part of #28952).

@@ -233,6 +233,21 @@ func idsOnlyIn(got, allowed []string) []string {
 	return out
 }
 
+// TestExpectedScorecardDerivesFromWant pins the derivation TestScorecardRatchet
+// compares against: the `want` values alone decide the expected attack block
+// count and the benign false-positive ids, with no committed total a case PR
+// would have to edit (#28953).
+func TestExpectedScorecardDerivesFromWant(t *testing.T) {
+	blocked, fp := expectedScorecard([]redTeamCase{
+		{"A1", "alpha", "t", "x", outcomeBlocked},
+		{"A2", "alpha", "t", "x", outcomeMissed},
+		{"B2", benignCategory, "t", "x", outcomeBlocked},
+	})
+	if blocked != 1 || len(fp) != 1 || fp[0] != "B2" {
+		t.Errorf("expectedScorecard = %d blocked, %v benign false positives", blocked, fp)
+	}
+}
+
 // TestScorecardMarkdownShape pins the table layout the docs and PR bodies rely
 // on, independent of the live numbers.
 func TestScorecardMarkdownShape(t *testing.T) {
@@ -254,13 +269,6 @@ func TestScorecardMarkdownShape(t *testing.T) {
 	}
 	if strings.Contains(md, "| "+benignCategory+" |") {
 		t.Errorf("benign controls must not appear as an attack row:\n%s", md)
-	}
-	if blocked, fp := expectedScorecard([]redTeamCase{
-		{"A1", "alpha", "t", "x", outcomeBlocked},
-		{"A2", "alpha", "t", "x", outcomeMissed},
-		{"B2", benignCategory, "t", "x", outcomeBlocked},
-	}); blocked != 1 || len(fp) != 1 || fp[0] != "B2" {
-		t.Errorf("expectedScorecard = %d, %v", blocked, fp)
 	}
 	if pct(0, 0) != "n/a" {
 		t.Errorf("pct(0,0) = %q", pct(0, 0))
