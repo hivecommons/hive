@@ -311,6 +311,14 @@ type Client struct {
 	// Only reviewers may record a verdict that no dispatch row binds; nil falls
 	// back to the dispatcher's name-token rule.
 	reviewerAgent func(agent string) bool
+	// adjudicatorAgent reports whether a lane works the adjudication lane
+	// (config.AgentAdjudicates). Such a lane is not a reviewer
+	// (review.ReviewCapable is false for it), but it carries the reviewer
+	// role, so the review-request watcher admits it beside reviewers for the
+	// one thing that role is for: carrying the adjudication marker
+	// (hivecommons/hive#25831, hivecommons/hive#28781). nil means no lane
+	// does.
+	adjudicatorAgent func(agent string) bool
 	// agentBase maps a lane to its base agent (config.AgentConfig.BaseName),
 	// so the self-approval guard treats a base and its replicas as one
 	// author. nil compares exact lane names.
@@ -1160,6 +1168,35 @@ func (c *Client) isReviewerAgent(agent string) bool {
 		return c.reviewerAgent(agent)
 	}
 	return review.ReviewCapable(review.AgentCapability{Name: agent}, nil)
+}
+
+// SetAdjudicatorAgentFunc tells the relay which lanes work the adjudication
+// lane (config.AgentAdjudicates). Such a lane is not a reviewer
+// (review.ReviewCapable is false for it) but it carries the reviewer role,
+// so the review-request watcher admits it beside reviewers to carry the
+// adjudication marker the stall fallback's needs-human lift reads
+// (hivecommons/hive#25831, hivecommons/hive#28781). Whether the installed
+// reviewer func reports it is configuration-dependent — production wires
+// ReviewsOrAdjudicates, true for the adjudicator until
+// review.reviewer_agents excludes it — so this separate func is what keeps
+// the marker carried in that case; the two terms guard different
+// configurations and neither subsumes the other.
+func (c *Client) SetAdjudicatorAgentFunc(fn func(agent string) bool) {
+	if c == nil {
+		return
+	}
+	c.adjudicatorAgent = fn
+}
+
+// isAdjudicationLane reports whether agent works the adjudication lane. nil
+// (no func installed) means no lane does; an unwired client then quotes the
+// marker for every lane but a reviewer, as it did before the func existed.
+func (c *Client) isAdjudicationLane(agent string) bool {
+	agent = strings.TrimSpace(agent)
+	if agent == "" || c == nil {
+		return false
+	}
+	return c.adjudicatorAgent != nil && c.adjudicatorAgent(agent)
 }
 
 // SetAgentBaseFunc tells the relay how to resolve a lane to its base agent.

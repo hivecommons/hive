@@ -136,13 +136,68 @@ test('the card is made once, first in the section, and drawn from the last answe
   const window = {};
   const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '19rem');
+  assert.equal(card.style.minHeight, '20rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
   window.HiveFlowPanel = { update: (el, d) => drawn.push([el === card, d && d.flow.n]) };
   added[1].onload();
   assert.deepEqual(drawn, [[true, 2]]);
+});
+
+// Test data, not a record: CI fills to 49 while merges slow down.
+const STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue'];
+const saturated = () => ({
+  arriving: [null, 20, 22, 25, 26], leaving: [null, 27, 26, 19, 19], stages: STAGES,
+  hours: [null, [20, 30, 12, 14, 10, 12, 6], [20, 32, 12, 14, 22, 12, 5], [21, 33, 12, 15, 49, 11, 3], [21, 34, 12, 15, 49, 11, 2]]
+    .map((counts, i) => ({ at: new Date(Date.UTC(2026, 11, 30, 16 + i)).toISOString(), counts })),
+});
+
+test('Open says whether the queue grew, in words and with a mark', () => {
+  assert.equal(panel.view(answer({ queue: { change: 12 } })).net, '\u25B2 up 12 in the last hour');
+  assert.equal(panel.view(answer({ queue: { change: -8 } })).net, '\u25BC down 8 in the last hour');
+  assert.equal(panel.view(answer({ queue: { change: 0 } })).net, '\u25AC the same as an hour ago');
+  assert.equal(panel.view(answer()).net, '', 'nothing to compare with says nothing');
+});
+
+test('the gap line fills growing and shrinking apart, and splits where the lines cross', () => {
+  const svg = panel.gapSvg(saturated(), 240, 28);
+  const d = cls => svg.match(new RegExp('class="' + cls + '" d="([^"]*)"'))[1];
+  assert.ok(d('flow-gap-up') && d('flow-gap-down'), 'both sides are drawn');
+  assert.doesNotMatch(svg, /NaN|undefined/);
+  assert.match(svg, /is-leaving/, 'the two lines differ in more than colour');
+  const lines = svg.match(/class="flow-gap-line" d="([^"]*)"/)[1];
+  assert.equal((lines.match(/[ML]/g) || []).length, 4, 'the hour nobody recorded has no point');
+  const only = panel.gapSvg({ arriving: [5, 6], leaving: [1, 1] }, 240, 28);
+  assert.match(only, /class="flow-gap-down" d=""/);
+});
+
+test('one recorded hour is no history: nothing is drawn or made up', () => {
+  assert.equal(panel.gapSvg({ arriving: [null, 4], leaving: [null, 2] }, 240, 28), '');
+  assert.equal(panel.gapSvg(null, 240, 28), '');
+  const q = saturated();
+  q.hours.forEach((h, i) => { if (i !== 2) h.counts = null; });
+  assert.equal(panel.bandsSvg(q, 600), '');
+});
+
+test('a full CI stage is the thickest band', () => {
+  const q = saturated(), svg = panel.bandsSvg(q, 600);
+  assert.equal((svg.match(/class="flow-band"/g) || []).length, STAGES.length);
+  assert.doesNotMatch(svg, /NaN|undefined/);
+  const height = (hour, stage) => { let n = 0; for (let y = 0; y <= 200; y += 0.5) { const s = panel.bandAt(q, 600, 34 + hour * (600 - 42) / 4, y); if (s.stage === stage) n += 0.5; } return n; };
+  const last = STAGES.map((_, n) => height(4, n));
+  assert.equal(last.indexOf(Math.max(...last)), 4, 'CI: ' + last);
+  assert.ok(height(4, 4) > 3 * height(1, 4), 'and it grew');
+});
+
+test('every point of the bands belongs to an hour, and an unrecorded hour says so', () => {
+  const q = saturated();
+  for (let x = -5; x < 610; x += 1) assert.ok(q.hours[panel.bandAt(q, 600, x, 100).hour], 'x ' + x);
+  assert.match(panel.bandWords(q, { hour: 3, stage: 4 }), /: CI 49, of 144 rows\.$/);
+  assert.match(panel.bandWords(q, { hour: 0, stage: -1 }), /: not recorded\.$/);
+  const table = panel.bandsTable(q);
+  assert.equal((table.match(/<tr>/g) || []).length, 6);
+  assert.match(table, /not recorded/);
 });
 
 const turnRow = over => Object.assign({ key: 'acme/console/pr#8', repo: 'acme/console', id: '8', type: 'change', title: 'Fix the loop', author: 'rita', author_trusted: true,

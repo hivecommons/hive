@@ -2960,11 +2960,16 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 // verdict by: the perspectives it may name, which lanes are reviewers, and
 // how a lane resolves to its base agent for the self-approval guard. The
 // GitHub client and the forge relay's verdict client (forge_review_relay.go)
-// share it, so the two cannot drift.
+// share it, so the two cannot drift. The adjudication-lane func beside them
+// keeps the review-request watcher quoting the adjudication marker for every
+// lane but a reviewer or the adjudicator (hivecommons/hive#28781).
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
 		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+	})
+	client.SetAdjudicatorAgentFunc(func(agent string) bool {
+		return reviewAgentCapability(cfg, agent).Adjudicates
 	})
 	client.SetAgentBaseFunc(func(agent string) string {
 		return reviewAuthorBase(cfg, agent)
