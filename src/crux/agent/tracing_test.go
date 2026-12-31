@@ -104,6 +104,50 @@ func TestSendKickWithContextParentsSpanToCaller(t *testing.T) {
 	t.Fatal("no agent.send_kick span recorded")
 }
 
+func TestSendKickSpanSourceSlugBounded(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	m := NewManager(map[string]config.AgentConfig{
+		"known": {Backend: "claude"},
+	}, slog.Default(), ProjectContext{})
+	m.SetSpanStarter(func(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+		return tp.Tracer("test").Start(ctx, name, trace.WithAttributes(attrs...))
+	})
+
+	// A mention or action dispatch carries its join key after the slug; only
+	// the slug may reach the span (#28931): node ids, repo names and CI run
+	// ids are audit material, never span attributes.
+	for _, tc := range []struct{ source, want string }{
+		{"action:owner/repo:1234567890:1", "action"},
+		{"mention:MDEyOklzc3VlQ29tbWVudDEy", "mention"},
+		{"governor-eval", "governor-eval"},
+		{"", "send-kick"},
+	} {
+		_ = m.SendKickWithContext(context.Background(), "known", "hello", tc.source)
+	}
+
+	var got []string
+	for _, s := range rec.Ended() {
+		if s.Name() != "agent.send_kick" {
+			continue
+		}
+		for _, kv := range s.Attributes() {
+			if kv.Key == crux.AttrHiveKickSource {
+				got = append(got, kv.Value.AsString())
+			}
+		}
+	}
+	want := []string{"action", "mention", "governor-eval", "send-kick"}
+	if len(got) != len(want) {
+		t.Fatalf("hive.kick.source values = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hive.kick.source[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 func TestSendKickWithContextStampsKickID(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))

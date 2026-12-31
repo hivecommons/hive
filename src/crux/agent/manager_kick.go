@@ -116,6 +116,20 @@ func notRunningReason(agent *AgentProcess) string {
 // other caller's message is one-shot (#12982).
 const GovernorCadenceKickSource = crux.GovernorCadenceKickSource
 
+// kickSourceSlug reduces a kick trigger to its leading slug — the part before
+// the first colon ("governor-eval", "mention", "action", "send-kick") — for
+// the agent.send_kick span. The suffixes a mention or an action dispatch
+// carries (a node id, a repo and CI run id) join the kick to its audit
+// records, not to its telemetry: span attributes carry no issue or PR
+// numbers, run ids or free text, and a bounded vocabulary keeps the attribute
+// low-cardinality (#28931).
+func kickSourceSlug(trigger string) string {
+	if i := strings.IndexByte(trigger, ':'); i >= 0 {
+		return trigger[:i]
+	}
+	return trigger
+}
+
 func (m *Manager) SendKick(name string, message string) error {
 	return m.SendKickWithSource(name, message, "")
 }
@@ -182,8 +196,12 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 		trigger = strings.TrimSpace(source)
 	}
 	// The trigger on the span (#28931): concurrent kick sources are otherwise
-	// distinguishable only by agent name and an approximate timestamp.
-	span.SetAttributes(attribute.String(crux.AttrHiveKickSource, trigger))
+	// distinguishable only by agent name and an approximate timestamp. Only
+	// the leading slug reaches the span; the full trigger a mention or an
+	// action dispatch carries ("mention:<node id>",
+	// "action:<repo>:<run id>:<attempt>") is audit material, not telemetry —
+	// span attributes never carry issue or PR numbers, run ids or free text.
+	span.SetAttributes(attribute.String(crux.AttrHiveKickSource, kickSourceSlug(trigger)))
 
 	if m.agentSandboxEnabledLocked(agent) {
 		err := m.startSandboxKickLocked(agent, message, trigger)

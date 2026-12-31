@@ -11,9 +11,12 @@ import "context"
 const AttrHiveKickID = "hive.kick.id"
 
 // AttrHiveKickSource is the span attribute carrying a kick's delivery trigger
-// ("governor-eval", "mention", "send-kick", …) on the runtime's
-// agent.send_kick span, so kicks from concurrent sources are told apart in a
-// backend by more than agent name and an approximate timestamp
+// as its leading slug ("governor-eval", "mention", "action", "send-kick", …)
+// on the runtime's agent.send_kick span, so kicks from concurrent sources are
+// told apart in a backend by more than agent name and an approximate
+// timestamp. Only the slug is stamped, never the full trigger a mention or an
+// action dispatch carries (a node id, a repo and CI run id): span attributes
+// carry no issue or PR numbers, run ids or free text
 // (hivecommons/hive#28931). Declared here for the same reason as
 // AttrHiveKickID.
 const AttrHiveKickSource = "hive.kick.source"
