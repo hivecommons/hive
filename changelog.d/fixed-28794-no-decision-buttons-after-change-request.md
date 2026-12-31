@@ -1,1 +1,0 @@
-- A pull request whose review asked for changes no longer offers decision buttons or counts in Your turn, even when the security review also wants a person; the question is asked again once a new commit has passed review (#28794).

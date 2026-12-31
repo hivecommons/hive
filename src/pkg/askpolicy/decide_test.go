@@ -812,9 +812,9 @@ func TestChangeRequestStandingAsksNobody(t *testing.T) {
 		{"person's request standing", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson, f.PersonChangeRequest = true, true }), ""},
 		{"new commit passed review: security asked again", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson = true }), AskPRSecurity},
 		{"new commit passed review: outside contributor asked again", readyPR(TrustUntrusted), AskPRUntrustedAuthor},
-		{"owner question beside changes still asks", with(readyPR(TrustHive), func(f *Facts) {
+		{"owner question beside changes asks nobody", with(readyPR(TrustHive), func(f *Facts) {
 			f.ChangesRequested, f.ReviewRequiresPerson, f.ReviewOwnerQuestion = true, true, reviewQuestion27723
-		}), AskIssueChoice},
+		}), ""},
 	}
 	for _, c := range cases {
 		got := Decide(c.facts)
