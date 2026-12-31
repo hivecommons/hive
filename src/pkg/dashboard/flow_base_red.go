@@ -32,9 +32,9 @@ type flowBaseRedBoard struct {
 	clusters map[string][]int
 }
 
-// flowBaseRedBoard reads the current payload. The primary repository rule is
-// flowBaseRed's: another repository's red base stops its own merges, not the
-// hive's flow.
+// readFlowBaseRedBoard reads the current payload. The primary repository rule
+// is the sentence's own: another repository's red base stops its own merges,
+// not the hive's flow.
 func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *StatusPayload, now time.Time) *flowBaseRedBoard {
 	if cfg == nil || status == nil {
 		return nil

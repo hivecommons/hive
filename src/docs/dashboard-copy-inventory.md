@@ -1430,11 +1430,15 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 The sentence's hover and the first line of Details say:
 
 - *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
+- *How we know: A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last. The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit. Read Dec 30, 21:05.* (the base-branch sentence's, with a likely cause named; the second sentence is left out where the hive does not know it, hivecommons/hive#28743)
 
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
-- *Failing on the base branch: build, lint. Red since Dec 30, 06:16. Likely cause: #123. Fix under way: tracking issue #77 and change #124.* (each part is left out where the hive does not know it, hivecommons/hive#28743)
+- *Failing on the base branch: build, lint.*
+- *Red since Dec 30, 06:16.*
+- *Likely cause: #123.*
+- *Fix under way: tracking issue #77 and change #124.* (each line is left out where the hive does not know it, hivecommons/hive#28743)
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
 - *What limits the flow: …*
@@ -1464,8 +1468,13 @@ Details also has four target boxes, form notes and two validation messages.
 The one button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
 
 - *Start a fix* — files or reuses the shared tracking issue and kicks the agent it is routed to; the owner's click is the only one the endpoint accepts
+- *Files the shared tracking issue for the failing checks and kicks the agent that fixes CI* (its hover)
 - *Starting a fix…*
 - *Tracking issue filed: #77. ci-maintainer was kicked.* (the endpoint's answer line beside the button)
+- *Tracking issue filed for each of the checks: #77. ci-maintainer was kicked.* (with more than one check; the answer names the first issue only, and says why the agent was not kicked when it was not)
+- *Tracking issue already open: #77. …* (the opening when the tracker was reused or brought up to date, also on a second click)
+- *No tracking issue filed. …* (the opening when a gate refused every check)
+- *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
 
 Loading and failure messages:
 
