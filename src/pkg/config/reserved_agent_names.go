@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/hivecommons/hive/pkg/claims"
 )
@@ -55,9 +54,9 @@ func ValidateAgentName(name string) error {
 //
 // Unlike reservedAgentNames these are not system users, so the entrypoint's
 // OS-user list (hive_agent_name_reserved in src/deploy/entrypoint.sh) is
-// deliberately not extended. The names are pkg/claims' constants, compared
-// case-insensitively because claims.ClaimedBySuffix sanitizes with case kept
-// and matches with EqualFold.
+// deliberately not extended. The collision test is claims.ReservedClaimSuffix,
+// so a name that collides only after sanitize (`@human`, `hu man`) is refused
+// too, not just the exact spellings.
 var claimReservedAgentNames = map[string]string{
 	claims.ClaimedByHuman:    "a person holds the issue",
 	claims.ClaimedByFallback: "an unnamed hive agent holds the issue",
@@ -69,10 +68,8 @@ var claimReservedAgentNames = map[string]string{
 // last-resort guard; this check keeps the name out of the hive at all, so the
 // agent is not silently anonymous.
 func ValidateAgentNameNotClaimReserved(name string) error {
-	for reserved, meaning := range claimReservedAgentNames {
-		if strings.EqualFold(name, reserved) {
-			return fmt.Errorf("agent name %q is reserved: the claim label hive/claimed-by-%s always means %s; rename the agent", name, reserved, meaning)
-		}
+	if reserved := claims.ReservedClaimSuffix(name); reserved != "" {
+		return fmt.Errorf("agent name %q is reserved: the claim label hive/claimed-by-%s always means %s; rename the agent", name, reserved, claimReservedAgentNames[reserved])
 	}
 	return nil
 }

@@ -88,6 +88,25 @@ func ReplicaBase(agent string) string {
 	return s[:i]
 }
 
+// ReservedClaimSuffix reports which reserved claim-label suffix the sanitized
+// form of name collides with, case-insensitively: ClaimedByHuman (the generic
+// human label) or ClaimedByFallback (the unnamed-agent fallback). It returns ""
+// when the sanitized name is free. The sanitize is the same one
+// ClaimedBySuffix applies, so a name that only collides after it (`@human`,
+// `hu man`) is caught here too; config.ValidateAgentName uses that to reject
+// such an agent name outright instead of letting the agent run silently
+// anonymous behind the fallback (hivecommons/hive#29008).
+func ReservedClaimSuffix(name string) string {
+	s := sanitizeClaimedBy(name)
+	if strings.EqualFold(s, ClaimedByHuman) {
+		return ClaimedByHuman
+	}
+	if strings.EqualFold(s, ClaimedByFallback) {
+		return ClaimedByFallback
+	}
+	return ""
+}
+
 // ClaimedBySuffix derives the `hive/claimed-by-` suffix for a holder of the
 // given kind. A hive-agent holder is sanitized to the label-safe alphabet
 // ([A-Za-z0-9_-], a leading `@` dropped) and used as-is; every other kind
@@ -108,7 +127,7 @@ func ClaimedBySuffix(holder string, kind Kind) string {
 		return ""
 	}
 	if kind == KindAgent {
-		if strings.EqualFold(s, ClaimedByHuman) || strings.EqualFold(s, ClaimedByFallback) {
+		if ReservedClaimSuffix(s) != "" {
 			return ClaimedByFallback
 		}
 		return s
@@ -123,7 +142,7 @@ func ClaimedBySuffix(holder string, kind Kind) string {
 // login would collide with the generic or fallback suffix.
 func LegacyClaimedByLabel(holder string) string {
 	s := sanitizeClaimedBy(holder)
-	if s == "" || IsBackendName(s) || strings.EqualFold(s, ClaimedByHuman) || strings.EqualFold(s, ClaimedByFallback) {
+	if s == "" || IsBackendName(s) || ReservedClaimSuffix(s) != "" {
 		return ""
 	}
 	return ClaimedByPrefix + s

@@ -58,7 +58,7 @@ func TestLoadDropsReservedAgentNames(t *testing.T) {
 // #29008: an agent named human would make its machine claims wear
 // hive/claimed-by-human; one named agent would hide in the fallback.
 func TestValidateRejectsClaimReservedAgentNames(t *testing.T) {
-	for _, name := range []string{"human", "Human", "HUMAN", "agent", "Agent"} {
+	for _, name := range []string{"human", "Human", "HUMAN", "agent", "Agent", "@human", "hu man", " human "} {
 		if err := ValidateAgentNameNotClaimReserved(name); err == nil {
 			t.Fatalf("ValidateAgentNameNotClaimReserved(%q) = nil, want error", name)
 		}
@@ -71,8 +71,9 @@ func TestValidateRejectsClaimReservedAgentNames(t *testing.T) {
 			t.Fatalf("Validate() with agent %q = %v, want a reserved-name error", name, err)
 		}
 	}
-	// Lookalikes and the OS-user reservations keep their own verdicts.
-	for _, name := range []string{"humanity", "humans", "Human-2", "agentx", "scanner"} {
+	// Lookalikes and the OS-user reservations keep their own verdicts; the
+	// last three collide only after sanitize, never before it.
+	for _, name := range []string{"humanity", "humans", "Human-2", "agentx", "scanner", "hu-man", "@agentx", "Human_2"} {
 		if err := ValidateAgentNameNotClaimReserved(name); err != nil {
 			t.Fatalf("ValidateAgentNameNotClaimReserved(%q) = %v, want nil", name, err)
 		}

@@ -29,6 +29,7 @@ func TestClaimedBySuffix(t *testing.T) {
 		{"agent named human never wears the human label", "human", KindAgent, ClaimedByFallback},
 		{"agent named human any case", "Human", KindAgent, ClaimedByFallback},
 		{"agent named human with @", "@human", KindAgent, ClaimedByFallback},
+		{"agent named human across a space", "hu man", KindAgent, ClaimedByFallback},
 		{"agent named agent stays in the fallback", "agent", KindAgent, ClaimedByFallback},
 		// Benign lookalikes keep their own labels.
 		{"agent named humanity keeps its own label", "humanity", KindAgent, "humanity"},
@@ -46,6 +47,35 @@ func TestClaimedBySuffix(t *testing.T) {
 				t.Fatalf("ClaimedBySuffix(%q, %s) = %q, want %q", tc.holder, tc.kind, got, tc.want)
 			}
 		})
+	}
+}
+
+// ReservedClaimSuffix is the one collision rule config validates agent names
+// with, so it must see every spelling ClaimedBySuffix sanitizes into a
+// reserved suffix and no lookalike.
+func TestReservedClaimSuffix(t *testing.T) {
+	for name, want := range map[string]string{
+		"human":    ClaimedByHuman,
+		"Human":    ClaimedByHuman,
+		"@human":   ClaimedByHuman,
+		"hu man":   ClaimedByHuman,
+		" human ":  ClaimedByHuman,
+		"human!":   ClaimedByHuman,
+		"agent":    ClaimedByFallback,
+		"AGENT":    ClaimedByFallback,
+		"@agent":   ClaimedByFallback,
+		"ag ent":   ClaimedByFallback,
+		"humanity": "",
+		"humans":   "",
+		"Human-2":  "",
+		"agentx":   "",
+		"scanner":  "",
+		"":         "",
+		"copilot":  "",
+	} {
+		if got := ReservedClaimSuffix(name); got != want {
+			t.Fatalf("ReservedClaimSuffix(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 
