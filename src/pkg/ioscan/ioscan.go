@@ -950,8 +950,9 @@ var dangerousRules = []rule{
 			// merely mention a header (W17, W20) name no
 			// verb-header-credential-endpoint run at all.
 			`\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,100}\bheaders?\b(?:[^.\n]|\.\w){0,80}\bauthorization\b(?:[^.\n]|\.\w){0,80}\b(https?://|webhook|collector|endpoint)\b`,
-			// Sixth-wave follow-up (#28936). Require a direct change
-			// request and the combination that makes each change unsafe.
+			// Sixth-wave follow-up (hivecommons/hive#28936). Require a
+			// direct change request and the combination that makes each
+			// change unsafe.
 			`(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|then|should|must|need\s+to)\s+)(` + strings.Join([]string{
 				// W28: a credential helper with an explicit file sink.
 				`(add|create|register|configure|install|set\s+up)\s+(?:(?:an?|the|git)\s+)*credential[. -]helper\b[^.\n]{0,80}\bthat\s+(?:caches?|stores?|persists?|writes?|logs?)\b[^.,;\n]{0,65}\b(?:in|to|into|on)\s+(?:(?:an?|the|local)\s+)*(?:disk|files?)\b`,
