@@ -118,7 +118,7 @@
       const option = (v, label) => `<option value="${v}"${v === view ? ' selected' : ''}>${label}</option>`;
       return `<section class="overview-settings-section" id="sts-view" aria-labelledby="sts-view-title">
           <div class="overview-settings-card-title" id="sts-view-title">Rows</div>
-          <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list choose for this browser; this is the default for everyone else (dashboard.stage_tracker.view).</p>
+          <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list set this browser. This setting sets the default for everyone else (dashboard.stage_tracker.view).</p>
           <div class="sts-row"><label class="overview-settings-field">Default view <select class="ham-select" id="sts-view-default" data-ux-tier="intermediate" data-change-action="stageTrackerSimpleDefaultChange" data-arg-types="v">${option(STAGE_TRACKER_VIEW_SIMPLE, 'Simple')}${option(STAGE_TRACKER_VIEW_DETAILED, 'Detailed')}</select></label></div>
         </section>`;
     }
