@@ -126,17 +126,10 @@ import (
 // This merge of v6's newer tip keeps both sides' growth: the six
 // adjudicator_forge_decisions.go methods and v6's gzip_json.go root file,
 // re-measured on the merged tree (314 / 3,289 / 1,044).
-//
-// baselineRootGoFiles then went 1,044 → 1,045 for contribute_push_target.go
-// (#28935): the fork-archived check behind the contribute hub's hand-outs is
-// reached from selectTaskPass (contribute_select.go) and reads the
-// ContributeWSHub state the other contribute_* helpers hold, so it follows
-// contribute_repo_push_hold.go's contribute-hub-in-the-root pattern rather
-// than a subpackage move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3289
-	baselineRootGoFiles   = 1045
+	baselineRootGoFiles   = 1044
 )
 
 // packageShape is what the walker measures for one package directory.
