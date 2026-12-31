@@ -173,4 +173,4 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 
 The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
-The [Your turn](#your-turn) list is the one exception: its **Approve** records the approvals you give it, and nothing is approved without your click.
+The [Your turn](#your-turn) list and the [Request upgrade](#details) button are the exceptions: **Approve** records the approvals you give it, **Request upgrade** asks for one upgrade of the hive itself, and nothing is approved or upgraded without your click.

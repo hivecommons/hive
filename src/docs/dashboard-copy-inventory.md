@@ -1443,7 +1443,7 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https:
 
 The upgrade copy of the Flow card's section above (hivecommons/hive#28744):
 
-- the sentence while an upgrade runs, third in the sentence's order:
+- the sentence while an upgrade runs, fourth in the sentence's order:
   *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - its source line:
   *An upgrade is under way, from the hive's own record of it: the marker the upgrade writes, the hub's report of the roll, or the panel's own request.*
@@ -1453,10 +1453,18 @@ The upgrade copy of the Flow card's section above (hivecommons/hive#28744):
   *Requesting the upgrade…*
   *Requested. The hive restarts when the upgrade lands, and the numbers settle within 20 minutes.*
   *Not requested: …*
-- the running build against its target, with unknown said as unknown and never as up to date:
+- the running build against its target, one line per state, with unknown said as unknown and never as up to date:
   *Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.*
-- its failed line — every line but the one about an upgrade being applied ends with the Last upgrade sentence, said as not known when nothing is recorded:
+  *Running build is 14 commits behind.*
+  *Running build is up to date.*
+  *Upgrades are paused by the hub.*
+  *An upgrade of the hive is being applied.*
   *The last upgrade failed, so the running build is still behind. Last upgrade 5 h ago.*
+  *How far the running build is behind is not known.*
+- the ending every line but the one about an upgrade being applied carries, said as not known when nothing is recorded:
+  *Last upgrade 5 h ago.*
+  *Last upgrade is not known.*
+
 ### `static/flow-panel.js` (`turnView`, `untick`, `drawTurn`, `approveTicked`), the *Your turn* list
 
 The recommendation on record, followed by its reason:
