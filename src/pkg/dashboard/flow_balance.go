@@ -12,7 +12,6 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
-	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // The deterministic auto-balancer (hivecommons/hive#22459). The rules and the
