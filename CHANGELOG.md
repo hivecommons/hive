@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.492.0)
+
+### Added
+
+- The adjudicator can record a recommendation (approve, send back, hold, close or needs the owner) on any item that asks a person, and the stage tracker shows it until the item changes. The hive reads the checks, review, commits, changed files, author and autonomy level itself, and stores an approval they do not support as "needs the owner" with every reason named ([#28737](https://github.com/hivecommons/hive/issues/28737), [#28793](https://github.com/hivecommons/hive/issues/28793)).
+- An adjudicator on an external worker is now offered every item the board says asks a person, issues included, and records what it would recommend. In shadow mode (`hub.adjudicator_shadow_mode`, on by default) nothing acts on it, and `GET /api/adjudicator/track-record` shows per day how often people decided the same ([#28793](https://github.com/hivecommons/hive/issues/28793)).
+
+### Fixed
+
+- A pull request whose review asked for changes no longer shows decision buttons: it moves to "PR in progress", says who owes the fix and leaves "Your turn". An open security or trust question is asked again once a new commit has passed review, and a Sentinel or protected-path flag now asks for its sign-off once the review has passed — on a hive with no reviewer, once nothing else is owed — instead of as soon as it stands ([#28794](https://github.com/hivecommons/hive/issues/28794)).
+- A hubtunnel spoke's heartbeat no longer reports the tunnel as down while it is up. `Connected()` answered from one process-global bool, so a previous spoke in the same process finishing its teardown could clear it after a newer spoke had already set it, leaving the heartbeat saying disconnected for a tunnel that was live (and flaking the spoke audit test). It now counts live tunnels, so a stale spoke's exit cannot mask one that is already connected (hivecommons/hive#28860).
+- Flow panel: Working now shows what is in work, the same number as the Throughput menu entry, and Open is a number of its own. The limit behind "too much" counts what is in work, not issues on hold or blocked, and is set with `in_work_max`; `open_items_max` has no effect any more. With the one rule off the count is not made, so the panel says so and holds its advice instead of reading the missing number as none ([#28906](https://github.com/hivecommons/hive/issues/28906)).
+
 ## 2026-12-31 (v6.491.0)
 
 ### Added

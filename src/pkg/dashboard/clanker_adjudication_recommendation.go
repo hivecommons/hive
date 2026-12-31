@@ -350,6 +350,7 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 	}
 	f.Open, f.Revision, f.Author = change.Open, change.Head, change.Author
 	f.ChecksRead, f.Checks = change.ChecksRead, change.Checks
+	f.RequiredRead, f.RequiredNotReported = change.RequiredRead, change.RequiredNotReported
 	f.CommitsRead = change.CommitsRead
 	for _, message := range change.CommitMessages {
 		f.AICreditLines = append(f.AICreditLines, prosefilter.AIAttributionLines(message)...)
@@ -557,6 +558,11 @@ func (s *Server) recommendationRowFacts(rec adjudication.Record, it StageTracker
 		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true, AuthorTrusted: true,
 		ChangesRequestedBy: it.ChangesRequestedBy, SecurityAlert: recommendationAlert(it.SentinelAlert, it.SentinelReason),
 		Checks: []adjudication.CheckResult{{State: adjudication.CheckPassed}},
+		// The row cannot read the branch's required list; the forge read
+		// when the record arrived owns that fact. A required check that
+		// has not reported still refuses here through the row's own
+		// pending tally, which the CI track folds into ChecksPending.
+		RequiredRead: true,
 	}
 	f.PersonMerges = recommendationPersonMerges(s.laneConfig(), it.Title, it.Labels)
 	s.recommendationLevel(&f, rec.Repo)
