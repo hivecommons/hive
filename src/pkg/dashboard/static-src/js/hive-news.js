@@ -8,6 +8,7 @@
     // Stories of a theme shown before "Show more".
     const HIVE_NEWS_THEME_STORIES = 6;
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
+    const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
     // shown is the date on the page; follow is true while it is the newest.
     var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {} };
     // The stylesheet is a served file of its own, like the Flow panel's
@@ -56,7 +57,7 @@
     function hiveNewsStoryHTML(story, titles, place) {
       const repos = story.repos || [];
       const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
-      const lock = story.private ? '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>' : '';
+      const lock = story.private ? HIVE_NEWS_PRIVATE : '';
       const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
         + hiveNewsArt('pictures', story.id)
@@ -218,6 +219,7 @@
         const e = await hiveNewsFetch('/api/news/' + date.replace(/-/g, '/'));
         if (seq !== _hiveNews.seq) return;
         _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
+        hiveNewsView('paper', false);
         hiveNewsShow(e);
         const title = document.getElementById('news-title');
         if (title) { title.focus({ preventScroll: true }); title.scrollIntoView({ block: 'nearest' }); }
