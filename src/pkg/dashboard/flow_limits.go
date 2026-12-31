@@ -159,6 +159,20 @@ func flowRunnerWait(s *Server, now time.Time) *autobalance.FlowWait {
 	return &autobalance.FlowWait{Repo: measured.repo, Minutes: w.Minutes, Jobs: w.Samples, WindowHours: flowHours(w), Record: w.Record}
 }
 
+// flowCISplit is how a change's time in checks divides in the one repository
+// Buzzsaw measures: the part waiting for a runner and the part running. Nil
+// without a fresh answer that carries the split; a Buzzsaw older than the
+// field (hivecommons/buzzsaw#561) serves none, and the card keeps to a job's
+// wait. The card does not say the split before the field is there.
+func flowCISplit(s *Server, now time.Time) *autobalance.FlowCISplit {
+	panel, readAt := s.buzzsaw.last()
+	measured := readBuzzsawStages(panel, readAt)
+	if measured.split == nil || flowBuzzsawStale(readAt, now) {
+		return nil
+	}
+	return measured.split
+}
+
 // flowBuzzsawStale: an answer older than two readings says nothing about now.
 func flowBuzzsawStale(readAt, now time.Time) bool {
 	cfg, _ := loadBuzzsawConfig()

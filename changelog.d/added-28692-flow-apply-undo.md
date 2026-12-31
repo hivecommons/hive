@@ -1,1 +1,0 @@
-- The Flow panel's advice can be applied with one click on the button beside the sentence, every applied change is recorded in Details with who asked, what moved, from, to and why, and each entry can be undone unless somebody changed a value since (hivecommons/hive#28692).

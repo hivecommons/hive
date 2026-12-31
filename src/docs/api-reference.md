@@ -1185,7 +1185,7 @@ Each hit is recorded under REST caller `dashboard:stage-tracker` so `/api/gh-rat
 ### GET /api/stage-tracker/flow
 
 Without a query it uses the caller's saved choice.
-`options` has the workflows in use and whether any open item is for an end user, `gone` a saved choice the hive has no longer, `view` the numbers, absent when nothing is chosen, and `stages` the stages of Working with or without a choice: the count, median time, usual time and oldest item of each, what came and left in the last hour (null when not recorded), the wait for a runner, which is slowest, one sentence and its source, and in `age` how old the items in work are.
+`options` has the workflows in use and whether any open item is for an end user, `gone` a saved choice the hive has no longer, `view` the numbers, absent when nothing is chosen, and `stages` the stages of Working with or without a choice: the count, median time, usual time and oldest item of each, what came and left in the last hour (null when not recorded), the wait for a runner and, where Buzzsaw reports it, the split of a change's time in checks into waiting for a runner and running (`ci_split`), which is slowest, one sentence and its source, and in `age` how old the items in work are.
 `excluded` counts open items outside Working.
 The list and each stop give the oldest and median opening times in `age`; the stop also gives `half_since` for the median start among `standing_count` known starts.
 Their `age.usual` and `usual_standing` give the average of hourly medians in minutes, with hours, days and source, or a null value until known.
