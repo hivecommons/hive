@@ -140,9 +140,7 @@ Longer descriptions of the routes above, one sentence per line so branches that 
 ### POST /api/heartbeat
 
 Heartbeat.
-A request carrying `X-Hive-Activity-Update` is an activity-only update ([#15963](https://github.com/hivecommons/hive/issues/15963)): body `{"activity_update":{"hive_id","activity"}}`, the same per-hive bearer, accepted only for a hive already in the registry (`404` otherwise);
-it replaces the in-memory activity digest and nothing else, and the signed response carries `ok`, `activity_etag` and `activity_events_ack` (the highest activity event sequence number the hub holds for the hive, [#15964](https://github.com/hivecommons/hive/issues/15964);
-full heartbeat responses carry it too).
+A request carrying `X-Hive-Activity-Update` is an activity-only update ([#15963](https://github.com/hivecommons/hive/issues/15963)): body `{"activity_update":{"hive_id","activity"}}`, the same per-hive bearer, accepted only for a hive already in the registry (`404` otherwise); it replaces the in-memory activity digest and nothing else, and the signed response carries `ok`, `activity_etag` and `activity_events_ack` (the highest activity event sequence number the hub holds for the hive, [#15964](https://github.com/hivecommons/hive/issues/15964)); full heartbeat responses carry it too.
 A full heartbeat may carry `protocol: {version, features}`; while `HIVE_HUB_HEARTBEAT_PROTOCOL` is on the response answers with `protocol: {version, accepted, ignored, unsupported_version?}`, and a heartbeat without it is answered unchanged ([#19237](https://github.com/hivecommons/hive/issues/19237)).
 A full heartbeat may carry `provider_headroom` ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 2): per-provider capacity readings as RFC #5698 limit windows (`{provider, pool_key, pool_source, available, limits[]{kind, percent_used, pct_remaining, resets_at, scope, duration_mins}, captured_at, stale, error_cause}`),
 keyed by quota-pool identity (operator `pool_id`, else the credential path the spoke's probe reads, else provider-only).

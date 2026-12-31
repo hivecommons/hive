@@ -41,7 +41,7 @@ for arg in "$@"; do
     # does nothing: no citation carries a line number, so none can drift.
     --fix) ;;
     -h|--help)
-      sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)

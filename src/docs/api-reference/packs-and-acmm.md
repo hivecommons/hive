@@ -32,7 +32,7 @@ For a PR hold release, send `{"held": false, "type": "pr", "head": "<displayed h
 | `POST` | `/api/repos/{owner}/{repo}/items/{number}/blocker/recheck` | Same as `…/hold` (owner or repo write), signed-in GitHub user | *Re-check permissions* on an issue parked on a capability blocker (#15099): probes the GitHub App installation's permissions; when the missing permission is granted, clears every ledger entry blocked on it and un-parks the item (`{result: {outcome: "released", …}}`), otherwise `{result: {outcome: "no-effect", reason: "blocker", options: [...]}}`; 404 when the item has no blocker, 409 when the blocker is not a capability gap | `pkg/dashboard/api.go` |
 | `POST` | `/api/repos/{owner}/{repo}/items/{number}/blocker/close-partial` | Same as `…/hold` (owner or repo write), signed-in GitHub user | Option (c) on a capability blocker (#15099): labels the issue `hive/partially-addressed`, posts the operator's `{"comment"}` naming what remains and closes it; the ledger entry is cleared | `pkg/dashboard/api.go` |
 | `POST` | `/api/repos/{owner}/{repo}/items/{number}/accept-triage` | Owner or repo write/maintain/admin | Accept triage on an issue from the activity monitor's row menu — what a maintainer accepting triage on GitHub does by hand See [details](#post-apireposownerrepoitemsnumberaccept-triage). | `pkg/dashboard/api.go`, `pkg/dashboard/api_repo_item_accept_triage.go` |
-| `POST` | `/api/repos/{owner}/{repo}/items/{number}/sha-waiver` | Owner or repo write/maintain/admin | `pkg/dashboard/api.go` |
+| `POST` | `/api/repos/{owner}/{repo}/items/{number}/sha-waiver` | Owner or repo write/maintain/admin | Waive or restore the SHA-hold requirement on an issue from the activity monitor's row menu. See [details](#post-apireposownerrepoitemsnumbersha-waiver). | `pkg/dashboard/api.go` |
 | `POST` | `/api/repos/{owner}/{repo}/items/{number}/sentinel-confirm` | Owner or repo write/maintain/admin | **Confirm safe** on the activity monitor's human-gate pill ([#17470](https://github.com/hivecommons/hive/issues/17470)) See [details](#post-apireposownerrepoitemsnumbersentinel-confirm). | `pkg/dashboard/api.go`, `pkg/dashboard/api_repo_item_sentinel_confirm.go` |
 | `GET` | `/api/acmm/evaluation` | Dashboard auth/session | ACMMEvaluation — combined codebase + operational result, cached server-side for 1 hour (`acmmEvalTTL`) See [details](#get-apiacmmevaluation). | `pkg/dashboard/api.go`, `pkg/dashboard/api_acmm_eval.go` |
 | `POST` | `/api/acmm/issue` | Owner only | ACMMCreate Issue — files on GitHub or, with `governor.acmm.issue_tracker: work_source` / body `tracker: "work_source"` on a Linear-sourced hive, on Linear; response `tracker` says which. A GitHub response lists the `labels` the issue carries; when a label could not be created or found (for example `acmm` without permission to create labels), only that label is left off and named in `labels_missing`, so a gap issue filed without `ai-fix-requested`, which may never reach the work queue, is never reported as a plain create ([#25113](https://github.com/hivecommons/hive/issues/25113)). See [ACMM policy matrix](../acmm-policy-matrix.md#where-acmm-gap-issues-are-filed) | `pkg/dashboard/api.go` |
@@ -137,6 +137,16 @@ Empty body.
 Returns `{ok, repo, number, acceptLabel, added, removed, alreadyAccepted, minStatusSeq}`; an issue already carrying the accept label with nothing left to remove is a no-op (`alreadyAccepted: true`, no write, no audit). 404 for a pull request or an unknown item.
 The status snapshot's labels are patched so the next reconcile reads 010 Actionable before the engine's own 015 → 010 derivation.
 Every write is audited as `repo_item_accept_triage` under the dashboard user.
+
+
+### POST /api/repos/{owner}/{repo}/items/{number}/sha-waiver
+
+Waive or restore the SHA-hold requirement on an issue from the activity monitor's row menu.
+Body `{"waived": true|false}`.
+Waiving adds the persistent `sha-waived` label (created if missing), removes `needs-sha` at once and posts one App-authored comment with a `<!-- hive:sha-waived by=<login> -->` marker; restoring removes `sha-waived`.
+A repeat is a no-op; pull requests are 404.
+Returns `{ok, repo, number, waived, added, removed, minStatusSeq, result}`.
+Audited as `repo_item_sha_waiver`.
 
 
 ### POST /api/repos/{owner}/{repo}/items/{number}/sentinel-confirm

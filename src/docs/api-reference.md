@@ -974,7 +974,7 @@ Persisted in `/data/operator-actions.json`; `HIVE_OPERATOR_ACTION_STUCK_AFTER` (
 
 Record an operator decision from the activity monitor's row menu / selection bar.
 The body is read strictly: a field the endpoint does not know (`dry_run`, say; there is no rehearsal mode) is `400` naming the field, with nothing done.
-Body `{"decision": "approve"|"direction"|"close-superseded"|"close-wontfix", "comment": "…", "type": "issue"|"pr", "superseded_by": "#458"}`.
+Body `{"decision": "approve"|"direction"|"close-superseded"|"close-wontfix", "comment": "…", "type": "issue"|"pr", "head": "<displayed head SHA>", "bulk": "<one press of the Flow panel's Approve button>", "superseded_by": "#458"}`.
 On an issue parked at 045, `approve`/`direction` act exactly as a maintainer's `/hive approve` / `/hive decision <text>` comment would (labels, `approved-direction`, stage-engine Unparked fact, reply comment naming the operator).
 A `direction` on an open issue that is **not** parked is recorded as well (`status: "direction-recorded"`): `approved-direction` is applied and one reply records the text, no parking label comes off, and the issue is offered to an agent with that direction until a pull request opened after it covers the issue ([#25980](https://github.com/hivecommons/hive/issues/25980));
 a direction the hive will not act on (the issue is closed, or carries a hold label) answers 200 with `status: "refused"` and the reason in `result.outcome`;
@@ -989,6 +989,8 @@ the merge gate decides from there (no review as the operator, no merge) — and 
 and on a clanker's PR (stamped `author/clanker`, or unstamped and opened by a login that runs a registered relay whose contributor profile has proved it owns that login),
 where it is sent back to the author's own hive ([#28341](https://github.com/hivecommons/hive/issues/28341));
 409 otherwise.
+`approve` given with `head` pins the approval to that revision: a pull request whose head is no longer the one the row showed is refused `409`, writing nothing.
+`bulk` ([#28692](https://github.com/hivecommons/hive/issues/28692)) names one press of the Flow panel's [Approve button](flow-panel.md#your-turn), which covers several items at once: it takes pull requests only, each with its `head` (`400` otherwise), and — because the page selects the rows — the server asks the board again, so every item must still be one the adjudicator recommends approving, at the revision it judged (`409` otherwise, writing nothing).
 The close variants post a comment naming the operator (and the superseding PR when `superseded_by` is given) and close the item as not planned.
 Never merges.
 Every decision writes an audit-log entry (`repo_item_decision_*`).
