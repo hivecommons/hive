@@ -269,6 +269,9 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	// a mirrored copy would double-count them.
 	"Skins":       mirrorFieldDropped,
 	"SkinApplies": mirrorFieldDropped,
+	// Dropped: the feature-negotiation offer (#19237) belongs to the primary
+	// hub; the mirror's response is never applied, so it must not answer one.
+	"Protocol": mirrorFieldDropped,
 }
 
 // heartbeatMirrorResponseHarmless names the HeartbeatResponse fields that
