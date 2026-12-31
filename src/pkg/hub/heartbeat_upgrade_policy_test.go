@@ -386,3 +386,32 @@ func TestHeartbeatUpgradePolicyCarriesChannelDigestVerdict(t *testing.T) {
 		t.Error("a drifted policy carries no reason; the spoke badge hover cannot say drifted from what to what")
 	}
 }
+
+// An interval-mode hive's minimum travels on the cooldown fields, so the
+// spoke can say when the hive is next eligible without a second wire format
+// (hivecommons/hive#28744).
+func TestHeartbeatUpgradePolicyIntervalRelaysMinimum(t *testing.T) {
+	stubBranchHead(t, "v4", "526ef71")
+	stubChannelRevisions(t, map[string]string{})
+	s := &HubServer{logger: targetingLogger()}
+	saas := &SaaSHive{AutoUpgrade: true, AutoUpgradeMode: AutoUpgradeModeInterval, TrackedChannel: "stable",
+		AutoUpgradeLastAt: time.Now().Add(-5 * time.Hour)}
+	payload := &HeartbeatPayload{HiveID: "h", GitBranch: "v4", GitHash: "abc1234", ImageRef: "ghcr.io/hivecommons/hive:stable"}
+
+	got := s.heartbeatUpgradePolicy(payload, saas, false, false, "v4", "")
+	if got == nil {
+		t.Fatal("policy = nil")
+	}
+	if got.Schedule != AutoUpgradeModeInterval {
+		t.Errorf("Schedule = %q, want interval", got.Schedule)
+	}
+	if want := int(autoUpgradeInterval() / time.Second); got.CooldownSeconds != want {
+		t.Errorf("CooldownSeconds = %d, want %d (the interval minimum, not the instant cooldown)", got.CooldownSeconds, want)
+	}
+	if got.NextEligibleAt == "" {
+		t.Error("NextEligibleAt = \"\", want the time the minimum ends")
+	}
+	if got.ScheduleHour != 0 || got.ScheduleWeekday != "" {
+		t.Errorf("schedule details = hour %d weekday %q, want none: interval has no window", got.ScheduleHour, got.ScheduleWeekday)
+	}
+}

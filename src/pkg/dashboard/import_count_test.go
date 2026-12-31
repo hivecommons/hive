@@ -195,7 +195,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// other hive package) whose one rule weighs how much new work each
 	// repository gets, served by GET /api/producers/repo-weights and the
 	// producer-allowed turn answer so the panel and the focus order cannot
-	// drift (hivecommons/hive#28991).
+	// drift (hivecommons/hive#28991). The workflow lineage warnings
+	// (hivecommons/hive#28760) share the same pkg/forge import, consulting
+	// the adapters' fact table (forge.ReportsFact) so a model's assumptions
+	// are judged by the adapter that owns them.
 	const maxDashboardInternalImports = 113
 
 	entries, err := os.ReadDir(".")

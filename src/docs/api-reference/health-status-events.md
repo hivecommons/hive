@@ -160,8 +160,8 @@ Longer descriptions of the routes above, one sentence per line so branches that 
 
 Build/version metadata; includes `upgradeMarker` (`target`, `current`, `attempts`, `maxAttempts`, `failed`, `requestedAt`, `lastError`) while a self-upgrade is in flight or has failed ([#6765](https://github.com/hivecommons/hive/issues/6765)),
 the hub-delivered `upgradePolicy` (`hub_managed`, `spoke_managed`, `schedule`, `schedule_hour`, `schedule_timezone`, `schedule_weekday`, `paused`, `branch`,
-`channel`, `target_sha`, `target_resolved`, `armed_target`, `channel_digest_verdict`, `channel_digest_reason`, and `next_update_at` — the hub's RFC3339 ETA for the next promotion into the `stable` channel,
-omitted when unknown ([#10256](https://github.com/hivecommons/hive/issues/10256))) when available, and an `autoUpdate` object (`enabled`, `state` — one of `disabled`/`up_to_date`/`behind`/`retrying`/`failed`/`unknown` — `healthy`,
+`channel`, `target_sha`, `target_resolved`, `armed_target`, `channel_digest_verdict`, `channel_digest_reason`, `next_update_at` — the hub's RFC3339 ETA for the next promotion into the `stable` channel,
+omitted when unknown ([#10256](https://github.com/hivecommons/hive/issues/10256)), and `cooldown_seconds` / `next_eligible_at` — the per-hive minimum interval between automatic upgrades and when the hive may next auto-upgrade (RFC3339, present only while inside that minimum; an instant hive's cooldown or an interval hive's own minimum, [#28744](https://github.com/hivecommons/hive/issues/28744))) when available, and an `autoUpdate` object (`enabled`, `state` — one of `disabled`/`up_to_date`/`behind`/`retrying`/`failed`/`unknown` — `healthy`,
 `period`, `targetBranch`, `targetCommit`, `currentCommit`, `commitsBehind`, `lastAttemptAt`, `lastError`, `detail`, and `nextUpdateAt` — the hub's RFC3339 ETA for the next update,
 omitted when unknown, disabled or paused ([#10257](https://github.com/hivecommons/hive/issues/10257))) that never reports a failed or unknown update as healthy ([#6962](https://github.com/hivecommons/hive/issues/6962),
 [#6963](https://github.com/hivecommons/hive/issues/6963)).

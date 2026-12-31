@@ -39904,11 +39904,66 @@
                         "has_private": {
                           "type": "boolean"
                         },
+                        "art": {
+                          "type": "object",
+                          "description": "SVG pictures drawn when the edition is served: pictures and sources by story id, signs by theme. Not stored.",
+                          "properties": {
+                            "pictures": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "signs": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "sources": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
                         "stories": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
+                              "comparison": {
+                                "type": "object",
+                                "properties": {
+                                  "measure": {
+                                    "type": "string"
+                                  },
+                                  "unit": {
+                                    "type": "string"
+                                  },
+                                  "before": {
+                                    "type": "number"
+                                  },
+                                  "after": {
+                                    "type": "number"
+                                  },
+                                  "from": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "to": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "samples": {
+                                    "type": "integer"
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
                               "id": {
                                 "type": "string"
                               },
@@ -40020,6 +40075,158 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/news/feed": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "The Hive News Feed, one page of cards",
+        "description": "Stories and single items as cards, newest first, across every stored edition, with what was merged or reported after the newest edition on top. A reading that follows next stays on the editions it began with. picture is an SVG drawn by the hive, safe to put in a page. private marks a card made from a private repository. Reads the hive's own records only; no request reaches a code host.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The next value of the page before this one."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 12
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "story",
+                              "item"
+                            ]
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "theme": {
+                            "type": "string"
+                          },
+                          "theme_title": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "why": {
+                            "type": "string"
+                          },
+                          "repos": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "private": {
+                            "type": "boolean"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "merged",
+                                    "open",
+                                    "reported"
+                                  ]
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          },
+                          "picture": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "after is not a place in the feed"
+          },
+          "404": {
+            "description": "Hive News is off"
           }
         }
       }
@@ -40175,11 +40382,66 @@
                     "has_private": {
                       "type": "boolean"
                     },
+                    "art": {
+                      "type": "object",
+                      "description": "SVG pictures drawn when the edition is served: pictures and sources by story id, signs by theme. Not stored.",
+                      "properties": {
+                        "pictures": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "signs": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "sources": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
                     "stories": {
                       "type": "array",
                       "items": {
                         "type": "object",
                         "properties": {
+                          "comparison": {
+                            "type": "object",
+                            "properties": {
+                              "measure": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "before": {
+                                "type": "number"
+                              },
+                              "after": {
+                                "type": "number"
+                              },
+                              "from": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "to": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "samples": {
+                                "type": "integer"
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            }
+                          },
                           "id": {
                             "type": "string"
                           },
@@ -58566,6 +58828,81 @@
         }
       }
     },
+    "/api/workflows/{name}/{version}/duplicate": {
+      "post": {
+        "tags": [
+          "Workflows"
+        ],
+        "summary": "Save a copy of a workflow under a new name",
+        "description": "Owner only. Copies {name}@{version} under the body's name as version 1 with provenance local and a description naming the source — or as the next free integer version when the target's 1 is already taken, so an existing workflow is never overwritten — and records the copy's origin in metadata.lineage: forkedFrom names the source name@version, made says the copy was forked by workflow-duplicate, and the copy inherits the source's forge, inputs and assumptions with editedSince false (hivecommons/hive#28760). The source version is untouched. Audited as workflow_duplicate.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Name for the copy (lower-case letters, digits, dashes); must differ from the source's name"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Copy stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "$ref": "#/components/schemas/WorkflowEntry"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or unchanged name, or bad name or version"
+          },
+          "403": {
+            "description": "Not an owner"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "503": {
+            "description": "No workflow store"
+          }
+        }
+      }
+    },
     "/api/workflows/{name}/{version}/simulate": {
       "post": {
         "tags": [
@@ -69951,7 +70288,12 @@
             "type": "object"
           },
           "ref": {
-            "type": "string"
+            "type": "string",
+            "description": "branch read"
+          },
+          "commit": {
+            "type": "string",
+            "description": "SHA the branch read resolved to; empty for pasted files"
           },
           "files": {
             "type": "integer"
@@ -70408,49 +70750,71 @@
         }
       },
       "WorkflowClusterIngestResult": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/WorkflowIngestResult"
+        "type": "object",
+        "description": "The cluster ingest shares the repository ingest's model/compiled/diagnostics/profile/files/pipelines/entry tail, but it reads a kube context, not a forge branch: `ref` and `source` carry the cluster source and there is no `commit`, because a cluster read resolves no SHA.",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/WorkflowModel"
           },
-          {
-            "type": "object",
-            "properties": {
-              "source": {
-                "type": "string",
-                "description": "cluster:<context>/<namespace>"
-              },
-              "runs": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "pipeline": {
-                      "type": "string"
-                    },
-                    "namespace": {
-                      "type": "string"
-                    },
-                    "run": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "completed": {
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "namespaces": {
-                "type": "array",
-                "items": {
+          "compiled": {
+            "type": "boolean"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowDiagnostic"
+            }
+          },
+          "profile": {
+            "type": "object"
+          },
+          "ref": {
+            "type": "string",
+            "description": "cluster source read (cluster:<context>/<namespace>); never a branch"
+          },
+          "source": {
+            "type": "string",
+            "description": "cluster:<context>/<namespace>"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "pipelines": {
+            "type": "integer"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pipeline": {
+                  "type": "string"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "run": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "completed": {
                   "type": "string"
                 }
               }
             }
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "entry": {
+            "$ref": "#/components/schemas/WorkflowEntry"
           }
-        ]
+        }
       },
       "WorkflowSpecIngestResult": {
         "type": "object",
@@ -70584,6 +70948,13 @@
           "source": {
             "type": "string",
             "description": "name@version in the marketplace, for marketplace imports"
+          },
+          "assumptions": {
+            "type": "array",
+            "description": "one warning per lineage assumption the hive's forge does not report, plus one lineage-missing warning for a model with no lineage block; warnings, never refusals",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowDiagnostic"
+            }
           }
         }
       },

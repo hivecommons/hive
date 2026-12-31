@@ -45,10 +45,14 @@ func (s *Server) handleWorkflowIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var files map[string][]byte
-	ref := ""
+	ref, commit := "", ""
 	repo := req.Repo
-	switch {
-	case len(req.Files) > 0:
+	// lineageRepo and the forge are set only by the repository fetch: the
+	// pasted-files ingest has no source repository and read through no
+	// forge (#28760).
+	lineageRepo := ""
+	forgeKind, forgeHost := "", ""
+	if len(req.Files) > 0 {
 		if repo == "" {
 			repo = "local/pasted"
 		}
@@ -56,7 +60,7 @@ func (s *Server) handleWorkflowIngest(w http.ResponseWriter, r *http.Request) {
 		for p, body := range req.Files {
 			files[strings.TrimPrefix(strings.TrimSpace(p), "/")] = []byte(body)
 		}
-	default:
+	} else {
 		if !strings.Contains(repo, "/") {
 			jsonError(w, "repo must be owner/name", http.StatusBadRequest)
 			return
@@ -68,24 +72,27 @@ func (s *Server) handleWorkflowIngest(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), workflowIngestTimeout)
 		defer cancel()
 		var err error
-		files, ref, err = s.deps.WorkflowRepoFiles(ctx, repo)
+		files, ref, commit, err = s.deps.WorkflowRepoFiles(ctx, repo)
 		if err != nil {
 			jsonError(w, fmt.Sprintf("fetch %s: %v", repo, err), http.StatusBadGateway)
 			return
 		}
+		lineageRepo = repo
+		forgeKind, forgeHost = workflowIngestForge(s.deps.Config)
 	}
 
 	m := ingest.Lifecycle(workflowmodel.Scope{Forge: "github.com", Repository: repo}, files)
 	if req.Name != "" {
 		m.Metadata.Name = req.Name
 	}
+	m.Metadata.Lineage = ingest.LineageFor(forgeKind, forgeHost, lineageRepo, commit, files, lineageReadAt(time.Now()))
 	p, diags, cerr := workflowmodel.Compile(m)
 	if diags == nil {
 		diags = []workflowmodel.Diagnostic{}
 	}
 	resp := map[string]interface{}{
 		"model": m, "compiled": cerr == nil, "diagnostics": diags,
-		"ref": ref, "files": len(files), "pipelines": len(m.Spec.Pipelines),
+		"ref": ref, "commit": commit, "files": len(files), "pipelines": len(m.Spec.Pipelines),
 	}
 	if p != nil {
 		resp["profile"] = p

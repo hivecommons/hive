@@ -136,6 +136,34 @@ gives the same answer. `park` is the plain reason the hive parked the
 PR when a person was asked for a decision. The field is absent on a PR whose CI and
 review are settled.
 
+The response also carries `flow.control`, the Flow panel's block
+([#28692](https://github.com/hivecommons/hive/issues/28692)): `enabled`
+(false when the owner switched the advice off; `advice` is then absent),
+`say` (the one sentence, with the record it is from), `targets` and
+`targets_in_force` (the owner's `governor.flow_balance` targets as set, and
+with the defaults filled in), `by_producers`, `by_people` and `by_unknown`
+(issues opened in the last hour, by who opened them), `stages` (the counts
+behind the Working number), `not_moving` (what is finished or nearly
+finished and does not move, by reason,
+[#28745](https://github.com/hivecommons/hive/issues/28745)), `in_work`,
+`open_series` (the open items sampled over the last day, oldest first),
+`merged_recent` with `recent_minutes`, `merged_hour`, `merged_average` and
+`average_since` (the merge counts, and the average since the owner's start
+or the last 24 hours), `forge_budget` (what is left of the forge's requests
+and when they reset; absent when the forge reports none,
+[#28747](https://github.com/hivecommons/hive/issues/28747)), `advice` (the
+auto-balancer's suggestion, if any), `your_turn` (the rows that ask a
+person, longest waiting first) and `upgrade` — the running build against
+its target ([#28744](https://github.com/hivecommons/hive/issues/28744)):
+`state` (one of `behind`, `up_to_date`, `unknown`, `paused`, `failed`, or
+`upgrading` while a roll is under way), `commits_behind` and `fixes_behind`
+(nil when not known: the panel says unknown, never up to date),
+`last_upgrade_at` (RFC3339; empty when none is recorded) and `request`
+(true when the panel's one **Request upgrade** button may show: the
+sentence names no other problem, merged fixes are known to be undeployed,
+and the last upgrade is longer ago than the minimum interval). See
+[The Flow panel](../flow-panel.md).
+
 | Method | Path | Auth | Purpose | Source |
 |---|---|---|---|---|
 | `GET` | `/api/audit` | Read-write role | Audit Log — `{"entries": [...]}` envelope, newest first, capped at 200; response shape and the serve-time `user_name` field in [audit-log.md](../audit-log.md#get-apiaudit) | `pkg/dashboard/api.go` |
@@ -198,6 +226,7 @@ review are settled.
 | `POST` | `/api/budget-ignore` | Owner only | Budget Ignore Set | `pkg/dashboard/api.go` |
 | `GET` | `/api/summaries` | Dashboard auth/session | Summaries | `pkg/dashboard/api.go` |
 | `GET` | `/api/news` | Dashboard auth/session | Newest Hive News edition that can be read, the list of every stored edition (newest first) and when the next one is due. `edition` is `null` before the first; `enabled: false` when `dashboard.news.enabled` is off. Reads stored files only. | `pkg/dashboard/hive_news.go` |
+| `GET` | `/api/news/feed` | Dashboard auth/session | The Feed: one page of Hive News cards, newest first, across every stored edition, with what was merged or reported after the newest one on top. Query `limit` (default 12, at most 50) and `after` (the `next` value of the page before it; `400` for anything else). No `next` means the oldest card is on this page. `404` while `dashboard.news.enabled` is off. Reads the hive's own records only. | `pkg/dashboard/hive_news.go` |
 | `GET` | `/api/news/{year}/{month}/{day}` | Dashboard auth/session | One day's edition. A stored edition never changes. Write the month and day with two digits (`/api/news/2026/01/05`): `/api/news/2026/1/5` answers `400`, as does a date that does not exist. `404` for a day without an edition or while `dashboard.news.enabled` is off. | `pkg/dashboard/hive_news.go` |
 | `GET` | `/api/stage-tracker` | Dashboard auth/session | Stage Tracker See [details](#get-apistage-tracker). | `pkg/dashboard/api.go` |
 | `GET` | `/api/flow-worker-health` | Dashboard auth/session | One health line for workers and CI runners for the Flow panel's Details ([#28746](https://github.com/hivecommons/hive/issues/28746)): `line` ("Workers: 6 of 8 reviewers, 2 evicted for disk, 3 producers. CI queue: 12 waiting, oldest 14 min."), the `workers` roster counts, the `fleet_report` while a live autoscaler report covers the hive, the summed `ci_queue` from the published CI pressure signals (left out where the forge reports none), `waiting_without_workers`, and `limit` — the one sentence naming a stage whose work waits with no worker ("Review is the limit: 21 changes wait and no reviewer is running."), never a second one | `pkg/dashboard/api.go` |
