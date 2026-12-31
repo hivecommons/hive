@@ -814,13 +814,14 @@ func flowStageTimes(stops []FlowStop, wait *flowBuzzsawWait) map[string]autobala
 // the last day fresh on every call, the month before it at most once an hour,
 // because it only feeds the usual time. The two parts do not overlap.
 func (s *Server) flowStayRecord(now time.Time) []autobalance.FlowLine {
-	h := s.flowHistory()
+	// flowHistory also opens s.flow.record beside the history (flow_history.go).
+	s.flowHistory()
 	day := now.Add(-flowStayDay)
-	fresh := h.record.Lines(day)
+	fresh := s.flow.record.Lines(day)
 	f := &s.flow
 	f.staysMu.Lock()
 	if f.staysAt.IsZero() || now.Sub(f.staysAt) >= flowStayBaseEvery {
-		lines := h.record.Lines(now.Add(-flowStayUsual))
+		lines := s.flow.record.Lines(now.Add(-flowStayUsual))
 		f.staysBase, f.staysAt = lines, now
 	}
 	base, at := f.staysBase, f.staysAt
