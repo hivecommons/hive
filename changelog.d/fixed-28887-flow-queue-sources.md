@@ -1,0 +1,1 @@
+- Flow panel: "up 12 in the last hour" under Open says which two counts it compares and where they are from, and is left out while a scan of the repositories is not complete. What came in and left is drawn by the same clock hours as the stages, and Open keeps its plain line until there is enough history ([#28887](https://github.com/hivecommons/hive/issues/28887)).

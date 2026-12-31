@@ -88,7 +88,10 @@ Point at it, or use the arrow keys, to read the stage and count. **Show as a tab
 The hive reads the board every 15 minutes at most and keeps it for 48 hours, also across a restart (`flow-history.json`).
 An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
 An item that comes and goes between two readings is not counted.
-An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
+An hour nobody recorded stays empty, and nothing is filled in afterwards.
+Until there are two hours in a row, Open keeps the plain line of its count, and the chart in Details says "Not enough history yet".
+While a scan of the repositories is not complete, no change is said, because items it did not read would look as if they had left.
+Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
 Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
