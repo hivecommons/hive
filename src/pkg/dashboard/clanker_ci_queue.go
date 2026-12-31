@@ -211,6 +211,22 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 			if pr.FromFork && !pr.MaintainerCanModify {
 				continue
 			}
+			// A forward-merge sync branch (sync/v5-to-v6, a namespaced
+			// variant, topup/…) is carried by its workflow and a maintainer,
+			// not a repair push: a worker "fixing" one signs off other
+			// people's commits (hivecommons/hive#29094). The same canonical
+			// classifier every fix-lane path uses decides.
+			if ghpkg.IsForwardMergeHead(pr.HeadRef) {
+				continue
+			}
+			// A held PR a person opened is the person's: the hold keeps this
+			// lane off it (hivecommons/hive#29094). The hive's own held PRs
+			// stay offered — a hold-gated PR keeps its CI enrichment on Held
+			// precisely so a red held PR can still be repaired
+			// (hivecommons/hive#7438).
+			if held && clankerCIQueuePersonAuthored(pr) {
+				continue
+			}
 			// A red the hive has already triaged as not fixable by a push
 			// (still running, external, transient, shared incident, base
 			// branch red) is the same session waste.
@@ -248,6 +264,19 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 		return out[i].pr.Number < out[j].pr.Number
 	})
 	return out
+}
+
+// clankerCIQueuePersonAuthored reports whether pr was opened by a person
+// rather than the hive or a bot account: not App-authored, not
+// hive-attributed, not attributed to a hive agent, and not a non-human
+// author. It mirrors the ci-failing.json producer's PersonAuthored stamp
+// (hiveAuthoredPR in merge_eligibility.go) so this lane and the FIX-BEFORE-NEW
+// block agree on whose held PR is whose (hivecommons/hive#29094).
+func clankerCIQueuePersonAuthored(pr ghpkg.PullRequest) bool {
+	if pr.AppAuthored || pr.HiveAttributed || strings.TrimSpace(pr.HiveAgent) != "" || pr.AuthorNonHuman {
+		return false
+	}
+	return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(pr.Author)), "app/")
 }
 
 // clankerCIQueueStage is the PR's stage-label state, or "" when the engine has

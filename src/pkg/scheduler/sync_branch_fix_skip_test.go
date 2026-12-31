@@ -130,3 +130,19 @@ func TestFormatRedPRFixDataSkipsHeldPersonAuthoredPR(t *testing.T) {
 		t.Fatalf("the hive's own held red PR must stay listed with the held note (#7438):\n%s", out)
 	}
 }
+
+// A signal merging into a file row that predates head_ref must carry its
+// head branch onto that row: the forward-merge filter reads the merged row,
+// and an empty head_ref there would let a sync branch through (#29094) — the
+// same carry-forward the signal store keeps.
+func TestFormatRedPRFixDataSignalCarriesHeadRefOntoKnownRow(t *testing.T) {
+	data := `{"ci_failing":[{"number":91,"repo":"test-org/console","title":"Forward-merge v6 into v7","agent":"scanner","head_sha":"aaaa","failing_checks":["lint"],"reachable_action":"push"}]}`
+	sig := github.CIFailureSignal{Repo: "test-org/console", Number: 91, HeadSHA: "aaaa", HeadRef: "sync/v6-to-v7-2026-12-31c", Check: "dco", Title: "Forward-merge v6 into v7", Agent: "scanner"}
+	out := formatRedPRFixDataWithSignals([]byte(data), "scanner", []github.CIFailureSignal{sig})
+	if strings.Contains(out, "#91 ") {
+		t.Fatalf("a sync branch whose file row lacks head_ref is listed in FIX-BEFORE-NEW:\n%s", out)
+	}
+	if out != "" {
+		t.Fatalf("a sync-branch-only backlog must render no section, got:\n%s", out)
+	}
+}

@@ -20,7 +20,7 @@
 9069 cmd/hive/main.go
 2162 cmd/hive/main_eval_cycle.go
 863 cmd/hive/main_helpers.go
-4670 cmd/hive/main_sweeps.go
+4591 cmd/hive/main_sweeps.go
 878 cmd/hive/meetingswire.go
 2622 cmd/hive/merge_eligibility.go
 949 cmd/hive/review_feedback_wire.go
@@ -141,7 +141,7 @@
 1029 pkg/dashboard/webhook_tracker_refresh.go
 828 pkg/dashboard/worker_finding.go
 1723 pkg/delegatedecision/policy.go
-1839 pkg/escalation/escalation.go
+1758 pkg/escalation/escalation.go
 1259 pkg/extwork/managedagents/adapter.go
 1385 pkg/fixqueue/fixqueue.go
 1372 pkg/fleetreport/fleetreport.go
@@ -273,7 +273,7 @@
 1029 pkg/scheduler/kick_priming.go
 1416 pkg/scheduler/kickmessage.go
 917 pkg/scheduler/lane_messages.go
-1106 pkg/scheduler/policy_overlays.go
+1085 pkg/scheduler/policy_overlays.go
 828 pkg/scheduler/workflow_dispatch.go
 945 pkg/spektacular/runner.go
 1555 pkg/stageengine/derive_pr_classify.go
