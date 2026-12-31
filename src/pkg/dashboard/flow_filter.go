@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/autobalance"
+	"github.com/hivecommons/hive/pkg/repoweight"
 )
 
 // The Flow card narrowed to a repository, a workflow, for whom the work is and
@@ -113,6 +114,8 @@ type flowFiltered struct {
 	Options     flowFilterOptions `json:"options"`
 	GeneratedAt time.Time         `json:"generated_at"`
 	View        *flowFilteredView `json:"view,omitempty"`
+	// Stages are the stages Working opens into, with a choice or without.
+	Stages autobalance.FlowStagesView `json:"stages"`
 }
 
 type flowFilteredView struct {
@@ -185,6 +188,7 @@ func flowFilterHandler(s *Server) http.HandlerFunc {
 		if chosen != (autobalance.FlowFilter{}) {
 			out.View = flowFilterView(s, chosen, items, now)
 		}
+		out.Stages = flowStageView(s, chosen, items, now)
 		jsonResponse(w, out)
 	}
 }
@@ -279,4 +283,118 @@ func flowFilterPath(history string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(history), flowFilterFile)
+}
+
+// flowMonitorStops are the stages where no workflow of its own is chosen: the
+// activity monitor's columns that hold work the hive can move.
+var flowMonitorStops = []autobalance.FlowStop{
+	{Label: "Ready for a worker", Stages: []string{simpleStageActionable}},
+	{Label: "Being worked on", Stages: []string{simpleStageClaimed, simpleStagePR}},
+	{Label: flowStopCI, Stages: []string{simpleStageCI}},
+	{Label: flowStopReview, Stages: []string{simpleStageReview}},
+	{Label: "Merging", Stages: []string{simpleStageMerge}},
+}
+
+const (
+	flowStopCI     = "CI"
+	flowStopReview = "Review"
+
+	// flowUsualEvery is how long the usual times stand: 30 days of record move
+	// slowly, and reading them takes a while.
+	flowUsualEvery = time.Hour
+	// flowUsualKept bounds how many choices have theirs in memory.
+	flowUsualKept = 64
+)
+
+// flowUsualCache is the usual times of the choices asked for lately.
+type flowUsualCache struct {
+	mu    sync.Mutex
+	times map[string]flowUsualTimes
+}
+
+type flowUsualTimes struct {
+	at, from time.Time
+	usual    []*autobalance.FlowTime
+}
+
+func (c *flowUsualCache) get(key string, now time.Time, read func() flowUsualTimes) flowUsualTimes {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t, ok := c.times[key]; ok && now.Sub(t.at) < flowUsualEvery {
+		return t
+	}
+	if c.times == nil || len(c.times) >= flowUsualKept {
+		c.times = map[string]flowUsualTimes{}
+	}
+	t := read()
+	t.at = now
+	c.times[key] = t
+	return t
+}
+
+// flowStopsFor are the stages of a choice. A workflow of its own has its own
+// columns, chosen itself or by a repository bound to it.
+func flowStopsFor(s *Server, f autobalance.FlowFilter) []autobalance.FlowStop {
+	flows := stageTrackerWorkflows(s.deps.Config, s.workflowProfileLookup(), s.mergedRepoQualifier())
+	if flows == nil {
+		return flowMonitorStops
+	}
+	for repo, w := range flows.Repos {
+		if w.Error != "" || w.Hash == flows.Default.Hash || !(strings.EqualFold(repo, f.Repo) || f.Workflow != "" && f.Workflow == w.Name+"@"+w.Version) {
+			continue
+		}
+		if stops := flowWorkflowStops(w); len(stops) > 0 {
+			return stops
+		}
+	}
+	return flowMonitorStops
+}
+
+// flowWorkflowStops are a workflow's columns with work in them: not the last
+// one, where nothing is left to do.
+func flowWorkflowStops(w StageTrackerWorkflow) []autobalance.FlowStop {
+	var out []autobalance.FlowStop
+	for _, c := range w.Columns {
+		if !c.Terminal && len(c.Numbers) > 0 {
+			out = append(out, autobalance.FlowStop{Label: c.Label, Column: c.Label})
+		}
+	}
+	return out
+}
+
+func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.FlowItem, now time.Time) autobalance.FlowStagesView {
+	s.flowHistory() // opens the record
+	stops, set := flowStopsFor(s, f), s.deps.Config.Governor.FlowStages()
+	rules := autobalance.FlowStageRules{SlowMinItems: set.SlowMinItems, OldTimes: set.OldTimesUsual, OldMin: time.Duration(set.OldMinMinutes) * time.Minute, UsualMinDays: set.UsualMinDays}
+	key := fmt.Sprintf("%+v %+v %d", f, stops, rules.UsualMinDays)
+	long := s.flow.usual.get(key, now, func() flowUsualTimes {
+		usual, from := autobalance.UsualFlowTimes(f, stops, s.flow.record.Lines(now.Add(-autobalance.FlowRecordRetention)), rules, now)
+		return flowUsualTimes{usual: usual, from: from}
+	})
+	v := autobalance.ViewFlowStages(f, stops, items, s.flow.record.Standing(), s.flow.record.Lines(now.Add(-flowStageSpan)), long.usual, flowGivenTimes(s, f), rules, now)
+	v.UsualFrom = long.from
+	return v
+}
+
+// flowStageSpan is how much of the record the last day's times need: a stay may
+// be made of parts that ended before it.
+const flowStageSpan = 3 * 24 * time.Hour
+
+// flowGivenTimes are Buzzsaw's, from the runs themselves, for the one
+// repository it measures. They cannot be split by author or end user.
+func flowGivenTimes(s *Server, f autobalance.FlowFilter) map[string]autobalance.FlowTime {
+	if f.Repo == "" || f != (autobalance.FlowFilter{Repo: f.Repo}) {
+		return nil
+	}
+	measured := readBuzzsawStages(s.buzzsaw.last())
+	if !strings.EqualFold(measured.repo, f.Repo) {
+		return nil
+	}
+	out := map[string]autobalance.FlowTime{}
+	for label, st := range map[string]*repoweight.Stage{flowStopCI: measured.checks, flowStopReview: measured.review} {
+		if st != nil {
+			out[label] = autobalance.FlowTime{Minutes: st.Minutes, Samples: st.Samples, WindowHours: int(st.Window.Hours() + 0.5), Record: st.Record + "'s records of " + f.Repo}
+		}
+	}
+	return out
 }

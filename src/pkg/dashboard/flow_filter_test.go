@@ -80,6 +80,71 @@ func TestFlowFilterWithoutHistory(t *testing.T) {
 	}
 }
 
+// The stages come with a filter and without one, and follow it.
+func TestFlowStagesFollowTheCard(t *testing.T) {
+	s, ask := flowFilterServer(t)
+	for query, ci := range map[string]int{"": 3, "?repo=acme/console": 2, "?author=hive": 1} {
+		_, got := ask(http.MethodGet, query, "rita", "")
+		if len(got.Stages.Stages) != 5 || got.Stages.Stages[2].Label != flowStopCI || got.Stages.Stages[2].Count != ci || got.Stages.UsualFrom.IsZero() {
+			t.Errorf("%q: %+v, want %d in CI and when usual is known", query, got.Stages, ci)
+		}
+	}
+	s.buzzsaw.mu.Lock()
+	s.buzzsaw.panel = json.RawMessage(`{"repo":"Acme/Console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"n":212}}`)
+	s.buzzsaw.mu.Unlock()
+	if given := flowGivenTimes(s, autobalance.FlowFilter{Repo: "acme/console"}); given[flowStopCI].Samples != 212 || given[flowStopCI].WindowHours != 168 || !strings.Contains(given[flowStopCI].Record, "acme/console") {
+		t.Errorf("Buzzsaw's repository: %+v", given)
+	}
+	for _, f := range []autobalance.FlowFilter{{}, {Repo: "acme/docs"}, {Repo: "acme/console", Author: autobalance.FlowAuthorHive}} {
+		if given := flowGivenTimes(s, f); given != nil {
+			t.Errorf("%+v: %+v, want nothing Buzzsaw did not measure", f, given)
+		}
+	}
+}
+
+func TestFlowWorkflowColumns(t *testing.T) {
+	design, done := StageTrackerWorkflowColumn{Label: "Design", Numbers: []int{120, 130}}, StageTrackerWorkflowColumn{Label: "Done", Numbers: []int{900}, Terminal: true}
+	own := StageTrackerWorkflow{Name: "x", Version: "1", Hash: "own", Columns: []StageTrackerWorkflowColumn{design, {Label: "Empty"}, done}}
+	if stops := flowWorkflowStops(own); len(stops) != 1 || stops[0].Column != "Design" {
+		t.Errorf("stops %+v, want the columns with work in them", stops)
+	}
+	created := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	items := flowRecordItems(&StageTrackerResponse{
+		Items: []StageTrackerItem{
+			{Kind: "issue", Repo: "acme/docs", Number: 1, Stage: 130, CreatedAt: &created, HealthGroup: askpolicy.GroupMoving, Simple: &StageTrackerSimple{Stage: simpleStageReview}},
+			{Kind: "issue", Repo: "acme/console", Number: 2, Stage: 130, HealthGroup: askpolicy.GroupMoving, Simple: &StageTrackerSimple{Stage: simpleStageReview}},
+		},
+		Workflows: &StageTrackerWorkflows{Default: StageTrackerWorkflow{Hash: "default"}, Repos: map[string]StageTrackerWorkflow{"acme/docs": own, "acme/console": {Hash: "default", Columns: own.Columns}}},
+	})
+	if len(items) != 2 || items[0].Column != "Design" || !items[0].Opened.Equal(created) || items[1].Column != "" {
+		t.Errorf("%+v, want the workflow's column only where it has its own", items)
+	}
+}
+
+// Reading 30 days is slow, so one reading stands for an hour.
+func TestFlowUsualIsReadOnceAnHour(t *testing.T) {
+	var c flowUsualCache
+	reads, start := 0, time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	get := func(key string, now time.Time) {
+		c.get(key, now, func() flowUsualTimes { reads++; return flowUsualTimes{} })
+	}
+	get("a", start)
+	get("a", start.Add(flowUsualEvery-time.Second))
+	get("b", start)
+	if reads != 2 {
+		t.Errorf("%d reads, want one for each choice", reads)
+	}
+	if get("a", start.Add(flowUsualEvery)); reads != 3 {
+		t.Errorf("%d reads, want a new one after the hour", reads)
+	}
+	for i := range flowUsualKept + 5 {
+		get(strings.Repeat("x", i+1), start)
+	}
+	if len(c.times) > flowUsualKept {
+		t.Errorf("%d kept", len(c.times))
+	}
+}
+
 func TestFlowFilterIsKeptForEachAccount(t *testing.T) {
 	s, ask := flowFilterServer(t)
 	if code, got := ask(http.MethodPut, "", "Rita", `{"repo":"console","author":"hive"}`); code != http.StatusOK || !got.Saved || got.Filter != (autobalance.FlowFilter{Repo: "acme/console", Author: "hive"}) || got.View == nil {
