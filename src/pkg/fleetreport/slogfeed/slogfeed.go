@@ -1144,9 +1144,11 @@ const forkSweepFetchTimeoutKey = "fork-pr sweep fetch timeout"
 
 // forkSweepFetchTimeout reports whether r is the fork-pr automation sweep
 // failing because a GitHub read (listing a repo's open PRs) timed out. The
-// sweep runs again on its next tick, so the timeout is a transient fetch
-// failure rather than an unclassified runtime error (hivecommons/hive#22068).
-// Any other sweep error stays unclassified.
+// listing retries a transient transport failure with backoff before the
+// pass gives up on the repo (hivecommons/hive#29269), and the sweep runs
+// again on its next tick, so a timeout that survived the retries is a
+// transient fetch failure rather than an unclassified runtime error
+// (hivecommons/hive#22068). Any other sweep error stays unclassified.
 func forkSweepFetchTimeout(r slog.Record) bool {
 	if strings.TrimSpace(r.Message) != "fork-pr automation sweep failed" {
 		return false
