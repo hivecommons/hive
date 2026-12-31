@@ -193,7 +193,7 @@
 1423 pkg/github/review_request_watcher.go
 1457 pkg/github/review_verdict_relay.go
 1318 pkg/github/sentinel_sweep.go
-946 pkg/github/shared_ci_issues.go
+939 pkg/github/shared_ci_issues.go
 906 pkg/github/shared_ci_rerun.go
 1170 pkg/github/task_list_sweep.go
 914 pkg/github/verified_close.go

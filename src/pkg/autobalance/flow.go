@@ -104,6 +104,48 @@ func (b *FlowBudget) UsedUp(now time.Time) bool {
 	return b.Critical || b.Remaining <= 0
 }
 
+// FlowBaseRedFix is the fix under way for a red base branch
+// (hivecommons/hive#28743): the open `[shared-ci]` tracking issue the hive
+// files for the failure, the open pull request detected as fixing main, or
+// both. A zero field is left out of the JSON, so the panel shows only what
+// stands.
+type FlowBaseRedFix struct {
+	Issue    int    `json:"issue,omitempty"` // the open tracking issue, 0 when none
+	IssueURL string `json:"issue_url,omitempty"`
+	PR       int    `json:"pr,omitempty"` // the open fix pull request, 0 when none
+	PRURL    string `json:"pr_url,omitempty"`
+}
+
+// UnderWay reports whether a fix is already filed or opened: the panel's
+// Start a fix button hides while one is.
+func (f *FlowBaseRedFix) UnderWay() bool {
+	return f != nil && (f.Issue != 0 || f.PR != 0)
+}
+
+// FlowBaseRed is what the panel knows about the primary repository's red
+// base branch beyond the fact that it is red
+// (hivecommons/hive#28743): which checks fail on it, since when the hive
+// has seen one red there, the change that probably caused it and the fix
+// under way. Every field but Repo is left out where the hive does not know
+// it — the concept is "checks on the base branch", so a forge that reports
+// nothing for a commit shows no suspect, no date and no fix, only the
+// sentence itself.
+type FlowBaseRed struct {
+	// Repo is "owner/repo" of the primary repository the sentence is about.
+	Repo string `json:"repo"`
+	// Checks are the checks failing on the base, sorted.
+	Checks []string `json:"checks,omitempty"`
+	// Since is when the oldest of them was first seen red on the base, from
+	// the first sweep that read it red.
+	Since *time.Time `json:"since,omitempty"`
+	// Suspect is the likely cause as the panel words it, "#123", and
+	// SuspectURL where it is, "" when the cause is not known.
+	Suspect    string `json:"suspect,omitempty"`
+	SuspectURL string `json:"suspect_url,omitempty"`
+	// Fix is what is under way; nil when nothing is.
+	Fix *FlowBaseRedFix `json:"fix,omitempty"`
+}
+
 // The reasons the panel counts work as not moving
 // (hivecommons/hive#28745), in the order a row is asked about them: a row
 // counts once, under the first that fits. They key NotMoving.Refs.
@@ -153,13 +195,14 @@ type FlowNotMoving struct {
 
 // FlowReadings is what the hive sees now.
 type FlowReadings struct {
-	Now       time.Time
-	StartedAt time.Time // when this process started
-	Restoring bool      // the board still shows what it had before a restart
-	Stale     bool      // the repository scan is not complete or current
-	Drain     bool      // Drain mode holds the producers
-	BaseRed   bool      // every open failure on some pull request is the base branch's own
-	Budget    *FlowBudget
+	Now           time.Time
+	StartedAt     time.Time    // when this process started
+	Restoring     bool         // the board still shows what it had before a restart
+	Stale         bool         // the repository scan is not complete or current
+	Drain         bool         // Drain mode holds the producers
+	BaseRed       bool         // every open failure on some pull request is the base branch's own
+	BaseRedDetail *FlowBaseRed // what the panel knows about that red base (hivecommons/hive#28743); nil when nothing beyond the fact
+	Budget        *FlowBudget
 	// NoHealth is true when the board carries no health line, so InWork was
 	// not counted: the one rule is off and the summary that counts the rows
 	// in work never ran (decisions.one_rule.mode=off). The 0 in InWork is a

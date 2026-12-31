@@ -18,6 +18,12 @@ func TestSayFlow(t *testing.T) {
 		"a few wait":    {func(*FlowReadings, *FlowTargets) {}, FlowSayOnTarget, "On target. 3 items wait for you."},
 		"over target":   {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 31 }, FlowSayOver, "More than the target: 31 merged in the last hour. Nothing needs doing."},
 		"base branch":   {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true }, FlowSayBase, ""},
+		// The likely cause is named when the hive knows it, and left out
+		// where it does not (hivecommons/hive#28743).
+		"base branch, cause known": {func(r *FlowReadings, _ *FlowTargets) {
+			r.BaseRed = true
+			r.BaseRedDetail = &FlowBaseRed{Repo: "acme/console", Checks: []string{"build"}, Suspect: "#123", SuspectURL: "https://github.test/acme/console/pull/123"}
+		}, FlowSayBase, "The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123."},
 		"budget used up": {func(r *FlowReadings, _ *FlowTargets) {
 			r.Budget = &FlowBudget{Remaining: 12, Limit: 5000, ResetAt: timePtr(flowNow.Add(42 * time.Minute)), Critical: true}
 		}, FlowSayBudget, "The hive has used up its requests to the forge. It goes on at 15:42Z."},
@@ -123,6 +129,51 @@ func TestSayFlowHasASource(t *testing.T) {
 	for _, want := range []string{"138 rows", "from the activity monitor", "The limit is 110", "An hour ago it was 120"} {
 		if !strings.Contains(got.Source, want) {
 			t.Errorf("source of %q = %q, want it to say %q", got.Line, got.Source, want)
+		}
+	}
+}
+
+// A base-red sentence with a named cause says where the cause came from
+// (hivecommons/hive#28743); the plain one says only where the red is from.
+func TestSayFlowBaseRedSource(t *testing.T) {
+	r, targets := flowBase()
+	r.BaseRed = true
+	got := SayFlow(r, targets, true)
+	if got.Line != "The base branch is failing its checks, so nothing can merge until that is fixed." {
+		t.Fatalf("without a cause: %q", got.Line)
+	}
+	if strings.Contains(got.Source, "likely cause") {
+		t.Errorf("no cause known, but the source says where it is from: %q", got.Source)
+	}
+	r.BaseRedDetail = &FlowBaseRed{Repo: "acme/console", Suspect: "#123"}
+	got = SayFlow(r, targets, true)
+	if !strings.Contains(got.Source, "likely cause") || !strings.Contains(got.Source, "the forge's own record of the commit") {
+		t.Errorf("source of %q = %q, want it to say where the likely cause is from", got.Line, got.Source)
+	}
+	// A fix under way is the panel's Details to say, not the sentence's.
+	r.BaseRedDetail.Fix = &FlowBaseRedFix{Issue: 77, PR: 124}
+	if got = SayFlow(r, targets, true); strings.Contains(got.Line, "#77") || strings.Contains(got.Line, "#124") {
+		t.Errorf("the sentence names the fix under way: %q", got.Line)
+	}
+}
+
+// UnderWay is the panel's rule for hiding the Start a fix button
+// (hivecommons/hive#28743): a fix is under way when either half of it
+// stands, the tracker the hive filed or the pull request that fixes main.
+func TestFlowBaseRedFixUnderWay(t *testing.T) {
+	var none *FlowBaseRedFix
+	for name, c := range map[string]struct {
+		fix  *FlowBaseRedFix
+		want bool
+	}{
+		"nothing known": {none, false},
+		"nothing filed": {&FlowBaseRedFix{}, false},
+		"tracker filed": {&FlowBaseRedFix{Issue: 77}, true},
+		"fix pr opened": {&FlowBaseRedFix{PR: 124}, true},
+		"both halves":   {&FlowBaseRedFix{Issue: 77, PR: 124}, true},
+	} {
+		if got := c.fix.UnderWay(); got != c.want {
+			t.Errorf("%s: UnderWay() = %v, want %v", name, got, c.want)
 		}
 	}
 }

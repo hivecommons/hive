@@ -868,7 +868,6 @@ security.sensitive_paths[] # TODO #15640
 self_experiments.scheduler.enabled # TODO #11854
 self_experiments.scheduler.interval_s # TODO #11854
 self_experiments.scheduler.mode # TODO #11854
-shared_ci_issues.enabled # shared-CI tracking issue sweep; yaml-only
 shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
