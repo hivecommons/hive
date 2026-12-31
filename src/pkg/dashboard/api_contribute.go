@@ -335,6 +335,12 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("PUT /api/contribute/help-links", s.handleContributeHelpLinks)
 	s.mux.HandleFunc("GET /api/contribute/activity", s.handleContributeActivity)
 	s.mux.HandleFunc("GET /api/contribute/fleet", gzipJSON(s.handleContributeFleet))
+	// Read-only name + relay-capability projection of the connected fleet
+	// (hivecommons/hive#28841): Settings > Extensions needs only which
+	// contributors support an extension, and used to hydrate from the whole
+	// fleet snapshot to show that short list. Public like the fleet snapshot
+	// it projects — usernames and client-declared capabilities only.
+	s.mux.HandleFunc("GET /api/contribute/relay-peers", s.handleContributeRelayPeers)
 	// Read-only live event stream for the Operations command center. Under the
 	// /api/contribute* prefix, so isPublicPath (server.go) makes it PUBLIC —
 	// anonymous viewers may subscribe to this read-only info. GET only.
@@ -1826,6 +1832,19 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		"human_only_count":  humanOnlyCount,
 		"pane_tail_visible": paneVisible,
 	})
+}
+
+// handleContributeRelayPeers serves the tiny connected-relay list the Settings
+// > Extensions tab hydrates (hivecommons/hive#28841): one row per connection
+// with the contributor's public name and the relay capabilities they declared,
+// and nothing else. GET only, no side effects. It carries strictly less than
+// the public fleet snapshot it projects, so it needs no viewer gating.
+func (s *Server) handleContributeRelayPeers(w http.ResponseWriter, r *http.Request) {
+	peers := []RelayPeerSummary{}
+	if s.contributeHub != nil {
+		peers = s.contributeHub.RelayPeers()
+	}
+	jsonResponse(w, map[string]any{"peers": peers})
 }
 
 // handleContributeQueue serves the read-only ready-work QUEUE — the admissible

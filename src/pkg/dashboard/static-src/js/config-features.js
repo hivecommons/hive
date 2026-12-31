@@ -376,17 +376,21 @@
       </div>`;
     }
 
+    // loadExtensionRelayStatus reads /api/contribute/relay-peers, the small
+    // name + relay-capability projection of the fleet built for this tab. It
+    // used to fetch the whole /api/contribute/fleet snapshot (megabytes of
+    // work rows, prompt previews and policy) to show this short list.
     async function loadExtensionRelayStatus() {
       try {
-        const res = await fetch('/api/contribute/fleet');
+        const res = await fetch('/api/contribute/relay-peers');
         const data = await res.json();
-        const peers = Array.isArray(data.clankers) ? data.clankers : [];
+        const peers = Array.isArray(data.peers) ? data.peers : [];
         ['ext-exec/flue','ext-exec/omp','run-stage','*'].forEach(cap => {
           const id = 'ext-peers-' + cap.replace(/[^a-zA-Z0-9_-]/g,'-');
           const el = document.getElementById(id);
           if (!el) return;
-          const rows = peers.filter(p => cap === '*' || (((p.capabilities || {}).relay_capabilities || []).includes(cap)));
-          el.innerHTML = rows.length ? rows.map(p => `${esc(p.github_username || p.contributor_id || 'peer')} <span class="status-badge">${esc(((p.capabilities || {}).relay_capabilities || []).join(', ') || 'no capabilities')}</span>`).join('<br>') : 'None connected.';
+          const rows = peers.filter(p => cap === '*' || ((p.capabilities || []).includes(cap)));
+          el.innerHTML = rows.length ? rows.map(p => `${esc(p.name || 'peer')} <span class="status-badge">${esc((p.capabilities || []).join(', ') || 'no capabilities')}</span>`).join('<br>') : 'None connected.';
         });
       } catch (e) {
         document.querySelectorAll('[id^="ext-peers-"]').forEach(el => el.textContent = 'Unable to load relay fleet.');

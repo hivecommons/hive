@@ -37,7 +37,9 @@ test('the top level is four numbers, one sentence and one switch, with no target
   const [state, turn] = top.split('<section');
   assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
-  assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
+  assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
+  assert.equal(count(/<select/g), 4, 'and no other');
+  assert.equal(count(/<(form|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
   assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
   assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
 });
