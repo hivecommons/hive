@@ -1,9 +1,11 @@
 package viewlevel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -290,11 +292,26 @@ func (f failWriter) Write([]byte) (int, error) { return 0, f.err }
 func (f failWriter) WriteHeader(int)           {}
 
 // Encode failures are logged, never propagated: the handler has already
-// answered by then.
+// answered by then, so the log line is the only trace a write failed.
 func TestEncodeFailuresAreLoggedNotPropagated(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
 	boom := errors.New("pipe closed by the test")
 	writeJSON(failWriter{err: boom}, map[string]any{"account": true})
 	writeError(failWriter{err: boom}, "no", http.StatusInternalServerError)
+
+	for _, want := range []string{
+		"viewlevel: jsonResponse encode failed",
+		"viewlevel: jsonError encode failed",
+		"pipe closed by the test",
+	} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("a failed encode must be logged: %q missing from %q", want, logged.String())
+		}
+	}
 }
 
 // A client disconnect is an expected condition, not a hive defect, and each
