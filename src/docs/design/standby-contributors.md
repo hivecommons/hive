@@ -91,7 +91,7 @@ phase map stays small.
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2476`) and
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2482`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:179`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's
