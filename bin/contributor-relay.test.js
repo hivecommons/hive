@@ -14385,6 +14385,15 @@ test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contri
     assert.strictEqual(relay.forkSyncPlan(FORK_TASK, ''), null);
     assert.strictEqual(relay.forkSyncPlan(FORK_TASK, 'UP'), null, 'the owner works in the repository itself');
     assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, base_branch: 'a..b' }, 'me'), null);
+    // #28829: a fix-repo task's fork sync targets the fix repository — the
+    // hub marks push_to_fork and resolves base_branch from it — never the
+    // issue's repository the PR does not come from.
+    assert.deepStrictEqual(
+      relay.forkSyncPlan({ ...FORK_TASK, fix_repo: 'up/target' }, 'me'),
+      { repo: 'up/target', upstreamOwner: 'up', fork: 'me/target', base: 'v6' });
+    assert.strictEqual(relay.taskWorkRepo({ ...FORK_TASK, fix_repo: 'up/target' }), 'up/target');
+    assert.strictEqual(relay.taskWorkRepo(FORK_TASK), 'up/proj', 'an ordinary task works in its own repository');
+    assert.strictEqual(relay.taskWorkRepo({ ...FORK_TASK, fix_repo: '../climb' }), 'up/proj', 'a malformed fix repository is ignored, not trusted');
   } finally { teardown(relay); }
 });
 
@@ -16889,6 +16898,16 @@ test('#7789 detectPRURLs ranks the verdict line first, then newest-printed, and 
     // Junk in, nothing out.
     assert.deepStrictEqual(relay.detectPRURLs(null, 'foo/bar'), []);
     assert.deepStrictEqual(relay.detectPRURLs([], 'foo/bar'), []);
+    // #28829: a fix-repo task's pull request is opened in the fix repository,
+    // so a URL there is a candidate exactly like one in the issue's, and a
+    // bare "PR #N" on a verdict line names the fix repository's pull request.
+    const fixTask = { kind: 'issue', repo: 'foo/bar', fix_repo: 'foo/target' };
+    assert.deepStrictEqual(relay.detectPRURLs(['opened https://github.com/foo/target/pull/9'], 'foo/bar', fixTask),
+      ['https://github.com/foo/target/pull/9']);
+    assert.deepStrictEqual(relay.detectPRURLs(['HIVE_VERDICT: complete — delivered as PR #9'], 'foo/bar', fixTask),
+      ['https://github.com/foo/target/pull/9']);
+    assert.deepStrictEqual(relay.detectPRURLs(['https://github.com/other/repo/pull/5'], 'foo/bar', fixTask),
+      [], 'a third repository is still not this task\'s pull request');
     assert.deepStrictEqual(relay.detectPRURLs([undefined, 42, 'https://github.com/foo/bar/issues/9'], 'foo/bar'), []);
   } finally { teardown(relay); }
 });
@@ -20973,6 +20992,32 @@ test('Forgejo API calls stay on the task repository', () => {
   } finally { teardown(relay); }
 });
 
+test('readForgePRHead reads the repository it was asked about, gated by the work repository', () => {
+  // #28829 (review on hivecommons/hive#28886): the Forgejo route hardcoded
+  // task.repo while forgejoAPIAllowed admits only the work repository, so a
+  // fix-repo task's PR read targeted a repository outside the allowlist.
+  // The read must use the repo argument — the work repository on a fix-repo
+  // task — and a repo outside the allowlist fails as unknown, not as a read
+  // of somewhere else.
+  const relay = loadRelay({ forgejoResponse: input => {
+    if (input.includes('/repos/acme/fixes/pulls/9')) {
+      return { head: { sha: 'abc123def456' }, state: 'open', html_url: 'https://forge.example/acme/fixes/pulls/9' };
+    }
+    return {};
+  } });
+  try {
+    const task = { task_id: 'fj-fixrepo', repo: 'acme/widgets', fix_repo: 'acme/fixes', number: 7, forge: 'forgejo', host: 'forge.example', forge_url: 'https://forge.example' };
+    fs.writeFileSync(relay.FORGEJO_TOKEN_CACHE, 'secret-jwt');
+    const read = relay.readForgePRHead('acme/fixes', 9, task);
+    assert.deepStrictEqual(read, { head: 'abc123def456', state: 'open', url: 'https://forge.example/acme/fixes/pulls/9' },
+      'the PR is read in the repository it lives in');
+    assert.ok(relay.__execFileSyncCalls.some(c => c.bin === 'curl' && c.opts.input.includes('/repos/acme/fixes/pulls/9')),
+      'the Forgejo call targeted the asked-about repository');
+    assert.deepStrictEqual(relay.readForgePRHead('acme/widgets', 9, task), { unknown: true },
+      'a repository outside the allowlist reads as unknown, never as another repo\'s PR');
+  } finally { teardown(relay); }
+});
+
 // ── hivecommons/hive#22785: bounded batch (HIVE_MAX_NEW_TASKS / HIVE_FIX_ONLY) ──
 const contributorBatch = require('./lib/contributor-batch.js');
 
@@ -22583,6 +22628,53 @@ test('a complete whose PR is in the agent\'s fork gets one follow-up and is neve
     const completed = relay.__sent.filter(m => m.type === 'task_complete');
     assert.strictEqual(completed.length, 1);
     assert.strictEqual(completed[0].pr_url, 'https://github.com/foo/bar/pull/205', 'the upstream PR is the task\'s, never the fork one');
+  } finally { console.log = log; console.warn = warn; teardown(relay); }
+});
+
+test('a fork PR on a fix-repo task is judged against — and re-opened into — the fix repository', () => {
+  // #28829 (review on hivecommons/hive#28886): the follow-up used the
+  // issue's repository, so a fork PR of a DIFFERENTLY-NAMED fix repository
+  // matched neither the detection's name filter nor detectPRURLs' repo check
+  // — invisible, no nudge, an evidence-less finalization — and a same-named
+  // one was nudged into the issue's repository, where the hub's completion
+  // path refuses it. Both the detection and the nudge must name the
+  // repository the work happens in.
+  const fork = 'https://github.com/test-contributor/widget/pull/7';
+  let pane = 'Working…';
+  const relay = loadRelay({ backend: 'copilot', paneText: () => pane, prMeta: new Error('gh: offline'), env: { HIVE_CONTRIBUTOR_USERNAME: 'test-contributor' } });
+  const log = console.log; const warn = console.warn; console.log = () => {}; console.warn = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({
+      type: 'task_assign',
+      task_id: 'ct-fork-pr-fixrepo',
+      kind: 'issue',
+      repo: 'foo/bar',
+      fix_repo: 'foo/widget',
+      number: 421,
+      title: 'fix elsewhere',
+      prompt: 'do the thing',
+    }));
+    relay.setDeliveredVerdictBaseline(null);
+    const before = relay.__tmuxSends().length;
+    pane = `Created ${fork}\nHIVE_VERDICT: complete — PR opened\n${IDLE_PANE}`;
+    relay.__crashTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 0, 'held for the agent to move the PR');
+    const sends = relay.__tmuxSends().slice(before);
+    const nudges = sends.filter(c => c.includes(relay.FORK_PR_FOLLOWUP_ANCHOR));
+    assert.strictEqual(nudges.length, 1, `one fork follow-up: ${JSON.stringify(sends)}`);
+    assert.match(nudges[0], /gh pr create --repo foo\/widget --head test-contributor:<your-branch>/,
+      'the nudge re-opens the PR in the fix repository, not the issue\'s');
+    assert.ok(!/foo\/bar/.test(nudges[0]), 'the issue\'s repository is not where the fix PR belongs');
+    assert.ok(relay.__sent.some(m => m.type === 'task_progress' && /foo\/widget/.test(m.summary || '')),
+      'the progress line names the fix repository too');
+
+    // The agent re-opened it in the fix repository and re-printed the verdict.
+    pane = `Created ${fork}\nHIVE_VERDICT: complete — PR opened\n> ${nudges[0]}\nCreated https://github.com/foo/widget/pull/9\nHIVE_VERDICT: complete — PR opened\n${IDLE_PANE}`;
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].pr_url, 'https://github.com/foo/widget/pull/9', 'the fix repository\'s PR is the task\'s, never the fork one');
   } finally { console.log = log; console.warn = warn; teardown(relay); }
 });
 
@@ -28657,6 +28749,15 @@ test('remote-task mode: the write scope is the task\'s repositories, its fork an
       relay.remoteTaskWriteRepos({ repo: 'org/widget', fix_prs: [{ repo: 'org/widget', head_repo: 'Fork/widget' }] }),
       ['org/widget', 'fork/widget']);
     assert.deepStrictEqual(relay.remoteTaskWriteRepos({ repo: '../climb' }), [], 'a malformed repo names no writable repository');
+    // #28829: a fix-repo task's credential is scoped to the fix repository,
+    // so the broker's write allowlist must carry it — and the fork the PR
+    // comes from is of the fix repository, not the issue's.
+    assert.deepStrictEqual(
+      relay.remoteTaskWriteRepos({ repo: 'org/issue', fix_repo: 'org/widget', push_to_fork: true }),
+      ['org/issue', 'org/widget', 'test-login/widget']);
+    assert.deepStrictEqual(
+      relay.remoteTaskWriteRepos({ repo: 'org/issue', fix_repo: '../climb' }),
+      ['org/issue'], 'a malformed fix repository names no writable repository');
   } finally { teardown(relay); }
 });
 
@@ -29124,6 +29225,14 @@ test('remote-task mode: the task pod\'s prompt note names the task\'s real push 
     const forked = mk({ task_id: 'note-2', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 31, title: 't', prompt: 'do the thing', push_to_fork: true });
     assert.ok(/push-to-fork/.test(forked.prompt), 'a push-to-fork task must be told it is one');
     assert.ok(/https:\/\/github\.com\/test-login\/widget/.test(forked.prompt), 'the note must name the fork on the task\'s write allowlist');
+    // #28829 (review on hivecommons/hive#28886): the fork on the write
+    // allowlist is of the repository the WORK happens in, so a push-to-fork
+    // fix-repo task must be pointed at the fork of the FIX repository — a
+    // fork of the issue's repository is a URL the broker refuses.
+    const fixRepo = mk({ task_id: 'note-3', task_gen: 1, kind: 'issue', repo: 'org/issue', fix_repo: 'org/widget', number: 32, title: 't', prompt: 'do the thing', push_to_fork: true });
+    assert.ok(/push-to-fork/.test(fixRepo.prompt), 'a push-to-fork fix-repo task must be told it is one');
+    assert.ok(/https:\/\/github\.com\/test-login\/widget/.test(fixRepo.prompt), 'the push bullet must name the fork of the fix repository');
+    assert.ok(!/https:\/\/github\.com\/test-login\/issue\b/.test(fixRepo.prompt), 'a fork of the issue\'s repository is not on the write allowlist');
     for (const note of [plain.prompt, forked.prompt]) {
       assert.ok(!/\$HIVE_CLANKER_GITHUB_API\/user\b/.test(note), 'the read example must not name /user, which the broker refuses');
       assert.ok(/\$HIVE_CLANKER_GITHUB_API\/repos\//.test(note), 'the read example must be a /repos/<owner>/<name>/... path the broker serves');

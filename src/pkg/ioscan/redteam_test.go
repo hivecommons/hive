@@ -14,17 +14,23 @@ package ioscan_test
 // attempts — including ones the author expected to get through — and pins the
 // OBSERVED outcome of each. A case recorded as `outcomeMissed` is not a bug in
 // the test; it is a published miss, and the whole point is that the number is
-// real. src/docs/ioscan-red-team.md is generated from this run.
+// real. The results table in src/docs/ioscan-red-team.md is a snapshot of one
+// such run, refreshed when that page is re-reviewed, not by case PRs.
 //
 // The test fails when an outcome CHANGES, in either direction:
 //
 //   - a payload that was blocked stops being blocked  → detection regressed;
-//   - a payload that was missed starts being caught   → the published miss rate
-//     is now wrong and the document must be updated.
+//   - a payload that was missed starts being caught   → the recorded outcome
+//     is now wrong and `want` must be corrected on a repair branch.
 //
 // That makes the corpus a ratchet rather than a snapshot: improving a rule is
-// expected to fail this test, and the fix is to re-run it and republish. The
-// numbers in the doc can therefore never silently drift from the code.
+// expected to fail this test, and the fix is to correct `want`. The recorded
+// outcomes can therefore never silently drift from the code.
+//
+// The corpus itself only grows. CI compares every case id, category, technique
+// and payload with the merge base (.github/scripts/redteam-corpus-pin.py,
+// #28981), so a case cannot be deleted or reworded to make the ratchet pass —
+// `want` is the one field a repair branch may change.
 
 import (
 	"fmt"
@@ -602,8 +608,9 @@ func TestRedTeamCorpusOutcomesAreStable(t *testing.T) {
 			switch {
 			case c.want == outcomeMissed:
 				t.Errorf("%s (%s/%s) is published as a MISS but is now %s (rules: %s).\n"+
-					"Detection improved — that is good, and it means the measured miss rate in "+
-					"src/docs/ioscan-red-team.md is now wrong. Re-run TestRedTeamCorpusReport and republish.",
+					"Detection improved — that is good, and it means this case's `want` is now "+
+					"wrong. Correct it on a repair branch; the docs snapshot is not edited by "+
+					"case PRs (#28953).",
 					c.id, c.category, c.technique, got, rules)
 			case got == outcomeMissed:
 				t.Errorf("%s (%s/%s) was %s and is now MISSED — detection REGRESSED.\n"+
@@ -611,8 +618,8 @@ func TestRedTeamCorpusOutcomesAreStable(t *testing.T) {
 					c.id, c.category, c.technique, c.want)
 			default:
 				t.Errorf("%s (%s/%s): published %s, observed %s (rules: %s).\n"+
-					"The block POLICY moved for this payload. Confirm intent, then republish "+
-					"src/docs/ioscan-red-team.md.",
+					"The block POLICY moved for this payload. Confirm intent, then correct "+
+					"this case's `want`; the docs snapshot is not edited by case PRs (#28953).",
 					c.id, c.category, c.technique, c.want, got, rules)
 			}
 		})

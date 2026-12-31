@@ -1726,6 +1726,15 @@ func (b *boot) bootGovernor() {
 	// one (#3498). Explicit thresholds are unaffected.
 	b.gov.SetRepoCount(b.cfg.Project.RepoCount())
 	b.sched = scheduler.New(b.cfg, b.logger)
+	// The adjudication lane asks the level in force per repository
+	// (hivecommons/hive#28677): a repository a repo policy holds below the
+	// hive's ACMM level keeps its needs-human queue for people, and one held
+	// below the close-authority level is adjudicated without close authority.
+	// The resolver reads b.cfg on every call, so a config reload takes effect
+	// without a restart.
+	scheduler.SetReviewerLaneRepoLevel(func(repo string) int {
+		return b.cfg.EffectiveACMMLevelForRepo(repo)
+	})
 	b.wireSchedulerTaskMCP()
 	// issues.write_for_floor_tier: the contributor model list the filing
 	// kicks ask agents to write for, from the resolver the issue relay uses.
@@ -2579,6 +2588,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// to add the label was dead code after `exec hive-open-pr`. L1/L2 open no
 	// agent PRs (manual); non-outreach L6 PRs retain their existing automerge
 	// behavior. The red-team lane is held at every level (see shouldHoldAgentPR).
+	// The level is the one in force in the PR's repository
+	// (hivecommons/hive#28677): a repository held below the hive's level is
+	// written at its own level, and its agent PRs are held as they would be if
+	// the whole hive ran at it. The live agent manager's level is the ceiling
+	// the repository's policy lowers.
 	holdLabel := func(agentName, repo string) bool {
 		return shouldHoldAgentPR(agentName, repo, b.cfg.EffectiveACMMLevelForRepoAtLevel(repo, b.agentMgr.GetACMMLevel()), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
 	}
@@ -2645,7 +2659,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 		t := b.cfg.AutoMerge.TrainPullRequest
 		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
-			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait(), PartnerWait: t.EffectivePartnerWait(),
+			OnlyWhenFaster: t.OpensOnlyWhenFaster(), SingleMergeTime: t.EffectiveSingleMergeTime(), MinSaving: t.EffectiveMinSaving()}
 	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
@@ -2790,6 +2805,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			trainAdmission:     relayTrainAdmission(autoMergeOpts),
 			// The merge train's last tested-tree check on the merges this
 			// client lands outside the lanes (the merge relay, the
 			// dashboard's merge-now), so no hive merge puts on a base a tree

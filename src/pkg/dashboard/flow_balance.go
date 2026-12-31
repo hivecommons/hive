@@ -407,6 +407,8 @@ type StageTrackerFlowControl struct {
 	// OpenSeries is the open items sampled over the last day, oldest first.
 	// What is open is another fact: it holds what is on hold or blocked too.
 	OpenSeries []float64 `json:"open_series,omitempty"`
+	// Queue is whether the open work grows or shrinks (flow_queue.go).
+	Queue FlowQueue `json:"queue"`
 
 	MergedRecent  int `json:"merged_recent"`
 	RecentMinutes int `json:"recent_minutes"`
@@ -427,6 +429,9 @@ type StageTrackerFlowControl struct {
 	// Hours are the hourly summaries of the last day, newest first
 	// (hivecommons/hive#28750).
 	Hours []autobalance.FlowHour `json:"hours,omitempty"`
+
+	// YourTurn are the rows that ask a person, longest waiting first.
+	YourTurn []autobalance.TurnRow `json:"your_turn"`
 }
 
 // flowControl reads the board and asks the rules.
@@ -440,6 +445,8 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
 		Stages:       flowStages(resp),
 		NotMoving:    flowNotMoving(resp, now),
+		Queue:        flowQueue(samples, flowBoardOpen(resp), now),
+		YourTurn:     flowYourTurn(cfg, s.clankerLaneClaims(), resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
 	if resp.Health != nil {

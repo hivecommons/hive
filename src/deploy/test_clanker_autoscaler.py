@@ -15,8 +15,8 @@ live fleet on 2026-12-22 (#26122):
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
 bounded steps, utilisation, busy workers are demand (#26731), the adjudicator's
 lane, shipped defaults, "every line names its input",
-a fresh service-account token per request, least-privilege manifests, and the
-liveness heartbeat (#28189).
+a fresh service-account token per request, least-privilege manifests, the
+liveness heartbeat (#28189), and the producer-cap standback (#28748).
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
 
@@ -118,7 +118,7 @@ def http_error(code):
 class FakeHive:
     """Stands in for hive_get(). Each value is a payload or an exception to raise."""
 
-    def __init__(self, stages=None, status=None, lanes=None, track=None):
+    def __init__(self, stages=None, status=None, lanes=None, track=None, weights=None):
         self.stages = board() if stages is None else stages
         self.status = {"timestamp": FRESH, "clankerAgents": []} if status is None else status
         self.lanes = lanes or {}
@@ -126,6 +126,8 @@ class FakeHive:
         # predates the signal gives: HTTP 404, so the pool keeps its lane
         # sizing and every pre-signal fixture below still exercises it.
         self.track = http_error(404) if track is None else track
+        # How producers are spread over repositories. 404: an older hive.
+        self.weights = http_error(404) if weights is None else weights
 
     def __call__(self, path):
         if path == "/api/stage-tracker":
@@ -134,6 +136,8 @@ class FakeHive:
             answer = self.status
         elif path == "/api/adjudicator/track-record":
             answer = self.track
+        elif path == "/api/producers/repo-weights":
+            answer = self.weights
         else:
             role = re.search(r"role=([a-z-]+)", path).group(1)
             default = {"offerable_total": 0, "total": 0, "generated_at": FRESH}
@@ -1565,6 +1569,124 @@ class EveryLineNamesItsInput(Harness):
         summary = [line for line in log.splitlines() if "round 1 board:" in line]
         self.assertEqual(len(summary), 1)
         self.assertIn("roster={'reviewer': '20/20 busy', 'scanner': '20/20 busy'}", summary[0])
+
+
+class PatchRecordingKube(FakeKube):
+    """FakeKube that records ConfigMap patches, so a test can prove the
+    autoscaler did NOT touch HIVE_PRODUCER_MAX_ISSUES."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cm_patches = []
+
+    def patch_configmap_data(self, name, data):
+        self.cm_patches.append((name, dict(data)))
+
+
+class ProducerCapStandback(Harness):
+    """hivecommons/hive#28748: while the hive states
+    governor.producer_max_issues, the autoscaler leaves
+    HIVE_PRODUCER_MAX_ISSUES alone — two controllers must not steer the same
+    knob. The hive's number reaches it through /api/status, the snapshot every
+    round already reads; a hive without the field (older than #28748) changes
+    nothing. The board is the throttling one (bp high, velocity low) so the
+    control round proves the standback is what stopped the patch."""
+
+    roles = "scanner,reviewer"
+
+    def hive(self, governor=None):
+        stages = board()
+        stages["merged"]["velocity_per_hour"] = 10.0
+        status = {"timestamp": FRESH, "clankerAgents": [], "governor": governor or {}}
+        return FakeHive(stages=stages, status=status)
+
+    def test_a_hive_number_makes_the_autoscaler_stand_back(self):
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, self.hive({"producerMaxIssues": 3}))
+        self.assertIn("the hive states producer_max_issues (all producers: 3)", log)
+        self.assertIn("leaving HIVE_PRODUCER_MAX_ISSUES alone", log)
+        self.assertEqual(kube.cm_patches, [])
+
+    def test_a_per_role_number_stands_back_too(self):
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, self.hive({"producerMaxIssuesByRole": {"quality": 1}}))
+        self.assertIn("the hive states producer_max_issues (all producers: unset; per role: quality=1)", log)
+        self.assertEqual(kube.cm_patches, [])
+
+    def test_without_a_hive_number_the_autoscaler_still_steers(self):
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, self.hive())
+        self.assertIn("DECISION producer cap: HIVE_PRODUCER_MAX_ISSUES", log)
+        self.assertEqual(
+            kube.cm_patches, [("clanker-producer-config", {"HIVE_PRODUCER_MAX_ISSUES": "1"})])
+
+    def test_sense_reads_the_cap_from_status(self):
+        sig, _ = self.sense(self.hive({"producerMaxIssues": 3, "producerMaxIssuesByRole": {"quality": 1}}))
+        self.assertEqual(sig["producer_max_hive"], 3)
+        self.assertEqual(sig["producer_max_hive_roles"], {"quality": 1})
+        # An older hive publishes no governor fields: no number stated.
+        sig, _ = self.sense(self.hive())
+        self.assertEqual(sig["producer_max_hive"], 0)
+        self.assertEqual(sig["producer_max_hive_roles"], {})
+
+    def test_an_unreadable_status_holds_the_cap(self):
+        """The board is the throttling one and /api/status is unreadable, so
+        sense() reads producer_max_hive as 0 — but the hive may state a number
+        the autoscaler never saw. The producer cap must hold, not patch, on a
+        bad read (the same discipline the roles get)."""
+        stages = board()
+        stages["merged"]["velocity_per_hour"] = 10.0
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, FakeHive(stages=stages, status=http_error(500)))
+        self.assertIn("producer cap: /api/status unreadable; leaving HIVE_PRODUCER_MAX_ISSUES alone", log)
+        self.assertEqual(kube.cm_patches, [])
+
+    def test_sense_marks_an_unreadable_status_unknown(self):
+        sig, _ = self.sense(FakeHive(stages=board(), status=http_error(500)))
+        self.assertFalse(sig["producer_max_hive_known"])
+        self.assertEqual(sig["producer_max_hive"], 0)
+        # A read status, even one without governor fields, is known.
+        sig, _ = self.sense(self.hive())
+        self.assertTrue(sig["producer_max_hive_known"])
+
+
+class HeldBackRepositories(Harness):
+    """hivecommons/hive#28991. Fixture: 30 Dec 2026, 109 of the open issues in
+    one repository cut the cap for all of them, and it could not come back
+    because merges stayed under the target."""
+
+    def cap(self, bp, velocity, weights=None):
+        self.mod.hive_get = FakeHive(weights=weights)
+        return self.mod.producer_cap_for({
+            "bp_issues": bp, "velocity": velocity,
+            "held_back_open_issues": self.mod.held_back_open_issues()})[0]
+
+    def weights(self, state="on"):
+        return {"state": state, "repos": [
+            {"repo": "o/full", "held_back": True, "open_issues": 109},
+            {"repo": "o/free", "held_back": False, "open_issues": 19}]}
+
+    def setUp(self):
+        super().setUp()
+        self.high = self.mod.BP_HIGH_THRESHOLD
+
+    def test_a_full_repository_does_not_throttle_the_others(self):
+        self.assertEqual(self.cap(109 + self.high - 1, 1, self.weights()), self.mod.PRODUCER_CAP_HIGH)
+
+    def test_too_much_in_the_others_still_throttles(self):
+        self.assertEqual(self.cap(109 + self.high + 1, 1, self.weights()), self.mod.PRODUCER_CAP_LOW)
+        self.assertIsNone(self.cap(109 + self.high, 1, self.weights()))
+
+    def test_without_weighting_the_rule_is_the_old_one(self):
+        for weights in (None, self.weights("off"), self.weights("learning"), {"state": "on"}, []):
+            self.assertEqual(self.cap(self.high + 1, 1, weights), self.mod.PRODUCER_CAP_LOW, weights)
+            self.assertIsNone(self.cap(self.high - 1, 1, weights), weights)
+
+    def test_sense_reads_the_weights(self):
+        sig, _ = self.sense(FakeHive(weights=self.weights()))
+        self.assertEqual(sig["held_back_open_issues"], 109)
+        sig, _ = self.sense(FakeHive())
+        self.assertIsNone(sig["held_back_open_issues"])
 
 
 if __name__ == "__main__":

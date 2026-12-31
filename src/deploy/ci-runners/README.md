@@ -528,6 +528,7 @@ when their switch is listed ([ci-runner-labels.md](../../docs/ci-runner-labels.m
 |---|---|
 | `native-queue-policy` | Native queue policy |
 | `pr-overlap` | Open PR Overlap |
+| `crux-drift-report` | Crux Drift Report (`report`) |
 | `dashboard-lint` | Dashboard Lint (both jobs) |
 | `fleet-schedule-watch` | Fleet schedule watch (both jobs) |
 | `kustomize-render` | Kustomize Render |

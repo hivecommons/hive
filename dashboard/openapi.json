@@ -6667,7 +6667,7 @@
                           },
                           "recommendation": {
                             "type": "object",
-                            "description": "The adjudicator's standing recommendation on a row that asks a person: the record as stored (repo, id, type, recommendation, reason, note, checked, revision, by, login, instance, at), plus requested and refusals when the hive stored needs-owner in place of an approval it re-checked against facts it reads itself. Absent when the item carries no standing record, or the record is void because the item's revision moved or it stopped asking."
+                            "description": "The adjudicator's standing recommendation on a row that asks a person: the record as stored (repo, id, type, recommendation, reason, note, checked, revision, by, login, instance, at), plus requested and refusals when an approval was refused - by the hive's own check when the record arrived, or by the board's re-check when the row is read (the stored record itself keeps what was stored). Absent when the item carries no standing record, or the record is void because the item's revision moved or it stopped asking."
                           },
                           "linked_pr": {
                             "type": "integer"
@@ -8972,6 +8972,289 @@
         }
       }
     },
+    "/api/stage-tracker/flow": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "The Flow card's numbers for a repository, workflow, end user or author",
+        "description": "Narrows the Flow card. Without a query the caller's saved choice is used. Nothing falls back to the numbers without a filter.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A watched repository, with or without its organization"
+          },
+          {
+            "name": "workflow",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A workflow in use, as options.workflows names it"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "end-user",
+                "internal"
+              ]
+            },
+            "description": "End user: opened by a person Customers tags end-user, or a change that closes such an issue"
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hive",
+                "contributor"
+              ]
+            },
+            "description": "Who wrote it, by an issue's origin label"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The numbers for the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filter": {
+                      "type": "object"
+                    },
+                    "saved": {
+                      "type": "boolean",
+                      "description": "The account has chosen before, All included"
+                    },
+                    "gone": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Saved choices the hive has no longer"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "workflows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "end_users": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "view": {
+                      "type": "object",
+                      "description": "Absent when nothing is chosen. A null number is not known, never 0",
+                      "properties": {
+                        "say": {
+                          "type": "object"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "produced": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "merged": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "untold": {
+                          "type": "integer",
+                          "description": "Events of the last hour the hive cannot place"
+                        },
+                        "series": {
+                          "type": "object"
+                        },
+                        "queue": {
+                          "type": "object"
+                        },
+                        "began": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the record that splits the past was started"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown workflow, for or author"
+          },
+          "404": {
+            "description": "The hive does not watch this repository"
+          },
+          "503": {
+            "description": "The hive has not read the repositories yet"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Save the caller's Flow card filter",
+        "description": "Saves the caller's own choice and answers as the GET does. An empty field is all.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "for": {
+                    "type": "string",
+                    "enum": [
+                      "end-user",
+                      "internal"
+                    ]
+                  },
+                  "author": {
+                    "type": "string",
+                    "enum": [
+                      "hive",
+                      "contributor"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The numbers for the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filter": {
+                      "type": "object"
+                    },
+                    "saved": {
+                      "type": "boolean",
+                      "description": "The account has chosen before, All included"
+                    },
+                    "gone": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Saved choices the hive has no longer"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "workflows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "end_users": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "view": {
+                      "type": "object",
+                      "description": "Absent when nothing is chosen. A null number is not known, never 0",
+                      "properties": {
+                        "say": {
+                          "type": "object"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "produced": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "merged": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "untold": {
+                          "type": "integer",
+                          "description": "Events of the last hour the hive cannot place"
+                        },
+                        "series": {
+                          "type": "object"
+                        },
+                        "queue": {
+                          "type": "object"
+                        },
+                        "began": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the record that splits the past was started"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown workflow, for or author"
+          },
+          "404": {
+            "description": "The hive does not watch this repository"
+          },
+          "503": {
+            "description": "The hive has not read the repositories yet"
+          },
+          "500": {
+            "description": "The choice was not saved"
+          }
+        }
+      }
+    },
     "/api/flow-worker-health": {
       "get": {
         "tags": [
@@ -8982,6 +9265,168 @@
         "responses": {
           "200": {
             "description": "The health line and its facts"
+          }
+        }
+      }
+    },
+    "/api/producers/repo-weights": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "How producers are spread over the repositories",
+        "description": "The weight of every managed repository, the inputs behind it with their sources, and a one-line reason (hivecommons/hive#28991). Read by the producers' answer, the worker autoscaler and the Flow panel. Works from what the hive holds and never calls a forge. state off: the setting is off, and weights and shares are only what it would do. state learning: nothing to weigh by yet, and they are left out.",
+        "responses": {
+          "200": {
+            "description": "The weights",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "message",
+                    "opened_window_minutes",
+                    "issues_opened",
+                    "repos"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "learning",
+                        "on"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "as_of": {
+                      "type": "string",
+                      "description": "When the board was read.",
+                      "format": "date-time"
+                    },
+                    "opened_window_minutes": {
+                      "type": "integer",
+                      "description": "The time issues_opened covers."
+                    },
+                    "issues_opened": {
+                      "type": "integer",
+                      "description": "Issues opened in every repository."
+                    },
+                    "repos": {
+                      "type": "array",
+                      "description": "Highest share first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "repo",
+                          "state",
+                          "held_back",
+                          "reason",
+                          "issues_opened",
+                          "open_issues",
+                          "inputs"
+                        ],
+                        "properties": {
+                          "repo": {
+                            "type": "string",
+                            "description": "owner/name."
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "not_measured gets an equal part; paused gets none.",
+                            "enum": [
+                              "measured",
+                              "not_measured",
+                              "paused"
+                            ]
+                          },
+                          "weight": {
+                            "type": "number",
+                            "description": "0 to 1. Absent while learning."
+                          },
+                          "share": {
+                            "type": "number",
+                            "description": "The part of producer turns to aim for, 0 to 1. Absent while learning."
+                          },
+                          "held_back": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "description": "One sentence in plain words."
+                          },
+                          "issues_opened": {
+                            "type": "integer",
+                            "description": "Issues really opened in opened_window_minutes, by anybody."
+                          },
+                          "issues_opened_share": {
+                            "type": "number",
+                            "description": "Their part of all issues opened. Absent when none were."
+                          },
+                          "open_issues": {
+                            "type": "integer",
+                            "description": "Every open issue."
+                          },
+                          "inputs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "key",
+                                "measure",
+                                "record"
+                              ],
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "description": "in_flight, merges_per_hour, checks_minutes, review_minutes or changes_opened_at. An input that is not known is left out."
+                                },
+                                "value": {
+                                  "type": "number",
+                                  "description": "Absent for a moment, which has at instead."
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "description": "The moment, for changes_opened_at.",
+                                  "format": "date-time"
+                                },
+                                "unit": {
+                                  "type": "string"
+                                },
+                                "measure": {
+                                  "type": "string",
+                                  "description": "What was measured."
+                                },
+                                "window_minutes": {
+                                  "type": "integer",
+                                  "description": "The time covered."
+                                },
+                                "samples": {
+                                  "type": "integer",
+                                  "description": "The number of items behind the figure."
+                                },
+                                "record": {
+                                  "type": "string",
+                                  "description": "The record it is from."
+                                },
+                                "as_of": {
+                                  "type": "string",
+                                  "description": "When it was read or worked out.",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -25371,6 +25816,49 @@
         }
       }
     },
+    "/api/contribute/relay-peers": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Connected relay peers",
+        "description": "Read-only name + relay-capability projection of the connected fleet that the Settings > Extensions tab hydrates (#28841): one row per connection carrying the contributor's public name (GitHub username, else contributor id) and the relay capabilities declared at handshake, and nothing else. Walks no PR index and builds no work rows, so it stays a few hundred bytes however loaded the fleet is. Carries strictly less than the public fleet snapshot it projects, so it needs no viewer gating.",
+        "responses": {
+          "200": {
+            "description": "Connected relay peers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "peers": {
+                      "type": "array",
+                      "description": "One row per connected relay.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "description": "The relay's public identity: the contributor's GitHub username, or their contributor id when the profile carries no username. Empty when the connection has no profile yet; the caller renders \"peer\" then."
+                          },
+                          "capabilities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Copy of the handshake-declared relay capabilities (ext-exec/*, run-stage, ...), the same values the fleet rows publish. Absent for a relay that declared none."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/announcement": {
       "put": {
         "tags": [
@@ -27130,6 +27618,15 @@
             "description": "Hive agent role the turn runs as, for example quality or sec-check."
           },
           {
+            "name": "repos",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated owner/name repositories the worker may work on. Needed for repo_weighting."
+          },
+          {
             "name": "peek",
             "in": "query",
             "required": false,
@@ -27316,6 +27813,26 @@
                           "type": "string",
                           "format": "date-time",
                           "description": "When the role last asked whether it may run."
+                        }
+                      }
+                    },
+                    "repo_weighting": {
+                      "type": "object",
+                      "description": "Where this turn works, drawn by how much room each repository has (governor.producer_repo_weighting). Present only on an allowed turn of a producing role, when repos was sent and the weights apply. Absent: the worker rotates over its own list.",
+                      "properties": {
+                        "focus_order": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "One repository per pass of the turn. The same one may come up twice."
+                        },
+                        "repos": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The repositories the prompt names."
                         }
                       }
                     },
@@ -31653,24 +32170,48 @@
         "tags": [
           "Experiment Lab"
         ],
-        "summary": "Abort the active Nous experiment",
-        "description": "Marks the current experiment as aborted. Requires owner role.",
+        "summary": "Stop the running Nous experiment",
+        "description": "Owner only. The Experiment Lab's Reject and Stop Experiment buttons (#28844). Before #28844 this route only wrote an audit entry and answered \"aborted\" while stopping nothing. It now stops what the lab runs: a pending gate is answered with \"abort\" (the decision the external experiment agent polls for), and the active campaign is paused — the same move PATCH /api/nous/campaigns/{id} {\"action\":\"pause\"} makes — so the lab stops observing it and its scope is released until it is resumed. Nothing in this repository can withdraw a repo change the agent already opened; the response says what was actually stopped, not \"withdrawn\".",
         "responses": {
           "200": {
-            "description": "Aborted",
+            "description": "What the abort stopped",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
                     "status": {
                       "type": "string",
                       "example": "aborted"
+                    },
+                    "gateAborted": {
+                      "type": "boolean",
+                      "description": "True when a pending gate was answered with \"abort\"; false when no gate was pending or recording the decision failed."
+                    },
+                    "paused": {
+                      "type": "boolean",
+                      "description": "True when the active campaign was paused; false when no running campaign existed, so there was nothing to stop."
+                    },
+                    "campaign": {
+                      "type": "object",
+                      "description": "Present only when a campaign was paused. The paused campaign, the same view PATCH /api/nous/campaigns/{id} returns: id, question, hypothesis, status (paused), startedAt, snapshots (observed since start), target (672), percent, complete, targetExplainer (\"≈ 7 days of observations (4/hour)\"), version, restartedFrom, scope {repos, intervention, tags, hiveWide}. A paused campaign is not archived, so it carries no endedAt and no outcome fields (experiments, principles, results), and no lifecycle stage."
                     }
                   }
                 }
               }
             }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Nous not configured, or the active campaign vanished before it could be paused"
+          },
+          "500": {
+            "description": "Pausing the active campaign failed; a gate decision already recorded (if any) stands."
           }
         }
       }
@@ -39135,6 +39676,504 @@
           },
           "500": {
             "description": "Review dispatch state unreadable"
+          }
+        }
+      }
+    },
+    "/api/news": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Newest Hive News edition and the archive",
+        "description": "The newest daily edition that can be read, the list of every stored edition (newest first) and when the next one is due. edition is null until the first is published. enabled is false when dashboard.news.enabled is false. Reads stored files only; no request reaches a code host.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "next_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "edition": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "end": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "generated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "generated_from": {
+                          "type": "integer"
+                        },
+                        "late": {
+                          "type": "boolean"
+                        },
+                        "headline": {
+                          "type": "string"
+                        },
+                        "overview": {
+                          "type": "string"
+                        },
+                        "counts": {
+                          "type": "object",
+                          "properties": {
+                            "merged": {
+                              "type": "integer"
+                            },
+                            "open": {
+                              "type": "integer"
+                            },
+                            "reported": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "lead": {
+                          "type": "string"
+                        },
+                        "highlights": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "themes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "theme": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "stories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "repos": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "repo": {
+                                "type": "string"
+                              },
+                              "private": {
+                                "type": "boolean"
+                              },
+                              "counts": {
+                                "type": "object",
+                                "properties": {
+                                  "merged": {
+                                    "type": "integer"
+                                  },
+                                  "open": {
+                                    "type": "integer"
+                                  },
+                                  "reported": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              "stories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "has_private": {
+                          "type": "boolean"
+                        },
+                        "stories": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "theme": {
+                                "type": "string"
+                              },
+                              "headline": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "why": {
+                                "type": "string"
+                              },
+                              "repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "private": {
+                                "type": "boolean"
+                              },
+                              "counts": {
+                                "type": "object",
+                                "properties": {
+                                  "merged": {
+                                    "type": "integer"
+                                  },
+                                  "open": {
+                                    "type": "integer"
+                                  },
+                                  "reported": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "repo": {
+                                      "type": "string"
+                                    },
+                                    "number": {
+                                      "type": "integer"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "url": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "merged",
+                                        "open",
+                                        "reported"
+                                      ]
+                                    },
+                                    "at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "archive": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "late": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/news/{year}/{month}/{day}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "One day's Hive News edition",
+        "description": "The edition stored for a day. A stored edition never changes. private marks a story made from a private repository, and has_private an edition that holds one.",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "end": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "generated_from": {
+                      "type": "integer"
+                    },
+                    "late": {
+                      "type": "boolean"
+                    },
+                    "headline": {
+                      "type": "string"
+                    },
+                    "overview": {
+                      "type": "string"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "merged": {
+                          "type": "integer"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "reported": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "lead": {
+                      "type": "string"
+                    },
+                    "highlights": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "themes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "theme": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "stories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "private": {
+                            "type": "boolean"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "stories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "has_private": {
+                      "type": "boolean"
+                    },
+                    "stories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "theme": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "why": {
+                            "type": "string"
+                          },
+                          "repos": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "private": {
+                            "type": "boolean"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "merged",
+                                    "open",
+                                    "reported"
+                                  ]
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a date"
+          },
+          "404": {
+            "description": "No edition for this day, or Hive News is off"
           }
         }
       }
@@ -46858,6 +47897,14 @@
                   "override_reason": {
                     "type": "string",
                     "description": "approve, merge-now and queue-merge on a pull request with an open change request from a reviewer with write access: the operator's reason for proceeding anyway. Without it the decision is answered 409 with status changes-requested, the open change requests (reviewer, review_id) and needs_override_reason true. With it the override is recorded for exactly those change requests and audited as repo_item_decision_changes_requested_override with the reason."
+                  },
+                  "head": {
+                    "type": "string",
+                    "description": "The revision the caller saw. With approve on a pull request the approval is refused with 409 when there are newer commits."
+                  },
+                  "bulk": {
+                    "type": "string",
+                    "description": "approve only: names one press of the Flow panel's Approve button (at most 40 letters, digits and hyphens). Such an approval needs head and goes through only while the adjudicator recommends approving that revision, else 409. Without head, with override_reason, with another decision or for an issue it is answered 400."
                   }
                 }
               }
@@ -46910,7 +47957,7 @@
             "description": "Repository write permission required"
           },
           "409": {
-            "description": "The issue is not parked for a decision"
+            "description": "The issue is not parked for a decision, the pull request has newer commits than head, the item is no longer on the board, or the adjudicator does not recommend a bulk approval"
           },
           "502": {
             "description": "GitHub mutation failed"
@@ -49440,6 +50487,26 @@
             "description": "Linux targets only: zip returns the installable archive (.plasmoid for KDE, .zip for GNOME) of exactly one widget instead of JSON."
           },
           {
+            "name": "widget",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One named widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) instead of the combined widget. Linux targets: mutually exclusive with widgets= and selects exactly one — with format=zip, the widget whose archive is returned. macOS target: cannot be combined with per_panel, and panels= applies to hive-status only."
+          },
+          {
+            "name": "opacity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 40,
+              "maximum": 100
+            },
+            "description": "KDE target only: the plasmoid cards' default opacity, 40 to 100 in steps of 10 (default 100). Any other value is a 400."
+          },
+          {
             "name": "skin",
             "in": "query",
             "required": false,
@@ -49474,99 +50541,133 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "hiveUrl": {
-                      "type": "string"
-                    },
-                    "token": {
-                      "type": "string",
-                      "description": "The freshly minted widget token plaintext, shown once like the mint endpoint."
-                    },
-                    "rotated": {
-                      "type": "boolean",
-                      "description": "True when a previous widget token existed and was replaced."
-                    },
-                    "skin": {
-                      "type": "string"
-                    },
-                    "files": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "contents": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "createdAt": {
-                      "type": "string"
-                    },
-                    "target": {
-                      "type": "string",
-                      "description": "Linux targets: kde or gnome."
-                    },
-                    "widgets": {
-                      "type": "array",
-                      "description": "Linux targets: one entry per exported widget.",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "widget": {
-                            "type": "string"
-                          },
-                          "keyId": {
-                            "type": "string"
-                          },
-                          "keyName": {
-                            "type": "string"
-                          },
-                          "token": {
-                            "type": "string",
-                            "description": "The new Linux widget key plaintext, shown once."
-                          },
-                          "packageName": {
-                            "type": "string"
-                          },
-                          "packageId": {
-                            "type": "string"
-                          },
-                          "files": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "name": {
-                                  "type": "string"
-                                },
-                                "contents": {
-                                  "type": "string"
-                                }
-                              }
-                            }
-                          },
-                          "installCommand": {
-                            "type": "string",
-                            "description": "One shell line that installs the widget with kpackagetool6 or gnome-extensions."
-                          }
-                        }
-                      }
-                    },
-                    "keysUsed": {
-                      "type": "integer"
-                    },
-                    "keysMax": {
-                      "type": "integer"
-                    }
-                  }
+                  "$ref": "#/components/schemas/WidgetExport"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel, target, widget, format or name, or a Linux desktop whose widgets are not available"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          },
+          "404": {
+            "description": "Unknown pinned skin (Linux targets)"
+          },
+          "409": {
+            "description": "The hive already holds the maximum number of Linux widget keys; nothing was created"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Export a ready Übersicht widget (POST)",
+        "description": "Owner only. The POST spelling of the GET export above — the same parameters and the same response — for the writes the dashboard's own export dialog makes: minting rotates the hive's single widget token, so the dialog asks first and sends a POST instead of a GET (#28844). API clients can keep using the GET.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht", "kde", "gnome"]
+            },
+            "description": "Widget target: ubersicht (macOS, the default), kde (KDE Plasma 6 plasmoids) or gnome (GNOME Shell 45+ extensions)."
+          },
+          {
+            "name": "widgets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Linux targets only: comma-separated widgets (hive-status, activity, activity-detail, contributors, cost, customers, governor) or all. Default: all."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Linux targets only: key name prefix; each key is named '<name> · <widget>'. Default: the desktop's name (KDE or GNOME)."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["zip"]
+            },
+            "description": "Linux targets only: zip returns the installable archive (.plasmoid for KDE, .zip for GNOME) of exactly one widget instead of JSON."
+          },
+          {
+            "name": "widget",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One named widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) instead of the combined widget. Linux targets: mutually exclusive with widgets= and selects exactly one — with format=zip, the widget whose archive is returned. macOS target: cannot be combined with per_panel, and panels= applies to hive-status only."
+          },
+          {
+            "name": "opacity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 40,
+              "maximum": 100
+            },
+            "description": "KDE target only: the plasmoid cards' default opacity, 40 to 100 in steps of 10 (default 100). Any other value is a 400."
+          },
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin into the widget; default follow (track the hive's current look)."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          },
+          {
+            "name": "per_panel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "description": "When 1, return one widget file per panel instead of one combined widget."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget export",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WidgetExport"
                 }
               },
               "application/zip": {
@@ -69496,6 +70597,101 @@
           },
           "error": {
             "type": "string"
+          }
+        }
+      },
+      "WidgetExport": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "hiveUrl": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "The freshly minted widget token plaintext, shown once like the mint endpoint."
+          },
+          "rotated": {
+            "type": "boolean",
+            "description": "True when a previous widget token existed and was replaced."
+          },
+          "skin": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "contents": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "Linux targets: kde or gnome."
+          },
+          "widgets": {
+            "type": "array",
+            "description": "Linux targets: one entry per exported widget.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "widget": {
+                  "type": "string"
+                },
+                "keyId": {
+                  "type": "string"
+                },
+                "keyName": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string",
+                  "description": "The new Linux widget key plaintext, shown once."
+                },
+                "packageName": {
+                  "type": "string"
+                },
+                "packageId": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "contents": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "installCommand": {
+                  "type": "string",
+                  "description": "One shell line that installs the widget with kpackagetool6 or gnome-extensions."
+                }
+              }
+            }
+          },
+          "keysUsed": {
+            "type": "integer"
+          },
+          "keysMax": {
+            "type": "integer"
           }
         }
       }

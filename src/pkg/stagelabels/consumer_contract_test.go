@@ -10,8 +10,19 @@ import (
 	"github.com/hivecommons/hive/pkg/gfi"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/hivelitequeue"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
+
+// stagelabels cannot import prstage (prstage imports this package), so the
+// fence's file list exists twice. The two copies must stay equal: a PR held
+// only for a rule file or a golden file is told the same classes wherever
+// the fence is named (hivecommons/hive#28724).
+func TestFencedFileListMatchesPrstage(t *testing.T) {
+	if stagelabels.FencedFileList != prstage.FencedFileList {
+		t.Fatalf("stagelabels.FencedFileList = %q, prstage.FencedFileList = %q: the two copies of the fence's file list drifted", stagelabels.FencedFileList, prstage.FencedFileList)
+	}
+}
 
 func TestClaimLabelsMatchStages(t *testing.T) {
 	if got := stagelabels.Claimed.Label(); got != claims.LabelClaimed {

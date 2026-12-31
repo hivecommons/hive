@@ -376,17 +376,21 @@
       </div>`;
     }
 
+    // loadExtensionRelayStatus reads /api/contribute/relay-peers, the small
+    // name + relay-capability projection of the fleet built for this tab. It
+    // used to fetch the whole /api/contribute/fleet snapshot (megabytes of
+    // work rows, prompt previews and policy) to show this short list.
     async function loadExtensionRelayStatus() {
       try {
-        const res = await fetch('/api/contribute/fleet');
+        const res = await fetch('/api/contribute/relay-peers');
         const data = await res.json();
-        const peers = Array.isArray(data.clankers) ? data.clankers : [];
+        const peers = Array.isArray(data.peers) ? data.peers : [];
         ['ext-exec/flue','ext-exec/omp','run-stage','*'].forEach(cap => {
           const id = 'ext-peers-' + cap.replace(/[^a-zA-Z0-9_-]/g,'-');
           const el = document.getElementById(id);
           if (!el) return;
-          const rows = peers.filter(p => cap === '*' || (((p.capabilities || {}).relay_capabilities || []).includes(cap)));
-          el.innerHTML = rows.length ? rows.map(p => `${esc(p.github_username || p.contributor_id || 'peer')} <span class="status-badge">${esc(((p.capabilities || {}).relay_capabilities || []).join(', ') || 'no capabilities')}</span>`).join('<br>') : 'None connected.';
+          const rows = peers.filter(p => cap === '*' || ((p.capabilities || []).includes(cap)));
+          el.innerHTML = rows.length ? rows.map(p => `${esc(p.name || 'peer')} <span class="status-badge">${esc((p.capabilities || []).join(', ') || 'no capabilities')}</span>`).join('<br>') : 'None connected.';
         });
       } catch (e) {
         document.querySelectorAll('[id^="ext-peers-"]').forEach(el => el.textContent = 'Unable to load relay fleet.');
@@ -614,7 +618,7 @@
     // what the merge engine does right now, printed beside the toggle so a
     // saved "on" the engine has not picked up does not read as on.
     function trainPullRequestSettingsHtml(saved, staged, live) {
-      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s' }, saved || {}, staged || {});
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s', partner_wait: '10m0s', only_when_faster: true, single_merge_time: '1m0s', min_saving: '2m0s' }, saved || {}, staged || {});
       const list = items => esc((Array.isArray(items) ? items : []).join(', '));
       const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
       return `
@@ -626,6 +630,7 @@
             </div>
             <p class="am-trusted-authors-note" id="am-train-pr-live" data-live-state="${esc(String((live && live.state) || ''))}">The next ready pull requests are merged onto the base on a temporary branch, tested once together, and landed exactly as tested.${live && live.text ? ` <strong>Now: ${esc(String(live.text))}.</strong>` : ''}</p>
             <p class="am-trusted-authors-note">Before you turn this on: while a train pull request is open, every other pull request on that base waits behind it. If anything else merges into the base meanwhile, for example a merge bot that acts on labels, the train pull request is thrown away and built and tested again.</p>
+            <p class="am-trusted-authors-note">It is faster only if pull requests per train x 60 / minutes of CI is more than you merge per hour now, and that many are ready most of the time. With a bot that merges about one a minute, such as Prow Tide, trains of 8 need CI under 8 minutes. Otherwise this makes merging slower.</p>
           </div>
           <div class="config-field">
             <label for="am-train-pr-repos">Train pull request repositories ${yamlHint('auto_merge.train_pull_request.repos[]')} ${help('Train pull request repositories', `Comma-separated owner/repo names from project.repos. Empty means every watched repository.`)}</label>
@@ -662,6 +667,25 @@
               <label for="am-train-pr-member-wait">Wait for a member's own checks ${yamlHint('auto_merge.train_pull_request.member_wait')} ${help('Wait for a member&apos;s own checks', `How long an open train pull request waits when the checks of one of its pull requests are running again. Past it that pull request leaves and the train is built again without it. Keep it short: while a train is open, every other merge on the base waits.`)}</label>
               <input data-ux-tier="advanced" id="am-train-pr-member-wait" type="text" value="${esc(String(v.member_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="member_wait" data-arg-types="s,w">
               <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-partner-wait">Wait for a second pull request ${yamlHint('auto_merge.train_pull_request.partner_wait')} ${help('Wait for a second pull request', `How long a ready pull request waits in line for a second one to share a train with. Past it, it merges alone. The wait counts from green checks and stands still while a train is open.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-partner-wait" type="text" value="${esc(String(v.partner_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="partner_wait" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
+            </div>
+            <div class="config-toggle">
+              <div data-ux-tier="advanced" class="config-toggle-switch ${v.only_when_faster ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="train-pull-request" data-arg2="only_when_faster" data-prevent="1" data-section="train-pull-request" data-key="only_when_faster" role="switch" tabindex="0" aria-label="Open a train only when it is faster" aria-checked="${v.only_when_faster ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Open a train only when it is faster (default ON) ${yamlHint('auto_merge.train_pull_request.only_when_faster')} ${help('Open a train only when it is faster', `The hive compares how long a train would take with merging the ready pull requests one at a time, from how long checks took lately, how many are ready and how many share files. While a train would be slower, pull requests merge one at a time as with trains off. The merge queue header says which and why.`)}</span>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-single">Time for one merge ${yamlHint('auto_merge.train_pull_request.single_merge_time')} ${help('Time for one merge', `How long one merge takes when nothing has to be tested again. A merge bot such as Prow Tide lands about one a minute.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-single" type="text" value="${esc(String(v.single_merge_time))}" placeholder="1m" data-change-action="markDirtyTrainPullRequest" data-arg0="single_merge_time" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 1m; empty uses the default (1m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-saving">Time a train must save ${yamlHint('auto_merge.train_pull_request.min_saving')} ${help('Time a train must save', `How much sooner a train must land the ready pull requests before the hive opens one.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-saving" type="text" value="${esc(String(v.min_saving))}" placeholder="2m" data-change-action="markDirtyTrainPullRequest" data-arg0="min_saving" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 2m; empty uses the default (2m).</p>
             </div>
           </details>`;
     }
@@ -731,7 +755,7 @@
       const amContributorLaneScopeOptions = amContributorLaneScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneScope ? ' selected' : ''}>${esc(amContributorLaneScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScope = typeof amContributorLane.workflow_fence_scope === 'string' && amContributorLane.workflow_fence_scope ? amContributorLane.workflow_fence_scope : 'all';
       const amContributorLaneFenceScopes = Array.isArray(amContributorLane.workflow_fence_scopes) && amContributorLane.workflow_fence_scopes.length ? amContributorLane.workflow_fence_scopes : ['all','human_merge_paths'];
-      const amContributorLaneFenceScopeLabel = { all: "all — every workflow / action file edit", human_merge_paths: "human_merge_paths — only workflow / action files listed in Human-merge paths" };
+      const amContributorLaneFenceScopeLabel = { all: "all — every fenced file edit (workflow / action, boundary-rule and golden files)", human_merge_paths: "human_merge_paths — only fenced files listed in Human-merge paths" };
       const amContributorLaneFenceScopeOptions = amContributorLaneFenceScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneFenceScope ? ' selected' : ''}>${esc(amContributorLaneFenceScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScopeRepos = Array.isArray(amContributorLane.workflow_fence_scope_repos) ? amContributorLane.workflow_fence_scope_repos : [];
       const amContributorLaneFenceScopeReposText = amContributorLaneFenceScopeRepos.length ? amContributorLaneFenceScopeRepos.map(o => `<code>${esc(o.repo)}</code>: <code>${esc(o.workflow_fence_scope)}</code>`).join(', ') : 'none';
@@ -1111,7 +1135,7 @@
                 </div>
               </div>
               <div class="config-field">
-                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits .github/workflows/** or .github/actions/** once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
+                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits a fenced file (.github/workflows/** or .github/actions/**, the workflow boundary guard's rule files, or the pinned workflow golden files) once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
                 <div class="config-toggle">
                   <div id="am-contributor-lane-owner-approval-workflow-fence" class="config-toggle-switch ${amContributorLaneWorkflowApproval ? 'on' : ''}" data-action="gh103" role="switch" aria-checked="${amContributorLaneWorkflowApproval ? 'true' : 'false'}"></div>
                   <span class="config-toggle-label">Merge owner-approved workflow-file PRs ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Merge owner-approved workflow-file PRs', `YAML: auto_merge.contributor_lane.owner_approval_releases_workflow_fence. If you approved it, the hive merges it; a stale approval re-arms the fence on the next push, but the hive's own update-branch keeps it.`)}</span>
@@ -1124,7 +1148,7 @@
               <p class="am-trusted-authors-note">A contributor's trust is a property of the person, not the repository: with <code>hive</code>, nine clean merges in the main repo also admit their first PR to a docs repo.</p>
             </div>
             <div class="config-field mt-4">
-              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which CI workflow / action edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed workflow file always trips it. Held fork CI runs are still never approved for a workflow edit, and Sentinel and the tests-removed fence still apply.`)}</label>
+              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions, the workflow boundary guard's rule files, and the pinned workflow golden files. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed fenced file always trips it. Held fork CI runs are still never approved for a fenced-file edit, and Sentinel and the tests-removed fence still apply.`)}</label>
               <select id="am-contributor-lane-workflow-fence-scope" data-change-action="gh104">${amContributorLaneFenceScopeOptions}</select>
               <p class="am-trusted-authors-note">With <code>human_merge_paths</code>, list every workflow, reusable workflow and local action your release workflows use in Human-merge paths: an edit to an unlisted one merges after review without an owner's approval.</p>
               <p class="am-trusted-authors-note">Per-repository overrides: ${amContributorLaneFenceScopeReposText}. A listed repository uses its own scope; this setting does not apply to it.</p>
@@ -1132,7 +1156,7 @@
             <div class="config-field mt-4" id="am-fence-scope-repos">
               <label>Workflow fence scope per repository ${yamlHint('project.repo_policies[].workflow_fence_scope')} ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope per repository', `Gives one repository its own workflow fence scope, so you can loosen the fence only where that repository's maintainer agrees. hive-wide (the default) follows Workflow fence scope above; all or human_merge_paths replaces it for that repository alone, and a later change to the hive-wide scope does not reach it. Choose hive-wide again to clear the override. human_merge_paths still keeps the full fence in a repository with no Human-merge paths. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
               ${amProjectRepos.length ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Scope</th><th>Human-merge paths</th></tr></thead><tbody>${amFenceRepoRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
-              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets workflow edits outside its Human-merge paths merge without an owner Approve.</p>
+              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets fenced-file edits outside its Human-merge paths merge without an owner Approve.</p>
             </div>
             <div class="config-field mt-4">
               <label for="am-contributor-lane-exclude-labels">Excluded labels</label>
