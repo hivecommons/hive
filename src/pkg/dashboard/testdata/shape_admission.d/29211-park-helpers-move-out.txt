@@ -1,0 +1,6 @@
+root-files +1
+stage_tracker_park.go holds what the go-file-size ratchet moved out of
+stage_tracker_ask_policy.go (9f2f9e3): stageTrackerPark and the predicates it
+reads (#29211). Line moves only, no behaviour change; the moved helpers keep
+their unexported package types (StageTrackerItem, simpleStage*, trackerNumber*),
+which cannot leave the package root for a subpackage.

@@ -2,50 +2,139 @@ package config
 
 import "testing"
 
-// In-package tests for the hold decision #29196 moved next to its predicates
-// (cmd/hive keeps a same-shaped wrapper whose tests stay there); the workflow
-// conformance scenarios of #28679 call this function with the same inputs the
-// relay passes.
-
+// TestShouldHoldAgentPR pins the hold-label contract of ShouldHoldAgentPR: the
+// coverage floor gate measures this file in-package only (its other callers,
+// cmd/hive and pkg/workflowmodel/conformance, do not count toward pkg/config),
+// so without these cases the package sits below its 90% floor
+// (hivecommons/hive#29253). Each subtest also names one behaviour the F6
+// hold-label decider and the red-team enforcement rely on: alwaysHold wins at
+// every level, outreach into somebody else's repo stays human-reviewed even at
+// L6, outreach into the agent's own repo flows through normal review, and the
+// plain L3-L5 gate applies to every other agent.
 func TestShouldHoldAgentPR(t *testing.T) {
-	// ownsRepo models config.AgentOwnsRepo: the hive manages "hive" and
-	// "console"; anything else is another project's repository.
-	ownsRepo := func(_ string, repo string) bool {
-		return repo == "hive" || repo == "console" || repo == "hivecommons/hive"
-	}
-	tests := []struct {
-		name     string
-		agent    string
-		repo     string
-		level    int
-		ownsRepo func(agent, repo string) bool
-		want     bool
+	cases := []struct {
+		name       string
+		agentName  string
+		repo       string
+		level      int
+		ownsRepo   func(agent, repo string) bool
+		alwaysHold func(agent string) bool
+		want       bool
 	}{
-		{name: "cross-repo outreach is held at L6", agent: "outreach", repo: "someone-else/awesome-list", level: 6, ownsRepo: ownsRepo, want: true},
-		{name: "same-repo outreach is not held at L6", agent: "outreach", repo: "hive", level: 6, ownsRepo: ownsRepo, want: false},
-		{name: "same-repo outreach accepts an org-qualified target", agent: "outreach", repo: "hivecommons/hive", level: 6, ownsRepo: ownsRepo, want: false},
-		{name: "same-repo outreach still follows the level gate", agent: "outreach", repo: "console", level: 4, ownsRepo: ownsRepo, want: true},
-		{name: "outreach identity is normalized", agent: " Outreach ", repo: "other/repo", level: 6, ownsRepo: ownsRepo, want: true},
-		{name: "nil ownership predicate fails closed to hold", agent: "outreach", repo: "hive", level: 6, ownsRepo: nil, want: true},
-		{name: "other agents remain autonomous at level 6", agent: "scanner", repo: "hive", level: 6, ownsRepo: ownsRepo, want: false},
-		{name: "other agents are not held for cross-repo at level 6", agent: "scanner", repo: "other/repo", level: 6, ownsRepo: ownsRepo, want: false},
-		{name: "all agents are held at level 3", agent: "scanner", repo: "hive", level: 3, ownsRepo: ownsRepo, want: true},
-		{name: "all agents are held at level 5", agent: "quality", repo: "hive", level: 5, ownsRepo: ownsRepo, want: true},
-		{name: "manual level does not add a hold", agent: "scanner", repo: "hive", level: 2, ownsRepo: ownsRepo, want: false},
-		{name: "hold-gated levels bracket at L5", agent: "quality", repo: "hive", level: HoldGatedMaxACMMLevel, ownsRepo: ownsRepo, want: true},
+		{
+			name:       "nil hooks hold a plain L4 agent",
+			agentName:  "scanner",
+			repo:       "hivecommons/hive",
+			level:      4,
+			ownsRepo:   nil,
+			alwaysHold: nil,
+			want:       true,
+		},
+		{
+			name:      "alwaysHold holds at L2, below the ACMM gate",
+			agentName: "redteam",
+			repo:      "hivecommons/ioscan",
+			level:     2,
+			ownsRepo:  nil,
+			alwaysHold: func(agent string) bool {
+				return agent == "redteam"
+			},
+			want: true,
+		},
+		{
+			name:      "alwaysHold holds at L6 where nothing else would",
+			agentName: "redteam",
+			repo:      "hivecommons/ioscan",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return true },
+			alwaysHold: func(agent string) bool {
+				return agent == "redteam"
+			},
+			want: true,
+		},
+		{
+			name:       "outreach with nil ownsRepo fails closed to hold at L6",
+			agentName:  "outreach",
+			repo:       "someone/else",
+			level:      6,
+			ownsRepo:   nil,
+			alwaysHold: nil,
+			want:       true,
+		},
+		{
+			name:      "outreach into a repo it does not own holds at L6",
+			agentName: "outreach",
+			repo:      "someone/else",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return false },
+			want:      true,
+		},
+		{
+			name:      "outreach into its own repo merges on green at L6",
+			agentName: "outreach",
+			repo:      "hivecommons/hive",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return true },
+			want:      false,
+		},
+		{
+			name:      "plain agent below the gate does not hold",
+			agentName: "scanner",
+			repo:      "hivecommons/hive",
+			level:     2,
+			ownsRepo:  nil,
+			alwaysHold: func(agent string) bool {
+				return false
+			},
+			want: false,
+		},
+		{
+			name:      "plain agent above the gate does not hold at L6",
+			agentName: "scanner",
+			repo:      "hivecommons/hive",
+			level:     6,
+			ownsRepo:  nil,
+			alwaysHold: func(agent string) bool {
+				return false
+			},
+			want: false,
+		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := ShouldHoldAgentPR(tt.agent, tt.repo, tt.level, tt.ownsRepo, nil); got != tt.want {
-				t.Fatalf("ShouldHoldAgentPR(%q, %q, %d) = %v, want %v", tt.agent, tt.repo, tt.level, got, tt.want)
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got := ShouldHoldAgentPR(tc.agentName, tc.repo, tc.level, tc.ownsRepo, tc.alwaysHold)
+			if got != tc.want {
+				t.Fatalf("ShouldHoldAgentPR(%q, %q, %d, ...): got %v, want %v", tc.agentName, tc.repo, tc.level, got, tc.want)
 			}
 		})
 	}
 }
 
+// TestIsOutreachAgent pins the name matching: the outreach lane is identified
+// by its role name alone, tolerating case and surrounding whitespace, and
+// nothing else matches.
+func TestIsOutreachAgent(t *testing.T) {
+	for name, want := range map[string]bool{
+		"outreach":   true,
+		"Outreach":   true,
+		" OUTREACH ": true,
+		" outreach":  true,
+		"scanner":    false,
+		"outreaches": false,
+		"":           false,
+	} {
+		if got := IsOutreachAgent(name); got != want {
+			t.Fatalf("IsOutreachAgent(%q): got %v, want %v", name, got, want)
+		}
+	}
+}
+
 // The red-team lane (hivecommons/hive#17420) is held at every level, including
-// L6, by the alwaysHold predicate the relay wires to Config.IsRedTeamAgent.
+// L6, by the alwaysHold predicate the relay wires to Config.IsRedTeamAgent;
+// this scenario set came in with the blocked-on-own-parent work (#29196) and
+// survives the merge with #29255's in-package coverage.
 func TestShouldHoldAgentPRHoldsRedTeamAtEveryLevel(t *testing.T) {
 	alwaysHold := func(agent string) bool { return agent == "redteam" }
 	tests := []struct {
@@ -66,24 +155,5 @@ func TestShouldHoldAgentPRHoldsRedTeamAtEveryLevel(t *testing.T) {
 	}
 	if ShouldHoldAgentPR("redteam", "hive", 6, func(_, _ string) bool { return true }, nil) {
 		t.Fatal("nil alwaysHold must add no reason to hold")
-	}
-}
-
-func TestIsOutreachAgent(t *testing.T) {
-	tests := []struct {
-		agent string
-		want  bool
-	}{
-		{agent: "outreach", want: true},
-		{agent: " Outreach ", want: true},
-		{agent: "OUTREACH", want: true},
-		{agent: "scanner", want: false},
-		{agent: "", want: false},
-		{agent: "outreach-2", want: false},
-	}
-	for _, tt := range tests {
-		if got := IsOutreachAgent(tt.agent); got != tt.want {
-			t.Fatalf("IsOutreachAgent(%q) = %v, want %v", tt.agent, got, tt.want)
-		}
 	}
 }

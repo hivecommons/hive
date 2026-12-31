@@ -1268,7 +1268,7 @@ nothing.
   *fix owed* (the review or a maintainer asked for changes on this head, [#28794](https://github.com/hivecommons/hive/issues/28794)),
   *fix pushed*,
   *stuck: needs you* (at
-  *PR in progress*: the one state outside a finished review that asks),
+  *PR in progress*, only with `decisions.one_rule.mode: off`),
   *re-running a check*,
   *12/14* (1); the Simple chevron shows the fact only where `stageTrackerSimpleLabel` keeps it
 - **Held by** — `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState`, `TestStageTrackerChevronSaysWhoIsNext`
@@ -1458,7 +1458,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`, `applyView`, `applyAdvice`, `changeView`, `drawChanges`, `undoChange`) and `SayFlow`, `AdviseFlow`, `FlowChangeLog` (Go, `pkg/autobalance`) and the apply and undo routes' refusals (`flow_apply.go`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1527,7 +1527,9 @@ Where the figures are from is in each hover and under *How we know*:
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
 a button beside the sentence:
-*Start a fix* while the base branch is red (its words below) or
+*Start a fix* while the base branch is red (its words below),
+*Run producers less often / Run producers more often* while the advice moves
+producers and the hive stands behind the plan (its words below) or
 *Request upgrade* (its words in The Flow card's upgrade words below).
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
@@ -1611,6 +1613,36 @@ The *Start a fix* button beside the sentence, while the base branch fails its ch
 - *the tracking issue could not be filed; the hive's log says why* (its refusal when every check's lookup failed, so nothing could be filed)
 - *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
 
+The advice's button beside the sentence, while the advice moves producers and
+the hive stands behind the plan (hivecommons/hive#28692). It never shows beside
+*Start a fix*: that sentence is about the base branch, and this one about the
+work in progress. Nor does a narrowed card offer it: the plan it would apply is
+the whole hive's. The owner's click is the only one the endpoint accepts:
+
+- *Run producers less often / Run producers more often* — one click applies the whole plan, every movable producer one step, by the id the hive gave it; the words say which way the advice says to move
+- *Changes how often the producers run, one step, as the advice says. It is recorded and can be undone* (its hover)
+- *Changing how often producers run…*
+- *Changed how often 3 producers run. Details says what, and it can be undone.* (the endpoint's answer line beside the button; producer runs with one)
+- *no current suggestion* (its refusal, shown beside the button, when the hive has no plan: the advice went quiet and no balancer suggestion stands)
+- *suggestion is stale* (its refusal, shown beside the button, when the id names no plan the hive stands behind any more, as when the advice changed since the answer was read; a stale one carries the current suggestion back)
+- *suggestion has no cadence changes* (its refusal, shown beside the button, when every mode the plan named was removed since the board was built)
+
+The change log in Details, under the targets (hivecommons/hive#28692), newest
+first, one *Undo* an entry. The log is kept for 30 days, but the answer that
+feeds Details carries only the last 7 days of it, so a week is what can appear:
+
+- *Changes* (its title)
+- *local changed quality in busy from 3h to 4h, Dec 31, 10:00.* (one entry: who asked, each producer in which governor mode, from which value to which, and when; someone when the hive does not say who, nothing when the entry names no change; the why the advice recorded rides along whole after the sentence)
+- *Undone by local.* (an entry's ending once it was put back; without who it says only Undone.)
+- *Undo* — puts the from-values back, one click; the owner's like the apply
+- *Puts back what ran before. The hive refuses if somebody changed a value since* (its hover)
+- *Putting back what ran before…* (on the card's status line)
+- *Undone. The numbers follow with the next refresh.* (an Undo's answer, same line)
+- *Not undone: this change was already undone* (a second click on an entry already put back, same line)
+- *Not undone: no such change* (the entry is no longer in the log, same line)
+- *Not undone: strategist runs 4h in busy now, not 2h, so somebody changed it since* (an Undo's refusal when a value moved since the apply, same line)
+- *Not undone: busy no longer has a cadence for strategist, so somebody changed it since* (the same refusal when the mode lost the entry altogether)
+
 Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
 Each hour can also be sent as the notification *Hive: the last hour* ([#28750](https://github.com/hivecommons/hive/issues/28750)).
 Settings → Notifications → *Hourly flow summary* decides when it is sent:
@@ -1635,8 +1667,8 @@ Loading and failure messages:
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
 New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
-- **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
+- **Words** — 2 sentences; notes and refusals ≤ 12; one sentence an entry of the change log
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint), `flow_apply_undo_test.go` (the advice's button, the change log and undo), `pkg/autobalance/flow_changes_test.go`
 
 ### The Flow card's upgrade words
 
