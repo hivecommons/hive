@@ -55,7 +55,7 @@ func TestTerminalConstantsAreDeclaredAsAliasesNotLiterals(t *testing.T) {
 			"infoTerminalKey": "terminalassert.InfoKey",
 			"EnvTerminalKey":  "terminalassert.EnvTerminalKey",
 		}},
-		{"../spoke/terminal_assertion.go", map[string]string{
+		{"spoke/terminal_assertion.go", map[string]string{
 			"InfoTerminalKey": "terminalassert.InfoKey",
 			"EnvTerminalKey":  "terminalassert.EnvTerminalKey",
 		}},
