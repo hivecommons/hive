@@ -148,6 +148,9 @@ type OwnerWait struct {
 	What string `json:"what"`
 	// Link is the comment or page that says more, when there is one.
 	Link string `json:"link,omitempty"`
+	// Listed: the item is also on the list of what waits on a person, though
+	// it offers no decision (Facts.MergeHeld).
+	Listed bool `json:"listed,omitempty"`
 }
 
 // Line is the whole sentence the row shows.
@@ -283,6 +286,12 @@ type Facts struct {
 	OwnerApproved bool
 	// Superseded: a merged pull request already did this work.
 	Superseded bool
+	// MergeHeld is what a person must do about something that holds the pull
+	// request and that no push and no step of the hive clears: a failed run
+	// the merge gate holds on, a security flag that keeps a fork from being
+	// taken over. It asks no decision, and the item is on the list of what
+	// waits on a person (OwnerWait.Listed).
+	MergeHeld string
 
 	// --- issue ---
 
