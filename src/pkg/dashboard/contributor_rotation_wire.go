@@ -572,14 +572,16 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 
 // issueHeldByAnyone reports whether an unexpired lease or a live ledger claim
 // names the issue, whoever holds it. Selection asks it about a candidate that
-// already passed the asking contributor's own hold filter, where a hold can
-// only be that contributor's own: work it started, which the round-robin does
-// not deal to somebody else and does not charge a turn for.
+// already passed the hold filter, which withholds every lease, live task and
+// ledger claim, the contributor's own included (#29086, #29114), so a hold
+// reaches here only when one was recorded between that filter and this
+// question. Such work is already started: the round-robin does not deal it to
+// somebody else and does not charge a turn for it.
 func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
 	if h == nil || key == "" {
 		return false
 	}
-	if h.leasedIssueKeys("", now)[key] {
+	if h.leasedIssueKeys(now)[key] {
 		return true
 	}
 	if ledger := h.claimsLedger(); ledger != nil {
@@ -889,24 +891,6 @@ func (s *Server) laneRotationGranted(role, login, holder, model string, number i
 	if len(cfg.ModelPreference) > 0 && item.Source != rotationSourceReview {
 		s.logPreferredHandOut(role, item.Repo, number, login, model, config.ModelPreferenceRank(model, cfg.ModelPreference))
 	}
-}
-
-// modelPreferenceRank is model's place in the hive's model preference.
-func (s *Server) modelPreferenceRank(model string) int {
-	cfg, _ := s.rotationConfig()
-	return config.ModelPreferenceRank(model, cfg.ModelPreference)
-}
-
-// logPreferredHandOut records which model got an item while a model preference
-// is set, in the log and for GET /api/config/model-preference. rank counts from 0, the most preferred group.
-func (s *Server) logPreferredHandOut(role, repo string, number int, login, model string, rank int) {
-	s.logger.Info("[contribute] work handed out by model preference",
-		"role", role, "repo", repo, "number", number, "login", login, "model", model, "rank", rank)
-	cfg, _ := s.rotationConfig()
-	s.contributorRotationStore().noteHandOut(modelPreferenceHandOut{
-		At: time.Now().UTC().Format(time.RFC3339), Role: role, Repo: repo, Number: number, Login: login,
-		Model: model, Group: modelPreferenceGroup(rank, len(cfg.ModelPreference)),
-	})
 }
 
 // ── Status payload ──────────────────────────────────────────────────────────

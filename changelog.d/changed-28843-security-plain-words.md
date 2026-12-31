@@ -1,1 +1,0 @@
-- The Settings → Security tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (sentinel, sweep, kick, governor, ACMM level, lane, fail-open/fail-closed, substrate actor) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).

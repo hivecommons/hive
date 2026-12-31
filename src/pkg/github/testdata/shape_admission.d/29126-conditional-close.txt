@@ -1,0 +1,2 @@
+root-files +1
+The conditional-close prose helpers for #29126 (conditionalClosePattern, stripConditionalClose, closesOnlyConditionally) parse the same claim text as the root package and wrap its unexported helpers (stripClosingFalsePositiveText, GitHubClosingRefs), so they cannot move to a subpackage, and their natural home prclaims.go is grandfathered at its file-size-ratchet baseline and may not grow: a new root file is the only shape that fits both ratchets.

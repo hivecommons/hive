@@ -386,7 +386,7 @@
     // MODEL_PRECEDENCE_TITLE is the Model select's tooltip: which model an
     // agent really sends, in precedence order (#9945 — an operator could not
     // tell that "(from launch command)" meant "no per-agent model").
-    const MODEL_PRECEDENCE_TITLE = 'Which model this agent sends: 1) the per-agent model chosen here, if any; 2) otherwise the backend default — a gateway\'s default_model (Settings → Model Gateways) or, for a CLI backend, the model the CLI itself picks. A model the gateway\'s team is not allowed fails every call with a 403, so prefer the backend default unless you need a specific allowed model.';
+    const MODEL_PRECEDENCE_TITLE = 'Which model this agent sends. 1) The per-agent model chosen here, if any. 2) Otherwise the backend default. That is a gateway\'s default_model (Settings → Model Gateways). For a CLI backend, it is the model the CLI itself picks. A model the gateway\'s team is not allowed fails every call with a 403. Prefer the backend default unless you need a specific allowed model.';
 
     // fullModelLabel shows the complete gateway model id (e.g.
     // rits/zai-org/glm-5-3, not just glm-5-3) with any discovery suffix, so

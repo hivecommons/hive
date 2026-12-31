@@ -1021,8 +1021,17 @@ nothing.
   and the search box over every stored edition
   (*Search every edition…*,
   its result count,
-  *No story in any edition matches.*).
-  New (hivecommons/hive#28901, search hivecommons/hive#28899)
+  *No story in any edition matches.*,
+  the narrowing lists
+  *Project*,
+  *All projects*,
+  *Theme*,
+  *All themes*,
+  and their clear buttons
+  *Clear project*,
+  *Clear theme*,
+  *No story matches in this project and theme.*).
+  New (hivecommons/hive#28901, search hivecommons/hive#28899, narrowing hivecommons/hive#28978)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
 
@@ -1236,7 +1245,9 @@ nothing.
   *Who has been on this* with one line a person:
   *alice reviewed it for security 2 h ago (…). Commit abc1234. 3 actions in all.* /
   *worked on a fix* /
-  *claimed it*;
+  *claimed it*, then
+  *Attempts to fix it (2)* with one line a turn, newest first:
+  *cyd with opus: pushed, still red on unit 30 min ago.*;
   *Loading…*,
   *Could not load this. Close it and open it again to retry.*,
   *Nothing is recorded for this item yet.* The
@@ -1556,6 +1567,21 @@ Details also has four target boxes, form notes and two validation messages.
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
 
+Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
+Each hour can also be sent as the notification *Hive: the last hour* ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Settings → Notifications → *Hourly flow summary* decides when it is sent:
+
+- *Off*
+- *Every hour*
+- *Only an hour under the merge target*
+
+- *15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.*
+- *16:00 to 17:00 UTC: 31 merged, over the target of 30. Average 18.2 per hour.*
+  (an hour over the upper target; *on target* says neither)
+- *The base branch was failing its checks.* (added to an hour's entry when it applies)
+- *The forge request budget was used up.* (same)
+- *The hive restarted.* (same)
+
 Loading and failure messages:
 
 - *Reading the numbers…*
@@ -1566,7 +1592,7 @@ It says *change* for a pull request or a merge request, so it reads the same on 
 New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`
 
 ### The Flow card's upgrade words
 

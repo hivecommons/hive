@@ -230,7 +230,9 @@
     document.addEventListener('scroll', hiveNewsFeedQueue, { capture: true, passive: true });
     window.addEventListener('resize', hiveNewsFeedQueue);
     dashboardScheduleWork('hive-news-feed', async function() {
-      hiveNewsStyle();
+      // The controls first: hiveNewsView sets the view switch's pressed
+      // state, so the buttons have to be on the page before it runs.
+      hiveNewsControls();
       hiveNewsView(hivePrefs.text(HIVE_NEWS_VIEW_KEY), false);
     }).catch(console.error);
     dashboardSetInterval('hive-news-feed', hiveNewsFeedCheck, HIVE_NEWS_FEED_POLL_MS);

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
@@ -34,7 +33,6 @@ import (
 	"github.com/hivecommons/hive/crux/upstreamproxy"
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/crux/watsonx"
-	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -1238,9 +1236,12 @@ func (b *boot) wireBootClosures() {
 			// The board asks the merge lanes' own rule who is trusted, so it
 			// never calls a trusted author an outsider (hivecommons/hive#28236).
 			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
-			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			// The Flow panel's hourly summary, when the owner asks for it in
+			// Settings → Notifications (hivecommons/hive#28750).
+			FlowSummaryNotify: b.flowSummaryNotify(),
+			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},
@@ -8124,67 +8125,6 @@ func curatorConfigFromHive(c config.KnowledgeCurator) knowledge.CuratorConfig {
 	}
 }
 
-// hiveIDFilePath is the persistent file where the Hive ID is stored across
-// restarts: the shared wire contract constant (internal/wirecontract), the
-// same one the dashboard's rename handler and the OpenBao keystore read. A
-// var only so tests can point it at a temp file.
-var hiveIDFilePath = wirecontract.HiveIDFile
-
-func loadOrGenerateHiveID(logger *slog.Logger) string {
-	if envID := os.Getenv("HIVE_ID"); envID != "" {
-		if err := os.WriteFile(hiveIDFilePath, []byte(envID+"\n"), 0o644); err == nil {
-			logger.Info("hive ID set from HIVE_ID env var", "id", envID)
-		}
-		return envID
-	}
-
-	if data, err := os.ReadFile(hiveIDFilePath); err == nil {
-		id := strings.TrimSpace(string(data))
-		if id != "" {
-			logger.Info("hive ID loaded from disk", "id", id)
-			return id
-		}
-	}
-
-	id := "hive-" + randomName()
-
-	if err := os.WriteFile(hiveIDFilePath, []byte(id+"\n"), 0o644); err != nil {
-		logger.Warn("failed to persist hive ID", "error", err)
-	} else {
-		logger.Info("generated new hive ID", "id", id)
-	}
-
-	return id
-}
-
-// randomName generates a Docker-style adjective-noun name.
-func randomName() string {
-	adjectives := []string{
-		"bold", "calm", "cool", "dark", "deep", "fair", "fast", "keen",
-		"kind", "loud", "mild", "neat", "pale", "pure", "rare", "rich",
-		"safe", "slim", "soft", "tall", "thin", "true", "vast", "warm",
-		"wise", "able", "busy", "easy", "epic", "free", "glad", "good",
-		"idle", "just", "lazy", "lean", "live", "long", "lost", "main",
-		"next", "open", "real", "sure", "wild", "worn", "zero", "blue",
-	}
-	nouns := []string{
-		"ant", "ape", "bat", "bee", "cow", "doe", "eel", "elk",
-		"fox", "gnu", "hen", "jay", "kit", "lark", "moth", "newt",
-		"owl", "pug", "ram", "ray", "seal", "swan", "toad", "wren",
-		"bear", "colt", "crow", "deer", "dove", "duck", "fawn", "frog",
-		"goat", "gull", "hare", "hawk", "ibis", "lynx", "mink", "mole",
-		"orca", "pike", "puma", "slug", "stag", "wolf", "yak", "wasp",
-	}
-
-	buf := make([]byte, 2)
-	if _, err := rand.Read(buf); err != nil {
-		return "bold-ant"
-	}
-	adj := adjectives[int(buf[0])%len(adjectives)]
-	noun := nouns[int(buf[1])%len(nouns)]
-	return adj + "-" + noun
-}
-
 // watchdogAuthProbes builds the per-provider credential probes for the
 // watchdog by adapting the rotation package's provider probers (#4608) —
 // the same machinery the #4645 probe rewrite targets, so that rewrite reaches
@@ -8939,22 +8879,6 @@ func agentReasoningEffort(cfg *config.Config, agentName string) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
-}
-
-func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {
-	return inference.ResolveWatsonxGateway(&cfg.Governor.AgentRuntimeGovernorConfig)
-}
-
-func resolveGatewayAuth(gw *config.GatewayConfig, agentName, backend string, logger *slog.Logger) (string, map[string]string) {
-	return inference.ResolveGatewayAuth(gw, agentName, backend, logger)
-}
-
-func superviseLocalLiteLLM(ctx context.Context, logger *slog.Logger) {
-	inference.SuperviseLocalLiteLLM(ctx, logger)
-}
-
-func litellmLocalProxyURL() string {
-	return inference.LocalLiteLLMProxyURL()
 }
 
 func envOrDefault(key, fallback string) string {
