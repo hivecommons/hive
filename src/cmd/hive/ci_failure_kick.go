@@ -68,11 +68,11 @@ func (b *boot) newCIFailureKicker() *ciFailureKicker {
 		return b.sched.CIFailureKickMessage(agent, sig)
 	}
 	k.isPaused = func(agent string) bool { return b.agentMgr != nil && b.agentMgr.IsPaused(agent) }
-	k.send = func(_ context.Context, agent, message string) error {
+	k.send = func(ctx context.Context, agent, message string) error {
 		if b.agentMgr == nil {
 			return errNoAgentRuntime
 		}
-		return b.agentMgr.SendKick(agent, message)
+		return sendKickWithTraceContext(ctx, b.agentMgr, agent, message, "")
 	}
 	return k
 }
