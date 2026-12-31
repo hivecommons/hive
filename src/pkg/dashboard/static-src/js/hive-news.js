@@ -82,7 +82,7 @@
       const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
         + hiveNewsArt('pictures', story.id)
-        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
+        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + (story.written_by === 'model' ? '<span class="news-model" title="The words of this story were written by an AI model from the items behind it.">written by an AI model</span>' : '') + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'

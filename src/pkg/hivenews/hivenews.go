@@ -109,6 +109,9 @@ type Story struct {
 	// Comparison is the measurement behind a story that says something got
 	// better or worse. The plain builder makes no comparison and leaves it nil.
 	Comparison *Comparison `json:"comparison,omitempty"`
+	// WrittenBy is "model" when the story's words were written by the hive's
+	// model; empty for the plain words Build makes.
+	WrittenBy string `json:"written_by,omitempty"`
 
 	// weight ranks stories; rest marks a "more of the same" story, which
 	// cannot open the page: it only makes sense after the ones before it.

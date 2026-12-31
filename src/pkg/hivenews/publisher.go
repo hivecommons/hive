@@ -46,8 +46,12 @@ type Publisher struct {
 	// merged items are wanted. ok is false while the hive has just started
 	// and does not know its open work yet; the edition then waits.
 	Collect func(ctx context.Context, start, end time.Time, withOpen bool) (c Collected, ok bool)
-	Now     func() time.Time
-	Logger  *slog.Logger
+	// Writer, when set, words the stories with a model before the edition
+	// is stored. It is asked only for an edition that is about to be
+	// published, so a stored edition is never written again.
+	Writer func() *Writer
+	Now    func() time.Time
+	Logger *slog.Logger
 }
 
 // Run publishes what is due until ctx ends.
@@ -134,6 +138,9 @@ func (p *Publisher) PublishDue(ctx context.Context) []string {
 			continue
 		}
 		e := Build(Input{Date: date, Start: start, End: end, Now: now, Repos: c.Repos, Items: c.Items, Late: late})
+		if p.Writer != nil {
+			e = p.Writer().Write(ctx, e)
+		}
 		switch err := p.Store.Publish(e); {
 		case errors.Is(err, ErrPublished):
 		case err != nil:

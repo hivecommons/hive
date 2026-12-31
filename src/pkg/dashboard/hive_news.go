@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/hivenews"
+	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
 // Hive News (hivecommons/hive#28901): the daily summary of what was finished
@@ -227,9 +228,58 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		Collect: func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
 			return collectHiveNews(ctx, s, start, end, withOpen, true)
 		},
+		Writer: hiveNewsWriter(s),
 		Now:    time.Now,
 		Logger: s.logger,
 	}
+}
+
+// hiveNewsWriter words the stories with the hive's meetings model, charged
+// to a daily budget of its own (dashboard.news.model_daily_tokens). The model
+// is resolved at each edition; with none, or an agent backend, which is not
+// an in-process route, the writer has no model and the plain stories stand.
+func hiveNewsWriter(s *Server) func() *hivenews.Writer {
+	budget := &hivenews.Budget{}
+	return func() *hivenews.Writer {
+		if s == nil || s.deps == nil || s.deps.Config == nil {
+			return nil
+		}
+		cfg := s.deps.Config
+		budget.Daily = cfg.NewsModelDailyTokens()
+		if budget.Daily <= 0 {
+			return nil
+		}
+		llm := cfg.ResolveMeetingsLLM(context.Background())
+		mc := meetllm.Config{Timeout: hiveNewsModelTimeout, MaxInFlight: 1}
+		switch llm.Backend {
+		case config.MeetingsLLMModeOpenAI:
+			client, err := meetllm.HTTPClient(llm.CABundle)
+			if err != nil {
+				return nil
+			}
+			mc.Endpoint, mc.Model, mc.APIKey = llm.Endpoint, llm.Model, llm.APIKey
+			return &hivenews.Writer{Model: hiveNewsModel{cfg: mc, client: client}, Budget: budget}
+		case config.MeetingsLLMModeAnthropic:
+			mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, llm.Model, llm.AnthropicKey
+			return &hivenews.Writer{Model: hiveNewsModel{cfg: mc, client: &http.Client{}}, Budget: budget}
+		}
+		return nil
+	}
+}
+
+// hiveNewsModelTimeout bounds one model call.
+const hiveNewsModelTimeout = 45 * time.Second
+
+// hiveNewsModel is one model call through meetllm.Complete.
+type hiveNewsModel struct {
+	cfg    meetllm.Config
+	client *http.Client
+}
+
+func (m hiveNewsModel) Complete(ctx context.Context, system, prompt string) (string, error) {
+	c := m.cfg
+	c.System = system
+	return meetllm.Complete(ctx, c, m.client, prompt)
 }
 
 // collectHiveNews reads the window from the hive's own records: merges from

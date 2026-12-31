@@ -12,6 +12,8 @@ const (
 	defaultNewsWindowH = 24
 	// maxNewsWindowH is the longest period one edition may cover: 7 days.
 	maxNewsWindowH = 7 * hoursPerDay
+	// defaultNewsModelDailyTokens is the default model budget per day.
+	defaultNewsModelDailyTokens = 20000
 	// newsClockLayout is the form of dashboard.news.publish_at.
 	newsClockLayout = "15:04"
 )
@@ -28,6 +30,10 @@ type DashboardNewsConfig struct {
 	// WindowH is how many hours an edition looks back. 0 means the default
 	// (24); at most 168.
 	WindowH int `yaml:"window_h,omitempty" json:"window_h,omitempty"`
+	// ModelDailyTokens is the token budget per day for the model that words
+	// the stories. 0 means the default (20000); negative turns the model
+	// off, and every story keeps its plain words.
+	ModelDailyTokens int `yaml:"model_daily_tokens,omitempty" json:"model_daily_tokens,omitempty"`
 }
 
 // NewsEnabled is the effective dashboard.news.enabled.
@@ -52,4 +58,13 @@ func (c *Config) NewsWindow() time.Duration {
 		h = min(c.Dashboard.News.WindowH, maxNewsWindowH)
 	}
 	return time.Duration(h) * time.Hour
+}
+
+// NewsModelDailyTokens is the effective dashboard.news.model_daily_tokens;
+// 0 or less means the model is off.
+func (c *Config) NewsModelDailyTokens() int {
+	if c == nil || c.Dashboard.News.ModelDailyTokens == 0 {
+		return defaultNewsModelDailyTokens
+	}
+	return max(c.Dashboard.News.ModelDailyTokens, 0)
 }
