@@ -8984,11 +8984,3 @@ func (b *boot) chatDashboardToken() string {
 	}
 	return strings.TrimSpace(os.Getenv("HIVE_DASHBOARD_TOKEN"))
 }
-
-func knowledgeContext7FromHive(c config.KnowledgeContext7) knowledge.Context7Config {
-	var out knowledge.Context7Config
-	for _, it := range c.AutoImport {
-		out.AutoImport = append(out.AutoImport, knowledge.Context7AutoImport{ID: it.ID, Query: it.Query})
-	}
-	return out
-}
