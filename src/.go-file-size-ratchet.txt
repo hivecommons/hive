@@ -39,7 +39,7 @@
 1227 pkg/config/forge_config.go
 1577 pkg/config/governor_config.go
 1251 pkg/config/hub_config.go
-892 pkg/config/load.go
+872 pkg/config/load.go
 1193 pkg/config/meetings_config.go
 925 pkg/config/meetings_persona.go
 1148 pkg/config/repo_policy.go
