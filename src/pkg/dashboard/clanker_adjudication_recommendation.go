@@ -286,6 +286,24 @@ func (s *Server) recommendationLevel(f *adjudication.Facts, repo string) {
 	}
 }
 
+// recommendationPersonMerges is why a person must merge the change, "" when
+// they need not, read from whatever title and labels the caller holds: the
+// change's at record time, the board row's at read time, because a label or a
+// title marker can arrive without a new head revision.
+func recommendationPersonMerges(cfg *config.Config, title string, labels []string) string {
+	if cfg == nil {
+		return ""
+	}
+	held, why := cfg.AutoMerge.HumanMergeRule().RequiresHumanMerge(title, labels)
+	if !held {
+		return ""
+	}
+	if label, ok := strings.CutPrefix(why, "label:"); ok {
+		return "it carries the label " + label
+	}
+	return "its title marks a breaking change"
+}
+
 // recommendationRedTeam reports whether an item belongs to the red-team lane,
 // from the agent that wrote it, its label, its title or a file it changes.
 func recommendationRedTeam(cfg *config.Config, agents, labels []string, title string, paths []string) bool {
@@ -334,6 +352,7 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 		f.Review = recommendationReviewFacts(a)
 	}
 	f.ChangesRequestedBy = row.ChangesRequestedBy
+	f.PersonMerges = recommendationPersonMerges(cfg, change.Title, change.Labels)
 	f.AuthorTrusted = s.mergeLaneTrustsAuthor(rec.Repo, change.Author)
 	f.RedTeam = recommendationRedTeam(cfg, []string{change.Agent, row.Origin}, change.Labels, change.Title, change.Paths)
 	f.SecurityAlert = recommendationAlert(row.SentinelAlert || len(sentinelLabelsOn(change.Labels, s.sentinelLabel())) > 0, row.SentinelReason)
@@ -341,12 +360,6 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 		f.ProtectedPaths = cfg.AutoMerge.HumanMergePathsFor(rec.Repo)
 		if cfg.AutoMerge.DecisionGate.IsEnabled() {
 			f.ProtectedPaths = slices.Concat(f.ProtectedPaths, cfg.AutoMerge.DecisionGate.EffectivePaths())
-		}
-		if held, why := cfg.AutoMerge.HumanMergeRule().RequiresHumanMerge(change.Title, change.Labels); held {
-			f.PersonMerges = "its title marks a breaking change"
-			if label, ok := strings.CutPrefix(why, "label:"); ok {
-				f.PersonMerges = "it carries the label " + label
-			}
 		}
 	}
 	return f, change
@@ -527,13 +540,18 @@ func recommendationRevision(it StageTrackerItem) string {
 
 // recommendationRowFacts is the part of the check a board row can answer
 // again. What cannot change on one revision (its commits, files and author)
-// was settled when the record arrived.
+// was settled when the record arrived; what can change without one — a
+// person's request for changes, the checks, the review, and the person-merge
+// rule, whose label or title marker arrives without a new head — is read
+// again here. Open stays true because a closed item has no row to recheck:
+// the build drops closed issues and pull requests before this runs.
 func (s *Server) recommendationRowFacts(rec adjudication.Record, it StageTrackerItem) adjudication.Facts {
 	f := adjudication.Facts{
 		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true, AuthorTrusted: true,
 		ChangesRequestedBy: it.ChangesRequestedBy, SecurityAlert: recommendationAlert(it.SentinelAlert, it.SentinelReason),
 		Checks: []adjudication.CheckResult{{State: adjudication.CheckPassed}},
 	}
+	f.PersonMerges = recommendationPersonMerges(s.laneConfig(), it.Title, it.Labels)
 	s.recommendationLevel(&f, rec.Repo)
 	if it.headReview != nil {
 		f.Review = *it.headReview

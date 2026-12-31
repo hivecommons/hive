@@ -6665,6 +6665,10 @@
                             },
                             "description": "Why the hive hands this item out before others (hub.priority_items): starred (a user whose role counts under star_roles starred it - not necessarily the viewer), end_user (an issue an end-user customer opened) and/or high_priority (a label that counts as high priority). Absent on an ordinary item; it describes the offer order only - a held, withheld or gated row keeps its hold."
                           },
+                          "recommendation": {
+                            "type": "object",
+                            "description": "The adjudicator's standing recommendation on a row that asks a person: the record as stored (repo, id, type, recommendation, reason, note, checked, revision, by, login, instance, at), plus requested and refusals when the hive stored needs-owner in place of an approval it re-checked against facts it reads itself. Absent when the item carries no standing record, or the record is void because the item's revision moved or it stopped asking."
+                          },
                           "linked_pr": {
                             "type": "integer"
                           },
@@ -8940,7 +8944,7 @@
           "Governor"
         ],
         "summary": "Set the Flow panel's targets",
-        "description": "Owner only. Any of enabled (whether the panel gives advice), targets (merges_per_hour_min, merges_per_hour_max, open_items_max, waiting_for_person_max; 0 is the default, the block is replaced whole) and average_since (RFC 3339 in the last 90 days, empty for the default 24 hours). An absent key is left alone (hivecommons/hive#28692).",
+        "description": "Owner only. Any of enabled (whether the panel gives advice), targets (merges_per_hour_min, merges_per_hour_max, in_work_max, waiting_for_person_max; 0 is the default, the block is replaced whole) and average_since (RFC 3339 in the last 90 days, empty for the default 24 hours). An absent key is left alone (hivecommons/hive#28692).",
         "responses": {
           "200": {
             "description": "The settings as stored"

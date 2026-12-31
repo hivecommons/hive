@@ -123,6 +123,43 @@ func TestYourTurnWaitsForChecksAndReview(t *testing.T) {
 	if !slices.Equal(got, []int{72}) || !slices.Equal(why, []string{withheldReasonChecksRunning, withheldReasonReviewRunning}) {
 		t.Fatalf("offered %v, withheld %v", got, why)
 	}
+	for _, w := range resp.Withheld {
+		if w.Filtered != filterExcluded || w.Short == "" || w.Short == w.Reason || w.Detail == "" {
+			t.Fatalf("withheld row does not speak the shared vocabulary: %+v", w)
+		}
+	}
+}
+
+// TestYourTurnWithheldReasonsAreRegistered pins the lane to the one registered
+// withheld vocabulary, the fixing lane's rule: every code the lane can emit has
+// its operator sentence, its tag, a short phrase in words and a relay filtered
+// key. The completeness rules over withheldReasonLabels cannot see a lane's
+// private list, which is how the four once fell through withheldFilteredKey to
+// the claimed_by_pr default and carried a full sentence where the wire
+// documents a clause.
+func TestYourTurnWithheldReasonsAreRegistered(t *testing.T) {
+	for _, reason := range yourTurnWithheldReasons {
+		// The in-pod adjudicator's hold is the one in-flight-class code the
+		// lane emits: the hive's own adjudicator actively holds the item for
+		// its hold window, the same class a live claim is, while the other
+		// four say the row is not offered at all at this revision.
+		want := filterExcluded
+		if reason == withheldReasonInPodAdjudicator {
+			want = filterInFlight
+		}
+		if got := withheldFilteredKey(reason); got != want {
+			t.Errorf("withheldFilteredKey(%q) = %q, want %q", reason, got, want)
+		}
+		if short := withheldShortPhrase(AdmissionWithheldItem{Reason: reason}); short == "" || short == reason {
+			t.Errorf("reason %q short = %q, want a clause", reason, short)
+		}
+		if label := withheldReasonLabel(reason); label == "" || label == reason {
+			t.Errorf("reason %q has no operator sentence in withheldReasonLabels", reason)
+		}
+		if tag := withheldReasonTags[reason]; tag == "" {
+			t.Errorf("reason %q has no tag in withheldReasonTags", reason)
+		}
+	}
 }
 
 // A turn on such an item holds back no fixer and no reviewer, and no verdict
@@ -217,5 +254,44 @@ func TestYourTurnListingWaitsForAnAsk(t *testing.T) {
 	got, resp := ytList(t, s, ytAsk+"&wait=20")
 	if !slices.Equal(got, []int{70}) || !resp.Waited || time.Since(start) > yourTurnRecheck {
 		t.Fatalf("listing = %v, waited %v, after %s", got, resp.Waited, time.Since(start))
+	}
+}
+
+// A worker that reads an item for a recommendation is no holder of it. The
+// board row is the same as with nobody there, at every stage the holder rule
+// speaks for, so it keeps asking and "Let hive decide", which answers from the
+// row, does what it did before (hivecommons/hive#28793).
+func TestYourTurnReaderChangesNothingOnTheRow(t *testing.T) {
+	now := time.Now().UTC()
+	const repo, number = "hivecommons/hive", 25460
+	row := func(stage int, there func(*Server)) string {
+		s, store, status := liveHolderFixture(t, now, number, stage, false, there)
+		resp := s.buildStageTracker(status, store, now)
+		for _, it := range resp.Items {
+			if it.Number == number {
+				out, err := json.Marshal(it)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(out)
+			}
+		}
+		t.Fatal("the row is not on the board")
+		return ""
+	}
+	present := func(source, kind string) func(*Server) {
+		return func(s *Server) {
+			s.clankerLaneClaims().Claim("adjudicator", repo, number, source, "alice#w1")
+			s.workerPresence().Announce("alice", "adjudicator", "w1", []externalWorkerPresenceItem{{Repo: repo, Number: number, Kind: kind, State: "working"}}, true, time.Minute)
+		}
+	}
+	for _, stage := range []int{trackerNumberFixing, trackerNumberReturned} {
+		nobody := row(stage, func(*Server) {})
+		if got := row(stage, present(string(clankerLaneYourTurn), clankerItemKindRecommendation)); got != nobody {
+			t.Errorf("stage %d: a reader changed the row\n got %s\nwant %s", stage, got, nobody)
+		}
+		if got := row(stage, present(string(clankerLaneAdjudication), "adjudication")); got == nobody {
+			t.Errorf("stage %d: a worker that may push changed nothing, so this test proves nothing", stage)
+		}
 	}
 }

@@ -1481,6 +1481,9 @@ func (st *clankerLaneClaimStore) liveClaimForItem(repo string, number int) (clan
 		if claim.Number != number || !laneRepoMatches(claim.Repo, want) {
 			continue
 		}
+		if claim.Source == string(clankerLaneYourTurn) {
+			continue // read for a recommendation, held by nobody
+		}
 		if !found || lastActivity(claim).After(lastActivity(best)) {
 			best, found = claim, true
 		}

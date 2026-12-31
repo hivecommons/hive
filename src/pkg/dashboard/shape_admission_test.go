@@ -50,8 +50,18 @@ import (
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
 //
-// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
-// (#28867): the store-nothing half of the feedback report reuses the form's
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
+// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
+//
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 // baselineServerMethods was bumped 3,256 → 3,264 and baselineRootGoFiles
@@ -86,13 +96,22 @@ import (
 // methods, so baselineServerMethods stays at this branch's 3,289.
 //
 // Then the Flow worker health line (#28746) from v6 bumped
-// baselineServerMethods by 2 (3,291) and baselineRootGoFiles by 1 (1,043): the
-// two route handlers in flow_worker_health.go, which read the roster, the lane
-// demand and the CI pressure signals the same way the presence and role-work
+// baselineServerMethods by 2 and baselineRootGoFiles by 1: the two route
+// handlers in flow_worker_health.go, which read the roster, the lane demand
+// and the CI pressure signals the same way the presence and role-work
 // handlers do.
+//
+// Merging the v6 that carried #28817 (the your-turn lane whose counts the
+// paragraphs above already stack) moves no count on this branch: measured on
+// the merged tree, the walker counts 3,290 Server methods and 1,043 root
+// files, the same method set the branch's own head carries. The 3,291 the
+// branch carried was arithmetic (3,289 + the Flow worker health pair) that
+// missed the one Server method the policy-audit commit f7e9ff7006 removed
+// between the two v6 merges, so this merge sets baselineServerMethods to the
+// measured 3,290; the ratchet only tightens.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3291
+	baselineServerMethods = 3290
 	baselineRootGoFiles   = 1043
 )
 

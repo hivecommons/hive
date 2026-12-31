@@ -301,6 +301,14 @@ func TestRecommendationApproveRecheckedOnRead(t *testing.T) {
 		"check re-run": {func(it *StageTrackerItem) {
 			it.CIActivity = &StageTrackerActivity{Head: recHead, ChecksPending: []string{"test"}}
 		}, adjudication.FactCheckRunning},
+		// A label or title marker can arrive without a new head revision, so
+		// the recheck reads the person-merge rule from the row again.
+		"person-merge label": {func(it *StageTrackerItem) {
+			it.Labels = []string{"needs-owner-merge"}
+		}, adjudication.FactPersonMerges},
+		"breaking-change title": {func(it *StageTrackerItem) {
+			it.Title = "\u26a0\ufe0f drop the old key"
+		}, adjudication.FactPersonMerges},
 		"alert": {func(it *StageTrackerItem) { it.SentinelAlert = true }, adjudication.FactSecurityAlert},
 	} {
 		it := recRow(recHead, true)

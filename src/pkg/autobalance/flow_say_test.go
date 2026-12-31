@@ -1,6 +1,8 @@
 package autobalance
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -32,17 +34,22 @@ func TestSayFlow(t *testing.T) {
 		"budget, reset passed": {func(r *FlowReadings, _ *FlowTargets) {
 			r.Budget = &FlowBudget{Limit: 5000, ResetAt: timePtr(flowNow.Add(-time.Minute)), Critical: true}
 		}, FlowSayOnTarget, ""},
-		"restart":               {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow }, FlowSaySettling, ""},
-		"not read yet":          {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true }, FlowSaySettling, ""},
+		"restart":      {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow }, FlowSaySettling, ""},
+		"not read yet": {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true }, FlowSaySettling, ""},
+		"rule off":     {func(r *FlowReadings, _ *FlowTargets) { r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil }, FlowSayUncounted, "The one rule is off, so what is in work is not counted."},
+		"rule off, board dry": {func(r *FlowReadings, _ *FlowTargets) {
+			flowStarved(r)
+			r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil
+		}, FlowSayUncounted, "The one rule is off, so what is in work is not counted."},
 		"many wait":             {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 14 }, FlowSayPerson, "14 items wait for you."},
 		"merging":               {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Merging = 8, 30 }, FlowSayMerging, "Merging is the limit: 30 changes are ready but not merged yet."},
 		"review":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 8 }, FlowSayReview, "Review is the limit: 20 changes are in review."},
 		"checks":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.CI = 8, 30 }, FlowSayChecks, "Checks are the limit: 30 changes wait for them."},
-		"too much":              {func(r *FlowReadings, _ *FlowTargets) { r.Open = 138 }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. Suggest running producers less often."},
-		"too much, easing":      {func(r *FlowReadings, _ *FlowTargets) { r.Open, r.OpenHourAgo = 138, intPtr(150) }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. It is coming down."},
-		"too much, paused":      {func(r *FlowReadings, _ *FlowTargets) { r.Open, r.Drain = 138, true }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. Producers are paused."},
-		"too much, changed":     {func(r *FlowReadings, _ *FlowTargets) { r.Open, r.LastChange = 138, flowNow.Add(-time.Minute) }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. How often producers run changed less than an hour ago, so wait for the effect."},
-		"too little":            {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r) }, FlowSayTooLittle, "Too little open work: 30 items. Suggest running producers more often."},
+		"too much":              {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 138 }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. Suggest running producers less often."},
+		"too much, easing":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 138, intPtr(150) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. It is coming down."},
+		"too much, paused":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.Drain = 138, true }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. Producers are paused."},
+		"too much, changed":     {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.LastChange = 138, flowNow.Add(-time.Minute) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. How often producers run changed less than an hour ago, so wait for the effect."},
+		"too little":            {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r) }, FlowSayTooLittle, "Too little in work: 30 items. Suggest running producers more often."},
 		"under, workers busy":   {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Working = 8, 40 }, FlowSayUnder, "Under target: 8 merged in the last hour, the target is at least 20."},
 		"no targets whatsoever": {func(r *FlowReadings, t *FlowTargets) { *t, r.Stages.Person = FlowTargets{}, 0 }, FlowSayOnTarget, ""},
 	} {
@@ -62,7 +69,7 @@ func TestSayFlow(t *testing.T) {
 // solved, the next.
 func TestSayFlowOrder(t *testing.T) {
 	r, targets := flowBase()
-	r.BaseRed, r.StartedAt, r.Stages.Person, r.Open, r.MergedLastHour = true, flowNow, 40, 200, 8
+	r.BaseRed, r.StartedAt, r.Stages.Person, r.InWork, r.MergedLastHour = true, flowNow, 40, 200, 8
 	r.Stages.Merging, r.Stages.Review, r.Stages.CI = 39, 38, 37
 	r.Budget = &FlowBudget{Remaining: 0, Limit: 5000, ResetAt: timePtr(flowNow.Add(30 * time.Minute)), Critical: true}
 	for _, step := range []struct {
@@ -76,7 +83,7 @@ func TestSayFlowOrder(t *testing.T) {
 		{FlowSayMerging, func() { r.Stages.Merging = 0 }},
 		{FlowSayReview, func() { r.Stages.Review = 0 }},
 		{FlowSayChecks, func() { r.Stages.CI, r.MergedLastHour = 0, 25 }},
-		{FlowSayTooMuch, func() { r.Open = 80 }},
+		{FlowSayTooMuch, func() { r.InWork = 80 }},
 		{FlowSayOnTarget, func() {}},
 	} {
 		got := SayFlow(r, targets, true)
@@ -89,5 +96,30 @@ func TestSayFlowOrder(t *testing.T) {
 			}
 		}
 		step.solve()
+	}
+}
+
+// Every sentence says where it is from, with its numbers.
+func TestSayFlowHasASource(t *testing.T) {
+	code, err := os.ReadFile("flow_say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, targets := flowBase()
+	subjects := regexp.MustCompile(`(?m)^\tFlowSay\w+\s+= "([^"]+)"`).FindAllStringSubmatch(string(code), -1)
+	if len(subjects) < 11 {
+		t.Fatalf("read %d subjects of the sentence", len(subjects))
+	}
+	for _, m := range subjects {
+		if flowSource(m[1], r, targets) == "" {
+			t.Errorf("a sentence about %q has no source", m[1])
+		}
+	}
+	r.InWork, r.InWorkHourAgo = 138, intPtr(120)
+	got := SayFlow(r, targets, true)
+	for _, want := range []string{"138 rows", "from the activity monitor", "The limit is 110", "An hour ago it was 120"} {
+		if !strings.Contains(got.Source, want) {
+			t.Errorf("source of %q = %q, want it to say %q", got.Line, got.Source, want)
+		}
 	}
 }

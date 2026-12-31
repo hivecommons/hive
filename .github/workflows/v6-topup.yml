@@ -417,7 +417,7 @@ jobs:
     # this job runs INSTEAD of top-up so the run log says why nothing was
     # merged, rather than the workflow silently doing nothing (#26399).
     if: vars.V5_FEATURE_FREEZE != ''
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - name: Report the freeze

@@ -148,3 +148,26 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+// The owner's decision (hivecommons/hive#28793, #28737): these five always need
+// the owner. The adjudicator may explain such an item, never approve it. They
+// are refusals, not flags beside an approval: do not turn one into the other
+// here without a new decision by the owner.
+func TestFiveThingsAlwaysNeedTheOwner(t *testing.T) {
+	for name, edit := range map[string]func(*Facts){
+		"sentinel alert":   func(f *Facts) { f.SecurityAlert = "changes a sensitive path" },
+		"workflow file":    func(f *Facts) { f.Paths = []string{".github/workflows/ci.yml"} },
+		"protected path":   func(f *Facts) { f.ProtectedPaths, f.Paths = []string{"deploy/**"}, []string{"deploy/x.yaml"} },
+		"red-team item":    func(f *Facts) { f.RedTeam = true },
+		"ADOPTERS change":  func(f *Facts) { f.Paths = []string{"ADOPTERS.md"} },
+		"untrusted author": func(f *Facts) { f.AuthorTrusted = false },
+	} {
+		f := clean()
+		edit(&f)
+		r := Record{Type: TypeChange, Recommendation: Approve, Revision: judged}
+		r.Refuse(Check(judged, f))
+		if r.Recommendation != NeedsOwner || r.Requested != Approve || len(r.Refusals) != 1 {
+			t.Errorf("%s: stored %q with %v, want an approval turned into needs-owner for this one fact", name, r.Recommendation, r.Refusals)
+		}
+	}
+}

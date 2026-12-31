@@ -711,6 +711,9 @@ presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
 # The kind an adjudicator's item is announced with.
 PRESENCE_KIND_DEFAULT="issue"
 PRESENCE_KIND_ADJUDICATION="adjudication"
+# An item an adjudicator only reads: the hive lists the worker as busy and does
+# not count it as working on the item.
+PRESENCE_KIND_RECOMMENDATION="recommendation"
 # The kind a CI repair's item is announced with. Never "review": the hive
 # reads that as a review in flight.
 PRESENCE_KIND_CI="ci"
@@ -2265,6 +2268,8 @@ one_cycle() {
   local presence_kind="$PRESENCE_KIND_DEFAULT"
   if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" || "$chosen_source" == "$YOUR_TURN_SOURCE" ]]; then
     presence_kind="$PRESENCE_KIND_ADJUDICATION"
+  elif [[ "$chosen_source" == "$YOUR_TURN_SOURCE" ]]; then
+    presence_kind="$PRESENCE_KIND_RECOMMENDATION"
   elif [[ "$chosen_source" == "$CI_SOURCE" ]]; then
     presence_kind="$PRESENCE_KIND_CI"
   elif [[ "$chosen_source" == "$TURN_SOURCE" ]]; then

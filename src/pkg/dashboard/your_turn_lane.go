@@ -31,6 +31,17 @@ import (
 // clankerLaneYourTurn is the source of these items and of the claims on them.
 const clankerLaneYourTurn clankerLaneKind = "your_turn"
 
+// clankerItemKindRecommendation is how a worker's heartbeat names an item it
+// only reads for a recommendation. Such a worker is listed as busy, and is no
+// holder of the item: nothing about the row changes while it reads, so the row
+// keeps asking and "Let hive decide" keeps working (hivecommons/hive#28793).
+const clankerItemKindRecommendation = "recommendation"
+
+// onlyReads reports a heartbeat item that nobody works on.
+func onlyReads(kind string) bool {
+	return strings.EqualFold(strings.TrimSpace(kind), clankerItemKindRecommendation)
+}
+
 // adjudicatorTrackFile is the track record's file, beside the claim ledger.
 const adjudicatorTrackFile = "adjudicator-track-record.json"
 
@@ -42,7 +53,12 @@ const (
 	yourTurnRecheck = 5 * time.Second
 )
 
-// Why an item that asks is not handed out now.
+// Why an item that asks is not handed out now. Each is wired into the shared
+// lane-reason vocabulary — withheldReasonLabels, withheldReasonTags,
+// withheldFilteredKey, withheldShortPhrase and the Overview card's band — the
+// way every sibling lane's reasons are, so the relay's filtered keys, the
+// Withheld panel and the card all speak it; the completeness rules over
+// withheldReasonLabels hold each surface to it.
 const (
 	withheldReasonRecommended   = "recommended_at_revision"
 	withheldReasonChecksRunning = "checks_running"
@@ -50,12 +66,10 @@ const (
 	withheldReasonNoAnswer      = "no_answer_at_revision"
 )
 
-var yourTurnWithheldWords = map[string]string{
-	withheldReasonRecommended:      "The adjudicator already gave its recommendation on this version.",
-	withheldReasonChecksRunning:    "Checks are still running on this version.",
-	withheldReasonReviewRunning:    "The review of this version is still running.",
-	withheldReasonNoAnswer:         "Two turns on this version ended without a recommendation. It is offered again when the item changes, or in a few hours.",
-	withheldReasonInPodAdjudicator: "The hive's own adjudicator was handed this item on its kick; it is offered here again if it records nothing within the hold window.",
+// yourTurnWithheldReasons is every withheld code the your-turn lane can emit,
+// listed so a test can hold the shared registry and this lane together.
+var yourTurnWithheldReasons = []string{
+	withheldReasonRecommended, withheldReasonChecksRunning, withheldReasonReviewRunning, withheldReasonNoAnswer, withheldReasonInPodAdjudicator,
 }
 
 // yourTurnRow is one item that asks, as the finished board has it.
@@ -248,7 +262,8 @@ func (s *Server) yourTurnOfferCtx(ctx context.Context) (offer []yourTurnRow, wit
 	for _, row := range s.yourTurnRowsCtx(ctx) {
 		if why := s.yourTurnWithheld(row); why != "" {
 			withheld = append(withheld, clankerRoleWorkWithheld{Repo: row.Repo, Number: row.Number, Title: row.Title,
-				Reason: why, Filtered: withheldFilteredKey(why), Short: yourTurnWithheldWords[why], Detail: yourTurnWithheldWords[why]})
+				Reason: why, Filtered: withheldFilteredKey(why),
+				Short: withheldShortPhrase(AdmissionWithheldItem{Reason: why}), Detail: withheldReasonLabel(why)})
 			continue
 		}
 		offer = append(offer, row)
@@ -451,7 +466,9 @@ func (s *Server) adjudicatorNoteDecision(repo string, number int, a OperatorActi
 // adjudicatorTrackRecord is the answer of GET /api/adjudicator/track-record.
 type adjudicatorTrackRecord struct {
 	OK bool `json:"ok"`
-	// ShadowMode is hub.adjudicator_shadow_mode.
+	// ShadowMode is adjudicator_shadow_mode, under hub; spelled without the
+	// dotted leaf so the settings parity corpus does not read this comment
+	// as a Settings UI reference (the switch is yaml-only, #28793).
 	ShadowMode bool `json:"shadow_mode"`
 	adjudication.Report
 	// Lane is what a worker platform sizes the adjudicator by.

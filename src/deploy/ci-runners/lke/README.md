@@ -236,8 +236,11 @@ variable, `HIVE_HEAVY_RUNNER_LABELS` at `["hive-runners-lke-b"]`.
 **Split rule.** The heavy lanes go to `hive-runners-lke-b`: the `docker` image
 builds (including the qemu/arm64 matrix), the integration-candidate and
 integration-technical suites, and the `-race` and golangci-lint shards. Fast
-gate lanes (`required-context-scope`, `build-go`, contract/runtime tests,
-security analysis) stay on `hive-runners-lke`. A lane lands on a pool by naming
+gate lanes (`required-context-scope`, `build-go`, security analysis) stay on
+`hive-runners-lke`. Light gates, including the contract checks, use
+`HIVE_LIGHT_RUNNER_LABELS` instead and run on `ubuntu-latest` while it is unset
+([ci-runner-labels.md](../../../docs/ci-runner-labels.md#light-jobs-do-not-wait-behind-heavy-ones)).
+A lane lands on a pool by naming
 that pool's label (its `runnerScaleSetName`) in `runs-on`, or by reading that
 pool's own variable:
 `fromJSON(vars.HIVE_HEAVY_RUNNER_LABELS || '["ubuntu-latest"]')`. Moving the
@@ -278,9 +281,9 @@ variable (`gh variable delete HIVE_HEAVY_RUNNER_LABELS`) and
 
 ## 6. Cut-over
 
-Every self-hosted job in `.github/workflows/` picks its runner from the
-repository variable `HIVE_RUNNER_LABELS`; the scale-set name is the label, so
-no workflow file changes:
+Every job on this pool picks its runner from the repository variable
+`HIVE_RUNNER_LABELS`; light gates use `HIVE_LIGHT_RUNNER_LABELS` and are not part
+of this step. The scale-set name is the label, so no workflow file changes:
 
 ```sh
 unset GITHUB_TOKEN && gh variable set HIVE_RUNNER_LABELS --repo hivecommons/hive --body '["hive-runners-lke"]'
