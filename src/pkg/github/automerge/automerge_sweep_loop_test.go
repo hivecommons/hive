@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,7 +150,11 @@ func TestSweepForkPRAutomationRidesOutTransientListingFailure(t *testing.T) {
 	fx := validContributorFixture()
 	fx.headRepo = "karibhou/widget" // PR 7 comes from a fork
 	backend := newContributorLaneAPI(t, &fx)
-	proxy := httputil.NewSingleHostReverseProxy(backend.URL)
+	backendURL, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatalf("parse test backend URL: %v", err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(backendURL)
 	var pullsCalls atomic.Int32
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls" &&
