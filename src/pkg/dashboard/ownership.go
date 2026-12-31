@@ -345,15 +345,10 @@ type ownershipEnv struct {
 	// (prMergeGateReasonFor). Nil reads none.
 	prMergeGateReason func(pr github.PullRequest) string
 	// stageReason reads the stage store's current reason for a PR at any
-	// stage (stageReasonFor), "" when the store has no record for its head.
-	// It feeds the one human-need rule (human_need.go) so a machine wait in
-	// flight is not counted as human work.
-	stageReason func(pr github.PullRequest) string
-	// stageApprover reads the login the stage pass accepted as the trusted
-	// approver of a PR's current head (stageApproverFor), "" when none. A
-	// GitHub Approve review answers a requires_human hold only from that
-	// login (githubApprovalAnswers). Nil reads none.
-	stageApprover func(pr github.PullRequest) string
+	// stage (stageReasonFor), "" when none; it feeds the one human-need rule
+	// (human_need.go). stageApprover reads the head's accepted approver login
+	// (stageApproverFor, hivecommons/hive#28611).
+	stageReason, stageApprover func(pr github.PullRequest) string
 	// fixerLane reports whether an enabled fixer lane serves the repository,
 	// so a red check has a machine owner.
 	fixerLane             func(repo string) bool
@@ -1460,8 +1455,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
 	env.prMergeGateReason = prMergeGateReasonFor(org)
-	env.stageReason = stageReasonFor(org)
-	env.stageApprover = stageApproverFor(org)
+	env.stageReason, env.stageApprover = stageReasonFor(org), stageApproverFor(org)
 	env.fixerLane = func(repo string) bool { return fixerLaneAvailable(cfg, agentStatuses, currentMode, repo) }
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }

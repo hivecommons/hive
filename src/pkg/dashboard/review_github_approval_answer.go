@@ -6,6 +6,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/review/pipeline"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -115,4 +116,55 @@ func githubApprovedWaitReason(by string) string {
 // (hivecommons/hive#28620 review).
 func githubApprovalWaiting(o *Ownership) bool {
 	return o != nil && o.WaitingElsewhere && !o.YourTurn && strings.HasSuffix(o.Reason, githubApprovedWaitTail)
+}
+
+// reviewAnsweredOwnership is the decision for a requires_human hold a person
+// already answered: the missing-check answer, else the accepted approver's
+// GitHub Approve review on this head, given after every hold began, which
+// carries the pull request on with nobody's turn to answer again
+// (hivecommons/hive#28611). Only when every hold is a requires_human one: a
+// dispatch park or the loop cap keeps its own ask.
+func (e ownershipEnv) reviewAnsweredOwnership(pr github.PullRequest, holds []pipeline.ReviewHold, since time.Time) (Ownership, bool) {
+	if o, ok := e.reviewAnsweredMissingCheckOwnership(pr, holds, since); ok {
+		return o, true
+	}
+	if by, ok := e.githubApprovalAnswered(pr, holds); ok {
+		return waitingElsewhereFor(githubApprovedWaitReason(by)), true
+	}
+	return Ownership{}, false
+}
+
+// githubApprovalAnswered is the login whose GitHub Approve review on pr's
+// current head answered every requires_human hold on it: the newest trusted
+// human review, an approval, by the approver the stage pass accepted for the
+// head, after each hold began (githubApprovalAnswers). Any other hold kind,
+// or no accepted approver, answers nothing.
+func (e ownershipEnv) githubApprovalAnswered(pr github.PullRequest, holds []pipeline.ReviewHold) (string, bool) {
+	if e.stageApprover == nil || len(holds) == 0 {
+		return "", false
+	}
+	accepted := e.stageApprover(pr)
+	if accepted == "" {
+		return "", false
+	}
+	by := ""
+	for _, h := range holds {
+		if h.Kind != pipeline.ReviewHoldRequiresHuman {
+			return "", false
+		}
+		login, ok := githubApprovalAnswers(pr.Protection, pr.HeadSHA, h.Since, accepted)
+		if !ok {
+			return "", false
+		}
+		by = login
+	}
+	return by, true
+}
+
+// reasonIsReviewerQuestion reports the reviewer-question stage reason, bare or
+// with the human-approved suffix (stagelabels.HumanApprovedReason, its only
+// writer): the answer to the verdict's question, never a second ask of it.
+func reasonIsReviewerQuestion(reason string) bool {
+	base, _ := stagelabels.HumanApprovedReason(reason)
+	return base == stagelabels.LaneReasonReviewerQuestion
 }

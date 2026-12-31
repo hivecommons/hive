@@ -541,14 +541,8 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		if stageTrackerBaseMergeOwed(it) {
 			f.Conflicting, reason = true, ""
 		}
-		// A review verdict's reason is read from the review itself, above,
-		// where the perspective that asked is known. One that carries the
-		// human-approved suffix is its bare form plus the approver the
-		// stage pass accepted for the head (stagelabels.HumanApprovedReason,
-		// the only writer of the suffix): the answer to the verdict's
-		// question, never a second ask of it (hivecommons/hive#28611).
-		if base, _ := stagelabels.HumanApprovedReason(reason); base != stagelabels.LaneReasonReviewerQuestion &&
-			!(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
+		// A review verdict's reason (bare or human-approved, hivecommons/hive#28611) is read from the review itself, above.
+		if !reasonIsReviewerQuestion(reason) && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
 			f = askpolicy.ApplyReason(f, reason)
 		}
 	}

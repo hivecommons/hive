@@ -935,13 +935,10 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
-	// reviewAnswered is true when a person's recorded decision stands on this
-	// head after the review verdict that asked it (the same ledger ownership
-	// reads), or when the accepted approver's GitHub Approve review on this
-	// head came after that verdict (githubApprovalAnswers,
-	// hivecommons/hive#28611). Unexported:
-	// stageTrackerReviewDecisionAnsweredHere reads it so an answered question
-	// is not asked again.
+	// reviewAnswered is true when a person's recorded decision, or the accepted
+	// approver's GitHub Approve (hivecommons/hive#28611), stands on this head
+	// after the review verdict that asked it. Unexported:
+	// stageTrackerReviewDecisionAnsweredHere reads it.
 	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job

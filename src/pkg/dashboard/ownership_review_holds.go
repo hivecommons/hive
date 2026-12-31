@@ -149,33 +149,6 @@ func (e ownershipEnv) answeredApproval(pr github.PullRequest, holds []pipeline.R
 	return req, true
 }
 
-// githubApprovalAnswered is the login whose GitHub Approve review on pr's
-// current head answered every requires_human hold on it: the newest trusted
-// human review, an approval, by the approver the stage pass accepted for the
-// head, after each hold began (githubApprovalAnswers). Any other hold kind,
-// or no accepted approver, answers nothing.
-func (e ownershipEnv) githubApprovalAnswered(pr github.PullRequest, holds []pipeline.ReviewHold) (string, bool) {
-	if e.stageApprover == nil || len(holds) == 0 {
-		return "", false
-	}
-	accepted := e.stageApprover(pr)
-	if accepted == "" {
-		return "", false
-	}
-	by := ""
-	for _, h := range holds {
-		if h.Kind != pipeline.ReviewHoldRequiresHuman {
-			return "", false
-		}
-		login, ok := githubApprovalAnswers(pr.Protection, pr.HeadSHA, h.Since, accepted)
-		if !ok {
-			return "", false
-		}
-		by = login
-	}
-	return by, true
-}
-
 // decisionAnswersSince reports whether a recorded decision was given after
 // the question asked at since. It is the one time rule for the ownership
 // pass (answeredApproval), the tracker row and the delegate
@@ -567,16 +540,8 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		// missing check, not the decision that has been made. The release
 		// the sweep records is never reached while the merge classifier
 		// skips the PR at required-check-missing first (hivecommons/hive#23468).
-		if o, ok := e.reviewAnsweredMissingCheckOwnership(pr, holds, h.Since); ok {
+		if o, ok := e.reviewAnsweredOwnership(pr, holds, h.Since); ok {
 			return o, true
-		}
-		// The accepted approver's GitHub Approve review on this head, given
-		// after every hold began, answered the question: the hive carries
-		// the pull request on, and it is nobody's turn to answer again
-		// (hivecommons/hive#28611). Only when every hold is a requires_human
-		// one: a dispatch park or the loop cap keeps its own ask.
-		if by, ok := e.githubApprovalAnswered(pr, holds); ok {
-			return waitingElsewhereFor(githubApprovedWaitReason(by)), true
 		}
 		// The second-approver wait is the owner's own answer on their own
 		// PR only: anywhere else the person who recorded the answer can
