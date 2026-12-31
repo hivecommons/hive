@@ -26,6 +26,10 @@ import (
 // hiveNewsDir is where the editions are kept; tests point it elsewhere.
 var hiveNewsDir = "/data/hive-news"
 
+// hiveNewsSearchLimit caps one search's results (#28899): enough to scan,
+// small enough that one broad query cannot flood the page.
+const hiveNewsSearchLimit = 50
+
 const (
 	// hiveNewsFeedCards is how many cards one page of the Feed has, and
 	// hiveNewsFeedMaxCards the most a reader can ask for.
@@ -215,6 +219,15 @@ func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
 	}
 }
 
+// hiveNewsSearchResponse is GET /api/news/search (#28899).
+type hiveNewsSearchResponse struct {
+	// Query is the query as it was asked, trimmed.
+	Query string `json:"query"`
+	// Results are the matching stories, newest edition first; each carries
+	// its edition date and story id so it opens the story in its edition.
+	Results []hivenews.SearchResult `json:"results"`
+}
+
 func hiveNewsSettings(s *Server) hivenews.Settings {
 	var cfg *config.Config
 	if s != nil && s.deps != nil {
@@ -272,6 +285,26 @@ func registerHiveNewsRoutes(s *Server) {
 			w.Header().Set("Cache-Control", "no-store")
 			jsonResponse(w, e.Illustrated())
 		}
+	})
+	// Search every stored edition (#28899): the same reader who may open an
+	// edition may search it, and a story matches when every query term
+	// appears somewhere in it. An edition that cannot be read is skipped,
+	// not searched, so one damaged file cannot blank the memory.
+	s.mux.HandleFunc("GET /api/news/search", func(w http.ResponseWriter, r *http.Request) {
+		if !hiveNewsSettings(s).Enabled {
+			jsonError(w, "Hive News is off", http.StatusNotFound)
+			return
+		}
+		query := strings.TrimSpace(r.URL.Query().Get("q"))
+		results := hivenews.SearchStore(store, query)
+		if results == nil {
+			results = []hivenews.SearchResult{}
+		}
+		if len(results) > hiveNewsSearchLimit {
+			results = results[:hiveNewsSearchLimit]
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results})
 	})
 	s.mux.HandleFunc("GET /api/news/feed", func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)

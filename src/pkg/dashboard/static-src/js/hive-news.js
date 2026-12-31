@@ -1,9 +1,10 @@
     // ---- Hive News (hivecommons/hive#28901) -----------------------------
     // The daily newspaper: GET /api/news gives the newest edition and the
-    // archive, GET /api/news/YYYY/MM/DD one past day. An edition never
-    // changes once it is published, so the page is only drawn again when a
-    // newer one is out and the reader is on the front page: a refresh moves
-    // nothing.
+    // archive, GET /api/news/YYYY/MM/DD one past day, and
+    // GET /api/news/search?q= searches every stored edition (#28899). An
+    // edition never changes once it is published, so the page is only drawn
+    // again when a newer one is out and the reader is on the front page: a
+    // refresh moves nothing.
     const HIVE_NEWS_POLL_MS = 10 * 60 * 1000;
     // Stories of a theme shown before "Show more".
     const HIVE_NEWS_THEME_STORIES = 6;
@@ -415,6 +416,58 @@
       if (fold) fold.open = true;
       story.scrollIntoView({ block: 'start' });
       story.focus({ preventScroll: true });
+    }
+
+    // ---- search over every edition (#28899) ------------------------------
+    const HIVE_NEWS_SEARCH_DEBOUNCE_MS = 300;
+    let _hiveNewsSearchTimer = null;
+
+    // hiveNewsResultHtml is one row of the results: the date, the headline,
+    // the summary and the items that matched, as a button that opens the
+    // story in its edition.
+    function hiveNewsResultHtml(r) {
+      const names = (r.matched_names || []).map(esc).join(' · ');
+      return '<button type="button" class="hive-news-result" data-ux-tier="beginner" data-action="hiveNewsOpenStory" data-arg0="' + esc(r.edition_date) + '" data-arg1="' + esc(r.story_id) + '">' +
+        '<span class="hive-news-result-date">' + esc(hiveNewsDate(r.edition_date, { month: 'short', day: 'numeric', year: 'numeric' })) + '</span>' +
+        '<span class="hive-news-result-body">' +
+        '<span class="hive-news-result-headline">' + esc(r.headline) + '</span>' +
+        '<span class="hive-news-result-snippet">' + esc(r.snippet) + '</span>' +
+        (names ? '<span class="hive-news-result-names">' + names + '</span>' : '') +
+        '</span></button>';
+    }
+
+    // hiveNewsSearch asks the server to search every stored edition. The
+    // results are drawn above the page; the page itself is not redrawn, so
+    // a reader keeps the day they are on.
+    async function hiveNewsSearch() {
+      const input = document.getElementById('hive-news-search');
+      const box = document.getElementById('hive-news-results');
+      const count = document.getElementById('hive-news-search-count');
+      if (!input || !box || !count) return;
+      const q = input.value.trim();
+      if (!q) { box.hidden = true; box.innerHTML = ''; count.textContent = ''; return; }
+      try {
+        const data = await hiveNewsFetch('/api/news/search?q=' + encodeURIComponent(q));
+        const results = data.results || [];
+        box.innerHTML = results.map(hiveNewsResultHtml).join('') ||
+          '<p class="news-note">No story in any edition matches.</p>';
+        box.hidden = false;
+        count.textContent = results.length ? hiveNewsPlural(results.length, 'story', 'stories') : '';
+      } catch (err) { /* retry on the next keystroke */ }
+    }
+
+    function hiveNewsSearchInput() {
+      if (_hiveNewsSearchTimer) clearTimeout(_hiveNewsSearchTimer);
+      _hiveNewsSearchTimer = setTimeout(hiveNewsSearch, HIVE_NEWS_SEARCH_DEBOUNCE_MS);
+    }
+
+    // hiveNewsOpenStory opens the story in its edition: the search result's
+    // whole point (#28899). The day is shown with hiveNewsOpen and the story
+    // jumped to with the same fold-opening jump the project lists use.
+    async function hiveNewsOpenStory(date, storyId) {
+      if (_hiveNews.shown !== date) await hiveNewsOpen(date);
+      else hiveNewsView('paper', false); // the search box is above the Feed too
+      setTimeout(function() { hiveNewsJump(storyId); }, 50);
     }
 
     dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);

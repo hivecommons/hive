@@ -169,6 +169,14 @@ fi
 prod5="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_WORKER_SCHEDULE="*/5 * * * *" HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" telemetry >"$tmp/telemetry.yaml" 2>/dev/null; printf '%s' "$tmp/telemetry.yaml")"
 has "$prod5" 'schedule: "\*/5 \* \* \* \*"' "the schedule is a parameter"
 
+# A producer needs no worker-side repository list (hivecommons/hive#28769):
+# the entry point takes its repositories from the hive, so a manifest with
+# none set is valid and simply carries no HIVE_PRODUCER_REPOS key — an empty
+# value would read as a configured empty list.
+prod6="$(env HIVE_CLANKER_WORKER_KIND=producer "$GENERATOR" quality >"$tmp/quality-norepos.yaml" 2>/dev/null; printf '%s' "$tmp/quality-norepos.yaml")"
+has "$prod6" '^kind: CronJob$' "a producer with no worker-side repository list is valid"
+hasnt "$prod6" 'HIVE_PRODUCER_REPOS' "an unset fallback list emits no HIVE_PRODUCER_REPOS key"
+
 # ── 7. refusals: no role, no URL, no repositories, never supervisor ─────────
 # ARGS is an array, so it is assigned on its own line before each call:
 # `ARGS=(scanner) refuses ...` as a command prefix would export the literal
@@ -222,8 +230,6 @@ HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS="org/one,not a rep
 ARGS=(quality)
 HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS="org/one" \
   HIVE_CLANKER_PRODUCER_SECRET="two words" refuses "a producer Secret name with a space"
-ARGS=(quality)
-HIVE_CLANKER_WORKER_KIND=producer refuses "a producer without repositories"
 ARGS=(scanner a b)
 refuses "too many arguments"
 
