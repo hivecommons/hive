@@ -396,6 +396,11 @@ func TestCheckRecoveredRevisitClosedByOtherVerdict(t *testing.T) {
 	pr := recoveredGreenPR("depbot[bot]", held.Add(-time.Minute))
 	art := recoveredVerdict(pr, recoveredOriginal(), held)
 	art.Items[0].Verdict = VerdictRequiresHuman
+	for p, v := range art.Items[0].Perspectives {
+		if v == VerdictChangesRequested {
+			art.Items[0].Perspectives[p] = VerdictRequiresHuman
+		}
+	}
 	opts := otherBotOpts()
 	opts.Now = held
 	closed := PlanDispatch([]PullRequest{pr}, art, green.State, opts)

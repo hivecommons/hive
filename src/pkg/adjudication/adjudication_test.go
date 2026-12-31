@@ -15,7 +15,7 @@ func clean() Facts {
 		ChecksRead: true, Checks: []CheckResult{{Name: "test", State: CheckPassed}, {Name: "tide", State: CheckRunning, Queue: true}},
 		RequiredRead: true,
 		Review:       Review{Finished: true, Approved: true}, CommitsRead: true, PathsRead: true, Paths: []string{"src/a.go"},
-		Level: 6, LevelNeeded: 6,
+		Author: "sam", AuthorTrusted: true, Level: 6, LevelNeeded: 6,
 	}
 }
 
@@ -65,7 +65,15 @@ func TestCheckRefusals(t *testing.T) {
 		{"commits unread", func(f *Facts) { f.CommitsRead = false }, FactCommitsUnread, "commits"},
 		{"ai credit", func(f *Facts) { f.AICreditLines = []string{"Assisted-by: SomeTool"} }, FactAICredit, "SomeTool"},
 		{"files unread", func(f *Facts) { f.PathsRead = false }, FactPathsUnread, "changed files"},
+		{"github workflow", func(f *Facts) { f.Paths = []string{".github/workflows/ci.yml"} }, FactProtectedPath, "ci.yml"},
+		{"gitlab pipeline", func(f *Facts) { f.Paths = []string{".gitlab-ci.yml"} }, FactProtectedPath, ".gitlab-ci.yml"},
+		{"repository's own path", func(f *Facts) { f.ProtectedPaths, f.Paths = []string{"deploy/**"}, []string{"deploy/x.yaml"} }, FactProtectedPath, "deploy/x.yaml"},
+		{"adopters", func(f *Facts) { f.Paths = []string{"docs/Adopters.md"} }, FactAdopters, "docs/Adopters.md"},
 		{"kept for a person", func(f *Facts) { f.PersonMerges = "its title marks a breaking change" }, FactPersonMerges, "breaking"},
+		{"security alert", func(f *Facts) { f.SecurityAlert = "changes 1 sensitive path(s)" }, FactSecurityAlert, "sensitive"},
+		{"red team", func(f *Facts) { f.RedTeam = true }, FactRedTeam, "red-team"},
+		{"untrusted author", func(f *Facts) { f.AuthorTrusted = false }, FactAuthorUntrusted, "sam"},
+		{"unknown author", func(f *Facts) { f.Author, f.AuthorTrusted = "", false }, FactAuthorUntrusted, "does not know"},
 		{"level", func(f *Facts) { f.Level = 5 }, FactLevel, "level 5"},
 		{"merging off", func(f *Facts) { f.MergeOff = true }, FactMergeOff, "switched off"},
 	}
@@ -95,22 +103,9 @@ func TestCheckNamesEveryFact(t *testing.T) {
 }
 
 func TestCheckOnAnIssue(t *testing.T) {
-	f := Facts{Type: TypeIssue, Open: true, Revision: judged, Level: 3, LevelNeeded: 5}
-	if got := facts(Check(judged, f)); !slices.Equal(got, []Fact{FactLevel}) {
-		t.Fatalf("facts = %v, want the level", got)
-	}
-}
-
-// The contract is explicit (#28737): sentinel findings, workflow files and
-// other protected paths, red-team items, ADOPTERS changes and untrusted
-// authors never stop a recommendation. They are flags the row itself shows,
-// and such a row is never selected in advance. The facts they come from are
-// not even read for a check, so this pins the ones a fact still carries.
-func TestCheckRowFlagsDoNotStopAnApproval(t *testing.T) {
-	f := clean()
-	f.Paths = []string{".github/workflows/ci.yml", ".gitlab-ci.yml", "docs/Adopters.md", "deploy/x.yaml"}
-	if got := Check(judged, f); len(got) != 0 {
-		t.Fatalf("refused a change whose row carries flags: %v", got)
+	f := Facts{Type: TypeIssue, Open: true, Revision: judged, Level: 3, LevelNeeded: 5, RedTeam: true}
+	if got := facts(Check(judged, f)); !slices.Equal(got, []Fact{FactRedTeam, FactLevel}) {
+		t.Fatalf("facts = %v, want the red-team mark and the level", got)
 	}
 }
 
@@ -153,6 +148,29 @@ func TestValidate(t *testing.T) {
 		edit(&bad)
 		if bad.Validate() == nil {
 			t.Errorf("%s: accepted %+v", name, bad)
+		}
+	}
+}
+
+// The owner's decision (hivecommons/hive#28793, #28737): these five always need
+// the owner. The adjudicator may explain such an item, never approve it. They
+// are refusals, not flags beside an approval: do not turn one into the other
+// here without a new decision by the owner.
+func TestFiveThingsAlwaysNeedTheOwner(t *testing.T) {
+	for name, edit := range map[string]func(*Facts){
+		"sentinel alert":   func(f *Facts) { f.SecurityAlert = "changes a sensitive path" },
+		"workflow file":    func(f *Facts) { f.Paths = []string{".github/workflows/ci.yml"} },
+		"protected path":   func(f *Facts) { f.ProtectedPaths, f.Paths = []string{"deploy/**"}, []string{"deploy/x.yaml"} },
+		"red-team item":    func(f *Facts) { f.RedTeam = true },
+		"ADOPTERS change":  func(f *Facts) { f.Paths = []string{"ADOPTERS.md"} },
+		"untrusted author": func(f *Facts) { f.AuthorTrusted = false },
+	} {
+		f := clean()
+		edit(&f)
+		r := Record{Type: TypeChange, Recommendation: Approve, Revision: judged}
+		r.Refuse(Check(judged, f))
+		if r.Recommendation != NeedsOwner || r.Requested != Approve || len(r.Refusals) != 1 {
+			t.Errorf("%s: stored %q with %v, want an approval turned into needs-owner for this one fact", name, r.Recommendation, r.Refusals)
 		}
 	}
 }

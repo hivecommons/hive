@@ -61,12 +61,10 @@ github.com/hivecommons/hive/pkg/acmmadvisor
 # turns the ledger trail plus role-credit markers into the ordered stage list
 # (hivecommons/hive#23935).
 github.com/hivecommons/hive/pkg/actortrail
-# adjudication: the adjudicator recommendation route
-# (clanker_adjudication_recommendation.go) and the Flow "Your turn" rows read
-# the recommendation record and the approval fact check from the one package
-# that defines them, so the dashboard's copy cannot drift from the record the
-# claim ledger stores (hivecommons/hive#28737, #28793); a leaf with no hive
-# imports.
+# adjudication: the recommendation route (POST /api/contribute/role-work/
+# recommendation) checks an adjudicator's approve against the facts through the
+# same fail-closed record check every reader of the record consumes; a leaf
+# importing only the standard library (hivecommons/hive#28793, #28737).
 github.com/hivecommons/hive/pkg/adjudication
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
@@ -143,11 +141,10 @@ github.com/hivecommons/hive/pkg/feedbackbundle
 github.com/hivecommons/hive/pkg/filelock
 github.com/hivecommons/hive/pkg/fixqueue
 github.com/hivecommons/hive/pkg/fleetreport
-# forge: the recommendation check reads what the forge says about a change
-# right now (ChangeFacts: head, checks, required checks that never reported,
-# commits, paths) through the shared ChangeFactsReader, so an approval stands
-# only on facts the hive reads itself, never on the adjudicator's word
-# (hivecommons/hive#28819).
+# forge: ChangeFactsReader is the OPTIONAL seam the recommendation route reads a
+# change request's checks, commits and changed paths through, so the dashboard
+# never reads a forge itself and a forge without a reader refuses every
+# approval (hivecommons/hive#28793).
 github.com/hivecommons/hive/pkg/forge
 github.com/hivecommons/hive/pkg/forgestate
 github.com/hivecommons/hive/pkg/gfi
@@ -201,11 +198,10 @@ github.com/hivecommons/hive/pkg/policies
 # (hivecommons/hive#25216); a leaf importing config and atomicfile.
 github.com/hivecommons/hive/pkg/prnotice
 github.com/hivecommons/hive/pkg/promptsrc
-# prosefilter: the recommendation's fact view routes the adjudicator's
-# message through the one shared outbound dash filter
-# (prosefilter.AIAttributionLines) every other send site uses, so the panel
-# cannot show prose the filter would strip (hivecommons/hive#28737); the
-# root-module shim over crux/prosefilter, a leaf with no pkg/ imports.
+# prosefilter: the recommendation check names the commit messages that credit an
+# AI tool with the same shared attribution rule the merge-credit strip and the
+# egress proxy apply, so an approval refused here matches what a merge would
+# have stripped (hivecommons/hive#28737).
 github.com/hivecommons/hive/pkg/prosefilter
 github.com/hivecommons/hive/pkg/rebasemerge
 github.com/hivecommons/hive/pkg/releasenotes

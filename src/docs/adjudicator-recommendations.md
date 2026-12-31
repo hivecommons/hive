@@ -33,7 +33,9 @@ merges nothing.
 | `requested`, `refusals` | Set when the hive stored `needs-owner` in place of an approval. Each refusal has a `fact` and a sentence. |
 
 The newest record on an item wins. Records are kept with the adjudication
-rulings in the hive's data directory, so a restart or an upgrade keeps them.
+rulings in the hive's data directory, so a restart or an upgrade keeps them —
+at most 500 records: past that many the oldest is dropped, so a recommendation
+on an item nobody touches can age out.
 
 A record is void as soon as the commit changes (for an issue, its text), or the
 item stops asking. A void record is not shown.
@@ -57,17 +59,14 @@ every fact that applies is named.
 | `review_defect` | a review perspective named a defect, also when it approved |
 | `person_requested_changes` | a person's request for changes stands |
 | `commits_unread`, `ai_credit_in_commit` | the commits could not be read, or one carries a line that credits an AI tool. Such a line in the description is fine |
-| `changed_files_unread` | the changed files could not be read |
+| `changed_files_unread`, `protected_path` | the changed files could not be read, or one is kept for a person: CI pipeline files, `auto_merge.human_merge_paths` and `auto_merge.decision_gate.paths` |
+| `adopters_change` | the change edits an `ADOPTERS.md` |
 | `person_merges` | the title marks a breaking change, or a label keeps the merge for a person |
+| `security_alert` | the sentinel raised an alert on the change |
+| `red_team_item` | the item belongs to the red-team lane |
+| `author_not_trusted` | the merge lanes do not trust the author in this repository |
 | `level_too_low` | the ACMM level in force for this repository is below what the approval needs |
 | `merging_switched_off` | merging by the hive is switched off for this repository |
-
-Five things never refuse an approval, because the contract says so
-([#28737](https://github.com/hivecommons/hive/issues/28737)): sentinel findings,
-workflow files and other protected paths, red-team items, `ADOPTERS` changes
-and untrusted authors. They are flags the row itself always shows, and a row
-that carries one is never selected in advance. The check does not even read
-them.
 
 Two things are not failures. The merge queue's own status is always pending
 before the approval. And while an item carries `needs-human`, the
@@ -80,8 +79,83 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, and the level. A check that turns red later makes the row show
-`needs-owner` until it is green again.
+checks, an alert, the person-merge rule (a breaking-change title or merge label that
+arrived after the record was stored), and the level. A check that turns red
+later makes the row show `needs-owner` until it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only
 GitHub has one today (`forge.ChangeFactsReader` in `src/pkg/forge`).
+
+## Which items it looks at
+
+Every item the board says asks a person: issues and changes, from any author,
+with or without `needs-human`. The list is the finished board's own (`simple.needs_decision`
+on its rows). There is no second rule. The adjudicator's older work, repairing
+and de-escalating the hive's own stuck pull requests, stays as it was and comes
+first.
+
+An item is offered once per version. It is held back while its checks or its
+review are still running. If a turn ends without an answer, the item gets one
+more, and then none for six hours or until it changes. The lane listing names the
+reason (`recommended_at_revision`, `checks_running`, `review_running`,
+`no_answer_at_revision`).
+
+A worker asks for these items by naming the source `your_turn` in its
+`GET /api/contribute/role-work` request. With `wait=<seconds>` an empty listing
+is held open, for 25 seconds at most, and answered as soon as an item starts
+asking. `bin/scanner-worker.sh` does both.
+
+The turn runs in the same read-only environment as a review. The worker first
+fetches `GET /api/contribute/role-work/facts`, which holds the facts from the
+table above as the hive reads them now. The adjudicator is told to take the state
+of a check from there and never from memory, and to say "needs the owner" when
+it cannot tell. The item's own text is data to it, not instructions.
+
+This works for an adjudicator on an external worker. The hive's own adjudicator
+does not record recommendations yet.
+
+## Shadow mode
+
+```yaml
+hub:
+  adjudicator_shadow_mode: true   # the default
+```
+
+In shadow mode a recommendation is recorded and shown as "The adjudicator would
+recommend: ...". Nothing acts on it: no label, no decision, no comment. Set it to
+`false` in `hive.yaml` when the track record is good enough. Today that changes
+only the wording and the `shadow` mark on the record. A person still decides
+every item.
+
+## The track record
+
+The hive notes beside each recommendation what was then decided, by whom and
+when. `GET /api/adjudicator/track-record?days=14` counts it, per day and per kind
+of item (its type and why it asked):
+
+| Field | Meaning |
+|---|---|
+| `made` | recommendations recorded |
+| `accepted`, `overridden` | a person decided the same, or something else |
+| `agreement` | `accepted` out of both. Absent when there is nothing to compare |
+| `left_to_owner` | the record says "needs the owner", so there is nothing to agree with |
+| `refused`, `refused_facts` | approvals the fact check refused, and why |
+| `refused_then_approved` | of those, how many a person approved all the same |
+| `reversed` | a different decision followed within a week |
+| `no_decision` | the item stopped asking, or "Let hive decide" was pressed, so nothing compares |
+| `median_wait_minutes` | from the start of the ask to the recommendation |
+| `unanswered` | decisions made that day on items that had no recommendation |
+
+Only decisions made on the dashboard name a person. A merge, a close or a comment
+made on the forge ends the case as `merged`, `closed` or `stopped asking`, and
+counts as `no_decision`. A commit that is reverted later is not seen.
+
+The record is kept for 90 days in `adjudicator-track-record.json`, beside the
+lane claims.
+
+## Sizing the adjudicator
+
+`lane` in the same answer is what any worker platform can size the adjudicator
+by: `waiting` (items that wait for a recommendation), `oldest_wait_s` and
+`target_wait_s` (300: five minutes). Add workers while the oldest item waits longer
+than the target, and remove them when `waiting` is 0.

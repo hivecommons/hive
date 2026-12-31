@@ -518,7 +518,7 @@ func (st *externalWorkerPresenceStore) holderFor(repo string, number int) (exter
 	repo = normalizeClankerLaneRepo(repo)
 	for _, rec := range st.List(st.now()) {
 		for _, item := range rec.Items {
-			if item.Number != number || !laneRepoMatches(item.Repo, repo) {
+			if item.Number != number || !laneRepoMatches(item.Repo, repo) || onlyReads(item.Kind) {
 				continue
 			}
 			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
