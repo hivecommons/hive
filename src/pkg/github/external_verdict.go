@@ -951,7 +951,8 @@ func externalVerdictPerspectiveList(reports []review.PerspectiveReport) string {
 // the relay attribution. A slash command (Prow, /hive, the dashboard approval
 // parser) is escaped, every hive marker (an HTML comment such as
 // <!-- hive-verdict: needs-decision --> or <!-- hive:unpark-reply: ... -->) is
-// rendered as prose, the reviewer adjudication marker is defanged, and the
+// rendered as prose, the reviewer adjudication marker and the reviewer
+// hand-off prefix are defanged, and the
 // dashboard-approval attribution shape is broken. A caller that composes
 // worker evidence into a hive-authored comment runs every worker-supplied
 // field through this first: the hive's own comment author is trusted by
@@ -961,6 +962,7 @@ func SanitizeWorkerSuppliedText(body string) string {
 	body = NeutralizeSlashCommands(body)
 	body = strings.ReplaceAll(body, "<!--", "&lt;!--")
 	body = quoteAdjudicationMarker(body)
+	body = quoteReviewerHandoffPrefix(body)
 	body = strings.ReplaceAll(body, prApprovalCommentSuffix,
 		" [quoted dashboard-attribution text; not a hive decision]")
 	return strings.TrimSpace(body)
@@ -976,6 +978,26 @@ var reviewerAdjudicationMarker = regexp.MustCompile(`(?i)rev[iıİ]ewer\s+adjud[
 // marker, so a body that carries it cannot read as the adjudicator's clearance.
 func quoteAdjudicationMarker(body string) string {
 	return reviewerAdjudicationMarker.ReplaceAllString(body, "reviewer adjudication (quoted):")
+}
+
+// reviewerHandoffPrefix mirrors scheduler.ReviewerHandoffNextStepPrefix: the
+// bold line the reviewer lane's HAND-OFF verdict comment opens with, which the
+// delegated decider reads as the adjudicator's hand-off
+// (dashboard/clanker_adjudication_ruling.go, delegatedRelayedReviewerHandoff).
+// Mirrored by value like the label spellings the packages share: the wire
+// shape is frozen, and pkg/scheduler imports this package. The mirror is
+// pinned against the scheduler constant by the dashboard test
+// TestDelegatedHandoffPrefixCannotBeForgedThroughTheRelay.
+const reviewerHandoffPrefix = "**Next step for a maintainer:**"
+
+// quoteReviewerHandoffPrefix defangs the reviewer lane's hand-off prefix the
+// same way quoteAdjudicationMarker defangs its marker: the relayed read is
+// exact-prefix (strings.CutPrefix in the dashboard), so replacing the exact
+// spelling — which is all the reader accepts — is enough to keep a body that
+// is not the adjudicator's own from reading as its hand-off.
+func quoteReviewerHandoffPrefix(body string) string {
+	return strings.ReplaceAll(body, reviewerHandoffPrefix,
+		"**Next step for a maintainer (quoted):**")
 }
 
 // sanitizeExternalReviewText neutralises everything a submitted body must not
@@ -997,6 +1019,12 @@ func (c *Client) sanitizeExternalReviewText(login, body string) string {
 	// stall fallback's needs-human lift reads as the adjudicator's clearance
 	// on an App-authored review; a submitted body must not be able to carry it.
 	body = quoteAdjudicationMarker(body)
+	// The hand-off prefix is the other half of the adjudicator's verdict the
+	// forge reads from App-authored reviews (the delegated decider's relayed
+	// hand-off, dashboard/clanker_adjudication_ruling.go): an external
+	// submitter is never the reviewer lane, so its body must not be able to
+	// carry that line either.
+	body = quoteReviewerHandoffPrefix(body)
 	// Break the dashboard-approval shape even if a command line slipped
 	// past the slash escaper: ParsePRApprovalCommandComment requires this
 	// exact attribution suffix.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
@@ -206,6 +207,27 @@ func TestAdjudicationRulingRecordsNextStep(t *testing.T) {
 func TestAdjudicationNextStepPrefixMatchesLane(t *testing.T) {
 	if got := adjudicationVerdictNextStep(scheduler.ReviewerHandoffNextStepPrefix + " x"); got != "x" {
 		t.Fatalf("extracted %q from the lane's own prefix", got)
+	}
+}
+
+// The relayed read accepts the prefix only from the adjudicator's own
+// verdict: the relay quotes it in every other lane's body (pkg/github, the
+// same gate the adjudication marker has), so a non-reviewer agent cannot
+// forge a hand-off the delegate would answer. The sanitizer is what pins
+// the github mirror of the prefix against the scheduler constant this
+// reader extracts: if either side drifted, the quoted body would read as a
+// hand-off again and this test fails.
+func TestDelegatedHandoffPrefixCannotBeForgedThroughTheRelay(t *testing.T) {
+	genuine := scheduler.ReviewerHandoffNextStepPrefix + " re-run the timing job only a maintainer can"
+	if step := adjudicationVerdictNextStep(genuine); step != "re-run the timing job only a maintainer can" {
+		t.Fatalf("the lane's own prefix must still read as a hand-off, got %q", step)
+	}
+	quoted := ghpkg.SanitizeWorkerSuppliedText(genuine)
+	if step := adjudicationVerdictNextStep(quoted); step != "" {
+		t.Fatalf("a quoted body read as the adjudicator's hand-off: %q", step)
+	}
+	if !strings.Contains(quoted, "(quoted):") {
+		t.Fatalf("the quoted body does not name its quote: %q", quoted)
 	}
 }
 

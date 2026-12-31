@@ -762,11 +762,15 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	buildBody := func(text string) string {
 		text = c.relayBody(req.Agent, text)
 		// Only a reviewer-role lane (the adjudicator is one) may carry the
-		// adjudication marker the stall fallback's needs-human lift reads:
-		// the review posts under the hive App, so any other agent's body
-		// would otherwise forge the clearance (#25831).
+		// adjudication marker the stall fallback's needs-human lift reads,
+		// or the hand-off prefix the delegated decider reads as the
+		// adjudicator's verdict for this head
+		// (dashboard/clanker_adjudication_ruling.go): the review posts under
+		// the hive App, so any other agent's body would otherwise forge the
+		// clearance (#25831) or the maintainer's step (#28783).
 		if !c.isReviewerAgent(req.Agent) {
 			text = quoteAdjudicationMarker(text)
+			text = quoteReviewerHandoffPrefix(text)
 		}
 		b := leadWithDecisionQuestion(text)
 		// Not on a same-head COMMENT downgrade: the score would count the
