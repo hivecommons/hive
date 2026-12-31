@@ -8,7 +8,7 @@ import (
 )
 
 func TestHandleGovernorAddAgent_ReservedName(t *testing.T) {
-	for _, name := range []string{"launch", "transcribe"} {
+	for _, name := range []string{"launch", "transcribe", "human", "Human", "agent"} {
 		srv := newFullServer(t)
 		req := httptest.NewRequest("POST", "/api/governor/agents", strings.NewReader(`{"name":"`+name+`"}`))
 		req.Header.Set("Content-Type", "application/json")

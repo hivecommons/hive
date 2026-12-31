@@ -892,8 +892,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			// labels would have Tide merge this pull request within the
 			// minute, and any merge on the base throws the train away, so the
 			// pass waits for the train like the merge lanes do
-			// (hivecommons/hive#27654).
-			if hold := c.trainPRBaseHoldReason(owner, repo, pre.BaseRef); hold != "" {
+			// (hivecommons/hive#27654). One that shares nothing with the
+			// train lands beside it.
+			if hold := c.trainPRBaseHoldReason(owner, repo, pre.BaseRef); hold != "" &&
+				!c.trainPRLandsBeside(ctx, nil, owner, repo, c.trainPRSessionFor(trainPRSessionKey(owner, repo, pre.BaseRef)), listed) {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, hold)
 				continue
@@ -901,8 +903,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			// A pull request in line for a merge train (it wears the hive's
 			// hold label) is the hive's to land: it is not handed to Tide,
 			// with a train open or not. A pull request the hive did not put
-			// in line keeps this path (hivecommons/hive#27720).
-			if hasLabel(pre.Labels, hgithub.TrainTideHoldLabel) && c.trainPRLandsBase(owner, repo, pre.BaseRef) {
+			// in line keeps this path (hivecommons/hive#27720), and so does
+			// one that found no partner in partner_wait.
+			if hasLabel(pre.Labels, hgithub.TrainTideHoldLabel) && c.trainPRLandsBase(owner, repo, pre.BaseRef) &&
+				!c.trainLineOver(owner, repo, number, pre.HeadSHA) {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, selfSatisfyReasonTrainInLine)
 				continue
@@ -1048,6 +1052,14 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if d := c.writebackAllowed(displayRepo, item, writeback.KindSelfSatisfyApproval, "apply lgtm, approved"); !d.Allowed {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "writeback:"+d.Reason)
+				continue
+			}
+			// Ready. Where trains land the base it stands in line for one;
+			// the labels would have Tide merge it alone
+			// (hivecommons/hive#28920).
+			if c.trainLineAdmit(ctx, owner, repo, pr, true) {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, selfSatisfyReasonTrainInLine)
 				continue
 			}
 			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, labels); err != nil {

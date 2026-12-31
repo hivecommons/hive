@@ -24,8 +24,10 @@ import (
 //
 // Who wears it. A pull request on a base the hive lands with trains, that
 // the hive may label, and that is either ready to merge (stage 080, 095 or
-// 100, with no hold or human-merge label), a member of the open train, or
-// the train pull request itself. "May label" is the write-back gate's
+// 100, with no hold or human-merge label), in line (automerge_train_line.go:
+// the hive found it ready, or it is approved), a member of the open train, or
+// the train pull request itself. Only a pull request the train carries wears it
+// without a time limit. "May label" is the write-back gate's
 // answer for a stage label on that pull request. A pull request the hive
 // may not label never wears it, is never seated in a train
 // (trainPRMemberEligible), and keeps the ordinary path, Tide included.
@@ -101,17 +103,24 @@ func trainHoldWanted(pr *gh.PullRequest, lands bool, open *trainPRSession) bool 
 	if pr == nil || !lands || pr.GetState() != "open" {
 		return false
 	}
-	if open != nil {
-		if pr.GetNumber() == open.Number {
+	return trainCarries(open, pr.GetNumber()) || trainHoldReady(pr)
+}
+
+// trainCarries reports whether number is the open train pull request itself or
+// one of its members.
+func trainCarries(open *trainPRSession, number int) bool {
+	if open == nil {
+		return false
+	}
+	if number == open.Number {
+		return true
+	}
+	for _, m := range open.Members {
+		if m.PR == number {
 			return true
 		}
-		for _, m := range open.Members {
-			if m.PR == pr.GetNumber() {
-				return true
-			}
-		}
 	}
-	return trainHoldReady(pr)
+	return false
 }
 
 func trainHoldWorn(pr *gh.PullRequest) bool {
@@ -165,7 +174,12 @@ func (c *Engine) reconcileTrainHoldLabels(ctx context.Context, plan *mergeTrainP
 			lands[base] = base != "" && c.trainPRLandsBase(plan.owner, plan.repo, base)
 		}
 		has := trainHoldWorn(pr)
-		want := trainHoldWanted(pr, lands[base], c.trainPRSessionFor(trainPRSessionKey(plan.owner, plan.repo, base)))
+		open := c.trainPRSessionFor(trainPRSessionKey(plan.owner, plan.repo, base))
+		want := trainHoldWanted(pr, lands[base], open) || (lands[base] && c.trainLineStands(plan.owner, plan.repo, pr))
+		if want && !trainCarries(open, pr.GetNumber()) {
+			// In line, and not for ever (hivecommons/hive#28920).
+			want = c.trainLineHolds(ctx, plan.owner, plan.repo, pr, open)
+		}
 		switch {
 		case has && !want:
 			remove = append(remove, pr.GetNumber())

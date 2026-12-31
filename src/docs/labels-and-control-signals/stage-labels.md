@@ -2383,8 +2383,21 @@ A backend or model name (`copilot`, `claude`, `codex`, `gemini`, `pi`) is
 **never** a suffix: it names the tool, not who answers for the work. A
 hive-agent claim whose name is a backend falls back to
 `hive/claimed-by-agent`; a human/contributor claim with no usable login gets
-no label. An agent name is reduced to `[A-Za-z0-9_-]`; `human` is reserved
-(no agent may be named `human`); `session=` / `hive=` are not inputs. The
+no label. An agent name is reduced to `[A-Za-z0-9_-]`; `human` and `agent`
+are both reserved (no hive agent may be named either —
+`config.ValidateAgentName` refuses both at every entry point, and the loader
+drops one a hand-edited config still carries, so the agent is not silently
+anonymous), and a `kind=agent` holder whose sanitized name collides with
+either, whatever spelling it arrived in (`@human`, `hu man`, any case), maps
+onto the `hive/claimed-by-agent` fallback, so no machine claim can wear the
+generic human label; a name that collides with the fallback is refused by
+`config.ValidateAgentName` rather than minted as an ordinary label
+([#29008](https://github.com/hivecommons/hive/issues/29008)). The guard
+lives in `claims.ReservedClaimSuffix`, the one collision rule both the label
+derivation and the name validation ask, so it binds every hive running this
+code — including another hive's agent on a shared repository, whose claims
+map onto the fallback rather than minting `hive/claimed-by-human` there.
+`session=` / `hive=` are not inputs. The
 writers all go through the helper — the claim relay (`hive-open-issue claim`,
 `src/pkg/github/issue_inprogress.go`) and the claim-ledger hooks
 (`src/cmd/hive/claimswire.go`, `Client.ApplyClaimedByLabel`), which add the
