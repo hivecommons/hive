@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.0)
+
+### Added
+
+- Hive News stories can now be worded by the hive's model, with a daily token budget of their own (`dashboard.news.model_daily_tokens`, default 20000, negative turns it off). A story is kept only when it names exactly its own items, invents no item, number or repository, ties every comparison to a recorded measurement and uses plain words; otherwise, and with no model or no budget left, the plain story is published on time. Stories of private repositories keep their plain words unless the owner turns `dashboard.news.model_writes_private` on, so no title from a private repository is sent to any model by default. The page marks the stories a model wrote, item titles pass the `ioscan` scan before the model reads them, and a published edition is never written again ([#28898](https://github.com/hivecommons/hive/issues/28898)).
+- Live Activity now says when a relay leaves to update itself and when it reconnects after a relay update or a hive upgrade, so contributors can tell a planned restart from a dropped connection ([#29197](https://github.com/hivecommons/hive/issues/29197)).
+
 ## 2026-12-31 (v6.520.0)
 
 ### Added
