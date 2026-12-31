@@ -301,6 +301,11 @@ type StageTrackerSimple struct {
 	// stage_tracker_freshness.go): the lit chevron reads "<Stage> · checking" and the row offers nothing
 	// to press. Nothing shown may be out of date.
 	Checking bool `json:"checking,omitempty"`
+	// checkingSince is, on a row that reads checking, when the stale fact
+	// was last read; past stageTrackerCheckingStuckAfter the row reads stuck.
+	// checkingOn is that fact's kind (freshnessKindCI, ...).
+	checkingSince time.Time
+	checkingOn    string
 	// Unread is true while the row is as the previous process left it and
 	// this one has not read it yet. It offers nothing; the board says why
 	// once (StageTrackerResponse.Restart, hivecommons/hive#27873).
@@ -479,6 +484,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	for i := range resp.Items {
 		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
+	stageTrackerSayStuckChecking(resp)
 	stageTrackerSettlePRWords(resp.Items)
 	stageTrackerSettleReviews(resp.Items)
 	stageTrackerSetChevronActors(resp.Items)

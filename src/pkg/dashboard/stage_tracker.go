@@ -854,6 +854,9 @@ type StageTrackerItem struct {
 	// says — a header read "8 PRs" over seven seats because a red 090
 	// row was counted.
 	ciRed bool
+	// failingChecks names the checks the listing saw fail on the current
+	// head, for a row whose CI track does not name them (hivecommons/hive#28997).
+	failingChecks []string
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool

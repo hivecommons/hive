@@ -100,7 +100,7 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	if stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) {
 		review = *it.ReviewActivity
 	}
-	red := fact == simpleFactRed || stageTrackerActivityRed(ci)
+	red := fact == simpleFactRed || stageTrackerActivityRed(ci) || stageTrackerListingRed(it)
 	changes := fact == simpleFactChangesRequested || reviewAskedForChanges(review)
 
 	var owes []string
@@ -111,7 +111,11 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 		owes = append(owes, "It is a draft: its author has not marked it ready.")
 	}
 	if red {
-		if names := stageTrackerRedChecksWord(stageTrackerRedChecks(ci)); names != "" {
+		redChecks := stageTrackerRedChecks(ci)
+		if len(redChecks) == 0 {
+			redChecks = stageTrackerRealRedChecks(it.failingChecks)
+		}
+		if names := stageTrackerRedChecksWord(redChecks); names != "" {
 			owes = append(owes, "Red: "+names+".")
 		} else {
 			owes = append(owes, "A check is red.")
@@ -156,4 +160,12 @@ func stageTrackerBaseConflict(it StageTrackerItem) bool {
 	}
 	return it.baseConflict || it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase) ||
 		it.HumanGate != nil && it.HumanGate.WaitingOn != nil && it.HumanGate.WaitingOn.Kind == gateWaitConflict
+}
+
+// stageTrackerListingRed reports a pull request the listing saw a real check
+// fail on, at its current head. A failed status such as the sign-off check
+// may have no run on the CI track; a merge policy's verdict alone is not red
+// (stageTrackerActivityRed, hivecommons/hive#28997).
+func stageTrackerListingRed(it StageTrackerItem) bool {
+	return it.Kind == "pr" && it.ciRed && len(stageTrackerRealRedChecks(it.failingChecks)) > 0
 }
