@@ -131,6 +131,12 @@
 #                                   submit the collected array once (default 0:
 #                                   one agent turn reviews every perspective
 #                                   serially, exactly as before)
+#   HIVE_REVIEWER_FARM_SWEEP_DIR    a directory, for example /tmp, that is
+#                                   cleared of leftover git checkouts after
+#                                   each turn. For a container with ONE worker
+#                                   and nothing else that keeps a checkout
+#                                   there. Empty (default) clears nothing but
+#                                   the turn's own scratch directory.
 #   HIVE_REVIEWER_FARM_SOURCES      optional comma-separated allowlist of lane
 #                                   `source` values (issue_lane, fix_ci,
 #                                   fix_review, rework_author_owned,
@@ -394,6 +400,7 @@ fi
 # Opt-in only. Off is today's behaviour: one agent turn judges every
 # perspective in one session, serially.
 FANOUT="${HIVE_REVIEWER_FARM_FANOUT:-0}"
+SWEEP_DIR="${HIVE_REVIEWER_FARM_SWEEP_DIR:-}"
 LOG_DIR="$STATE/logs"
 export HIVE_REVIEWER_FARM_STATE="$STATE"
 # The turn's own exit status when the reviewer delivered nothing: the agent
@@ -1314,6 +1321,68 @@ read_scanner_turn_outcome() {
 # reviewer turn's credentials.
 review_turn_dir() { printf '%s/review-turn/%s' "$STATE" "${1:-worker}"; }
 
+# turn_scratch_dir <worker-id> prints the directory one turn's clones and
+# temporary files go to. It is the turn's TMPDIR, the prompt names it, and it
+# goes when the turn ends (hivecommons/hive#29083): review turns used to
+# clone into /tmp and leave every clone there until the node ran out of disk.
+turn_scratch_dir() { printf '%s-scratch' "$(review_turn_dir "$1")"; }
+
+# turn_scratch_note <scratch dir> prints the prompt note that tells the agent
+# where its clones and temporary files go: the scratch directory, its TMPDIR.
+turn_scratch_note() {
+  cat <<NOTE
+Where to put files:
+- Put every clone, worktree and temporary file under this directory (it is also
+  \$TMPDIR), never directly in /tmp or your home directory:
+    $1
+  It is deleted when this turn ends.
+NOTE
+}
+
+# remove_tree <dir> removes a tree that may hold read-only directories, such as
+# a Go module cache. A leftover is logged and never fails a turn.
+remove_tree() {
+  [[ -e "$1" || -L "$1" ]] || return 0
+  rm -rf -- "$1" 2>/dev/null && return 0
+  chmod -R u+rwX -- "$1" 2>/dev/null || true
+  rm -rf -- "$1" 2>/dev/null || log "could not remove $1"
+}
+
+# sweep_checkouts removes leftover git checkouts from SWEEP_DIR: its entries
+# that are a checkout or hold one directly, hidden ones included. Never one
+# this worker runs from or keeps its state in.
+sweep_checkouts() {
+  [[ -n "$SWEEP_DIR" && -d "$SWEEP_DIR" ]] || return 0
+  local entry real keep dir found
+  # The dot patterns also match . and ..; the case guards keep those out.
+  for entry in "$SWEEP_DIR"/*/ "$SWEEP_DIR"/.*/; do
+    entry="${entry%/}"
+    case "${entry##*/}" in .|..) continue ;; esac
+    [[ -d "$entry" && ! -L "$entry" && -O "$entry" ]] || continue
+    found=0
+    for dir in "$entry" "$entry"/* "$entry"/.*; do
+      case "${dir##*/}" in .|..) continue ;; esac
+      [[ ! -e "$dir/.git" ]] || { found=1; break; }
+    done
+    (( found )) || continue
+    real="$(cd "$entry" 2>/dev/null && pwd -P)" || continue
+    for keep in "$ROOT_DIR" "$WORKDIR" "$STATE" "${HOME:-/}" "$PWD"; do
+      keep="$(cd "$keep" 2>/dev/null && pwd -P)" || continue
+      [[ "$keep/" != "$real/"* ]] || continue 2
+    done
+    remove_tree "$entry"
+  done
+}
+
+# end_turn_files <scratch dir> <turn's exit status> clears what the turn left.
+# A review has nothing to keep. A turn that pushes and did not end well may
+# hold work that was not pushed: its files stay until the next turn starts.
+end_turn_files() {
+  [[ "$ROLE" == "reviewer" || "$2" == 0 ]] || return 0
+  remove_tree "$1"
+  sweep_checkouts
+}
+
 # review_turn_check <worker-id> - whether a reviewer turn could start here and
 # sign in to its model: asked before any pull request is claimed. Builds the
 # turn's environment once, for no repository, and removes it again.
@@ -1376,6 +1445,15 @@ run_review() {
   elif (( read_only )); then
     prompt+=$'\n\n'"$(review_turn_prompt_note "$repo")"
   fi
+  local scratch
+  scratch="$(turn_scratch_dir "$id")"
+  remove_tree "$scratch"
+  if ( umask 077 && mkdir -p "$scratch" ); then
+    prompt+=$'\n\n'"$(turn_scratch_note "$scratch")"
+  else
+    log "could not create $scratch; the turn uses the default temporary directory"
+    scratch=""
+  fi
   # There is no spool on this path (hivecommons/hive#25925). The off-pod
   # reviewer delivers over HTTP and the verdict API's answer is the completion
   # signal, so the farm hard-disables the spool shim for the agent
@@ -1427,7 +1505,10 @@ run_review() {
   if (( read_only )); then
     if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
       turn_broker_dir="$turn_dir-broker"
-      review_turn_broker_start "$turn_broker_dir" "$repo" "$(turn_token_file "$id")" || return 78
+      # The scratch directory is already this turn's: leave nothing of it
+      # behind on the way out either.
+      review_turn_broker_start "$turn_broker_dir" "$repo" "$(turn_token_file "$id")" ||
+        { remove_tree "$scratch"; return 78; }
     fi
   else
     turn_env+=(-u HIVE_REVIEWER_TOKEN_FILE)
@@ -1448,12 +1529,14 @@ run_review() {
     if (( read_only )); then
       review_turn_env "$turn_dir" "$turn_broker_dir" "$repo" || exit 78
     fi
+    [[ -z "$scratch" ]] || export TMPDIR="$scratch"
     exec env "${turn_env[@]}" "${agent_cmd[@]}"
   ) <&0 &
   AGENT_PID=$!
   wait "$AGENT_PID" || rc=$?
   AGENT_PID=""
   rm -rf "$turn_dir"
+  end_turn_files "$scratch" "$rc"
   [[ -z "$turn_broker_dir" ]] || review_turn_broker_stop "$turn_broker_dir"
   return "$rc"
 }
@@ -2114,6 +2197,7 @@ cleanup_worker() {
   # A failed removal must not stop the claim release below (set -e).
   rm -rf "$(review_turn_dir "${WORKER_ID:-}")" || log "could not remove the review turn's token directory"
   review_turn_broker_stop "$(review_turn_dir "${WORKER_ID:-}")-broker" || log "could not remove the review turn's broker directory"
+  [[ "$ROLE" != "reviewer" ]] || remove_tree "$(turn_scratch_dir "${WORKER_ID:-}")"
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "$instance" || true
     log "$instance stopping with $CURRENT_REPO#$CURRENT_NUMBER in hand; releasing the claim as $outcome"

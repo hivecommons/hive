@@ -1310,6 +1310,16 @@ command, so `start --role scanner` over a live reviewer farm refuses and
 names the running role instead of rewriting the recorded one — `stop` first,
 then start the other role.
 
+Each turn has a directory of its own for clones and temporary files. It is the
+turn's `TMPDIR`, the prompt names it, and the worker deletes it when the turn
+ends ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+A `scanner` turn that failed may hold work that was not pushed, so its files
+stay until the next turn starts. An agent that clones into `/tmp` anyway leaves
+the clone there: in a container that runs one worker and nothing else, set
+`HIVE_REVIEWER_FARM_SWEEP_DIR=/tmp` to clear leftover git checkouts from it
+after each turn. It is off by default, and the reviewer manifest of
+`bin/clanker-worker-k8s.sh` sets it.
+
 ```bash
 bin/reviewer-farm.sh gate
 bin/reviewer-farm.sh start --workers 4
@@ -1589,6 +1599,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
+| `HIVE_REVIEWER_FARM_SWEEP_DIR` | empty | directory, for example `/tmp`, cleared of leftover git checkouts after each turn; for a container with ONE worker and nothing else that keeps a checkout there ([above](#run-a-reviewer-farm)) |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval: the wait after a pass that took nothing, or whose turn failed or was not delivered. A worker that just delivered a review reads the lane again at once and takes the next unclaimed head |
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
