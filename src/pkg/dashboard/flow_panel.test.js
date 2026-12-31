@@ -524,6 +524,19 @@ test('Working opens into the hive\u2019s stages: count, time, usual and oldest (
   assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
 });
 
+// Where Buzzsaw reports the split of a change's time in checks, the stop shows
+// waiting for a runner and running in place of a job's wait, and says the two
+// need not sum to the whole (#28911).
+test('the CI stop shows the split of a change\u2019s time in checks where Buzzsaw reports it (#28911)', () => {
+  const split = stagesAnswer();
+  split.stages.stages[1].runner_wait = { repo: 'acme/console', minutes: 12, jobs: 840, window_hours: 168, record: 'Buzzsaw' };
+  split.stages.stages[1].ci_split = { repo: 'acme/console', wall_minutes: 34, waiting_minutes: 25, running_minutes: 9, changes: 212, window_hours: 168, record: 'Buzzsaw' };
+  const ci = panel.stagesView(split).lines[1];
+  assert.match(ci.words, /about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours \u00b7 25 minutes waiting for a runner, 9 minutes running/);
+  assert.match(ci.source, /In acme\/console a change spends 34 minutes in checks: 25 minutes waiting for a runner and 9 minutes running, the medians of 212 changes over 7 days, from Buzzsaw\. The two need not sum to the whole\./);
+  assert.doesNotMatch(ci.source, /A job in /);
+});
+
 test('Open and Working share the age of work, with its own usual and source (#28911)', () => {
   const at = '2026-12-31T15:20:00Z', worked = '2026-12-31T15:00:00Z';
   const age = { item: 'change 7', count: 62, opened: '2026-12-25T15:20:00Z', half_opened: '2026-12-31T03:20:00Z',
