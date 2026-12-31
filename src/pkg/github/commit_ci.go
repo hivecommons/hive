@@ -140,6 +140,9 @@ type CommitCIState struct {
 	// on a pull request that never gets its labels, so a caller asking "are
 	// the tests over" leaves these out (hivecommons/hive#28351).
 	InFlightMeta int
+	// WallTime is how long CI took on a green head, first check run to last,
+	// re-runs left out (ciWallTime); zero when it is not green or not known.
+	WallTime time.Duration
 	// EarliestActivity is the earliest status created_at / check-run
 	// started_at observed on the SHA (zero when none carries a timestamp).
 	// Every one of them postdates the push, so it is a safe lower bound on
@@ -879,7 +882,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 			}
 		}
 	}
-	st.Green = st.Reason == ""
+	if st.Green = st.Reason == ""; st.Green {
+		st.WallTime = ciWallTime(allCheckRuns)
+	}
 	if len(pendingReporting) > 0 {
 		st.Reporting = sharedCIReportingCache.observe(ctx, client, owner, repo, sha, opts, pendingReporting)
 		if reason := ciReportingReason(st.Reporting); reason != "" {

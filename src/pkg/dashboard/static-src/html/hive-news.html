@@ -1,22 +1,12 @@
-  <div class="mt-6 mb-8" id="hive-news-section" data-dashboard-section="hive-news-section">
+  <div id="hive-news-section" data-dashboard-section="hive-news-section">
     <h2 class="section-label section-header-toggle mb-4" data-ux-tier="beginner" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
     <div class="section-body">
-      <div id="hive-news-panel" class="hive-news-panel">
-
-        <p class="hive-news-intro">What happened across your projects, summed up as a daily newspaper: one edition per day,
-        grouped into stories, never changed after it is published. Search reaches every edition in the archive.</p>
-
-        <div class="hive-news-search-row">
-          <label for="hive-news-search" class="hive-news-search-label">Search</label>
-          <input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">
-          <span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span>
-        </div>
-        <div id="hive-news-results" class="hive-news-results" hidden></div>
-
-        <div id="hive-news-front" class="hive-news-front"></div>
-
-        <div id="hive-news-archive" class="hive-news-archive"></div>
-
+      <div class="hive-news-search-row">
+        <label for="hive-news-search" class="hive-news-search-label">Search</label>
+        <input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">
+        <span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span>
       </div>
+      <div id="hive-news-results" class="hive-news-results" hidden></div>
+      <div id="hive-news" class="news">Opening…</div>
     </div>
   </div>

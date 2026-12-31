@@ -47,10 +47,10 @@ var sectionLabels = map[string]string{
 	"agents-section":             "Control panel",
 	"agent-activity-section":     "Activity",
 	"activity-monitor-section":   "Hive activity monitor",
+	"hive-news-section":          "Hive News",
 	"faq-section":                "FAQ",
 	"search-section":             "Search",
 	"runs-section":               "Runs",
-	"hive-news-section":          "Hive News",
 	"settings":                   "Settings",
 	"settings-features":          "Settings, Features",
 }

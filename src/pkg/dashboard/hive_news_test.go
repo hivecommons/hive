@@ -3,154 +3,133 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hivenews"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// isolateHiveNews points the edition store at a temp dir for the test's
-// lifetime, so a hive pod's live /data/hive-news is never touched.
-func isolateHiveNews(t *testing.T) string {
+// hiveNewsFixture is a server whose status, tracker rows and merged ledger
+// hold one day of work in a public and a private repository.
+func hiveNewsFixture(t *testing.T, end time.Time) *Server {
 	t.Helper()
+	t.Setenv("HIVE_PUBLIC_REPOS", "myorg/repo1")
 	old := hiveNewsDir
-	hiveNewsDir = t.TempDir()
+	hiveNewsDir = filepath.Join(t.TempDir(), "hive-news")
 	t.Cleanup(func() { hiveNewsDir = old })
-	return hiveNewsDir
-}
-
-func hiveNewsTestServer(t *testing.T) *Server {
-	t.Helper()
 	isolateMergedLedger(t)
-	isolateHiveNews(t)
-	s := NewServer(0, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	s.deps = &Dependencies{Config: &config.Config{}}
+	s := newTestServer()
+	s.deps = testDeps(t)
+	s.status = &StatusPayload{Repos: []FrontendRepo{{Name: "repo1", Full: "myorg/repo1"}, {Name: "repo2", Full: "myorg/repo2"}, {Name: "quiet", Full: "myorg/quiet"}}}
+	in, before := end.Add(-time.Hour), end.Add(-30*time.Hour)
+	after := end.Add(time.Hour)
+	s.stageTrackerBuildFn = func(*StatusPayload, *stagelabels.Store, time.Time) StageTrackerResponse {
+		return StageTrackerResponse{Items: []StageTrackerItem{
+			{Repo: "myorg/repo1", Number: 10, Kind: "pr", Title: "✨ Dark theme", UpdatedAt: &in},
+			{Repo: "myorg/repo1", Number: 11, Kind: "pr", Title: "✨ Not touched today", UpdatedAt: &before},
+			{Repo: "myorg/repo2", Number: 12, Kind: "issue", Title: "Secret plan", Labels: []string{"kind/bug"}, CreatedAt: &in},
+			{Repo: "myorg/repo2", Number: 13, Kind: "issue", Title: "Old report", CreatedAt: &before, UpdatedAt: &in},
+			{Repo: "myorg/repo2", Number: 14, Kind: "issue", Title: "Next day's plan", CreatedAt: &after},
+		}}
+	}
+	for _, e := range []MergedLedgerEntry{
+		{Repo: "myorg/repo1", Number: 1, Title: "🐛 Fix the footer", URL: "https://forge.test/1", MergedAt: in},
+		{Repo: "myorg/repo2", Number: 2, Title: "🔒 Hide the list", MergedAt: end.Add(-24 * time.Hour)},
+		{Repo: "myorg/repo1", Number: 3, Title: "Next day", MergedAt: end},
+		{Repo: "myorg/repo1", Number: 4, Title: "Day before", MergedAt: before},
+	} {
+		s.mergedLedger().Record(e, end)
+	}
 	return s
 }
 
-func hiveNewsRequest(s *Server, role, target string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("X-Hive-User", "alice")
-	req.Header.Set("X-Hive-Role", role)
-	if role == config.RoleOwner {
-		req.Header.Set(ownerRoleVerifiedHeader, "true")
-	}
-	w := httptest.NewRecorder()
-	s.mux.ServeHTTP(w, req)
-	return w
-}
-
-// hiveNewsPublishFixture publishes one edition per date with a single
-// story whose headline is the given title.
-func hiveNewsPublishFixture(t *testing.T, s *Server, date, title string) {
+func getNews(t *testing.T, s *Server, path string, into any) int {
 	t.Helper()
-	e, err := hivenews.Build(hivenews.BuildOptions{
-		Date:        date,
-		GeneratedAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		Items: []hivenews.Item{{
-			Repo: "acme/hive", Number: 1, Kind: hivenews.KindMerged, Title: title,
-			At: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.hiveNews().Publish(e); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestHiveNewsRoutesRequireMergerOrOwner(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	s.registerHiveNewsRoutes()
-	for _, target := range []string{"/api/hive-news/editions", "/api/hive-news/editions/2026-12-30", "/api/hive-news/search?q=x"} {
-		for _, role := range []string{"", config.RoleRead, config.RoleReadWrite} {
-			if w := hiveNewsRequest(s, role, target); w.Code != http.StatusForbidden {
-				t.Errorf("%s role %q: status %d, want 403", target, role, w.Code)
-			}
-		}
-		if w := hiveNewsRequest(s, config.RoleOwner, target); w.Code == http.StatusForbidden {
-			t.Errorf("%s owner: status 403", target)
+	mux := http.NewServeMux()
+	routes := &Server{mux: mux, deps: s.deps, logger: s.logger}
+	registerHiveNewsRoutes(routes)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+	if into != nil {
+		if err := json.Unmarshal(rr.Body.Bytes(), into); err != nil {
+			t.Fatalf("GET %s: %v: %s", path, err, rr.Body.String())
 		}
 	}
+	return rr.Code
 }
 
-func TestHiveNewsEditionsListsArchiveNewestFirst(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	s.registerHiveNewsRoutes()
-	// Pin the clock so "today" never collides with a fixture date, whatever
-	// day the test runs.
-	old := hiveNewsClock
-	hiveNewsClock = func() time.Time { return time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC) }
-	t.Cleanup(func() { hiveNewsClock = old })
-	hiveNewsPublishFixture(t, s, "2026-12-28", "✨ Older story")
-	hiveNewsPublishFixture(t, s, "2026-12-30", "🐛 Newer story")
-	w := hiveNewsRequest(s, config.RoleOwner, "/api/hive-news/editions")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body.String())
-	}
-	var resp struct {
-		Editions []hiveNewsEditionSummary `json:"editions"`
-		Today    *hivenews.Edition        `json:"today"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.Editions) != 2 || resp.Editions[0].Date != "2026-12-30" || resp.Editions[1].Date != "2026-12-28" {
-		t.Fatalf("editions = %+v", resp.Editions)
-	}
-	if resp.Editions[0].Headline != "🐛 Newer story" || resp.Editions[0].GeneratedFrom != 1 {
-		t.Fatalf("newest row = %+v", resp.Editions[0])
-	}
-	// Today is the on-demand page: present, marked, never archived.
-	if resp.Today == nil || !resp.Today.OnDemand {
-		t.Fatalf("today = %+v", resp.Today)
-	}
-	if s.hiveNews().Has(resp.Today.Date) {
-		t.Fatal("today's on-demand edition must not be archived")
-	}
-}
+// The edition is made from the merged ledger and the tracker, for exactly
+// the window, and is served after a restart from the same directory.
+func TestHiveNewsPublishesFromTheHivesRecords(t *testing.T) {
+	now := time.Now()
+	due := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	s := hiveNewsFixture(t, due)
+	s.deps.Config.Dashboard.News.PublishAt = "00:00"
+	p := hiveNewsPublisher(s)
+	p.Now = func() time.Time { return due.Add(time.Hour) }
 
-func TestHiveNewsEditionByDate(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	s.registerHiveNewsRoutes()
-	hiveNewsPublishFixture(t, s, "2026-12-30", "✨ The story")
-	w := hiveNewsRequest(s, config.RoleOwner, "/api/hive-news/editions/2026-12-30")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	var empty hiveNewsResponse
+	if code := getNews(t, s, "/api/news", &empty); code != http.StatusOK || !empty.Enabled || empty.Edition != nil || empty.Archive == nil {
+		t.Fatalf("before the first edition: %d %+v", code, empty)
 	}
-	var e hivenews.Edition
-	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil {
-		t.Fatal(err)
+	if got := p.PublishDue(context.Background()); len(got) == 0 || got[0] != due.Format(hivenews.DateLayout) {
+		t.Fatalf("published %v", got)
 	}
-	if e.Date != "2026-12-30" || len(e.Stories) != 1 || e.Stories[0].Headline != "✨ The story" {
-		t.Fatalf("edition = %+v", e)
+	var news hiveNewsResponse
+	if code := getNews(t, s, "/api/news", &news); code != http.StatusOK || news.Edition == nil {
+		t.Fatalf("no edition served: %d", code)
 	}
-	if w := hiveNewsRequest(s, config.RoleOwner, "/api/hive-news/editions/2020-01-01"); w.Code != http.StatusNotFound {
-		t.Fatalf("missing edition status %d, want 404", w.Code)
+	e := news.Edition
+	// Issue 14 was created after the window's end, so it waits for the next
+	// edition instead of being told on two consecutive days.
+	if want := (hivenews.Counts{Merged: 2, Open: 1, Reported: 1}); e.Counts != want || e.GeneratedFrom != 4 {
+		t.Fatalf("counts = %+v from %d items, want %+v from 4", e.Counts, e.GeneratedFrom, want)
+	}
+	private := map[string]bool{}
+	for _, r := range e.Repos {
+		private[r.Repo] = r.Private
+	}
+	if len(private) != 3 || private["myorg/repo1"] || !private["myorg/repo2"] || !private["myorg/quiet"] || !e.HasPrivate {
+		t.Fatalf("repositories drawn on = %v, has private %v", private, e.HasPrivate)
+	}
+	for _, story := range e.Stories {
+		if story.Private != (story.Repos[0] == "myorg/repo2") {
+			t.Fatalf("story %q of %v has private %v", story.Headline, story.Repos, story.Private)
+		}
+	}
+	var day hivenews.Edition
+	if code := getNews(t, s, "/api/news/"+strings.ReplaceAll(e.Date, "-", "/"), &day); code != http.StatusOK || day.Headline != e.Headline {
+		t.Fatalf("day route: %d %q", code, day.Headline)
 	}
 }
 
+// Search reaches every stored edition, newest first, and each result says
+// the edition and story it opens (#28899).
 func TestHiveNewsSearchAcrossEditions(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	s.registerHiveNewsRoutes()
-	hiveNewsPublishFixture(t, s, "2026-12-30", "✨ Search every edition")
-	hiveNewsPublishFixture(t, s, "2026-12-29", "🐛 Unrelated docker fix")
-	w := hiveNewsRequest(s, config.RoleOwner, "/api/hive-news/search?q=edition")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	s := hiveNewsFixture(t, time.Now())
+	mk := func(date, headline string) hivenews.Edition {
+		return hivenews.Edition{Version: hivenews.SchemaVersion, Date: date, Headline: headline,
+			Stories: []hivenews.Story{{ID: "story-1", Headline: headline,
+				Summary: "1 change finished: myorg/repo1#1",
+				Items:   []hivenews.Item{{Repo: "myorg/repo1", Number: 1, State: hivenews.StateMerged, Title: headline}}}}}
 	}
-	var resp struct {
-		Query   string                  `json:"query"`
-		Results []hivenews.SearchResult `json:"results"`
+	store := hivenews.NewStore(hiveNewsDir)
+	for _, e := range []hivenews.Edition{
+		mk("2026-12-30", "✨ Search every edition"),
+		mk("2026-12-29", "🐛 Unrelated docker fix"),
+	} {
+		if err := store.Publish(e); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
+	var resp hiveNewsSearchResponse
+	if code := getNews(t, s, "/api/news/search?q=edition", &resp); code != http.StatusOK {
+		t.Fatalf("search: %d", code)
 	}
 	if resp.Query != "edition" || len(resp.Results) != 1 {
 		t.Fatalf("resp = %+v", resp)
@@ -159,112 +138,164 @@ func TestHiveNewsSearchAcrossEditions(t *testing.T) {
 	if r.EditionDate != "2026-12-30" || r.StoryID != "story-1" || r.Headline != "✨ Search every edition" {
 		t.Fatalf("result = %+v", r)
 	}
+	if len(r.MatchedNames) != 1 || r.MatchedNames[0] != "myorg/repo1#1" {
+		t.Fatalf("matched names = %v", r.MatchedNames)
+	}
 	// A query that matches nothing answers an empty list, not an error.
-	w = hiveNewsRequest(s, config.RoleOwner, "/api/hive-news/search?q=nothing")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d", w.Code)
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.Results) != 0 {
-		t.Fatalf("results = %+v", resp.Results)
+	if code := getNews(t, s, "/api/news/search?q=nothing", &resp); code != http.StatusOK || len(resp.Results) != 0 || resp.Results == nil {
+		t.Fatalf("no matches: %d %+v", code, resp)
 	}
 }
 
-func TestHiveNewsItemsFromMergedLedger(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	s.mergedLedger().Record(MergedLedgerEntry{
-		Repo: "acme/hive", Number: 7, Title: "✨ Change", URL: "https://example.com/pr/7",
-		MergedAt: now.Add(-time.Hour), Author: "worker", AuthorKind: MergedAuthorAgent, Issue: 3,
-	}, now)
-	items := hiveNewsItems(s, now.Add(24*time.Hour*-1), now)
-	if len(items) != 1 {
-		t.Fatalf("items = %+v", items)
-	}
-	it := items[0]
-	if it.Repo != "acme/hive" || it.Number != 7 || it.Kind != hivenews.KindMerged ||
-		it.Title != "✨ Change" || it.URL != "https://example.com/pr/7" ||
-		it.AuthorKind != hivenews.AuthorAgent || it.Issue != 3 {
-		t.Fatalf("item = %+v", it)
-	}
-	// The URL is passed through, never hand-built: an entry without one
-	// stays empty. Since lists newest first, so the later-merged URL-less
-	// entry leads the second call's result.
-	s.mergedLedger().Record(MergedLedgerEntry{Repo: "acme/hive", Number: 8, MergedAt: now.Add(-30 * time.Minute)}, now)
-	items = hiveNewsItems(s, now.Add(-24*time.Hour), now)
-	if len(items) != 2 || items[0].Number != 8 || items[1].Number != 7 {
-		t.Fatalf("items = %+v", items)
-	}
-	if items[0].URL != "" {
-		t.Fatalf("entry without URL got one: %+v", items[0])
-	}
-}
-
-func TestHiveNewsTodayBuildsFromLedger(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	old := hiveNewsClock
-	hiveNewsClock = func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) }
-	t.Cleanup(func() { hiveNewsClock = old })
-
-	s.mergedLedger().Record(MergedLedgerEntry{
-		Repo: "acme/hive", Number: 7, Title: "✨ Today's change",
-		MergedAt: time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC), AuthorKind: MergedAuthorAgent,
-	}, hiveNewsClock())
-
-	e := hiveNewsToday(s, hiveNewsClock())
-	if e == nil {
-		t.Fatal("today edition is nil")
-	}
-	if e.Date != "2026-12-30" || !e.OnDemand || e.GeneratedFrom != 1 {
-		t.Fatalf("today = %+v", e)
-	}
-	if len(e.Stories) != 1 || e.Stories[0].Headline != "✨ Today's change" {
-		t.Fatalf("stories = %+v", e.Stories)
-	}
-	// A merged PR from yesterday is not in today's page.
-	s.mergedLedger().Record(MergedLedgerEntry{
-		Repo: "acme/hive", Number: 6, Title: "🌱 Yesterday",
-		MergedAt: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
-	}, hiveNewsClock())
-	if e := hiveNewsToday(s, hiveNewsClock()); e.GeneratedFrom != 1 {
-		t.Fatalf("today drew on yesterday: %+v", e)
-	}
-}
-
-func TestHiveNewsPublisherCatchUpFromLedger(t *testing.T) {
-	s := hiveNewsTestServer(t)
-	now := time.Date(2027, 1, 3, 12, 0, 0, 0, time.UTC)
-	// Two merges two days apart: two editions due.
-	for _, e := range []MergedLedgerEntry{
-		{Repo: "acme/hive", Number: 1, Title: "✨ First", MergedAt: time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)},
-		{Repo: "acme/hive", Number: 2, Title: "🐛 Second", MergedAt: time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)},
+func TestHiveNewsRoutesRefuse(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	for path, want := range map[string]int{
+		"/api/news/2026/02/30": http.StatusBadRequest,
+		"/api/news/2026/1/xx":  http.StatusBadRequest,
+		"/api/news/2020/01/01": http.StatusNotFound,
 	} {
-		s.mergedLedger().Record(e, now)
+		if got := getNews(t, s, path, nil); got != want {
+			t.Errorf("GET %s = %d, want %d", path, got, want)
+		}
 	}
-	published, err := hivenews.CatchUp(context.Background(), s.hiveNews(), func(day time.Time) []hivenews.Item {
-		return hiveNewsItems(s, day, day.Add(24*time.Hour))
-	}, now, hivenews.CatchUpOptions{})
-	if err != nil {
-		t.Fatal(err)
+	off := false
+	s.deps.Config.Dashboard.News.Enabled = &off
+	var news hiveNewsResponse
+	if code := getNews(t, s, "/api/news", &news); code != http.StatusOK || news.Enabled {
+		t.Fatalf("switched off: %d %+v", code, news)
 	}
-	if len(published) != 2 || published[0] != "2027-01-01" || published[1] != "2027-01-02" {
-		t.Fatalf("published = %v", published)
+	if got := getNews(t, s, "/api/news/2020/01/01", nil); got != http.StatusNotFound {
+		t.Fatalf("a day while switched off = %d", got)
 	}
-	// The editions carry the ledger's facts.
-	e, err := s.hiveNews().Load("2027-01-01")
-	if err != nil {
-		t.Fatal(err)
+	if got := getNews(t, s, "/api/news/search?q=x", nil); got != http.StatusNotFound {
+		t.Fatalf("search while switched off = %d", got)
 	}
-	if len(e.Stories) != 1 || e.Stories[0].Items[0].Number != 1 {
-		t.Fatalf("edition = %+v", e)
+}
+
+// Until the hive has read its repositories it does not know the open work,
+// so it publishes nothing rather than an edition that can never be corrected.
+func TestHiveNewsWaitsForTheFirstStatus(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	s.status = nil
+	if got := hiveNewsPublisher(s).PublishDue(context.Background()); got != nil {
+		t.Fatalf("published %v without a status", got)
 	}
-	// A second pass publishes nothing new.
-	published, err = hivenews.CatchUp(context.Background(), s.hiveNews(), func(day time.Time) []hivenews.Item {
-		return hiveNewsItems(s, day, day.Add(24*time.Hour))
-	}, now, hivenews.CatchUpOptions{})
-	if err != nil || len(published) != 0 {
-		t.Fatalf("second pass published %v (err %v)", published, err)
+}
+
+func TestHiveNewsSectionIsWired(t *testing.T) {
+	html := indexHTML(t)
+	for _, want := range []string{
+		`data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span>`,
+		`id="hive-news-section" data-dashboard-section="hive-news-section"`,
+		`'activity-monitor-section','hive-news-section','knowledge-section'`,
+		`'hive-news-section': { title: '📰 Hive News', summary: 'daily summary' }`,
+		`'hive-news-section': { heading: 'Hive News', help:`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html is missing %q", want)
+		}
 	}
+}
+
+// The page is drawn from an edition with escaped text and web links only, a
+// refresh with the same edition draws nothing, and a past day stays open.
+func TestHiveNewsPage(t *testing.T) {
+	html := indexHTML(t)
+	block := indexSliceBetween(t, html, "    // ---- Hive News (hivecommons/hive#28901)", "    // ---- end Hive News")
+	runNodeScript(t, `
+const assert = require('node:assert/strict');
+`+jsFunc(t, html, "esc")+`
+const els = {};
+let draws = 0;
+const host = { _h: '', get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; draws++; } };
+els['hive-news'] = host; els['hive-news-section'] = { hidden: false };
+const nav = { hidden: false };
+// hiveNewsStyle adds /hive-news.css through createElement/head; the stub
+// records the ask so the test can pin that the sheet is requested once.
+const made = [];
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.formatDashboardDateTime = v => String(v);
+global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
+const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
+global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
+const story = (id, over) => Object.assign({ id, theme: 'fix', headline: id + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, items: [{ repo: 'o/r', number: 1, title: 'T', url: 'https://forge.test/1', state: 'merged' }] }, over);
+const edition = date => ({ date, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
+  lead: 's0', highlights: ['s1'], themes: [{ theme: 'fix', title: 'Problems and fixes', stories: ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'] }],
+  repos: [{ repo: 'o/r', counts: { merged: 1 }, stories: ['s0', 's9'] }, { repo: 'o/quiet', counts: {}, stories: [] }],
+  stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n))) });
+const archive = ['2026-12-30', '2026-12-29', '2025-11-02'].map(date => ({ date, headline: 'Head ' + date }));
+let newest = '2026-12-30', list = archive;
+global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { enabled: true, edition: edition(newest), archive: list } : edition(p.slice('/api/news/'.length).replace(/\//g, '-')) });
+`+block+`
+(async () => {
+  await hiveNewsLoad();
+  assert.equal(made.length, 1, 'the news stylesheet is asked for once');
+  assert.equal(made[0]._h, '/hive-news.css', 'the stylesheet is the served hive-news sheet');
+  const out = host.innerHTML;
+  assert.ok(out.includes('Generated from 9 items at c'), 'the edition says what it was made from');
+  assert.ok(out.includes('s0 &lt;b&gt;') && !out.includes('<b>'), 'text is escaped');
+  assert.ok(!out.includes('javascript:') && out.includes('href="https://forge.test/1"'), 'only web links are links');
+  assert.equal(out.split('🔒 private').length - 1, 1);
+  for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
+  assert.ok(out.includes('Show 2 more stories'));
+  assert.ok(out.includes('No news from: quiet.'));
+  // The archive's folds are pinned by their data-keep keys, not their labels:
+  // hiveNewsDate renders the month name through formatDashboardDateTime, which
+  // this test stubs as a pass-through (5ced1222), so the label text is not the
+  // month name here.
+  assert.deepEqual([...out.matchAll(/<details[^>]*data-keep="news:archive:([^"]*)"[^>]* open>/g)].map(m => m[1]), ['2026', '2026-12'], 'the archive opens at the edition on the page');
+  assert.ok(summaries['hive-news-section'].endsWith('Head 2026-12-30'));
+
+  await hiveNewsLoad();
+  assert.equal(draws, 1, 'a refresh with the same edition draws nothing');
+  await hiveNewsOpen('2026-12-29');
+  assert.equal(_hiveNews.shown, '2026-12-29');
+  newest = '2026-12-31'; list = [{ date: newest, headline: 'New' }].concat(archive);
+  await hiveNewsLoad();
+  assert.equal(_hiveNews.shown, '2026-12-29', 'a reader of a past day keeps it when a new edition is out');
+  assert.equal(draws, 2);
+  await hiveNewsOpen('2026-12-31');
+  await hiveNewsLoad();
+  assert.equal(draws, 3);
+  await hiveNewsOpen('../x');
+  assert.equal(draws, 3);
+
+  hiveNewsShow(null);
+  const before = draws;
+  hiveNewsShow(null);
+  assert.equal(draws, before, 'before the first edition a refresh draws nothing either');
+  assert.ok(host.innerHTML.includes('There is no edition yet'));
+
+  // Search (#28899): the box above the page lists matching stories from
+  // every stored edition, and a result opens its story in its edition.
+  els['hive-news-search'] = { value: ' docker ' };
+  const resultsBox = { hidden: true, innerHTML: '' };
+  els['hive-news-results'] = resultsBox;
+  const searchCount = { textContent: '' };
+  els['hive-news-search-count'] = searchCount;
+  const pageFetch = global.fetch;
+  global.fetch = async p => ({ ok: true, json: async () => p.indexOf('/api/news/search') === 0 ? {
+    query: 'docker', results: [
+      { edition_date: '2026-12-30', story_id: 's1', headline: 'D <b>', snippet: 'S', matched_names: ['o/r#2'] },
+      { edition_date: '2026-12-29', story_id: 's2', headline: 'H', snippet: 'S2' }
+    ] } : { enabled: true, edition: edition(newest), archive: list } });
+  await hiveNewsSearch();
+  assert.ok(resultsBox.innerHTML.includes('hive-news-result'), 'results are drawn');
+  assert.ok(resultsBox.innerHTML.includes('D &lt;b&gt;'), 'result text is escaped');
+  assert.ok(resultsBox.innerHTML.includes('data-action="hiveNewsOpenStory" data-arg0="2026-12-30" data-arg1="s1"'), 'a result opens its story in its edition');
+  assert.equal(resultsBox.hidden, false);
+  assert.equal(searchCount.textContent, '2 stories');
+  global.fetch = pageFetch;
+  await hiveNewsOpenStory('2026-12-29', 's2');
+  assert.equal(_hiveNews.shown, '2026-12-29', 'opening a result shows its edition');
+  // An emptied box hides the results again.
+  els['hive-news-search'].value = '';
+  await hiveNewsSearch();
+  assert.equal(resultsBox.hidden, true);
+  assert.equal(searchCount.textContent, '');
+  global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
+  await hiveNewsLoad();
+  assert.ok(els['hive-news-section'].hidden && nav.hidden, 'switched off, the section and its menu entry go');
+})().catch(err => { console.error(err); process.exit(1); });
+`)
 }

@@ -53,10 +53,6 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Skins look layer (RFC #22969). Routes register unconditionally; with
 	// no saved documents they resolve to the built-in theme.
 	s.registerSkinRoutes()
-	// Hive News (#28901): the daily edition archive and search (#28899).
-	// Routes register unconditionally; handlers answer from the store,
-	// which is in-memory when the hive has no data volume.
-	s.registerHiveNewsRoutes()
 
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /api/version/release-notes", s.handleVersionReleaseNotes)
@@ -860,6 +856,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// How producers are spread over the repositories (hivecommons/hive#28991).
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
+	// Hive News (#28901). Registered last so the api-reference citations stay put.
+	registerHiveNewsRoutes(s)
 }
 
 var (

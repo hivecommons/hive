@@ -106,44 +106,30 @@ import (
 // so on the tree that merges this branch with that v6 the two stack:
 // 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 //
-// baselineServerFields was bumped 314 → 315, baselineServerMethods
-// 3,258 → 3,264 and baselineRootGoFiles 1,040 → 1,041 for hive_news.go
-// (#28899, refs #28901): the Hive News routes (editions, one edition,
-// search) follow the one-method-per-route pattern of
-// merged_prs_api.go/battle_log.go because their handlers read Server state
-// (the merged ledger, config's managed repos, publicRepos()) exactly like
-// every other API file in the root; the rules themselves — edition model,
-// immutable store, plain builder, search, catch-up — live in pkg/hivenews,
-// and the file's helpers are plain functions so only the six
-// route/lifecycle methods the mux needs are counted.
+// Merging that v6 into this branch stacks its Flow worker health line
+// (#28746) on top of the your-turn lane's counts above (conn_timing.go is
+// already on both sides): 3,281 + the two route handlers in
+// flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
+// = 1,042 root files. baselineServerFields does not move.
 //
-// Merging the newer v6 (Flow worker health #28746, the adjudicator's
-// shadow-mode route #28817, the activity-monitor rework #28913) into this
-// branch stacks its growth on the counts above: re-measured on the merged
-// tree with this test's own walker, 314 + 1 Server field = 315,
-// 3,283 + 6 Hive News route/lifecycle methods = 3,289, and
-// 1,042 + hive_news.go = 1,043 root files.
+// baselineServerMethods was bumped 3,283 → 3,289 and baselineRootGoFiles
+// 1,042 → 1,043 for adjudicator_forge_decisions.go (#28820): the track
+// record's forge legs — a person's merge, close, maintainer command and
+// change request, and a merged revert's targets — read Server state (the
+// merged ledger, the webhook result, the shared stores) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move.
 //
-// v6 then moved past that merge: adjudicator_forge_decisions.go (#28820)
-// bumped its baselineServerMethods 3,283 → 3,289 and baselineRootGoFiles
-// 1,042 → 1,043 (the track record's forge legs — a person's merge, close,
-// maintainer command and change request, and a merged revert's targets —
-// read Server state like the neighbouring clanker_adjudication_*.go
-// handlers), and gzip_json.go (#28834, refs #28832) added one root file,
-// landing v6 at 314 / 3,289 / 1,044. Its newer growth arrives as
-// testdata/shape_admission.d entries instead (relay peers #28841, flow
-// queue history #28887, flow filter #28911, producer repo weights #28991:
-// methods +3, root files +3).
-//
-// This merge of v6's newest tip keeps both sides' growth — the Hive News
-// field, methods and root file above, v6's adjudicator and gzip_json
-// counts, and the four entry files — re-measured on the merged tree with
-// this test's own walker: 315 Server fields, 3,295 + 3 admitted methods,
-// 1,045 + 3 admitted root files.
+// v6 then moved past that merge (through 899e174f31) and this branch's
+// latest merge of v6 stacks its gzip_json.go (#28834, refs #28832) on v6's
+// tip: 1,042 + 1 = 1,043 root files and no Server methods of its own.
+// This merge of v6's newer tip keeps both sides' growth: the six
+// adjudicator_forge_decisions.go methods and v6's gzip_json.go root file,
+// re-measured on the merged tree (314 / 3,289 / 1,044).
 const (
-	baselineServerFields  = 315
-	baselineServerMethods = 3295
-	baselineRootGoFiles   = 1045
+	baselineServerFields  = 314
+	baselineServerMethods = 3289
+	baselineRootGoFiles   = 1044
 )
 
 // packageShape is what the walker measures for one package directory.

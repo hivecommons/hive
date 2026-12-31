@@ -79,10 +79,10 @@ terminal, sign in that agent's CLI (for example Copilot or Claude); see
 |---|---|---|---|---|
 | Dashboard | **Overview** | Overview | How many issues and pull requests Hive is tracking right now, and how many of them it can work on. | [Overview](dashboard-sections.md#overview) |
 | Dashboard | **Hive activity monitor** | Hive activity monitor | A progress strip per open issue and pull request showing which step of the pipeline it is on and who must act next. | [Hive activity monitor](dashboard-sections.md#hive-activity-monitor) |
+| Dashboard | **Hive News** | Hive News | A daily newspaper about your projects: what was finished, what is being worked on, why it matters, every past day to read again, and a search box over every edition. | [Hive News](dashboard-sections.md#hive-news) |
 | Dashboard | **Governor** | Governor | How busy Hive thinks your projects are right now, and how often it wakes its workers as a result. | [Governor](dashboard-sections.md#governor) |
 | Dashboard | **Runs** | Runs | Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you. | [Runs](dashboard-sections.md#runs) |
 | Dashboard | **Throughput** | Throughput | How many pull requests were opened, merged and closed over a chosen time window, and who did the work. | [Throughput](dashboard-sections.md#throughput) |
-| Dashboard | **Hive News** | Hive News | What happened across your projects as a daily newspaper, with an archive and a search over every edition. | [Hive News](dashboard-sections.md#hive-news) |
 | Collaborate | **Inbox** | Inbox | Voice recordings and dictations waiting for you to file them as an RFC or keep as knowledge. | [Inbox](dashboard-sections.md#inbox) |
 | Collaborate | **Calendar** | Calendar | Meetings hive will join, about a minute before each starts: add one, approve or decline requests, or skip and cancel. | [Calendar](dashboard-sections.md#calendar) |
 | Collaborate | **Meetings** | Meetings | Meetings hive joins to take notes: send it to one, follow the live transcript, notes and research, or make it leave. | [Meetings](dashboard-sections.md#meetings) |

@@ -206,12 +206,6 @@ type Server struct {
 	// dashboard connector edit can swap at runtime (#18091).
 	knowledgeConnectorsRTMu sync.RWMutex
 
-	// news is the Hive News edition store (hive_news.go), built lazily
-	// from the data volume; one field so the shape admission baseline
-	// grows by one (#28901). Named like the merged ledger's `merged`
-	// field: the accessor is the hiveNews() method.
-	news hiveNewsState
-
 	port         int
 	authToken    string
 	sweepMu      sync.RWMutex
@@ -2649,6 +2643,8 @@ func (s *Server) Start() error {
 	s.StartAppPermissionPreflight(followCtx)
 	// Contributor MCP: return lapsed external agent claims to the queue.
 	s.StartExternalAgentReaper(followCtx)
+	// Hive News: publish the daily edition when it is due.
+	startHiveNews(followCtx, s)
 	err = srv.Serve(ln)
 	// Serve returning means the listener is gone (or refused to serve). A pod
 	// whose HTTP server died must not keep advertising readiness.

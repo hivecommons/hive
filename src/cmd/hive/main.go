@@ -2652,7 +2652,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 		t := b.cfg.AutoMerge.TrainPullRequest
 		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
-			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait(), PartnerWait: t.EffectivePartnerWait(),
+			OnlyWhenFaster: t.OpensOnlyWhenFaster(), SingleMergeTime: t.EffectiveSingleMergeTime(), MinSaving: t.EffectiveMinSaving()}
 	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
@@ -2797,6 +2798,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			trainAdmission:     relayTrainAdmission(autoMergeOpts),
 			// The merge train's last tested-tree check on the merges this
 			// client lands outside the lanes (the merge relay, the
 			// dashboard's merge-now), so no hive merge puts on a base a tree
@@ -3608,11 +3610,6 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// the history persisted on the /data PVC.
 	if deps.startCompliancePosture != nil {
 		deps.startCompliancePosture(b.ctx, b.dashSrv)
-	}
-	// Hive News (#28901): the daily edition publisher fills missed days
-	// from the merge record; search over the archive is #28899.
-	if deps.startHiveNews != nil {
-		deps.startHiveNews(b.ctx, b.dashSrv)
 	}
 	b.refreshDashboard = func() {
 		// Capture the mutation epoch BEFORE reading any state: if a mutation

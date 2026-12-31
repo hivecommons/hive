@@ -145,7 +145,10 @@
     function stageTrackerMergeTrainPopHtml(m, train) {
       const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
       const one = stageTrackerMergeTrainLead(m) === 'Merge queue', noun = one ? 'group' : 'train';
-      const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
+      // Why the base merges in trains or one at a time now, in the engine's
+      // words (merge_train_modes[].choice, hivecommons/hive#28920).
+      const top = (m && m.choice ? `<div class="ham-train-pop-length">${esc(m.choice)}</div>` : '')
+        + (h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '');
       let body;
       const waiting = stageTrackerMergeWaiting(m, train);
       if (waiting) {
