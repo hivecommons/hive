@@ -1396,7 +1396,7 @@ Working is the Throughput menu chip's middle number.
 - *Working 62 in work*
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
-the one button *Request upgrade* (its words in *The Flow card's upgrade words* below).
+the one button *Request upgrade* (its words in The Flow card's upgrade words below).
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - *Merging is the limit: 14 changes are approved but not merging.*
@@ -1412,7 +1412,7 @@ The sentence's hover and the first line of Details say:
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
-- the running build against its target, its lines in *The Flow card's upgrade words* below
+- the running build against its target, its lines in The Flow card's upgrade words below
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
 - *What limits the flow: …*
@@ -1445,16 +1445,18 @@ The upgrade copy of the Flow card's section above (hivecommons/hive#28744):
 
 - the sentence while an upgrade runs, third in the sentence's order:
   *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
-  Its source line says *An upgrade is under way, from the hive's own record of it: the marker the upgrade writes,
-  the hub's report of the roll, or the panel's own request.*
-- the button *Request upgrade*: its tooltip *Ask for one upgrade of the hive itself. It restarts when the upgrade lands*,
-  and its notes *Requesting the upgrade…*, *Requested. The hive restarts when the upgrade lands, and the numbers settle
-  within 20 minutes.*, *Not requested: …*.
-- the running build against its target: *Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.*,
-  with unknown said as unknown and never as up to date.
-- its failed line *The last upgrade failed, so the running build is still behind. Last upgrade 5 h ago.* —
-  every line but the one about an upgrade being applied ends with the *Last upgrade …* sentence,
-  said as not known when nothing is recorded.
+- its source line:
+  *An upgrade is under way, from the hive's own record of it: the marker the upgrade writes, the hub's report of the roll, or the panel's own request.*
+- the button *Request upgrade*, with its tooltip:
+  *Ask for one upgrade of the hive itself. It restarts when the upgrade lands*
+- its notes:
+  *Requesting the upgrade…*
+  *Requested. The hive restarts when the upgrade lands, and the numbers settle within 20 minutes.*
+  *Not requested: …*
+- the running build against its target, with unknown said as unknown and never as up to date:
+  *Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.*
+- its failed line — every line but the one about an upgrade being applied ends with the Last upgrade sentence, said as not known when nothing is recorded:
+  *The last upgrade failed, so the running build is still behind. Last upgrade 5 h ago.*
 
 ### `static/work-flow.js` (`headline`, `cohort`, `compared`, `coverage`, `detailHtml`, `itemsHtml`) and `workFlowOutcomes`, `workFlowNotes` (Go)
 
