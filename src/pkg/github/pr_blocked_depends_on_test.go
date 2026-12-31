@@ -866,6 +866,18 @@ func TestSweepBlockedPRDependencies_HoldsOnDeclaredSuccessor(t *testing.T) {
 			f.put("acme/widget#71", closed)
 			f.put("acme/widget#72", bpdOpenPR("redo"))
 		}},
+		{name: "the closed target's own body, another wording", want: 72, setup: func(f *bpdFake) {
+			closed := bpdClosedPR()
+			closed.body = "Replaced by #72."
+			f.put("acme/widget#71", closed)
+			f.put("acme/widget#72", bpdOpenPR("redo"))
+		}},
+		{name: "the closed target's own body, closing in favour", want: 72, setup: func(f *bpdFake) {
+			closed := bpdClosedPR()
+			closed.body = "Closing this in favour of #72."
+			f.put("acme/widget#71", closed)
+			f.put("acme/widget#72", bpdOpenPR("redo"))
+		}},
 		{name: "the hive's adoption marker", want: 72, setup: func(f *bpdFake) {
 			closed := bpdClosedPR()
 			closed.comments = []string{"<!-- hive:adopted by=hive reason=offline mode=supersede superseded_by=72 head=abc -->"}

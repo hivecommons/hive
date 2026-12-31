@@ -204,10 +204,14 @@ const SCROLLER_OVERLAYS = [
 // and the audit table (which has its own drag handle). These were not flagged
 // by the live check; any of them that turns out to be a section's main list
 // belongs with the four above, not here.
+// The Meetings transcript and intents panes kept their height here until
+// their rules moved to the sheet the page serves as its own file
+// (static/meetings.css, #29081); this scan reads index.html only, so their
+// entries left with them, like .flow-table and .wtw-detail before them.
 const SCROLLER_PANES = [
   '.kick-outcome-list', '.doing', '.gov-pr-model-prlist ol', '.wf-json pre', '.twf-prompt pre, .twf-result pre',
   '.chat-raw-details pre', '.nous-lab-principles', '.kb-fact-list', '.inbox-transcript-text', '.inbox-folders-rail', '.inbox-reading-pre', '.inbox-reading',
-  '.inbox-privacy-people', '.meetings-transcript', '.meetings-intents', '#audit-panel.audit-resizable', '.run-log-pre',
+  '.inbox-privacy-people', '#audit-panel.audit-resizable', '.run-log-pre',
   '.run-transcript-entry pre', '.run-markdown', '.run-detail-raw', '.sessions-log',
 ];
 // Not a list: the banners above the one section on screen, capped so that
