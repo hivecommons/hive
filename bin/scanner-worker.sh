@@ -2266,7 +2266,7 @@ one_cycle() {
   # clears it when the turn ends. This is the registration the reviewer farm
   # sends, so a scanner runner is listed in "All agents" even with no relay.
   local presence_kind="$PRESENCE_KIND_DEFAULT"
-  if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" || "$chosen_source" == "$YOUR_TURN_SOURCE" ]]; then
+  if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" ]]; then
     presence_kind="$PRESENCE_KIND_ADJUDICATION"
   elif [[ "$chosen_source" == "$YOUR_TURN_SOURCE" ]]; then
     presence_kind="$PRESENCE_KIND_RECOMMENDATION"

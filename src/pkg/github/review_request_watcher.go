@@ -400,8 +400,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	}
 
 	// Authorize: forge-resistance (file UID must be the claimed agent) + the same
-	// push-capability gate as opening a PR. A nil authorizer fails closed.
-	fileUID := statUID(data, path)
+	// push-capability gate as opening a PR. A nil authorizer fails closed. The
+	// UID is the owner of the inode the bytes were read from (fi above), not a
+	// re-stat of the path, so a path swapped for a symlink after the read
+	// cannot change whose request this is.
+	fileUID := fileOwnerUID(fi)
 	if src.agent != "" {
 		// A staged spool file is owned by hive, not the agent: its owning
 		// UID proves nothing. The proving was done at ingest instead: the
