@@ -21,9 +21,22 @@ type transientCIRerunner interface {
 	PostTransientRetestComment(ctx context.Context, pr github.PullRequest) (bool, string, error)
 }
 
+// transientRedHoldsMerge reports that pr's failing checks keep it from merging,
+// so a re-run of a transient-triaged head is worth its CI time: a required
+// check failed, or only optional ones did and the merge gate holds on a failed
+// run of any workflow (auto_merge.ci_awareness.block_on_failed_runs). The
+// optional case earns the re-run and nothing else: the head stays Pending in
+// the escalation ledger, so no fix kick and no escalation comes of it
+// (hivecommons/hive#29147).
+func transientRedHoldsMerge(cfg *config.Config, pr github.PullRequest) bool {
+	gate := cfg.AutoMerge.CIAwareness
+	return pr.HasFailingRequiredCheck() || (pr.HasFailingCheck() && gate.IsEnabled() && gate.BlocksOnFailedRuns())
+}
+
 // rerunTransientTriagedPRs is the fix loop's answer to a red hive-authored or
 // trusted-bot PR (auto_merge.trusted_bot_authors, dbrTransientRerunAuthor)
-// whose every failing check run an agent triaged as infrastructure, not this
+// whose every failing check run, required or not (transientRedHoldsMerge), an
+// agent triaged as infrastructure, not this
 // change (`hive-ci-transient` markers, github.PullRequest.TransientCITriaged):
 // it re-runs the failed jobs once per head through rerun-failed-jobs, and
 // never kicks a fixer or pushes a commit for it. A trusted-bot PR's red-CI
@@ -79,7 +92,7 @@ func rerunTransientTriagedPRs(
 		if attempted >= transientCIRerunMaxPerPass {
 			break
 		}
-		if !dbrTransientRerunAuthor(cfg, pr.Author) || !pr.TransientCITriaged || pr.CIChecksRunning || !pr.HasFailingRequiredCheck() {
+		if !dbrTransientRerunAuthor(cfg, pr.Author) || !pr.TransientCITriaged || pr.CIChecksRunning || !transientRedHoldsMerge(cfg, pr) {
 			continue
 		}
 		o := escalationObservation(cfg, pr, nil)
