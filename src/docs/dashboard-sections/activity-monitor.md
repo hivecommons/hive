@@ -31,8 +31,8 @@ The lit chevron ends with an ink-coloured icon of whose move it is — person (h
 That icon is about the current step only.
 The one **👤 Needs human** pill marks a row Hive cannot finish on its own (there is no separate *needs a person* chip): the your-turn decision (the one behind the Overview's *Your turn* tile and the Hive Advice card) says a person must act, now or at a gate further on such as an approving review branch protection requires or a hand merge, so the pill can show while the lit step is still Hive's move.
 Its hover text gives the decision's verb and reason, and an issue riding one covering PR takes the PR's answer.
-A row at `090 Ready for human merge` always says *why* a person and not the hive merges it (#14658): the lit word ends `· workflow files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred` or `· policy` (payload `human_merge_reason`, a `prstage.HumanMergeReason*` code derived from the stage record's lane reason — no second store), the chevron tooltip leads with the one-sentence `human_merge_reason_text` ("Changes .github/workflows/** — the hive never merges workflow changes …;
-click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · workflow files · approved by @login`, the search / needs-attention headline carries the same tail, and a PR nested under its issue mirrors `human_approver`, `manual_merge`, `human_merge_reason` and `human_merge_reason_text` onto its `linked_prs` entry so the sub-row says the same.
+A row at `090 Ready for human merge` always says *why* a person and not the hive merges it (#14658): the lit word ends `· fenced files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred` or `· policy` (payload `human_merge_reason`, a `prstage.HumanMergeReason*` code derived from the stage record's lane reason — no second store), the chevron tooltip leads with the one-sentence `human_merge_reason_text` ("It changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files, which hive never merges on its own …;
+click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · fenced files · approved by @login`, the search / needs-attention headline carries the same tail, and a PR nested under its issue mirrors `human_approver`, `manual_merge`, `human_merge_reason` and `human_merge_reason_text` onto its `linked_prs` entry so the sub-row says the same.
 `040 Covered by PR` shares the *PR in progress* column with 030;
 `060 Reviewed`, `080 Awaiting merge admission` and `100 Merge queue` all light *Merge gate* as "Ready for auto merge" (the chevron tooltip says "not yet admitted — <reason>" for 060/080 and "admitted, merging" for 100);
 `095 Pre-merge soak` lights the same column as "Soaking" (hive's move;
@@ -279,11 +279,11 @@ Hive owns review, adoption and auto-merge work;
 a human owns a human decision or manual merge.
 The payload's `stage_actor` is the authoritative actor (see [Who is on it](#who-is-on-it-actor-icons)).
 
-At 090 the row explains why: `· workflow files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred`, `· policy` or `· human merge` (a ⚠️-titled or `needs-owner-merge` PR — the caption reads *Ready for human merge (breaking change — owner merges)*, `human_merge_reason` is `breaking-change`, and hive never merges it, so **Approve and let hive merge** is greyed and **Merge PR…** leads) ([#14658](https://github.com/hivecommons/hive/issues/14658)).
+At 090 the row explains why: `· fenced files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred`, `· policy` or `· human merge` (a ⚠️-titled or `needs-owner-merge` PR — the caption reads *Ready for human merge (breaking change — owner merges)*, `human_merge_reason` is `breaking-change`, and hive never merges it, so **Approve and let hive merge** is greyed and **Merge PR…** leads) ([#14658](https://github.com/hivecommons/hive/issues/14658)).
 `human_merge_reason` is a `prstage.HumanMergeReason*` code from the stage record's lane reason;
 `human_merge_reason_text` supplies the sentence and next step.
 For example, workflow-file changes require Merge on GitHub.
-Manual-merge text can read *Awaiting human merge · workflow files · approved by @login*;
+Manual-merge text can read *Awaiting human merge · fenced files · approved by @login*;
 search and needs-attention text carry the same reason.
 A nested PR mirrors `human_approver`, `manual_merge` and both reason fields on `linked_prs`.
 
@@ -2271,7 +2271,7 @@ Issues riding one covering PR take that PR's actor;
 nested PR sub-rows carry their own.
 While a live holder works a 070/072 PR the actor is the holder's, not the author's — the row's two faces and which one the holder takes are under *Live holder (070/072)* above (*Whose face the row wears*).
 
-Every item whose next move is a person's also carries `stage_actor.human_reason`, one shared phrase of at most 40 characters that the lit chevron prints after its word: *PR in progress · #15759 needs a decision* on an issue riding a PR parked on a decision, *Needs human decision · workflow path* on the PR itself, *Ready for human merge · workflow files* at 090 (where the word already carries it, nothing is repeated).
+Every item whose next move is a person's also carries `stage_actor.human_reason`, one shared phrase of at most 40 characters that the lit chevron prints after its word: *PR in progress · #15759 needs a decision* on an issue riding a PR parked on a decision, *Needs human decision · workflow path* on the PR itself, *Ready for human merge · fenced files* at 090 (where the word already carries it, nothing is repeated).
 The full question stays in the chevron's tooltip.
 A test walks every stage, author kind and modifier and fails if a 👤 marker ships without a reason ([#15773](https://github.com/hivecommons/hive/issues/15773)).
 

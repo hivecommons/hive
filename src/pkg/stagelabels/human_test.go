@@ -741,7 +741,7 @@ func TestDecisionActionsWorkflowFenceApprovalReleases(t *testing.T) {
 	for _, want := range []string{
 		"Needs a decision, not a merge",
 		"**What to do:**\n\n- a trusted merger approves this head (`abc1234`) with a GitHub **Approve** review",
-		"releases the CI workflow-file fence and settles the reviewer's `requires_human` verdict",
+		"releases the workflow-path fence (it holds CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files) and settles the reviewer's `requires_human` verdict",
 		"the hive merges the PR once the other gates clear",
 		"a `/hive approve` reply does not release the fence",
 		"\n- one action answers both the approval above and the sentinel alert: **Approve** on this PR's row in the hive dashboard's Activity monitor",

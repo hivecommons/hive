@@ -1464,6 +1464,57 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 - **Words** — 1 sentence; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`
 
+### `static/flow-panel.js` (`turnView`, `untick`, `drawTurn`, `approveTicked`), the *Your turn* list
+
+The recommendation on record, followed by its reason:
+
+- *The adjudicator recommends: approve.*
+- *The adjudicator would recommend: approve.* (shadow mode)
+- *It asked to approve, and the hive refused: …*
+
+A verdict on an escalated pull request, or nothing yet:
+
+- *Adjudicator: needs the owner. It recommends closing this. Its comment says why.*
+- *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.*
+- *Waiting for the adjudicator.*
+
+The buttons:
+
+- *Select all recommended*
+- *Ticks what the adjudicator recommends and nothing flags* (its hover)
+- *Approve 3*
+- *Decide*
+- *Go to this row in the activity monitor, where every choice is* (its hover)
+
+About the author and the wait, in minutes, hours or days:
+
+- *rita, not trusted · waiting 2 h*
+
+The flags:
+
+- *ADOPTERS*
+- *Author not trusted*
+- *Protected files*
+- *Red team*
+- *Security finding*
+- *Workflow files*
+
+What a row says about its approval:
+
+- *Approved.*
+- *Approving…*
+- *Not approved: it is no longer on the board.*
+- *Not approved: the adjudicator does not recommend approving this now.*
+- *Not approved: the hive answered 500.*
+- *Not approved: there are new commits since this was judged. Look at it again.*
+- *Not selected any more: look at its flags again.*
+- *Not selected any more: the recommendation changed.*
+- *Not selected any more: there are new commits.*
+- *Waiting…*
+
+- **Words** — 1 sentence and the reason; results ≤ 15
+- **Held by** — `flow_panel.test.js`, `flow_your_turn_test.go`
+
 ### `static/work-flow.js` (`headline`, `cohort`, `compared`, `coverage`, `detailHtml`, `itemsHtml`) and `workFlowOutcomes`, `workFlowNotes` (Go)
 
 - **Reaches** — the *Where the work went* card in Throughput: the headline

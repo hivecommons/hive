@@ -155,14 +155,17 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ macOS widgets** row exports a ready
-`hive-status.widget/` for
-[Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
-canonical widget source with this hive's origin, a freshly minted read-only
-widget token and the skin choice baked in, shown in the dashboard's in-app
+The account/avatar menu's **Export → ⬇ macOS widgets** row opens the export
+dialog at once (owner only): it says that exporting creates a new widget
+token and that a widget exported earlier stops updating until it is
+re-exported, and it mints the token only when **Export widget** is pressed
+(#28844). The ready `hive-status.widget/` for
+[Übersicht](https://github.com/felixhageloh/uebersicht) — the canonical
+widget source with this hive's origin, a freshly minted read-only widget
+token and the skin choice baked in — then lands in the dashboard's in-app
 export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
-Minting rotates the hive's single widget token, so a previously exported
-widget stops updating until it is re-exported.
+Minting rotates the hive's single widget token, which is why the dialog
+asks first and sends a `POST /api/widget/export`.
 
 An installed Übersicht widget keeps itself current without a re-export or a
 manual re-copy. On start and at most once a day it fetches its own latest
