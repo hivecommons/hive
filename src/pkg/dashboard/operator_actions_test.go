@@ -380,8 +380,8 @@ func TestSettledDelegatedOutcomeDistinguishesExecution(t *testing.T) {
 		if outcome != c.outcome || (c.detail != "" && detail != c.detail) {
 			t.Errorf("%s: outcome=%q detail=%q, want %q / %q", c.name, outcome, detail, c.outcome, c.detail)
 		}
-		if c.name == "capability gap" && !strings.Contains(detail, "workflows") {
-			t.Errorf("capability gap detail should name the permission: %q", detail)
+		if c.name == "capability gap" && !strings.Contains(detail, "pinned workflow golden files") {
+			t.Errorf("capability gap detail should name the fenced files: %q", detail)
 		}
 	}
 }

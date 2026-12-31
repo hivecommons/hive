@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -144,13 +145,83 @@ func (s *Server) handleNousApprove(w http.ResponseWriter, r *http.Request) {
 	okResponse(w, map[string]string{"status": "approved"})
 }
 
+// handleNousAbort is POST /api/nous/abort: the owner's "stop" for the
+// Experiment Lab's Reject and Stop Experiment buttons (#28844). Before #28844 it only
+// wrote an audit entry and answered "aborted" — nothing read that entry, so
+// the buttons stopped nothing while their dialogs promised a withdrawn repo
+// change. It now stops what the lab runs, and says what it stopped:
+//
+//   - a pending gate is answered with "abort", the one channel this hive
+//     has to the external experiment agent (it polls gates/decision.json);
+//   - the active campaign is paused: the lab stops observing it, its scope
+//     is released and its baseline count stops until it is resumed.
+//
+// Nothing in this repository can withdraw a repo change the agent already
+// opened; the campaign view and the response say "paused", not "withdrawn".
 func (s *Server) handleNousAbort(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
 	}
+	if s.deps.Nous == nil {
+		jsonError(w, "nous not configured", http.StatusNotFound)
+		return
+	}
+	ns := s.deps.Nous
 
-	s.auditFromRequest(r, "nous_abort", "", "")
-	okResponse(w, map[string]string{"status": "aborted"})
+	// 1. A pending gate is the experiment agent waiting for an answer:
+	// record the owner's abort on it. Best effort — an unreadable or
+	// vanished gate must not stop the pause below.
+	gateAborted := false
+	if ns.GateStore != nil {
+		if err := ns.SyncGate(); err != nil && s.logger != nil {
+			s.logger.Warn("nous: pending gate unreadable", "error", err)
+		}
+		ns.Mu.Lock()
+		pending := len(ns.GatePending) > 0
+		ns.Mu.Unlock()
+		if pending {
+			if _, err := ns.RecordGateDecision("", NousGateAbort, "stopped from the Experiment Lab", requestUser(r)); err != nil {
+				if s.logger != nil {
+					s.logger.Warn("nous: recording the abort gate decision failed", "error", err)
+				}
+			} else {
+				gateAborted = true
+			}
+		}
+	}
+
+	// 2. Pause the active campaign: the lab stops observing it and its
+	// scope is released until it is resumed (the same move PATCH
+	// /api/nous/campaigns/{id} {"action":"pause"} makes).
+	paused := false
+	resp := map[string]interface{}{"paused": false, "gateAborted": gateAborted}
+	if c, ok := ns.ActiveCampaign(); ok && c.Running() {
+		stopped, err := ns.Campaigns().Pause(c.ID)
+		if err != nil {
+			s.auditFromRequest(r, "nous_abort_failed", auditDetail("campaign", strconv.Itoa(c.ID), "error", err.Error()), "")
+			s.nousCampaignError(w, ns, err)
+			return
+		}
+		paused = true
+		resp["paused"] = true
+		resp["campaign"] = nousCampaignToView(ns, stopped)
+		s.nousSyncGoalsFromCampaigns(ns)
+		s.refreshAndPersist()
+	}
+
+	detail := []string{}
+	if gateAborted {
+		detail = append(detail, "gate", NousGateAbort)
+	}
+	if paused {
+		detail = append(detail, "campaign", "paused")
+	} else {
+		detail = append(detail, "campaign", "none-active")
+	}
+	s.auditFromRequest(r, "nous_abort", auditDetail(detail...), "")
+	resp["ok"] = true
+	resp["status"] = "aborted"
+	jsonResponse(w, resp)
 }
 
 func (s *Server) handleNousMode(w http.ResponseWriter, r *http.Request) {

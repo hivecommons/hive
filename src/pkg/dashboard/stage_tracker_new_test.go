@@ -420,7 +420,7 @@ const ridingStrip = stageTrackerStripItems(riding, stages, null, now, {});
 assert.ok(ridingStrip.includes('<span class="ham-human-reason"> · #15759 needs a decision</span>'), ridingStrip);
 assert.strictEqual((ridingStrip.match(/ham-human-reason/g) || []).length, 1, 'the reason rides the lit chevron only: ' + ridingStrip);
 assert.ok(/title="[^"]*a human decision is owed — workflow path/.test(ridingStrip), 'the full question stays in the tooltip: ' + ridingStrip);
-assert.strictEqual(stageTrackerHumanReason({ stage_actor: { kind: 'human' }, reason: 'workflow files' }, 'human'), 'workflow files');
+assert.strictEqual(stageTrackerHumanReason({ stage_actor: { kind: 'human' }, reason: 'fenced files' }, 'human'), 'fenced files');
 assert.strictEqual(stageTrackerHumanReason({ stage_actor: { kind: 'human' } }, 'human'), STAGE_TRACKER_HUMAN_REASON_FALLBACK);
 assert.strictEqual(stageTrackerHumanReason({ stage_actor: { kind: 'hive', human_reason: 'x' } }, 'hive'), '', 'only a person\'s move carries a reason');
 const long = stageTrackerHumanReason({ stage_actor: { kind: 'human', human_reason: 'keep one of the two PRs that both touch the release pipeline' } }, 'human');

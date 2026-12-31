@@ -396,12 +396,18 @@ lane <<'JSON'
   {"repo":"acme/widget","number":9,"claim_key":"k9"}
 ]}
 JSON
-STUB_SLEEP=3 HIVE_SCANNER_RENEW_SEC=1 \
+# The turn outlasts several renew ticks, not just the two the assertion asks
+# for: on a loaded CI runner a `sleep 1` tick can slip past a 3s turn's end
+# (seen 2026-12-30: "renewed its claim 1 times, want at least 2" on a head
+# whose renewal code this diff did not touch), so the window carries spare
+# ticks and the floor stays at 2 — what is asserted is that a long turn keeps
+# renewing, not that the scheduler is punctual.
+STUB_SLEEP=6 HIVE_SCANNER_RENEW_SEC=1 \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case4/ledger" \
   "$WORKER" run --once >"$tmp/case4/out.log" 2>&1
 renewals="$(count_requests POST 'renew')"
 if (( renewals >= 2 )); then
-  ok "a long turn renews its claim ($renewals renewals across a 3s turn)"
+  ok "a long turn renews its claim ($renewals renewals across a 6s turn)"
 else
   bad "the long turn renewed its claim $renewals times, want at least 2"
 fi
