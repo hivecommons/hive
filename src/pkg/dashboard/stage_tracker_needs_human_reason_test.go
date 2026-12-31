@@ -38,7 +38,7 @@ const issue612 = { repo: 'hivecommons/docs', kind: 'issue', number: 612, title: 
   blocker: { kind: 'capability:workflows-permission', short: 'App lacks workflows permission', permission: 'workflows', since: '2026-10-20T19:33:00Z',
     detail: 'needs-human: the .github/workflows/hive-docs-refresh.yml opt-in + add-paths change must be applied by a maintainer; App token lacks workflows permission' },
   decision_needed: decision612, linked_pr: 620, linked_prs: [pr620] };
-const decision480 = { question: 'The hive never merges this by itself (it edits CI workflow files). Approve it for a maintainer to merge, give direction, or close it?', asked_by: 'the hive', since: '2026-10-22T08:00:00Z',
+const decision480 = { question: 'The hive never merges this by itself (it edits CI workflow / action files, the workflow boundary guard\'s rule files, or pinned workflow golden files). Approve it for a maintainer to merge, give direction, or close it?', asked_by: 'the hive', since: '2026-10-22T08:00:00Z',
   blocker: 'The hive never merges this by itself. After approval, a maintainer merges.',
   options: [ { action: 'decide:delegate', label: 'Let hive decide', enabled: true }, { action: 'decide:approve', label: 'Approve', enabled: true } ] };
 const pr480 = { repo: 'hivecommons/rationguard', kind: 'pr', number: 480, title: 'ci: pin workflow runners', url: 'https://github.com/hivecommons/rationguard/pull/480',
@@ -62,7 +62,7 @@ func TestStageTrackerNeedsHumanReasonOnRow(t *testing.T) {
 		stageTrackerRowsFixtureJS+stageTrackerNeedsHumanFixture+`
 // Short reasons: the known map first, then the clause after "—".
 assert.strictEqual(stageTrackerNeedsHumanShort(issue612), 'App lacks workflows permission');
-assert.strictEqual(stageTrackerNeedsHumanShort(pr480), 'edits CI workflows');
+assert.strictEqual(stageTrackerNeedsHumanShort(pr480), 'edits fenced files');
 assert.strictEqual(stageTrackerNeedsHumanWord(pr480), 'Needs human', 'the label never glues the reason on');
 assert.strictEqual(stageTrackerNeedsHumanShort({ stage: 85, stage_actor: { kind: 'human', why: 'a human decision is owed — the reviewer asked for a design note. Then more.' } }), 'the reviewer asked for a design note');
 assert.strictEqual(stageTrackerNeedsHumanWord({ stage: 85, modifiers: ['needs-decision'] }), '');
@@ -75,7 +75,7 @@ const detour = (/<span class="ham-detour(?: ham-has-holder)?">([^<]*)</.exec(str
 assert.strictEqual(detour, 'Merge queue', 'the visible chevron word is the column, not "Needs human …"');
 assert.ok(!text(strip(row).split('<p class="ham-current-stage">')[0].replace(/<span [^>]*class="config-tooltip[^"]*"[^>]*>[\s\S]*?<\/span>/g, '')).includes('Needs human'), text(strip(row)));
 assert.strictEqual((row.match(/class="ham-human-gate"/g) || []).length, 1, 'one gate control: ' + row);
-assert.ok(row.includes('>Needs human<') && row.includes('it edits CI workflow files'), 'the gate wears the one label and hovers the question: ' + row);
+assert.ok(row.includes('>Needs human<') && row.includes('it edits CI workflow / action files'), 'the gate wears the one label and hovers the question: ' + row);
 
 // rationguard#431: "blocked" only because its PR waits at 085 reads "decision on #480".
 row = stageTrackerRowHtml(issue431, stages, ctx);

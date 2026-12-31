@@ -13,7 +13,8 @@ func clean() Facts {
 	return Facts{
 		Type: TypeChange, Open: true, Revision: judged,
 		ChecksRead: true, Checks: []CheckResult{{Name: "test", State: CheckPassed}, {Name: "tide", State: CheckRunning, Queue: true}},
-		Review: Review{Finished: true, Approved: true}, CommitsRead: true, PathsRead: true, Paths: []string{"src/a.go"},
+		RequiredRead: true,
+		Review:       Review{Finished: true, Approved: true}, CommitsRead: true, PathsRead: true, Paths: []string{"src/a.go"},
 		Author: "sam", AuthorTrusted: true, Level: 6, LevelNeeded: 6,
 	}
 }
@@ -54,6 +55,8 @@ func TestCheckRefusals(t *testing.T) {
 		{"cancelled", func(f *Facts) { f.Checks = append(f.Checks, CheckResult{Name: "coverage", State: CheckCancelled}) }, FactCheckCancelled, "coverage"},
 		{"running", func(f *Facts) { f.Checks = append(f.Checks, CheckResult{Name: "shard 4", State: CheckRunning}) }, FactCheckRunning, "shard 4"},
 		{"queue status failed", func(f *Facts) { f.Checks[1].State = CheckFailed }, FactCheckFailed, "tide"},
+		{"required check not reported", func(f *Facts) { f.RequiredNotReported = []string{"e2e"} }, FactRequiredMissing, "e2e"},
+		{"required list unread", func(f *Facts) { f.RequiredRead = false }, FactRequiredUnread, "requires"},
 		{"review unfinished", func(f *Facts) { f.Review = Review{} }, FactReviewUnfinished, "not finished"},
 		{"review not approved", func(f *Facts) { f.Review.Approved = false }, FactReviewBlocks, "did not approve"},
 		{"perspective blocks", func(f *Facts) { f.Review.Approved, f.Review.Blocking = false, []string{"style"} }, FactReviewBlocks, "style"},
@@ -150,9 +153,12 @@ func TestValidate(t *testing.T) {
 }
 
 // The owner's decision (hivecommons/hive#28793, #28737): these five always need
-// the owner. The adjudicator may explain such an item, never approve it. They
-// are refusals, not flags beside an approval: do not turn one into the other
-// here without a new decision by the owner.
+// the owner. The decision is recorded in #28793 under "What it may never
+// change" and restated by #28737; the adjudicator may explain such an item,
+// never approve it. They are refusals, not flags beside an approval: do not
+// turn one into the other here without a new decision by the owner. The table
+// has six rows for the five: a workflow file and a repository's own protected
+// path are the second category's two shapes.
 func TestFiveThingsAlwaysNeedTheOwner(t *testing.T) {
 	for name, edit := range map[string]func(*Facts){
 		"sentinel alert":   func(f *Facts) { f.SecurityAlert = "changes a sensitive path" },

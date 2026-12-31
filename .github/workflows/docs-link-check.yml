@@ -117,9 +117,9 @@ jobs:
       - name: Check src/docs/ relative links and anchors
         run: python3 src/scripts/check-docs-links.py src/docs
 
-      # Verifies every `pkg/<file>:<line>` citation in api-reference.md and
+      # Verifies every `pkg/<file>.go` Source citation in api-reference.md and
       # api-reference/*.md still
-      # points at the route registration it names (hivecommons/hive#6628).
+      # names a file that registers the route (hivecommons/hive#6628).
       - name: Self-test the api-reference citation checker
         run: bash src/scripts/test-check-api-reference-citations.sh
 

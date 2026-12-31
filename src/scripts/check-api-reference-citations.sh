@@ -130,8 +130,11 @@ registers() {
   # Last resort, for a route registered without its method in the string
   # (mux.HandleFunc(pathConst, h) with the method checked inside, or a
   # `Path = "/x"` constant the hub's router reads): the path as an exact
-  # string literal in the file.
-  grep -qF -- "\"${path}\"" "$target" && return 0
+  # string literal in a registration position: a Handle/HandleFunc argument,
+  # a `case`, or the right-hand side of an assignment. A path that only
+  # appears inside a list or message (an "available routes" error, say) does
+  # not count.
+  grep -qE -- "(Handle(Func)?\\(|case[[:space:]]+|=[[:space:]]*)\"$(printf '%s' "$path" | sed 's/[][{}.*^$\\]/\\&/g')\"" "$target" && return 0
   # A path built from a base constant ("POST "+base+"/registrations"): the
   # path from its last brace-free segment on, closed by the quote.
   tail="$path"

@@ -425,7 +425,7 @@ def verify_citations(
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Verify repo-local file:line citations in src/docs Markdown.")
     parser.add_argument("docs_dir", nargs="?", default=None)
-    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (api-reference.md routes; Go declarations; a struct field, qualified name or call that exactly one line matches)")
+    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (Go declarations; a struct field, qualified name or call that exactly one line matches)")
     args = parser.parse_args(argv)
 
     script_dir = Path(__file__).resolve().parent

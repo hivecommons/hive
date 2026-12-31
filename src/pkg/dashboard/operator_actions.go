@@ -113,9 +113,10 @@ const (
 	operatorActionStateExecuting = "executing"
 	operatorActionStateBlocked   = "blocked"
 
-	// operatorActionBlockerWorkflows is the blocker slug for "the App lacks
-	// the `workflows` permission" — the kind name the capability-blocker
-	// model uses (hivecommons/hive#15134), so the two compose.
+	// operatorActionBlockerWorkflows is the blocker slug for an adoption
+	// the workflow fence refused because the head edits a fenced file — a
+	// hold the hive cannot clear itself. It keeps the capability-blocker
+	// model's kind name (hivecommons/hive#15134), so the two compose.
 	operatorActionBlockerWorkflows = "capability:workflows-permission"
 
 	operatorActionsMaxPerItem       = 20
@@ -954,7 +955,7 @@ func operatorActionExecutingView(out *StageTrackerOperatorAction, exec operatorA
 		out.State = operatorActionStateBlocked
 		out.Blocker = operatorActionBlockerWorkflows
 		out.Progress = "could not adopt: " + delegatedecision.Plain(delegatedecision.GlossaryWorkflowPath)
-		out.Human = "Grant the hive's GitHub App the `workflows` permission and re-run the decision, or rebase and merge it yourself on GitHub, or close it as superseded."
+		out.Human = adoptWorkflowFenceNext
 	case exec.Refused != "":
 		out.State = operatorActionStateFailed
 		out.Progress = "could not adopt: " + delegatedecision.Plain(exec.Refused)
@@ -1079,7 +1080,7 @@ func stageTrackerOperatorActionFull(actions []OperatorAction, stage int, modifie
 		out.State = operatorActionStateBlocked
 		out.Blocker = operatorActionBlockerWorkflows
 		out.Progress = "could not adopt: " + delegatedecision.Plain(delegatedecision.GlossaryWorkflowPath)
-		out.Human = "Grant the hive's GitHub App the `workflows` permission and re-run the decision, or rebase and merge it yourself on GitHub, or close it as superseded."
+		out.Human = adoptWorkflowFenceNext
 	case a.Outcome == operatorActionOutcomeNoEffect && !addressed:
 		out.State = operatorActionStateStuck
 		out.Progress = a.Detail

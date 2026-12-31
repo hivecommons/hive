@@ -204,7 +204,7 @@ func (c *Engine) relayPersonGateRefusal(ctx context.Context, displayRepo, owner,
 	}
 	if reason != "" {
 		return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + reason +
-			" (" + workflowFenceConfigKey + ": the PR edits CI workflow / action files; an owner must approve this exact head)", nil
+			" (" + workflowFenceConfigKey + ": the PR edits " + contributorLaneFencedFileList + "; an owner must approve this exact head)", nil
 	}
 	return "", nil
 }

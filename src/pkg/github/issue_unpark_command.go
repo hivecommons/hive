@@ -250,6 +250,13 @@ type IssueUnparkEvent struct {
 	CommentURL string
 	ReleaseTag string
 	ReleaseURL string
+	// Command is the accepted command's kind ("approve", "decision", "done",
+	// "fixed", "close", "note", "hold"), set by the sweep that read it off
+	// the forge. A decision the dashboard made carries no command: it is
+	// recorded as an operator action of its own. The adjudicator's track
+	// record reads it to tell what the person's reply amounts to
+	// (hivecommons/hive#28820).
+	Command string
 }
 
 // IssueUnparkSweepOptions configures SweepIssueUnparkCommands.
@@ -461,6 +468,12 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 	}
 	result := &IssueUnparkSweepResult{}
 	opts.Audit = auditWithUnparkedHook(opts.Audit)
+	// The close paths report to ClosedAudit, not Audit, so it needs the same
+	// chained hook: a `/fixed` or `/hive close` the sweep answered is that
+	// person's decision, and the un-parked hook is what records it in the
+	// adjudicator's track record (hivecommons/hive#28820) and ends the
+	// parked task's completion cooldown, exactly as an un-park does.
+	opts.ClosedAudit = auditWithUnparkedHook(opts.ClosedAudit)
 	if opts.HumanChangeRequests != nil {
 		c.ReconcileSelfDecisionChangeRequests(opts.HumanChangeRequests)
 	}
@@ -1112,6 +1125,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		Actor:      actor,
 		Decision:   decision,
 		CommentURL: candidate.GetHTMLURL(),
+		Command:    string(command.Kind),
 	}
 	result.Unparked = append(result.Unparked, event)
 	if audit != nil {
@@ -1319,7 +1333,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	if err := c.postIssueDecisionReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
-	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL()}
+	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL(), Command: string(command.Kind)}
 	result.Unparked = append(result.Unparked, event)
 	if audit != nil {
 		audit(event)
@@ -2510,7 +2524,7 @@ func (c *Client) closeParkedIssueByCommand(ctx context.Context, displayRepo, own
 	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkFixedReply(actor, note, removed, viaHiveClose)); err != nil {
 		return false, err
 	}
-	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL()}
+	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL(), Command: string(command.Kind)}
 	result.Closed = append(result.Closed, event)
 	if audit != nil {
 		audit(event)

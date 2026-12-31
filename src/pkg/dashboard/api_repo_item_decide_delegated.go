@@ -19,6 +19,8 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/intent"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -1347,12 +1349,22 @@ func delegatedSecurityFinding(agg review.Aggregate) bool {
 	return false
 }
 
-// delegatedWorkflowPath reports a file under .github/workflows: the adoption
-// fence refuses to publish such edits from the App (no `workflows`
-// permission), so an adopt-supersede on the PR cannot execute
-// (hivecommons/hive#15188).
-func delegatedWorkflowPath(path string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), ".github/workflows/")
+// delegatedWorkflowPath reports whether the pull request's changed files
+// edit a fenced file — the one list every merge path reads
+// (automerge.AdoptionWorkflowFenced): a CI workflow / action definition, a
+// workflow boundary guard rule file, or a pinned workflow golden file,
+// renamed files counting under their old path too. The adoption fence
+// refuses to publish such edits from the hive, so an adopt-supersede on
+// the PR cannot execute (hivecommons/hive#15188, #28724).
+func delegatedWorkflowPath(files []*gh.CommitFile) bool {
+	changed := make([]intent.ChangedFile, 0, len(files))
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		changed = append(changed, intent.ChangedFile{Filename: f.GetFilename(), PreviousFilename: f.GetPreviousFilename()})
+	}
+	return automerge.AdoptionWorkflowFenced(changed)
 }
 
 // delegatedLowRiskPath reports a file whose change the policy calls low-risk:
