@@ -64,7 +64,8 @@ github.com/hivecommons/hive/pkg/actortrail
 # adjudication: the recommendation route (POST /api/contribute/role-work/
 # recommendation) checks an adjudicator's approve against the facts through the
 # same fail-closed record check every reader of the record consumes; a leaf
-# importing only the standard library (hivecommons/hive#28793, #28737).
+# importing only pkg/intent for its path glob beside the standard library
+# (hivecommons/hive#28793, #28737).
 github.com/hivecommons/hive/pkg/adjudication
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
