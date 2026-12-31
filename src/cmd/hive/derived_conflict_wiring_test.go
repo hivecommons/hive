@@ -120,6 +120,33 @@ func TestDerivedConflictLedger_RetriesErrorsAfterWindow(t *testing.T) {
 	}
 }
 
+// A transient pre-check failure — a failed script existence read or a failed
+// credential lookup — must not consume the pass's one mechanical-merge
+// budget: the next conflicted PR in the same pass still gets its attempt.
+func TestWriteMergeEligible_PreCheckFailureKeepsTheBudget(t *testing.T) {
+	var calls int
+	installDerivedConflictStub(t, func(_ context.Context, _ *config.Config, _ *slog.Logger, pr github.PullRequest, _ string) (derivedconflict.Outcome, bool) {
+		calls++
+		if pr.Number == 29001 {
+			// The script existence read failed: not attempted, retried on
+			// the next pass.
+			return derivedconflict.Outcome{}, false
+		}
+		return derivedconflict.Outcome{Status: derivedconflict.StatusResolved, NewHead: "beef5678", TreeSHA: "tree", BaseTip: "tip"}, true
+	})
+	transient := conflictedOwnPR()
+	resolvable := conflictedOwnPR()
+	resolvable.Number = 29002
+	resolvable.HeadSHA = "beef1234"
+	_, failing := runWriteMergeEligible(t, []github.PullRequest{transient, resolvable}, mergeEligibleInputs{org: "hivecommons"})
+	if calls != 2 {
+		t.Fatalf("resolver called %d times, want the second PR attempted after the first PR's transient pre-check failure", calls)
+	}
+	if len(failing) != 1 || failing[0].Number != 29001 {
+		t.Fatalf("ci_failing = %+v, want only the transient PR's conflict row", failing)
+	}
+}
+
 // A fork's head branch is not reachable through the base repository's
 // remote, so the mechanical merge is never attempted for it.
 func TestWriteMergeEligible_ForkConflictSkipsMechanicalMerge(t *testing.T) {

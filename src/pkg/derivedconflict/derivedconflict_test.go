@@ -219,6 +219,57 @@ func TestPlainEnvStripsTokens(t *testing.T) {
 	}
 }
 
+// The resolver step's environment is exactly plainEnv at runtime, not only
+// as a list: runCommand must not prepend the unfiltered process environment
+// (for a duplicated name the first, unfiltered occurrence is the one the
+// child reads), or every variable plainEnv strips would be handed back to
+// the script and the generator it spawns. TestPlainEnvStripsTokens cannot
+// catch that; it tests the list in isolation.
+func TestRunCommandRunsThePlainEnvItIsGiven(t *testing.T) {
+	t.Setenv("GH_TOKEN", "secret-one")
+	t.Setenv("SOME_API_KEY", "leak-two")
+	dir := t.TempDir()
+	out, code, err := runCommand(context.Background(), dir, plainEnv(dir, "https://github.com/acme/widget.git"), "env")
+	if err != nil || code != 0 {
+		t.Fatalf("env: %v (exit %d)", err, code)
+	}
+	if strings.Contains(out, "secret-one") || strings.Contains(out, "leak-two") {
+		t.Fatalf("the resolver step's environment leaks a credential plainEnv strips:\n%s", out)
+	}
+	if !strings.Contains(out, "PATH=") {
+		t.Fatalf("the resolver step's environment dropped PATH:\n%s", out)
+	}
+}
+
+// The fetch and the push carry the credential by contract and still need a
+// working environment: credEnv is the process environment plus the hardened
+// pairs, and plus the caller's pairs when a credential is supplied.
+func TestCredEnvBuildsOnTheProcessEnvironment(t *testing.T) {
+	t.Setenv("CREDENV_PROBE", "present")
+	env := credEnv(Request{Remote: "https://github.com/acme/widget.git"}, "/tmp/dir")
+	if !envPair(env, "CREDENV_PROBE=present") || !envPair(env, "GIT_TERMINAL_PROMPT=0") || !envPair(env, "GIT_CONFIG_NOSYSTEM=1") {
+		t.Fatalf("credEnv without a credential = %v, want the process environment plus the hardened pairs", env)
+	}
+	called := false
+	env = credEnv(Request{Remote: "https://github.com/acme/widget.git", CredEnv: func(dir string) []string {
+		called = true
+		return []string{"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=probe"}
+	}}, "/tmp/dir")
+	if !called || !envPair(env, "CREDENV_PROBE=present") || !envPair(env, "GIT_CONFIG_VALUE_0=probe") {
+		t.Fatalf("credEnv with a credential = %v, want the process environment plus the caller's pairs", env)
+	}
+}
+
+// envPair reports whether kv is one entry of env.
+func envPair(env []string, kv string) bool {
+	for _, e := range env {
+		if e == kv {
+			return true
+		}
+	}
+	return false
+}
+
 // An attempt leaves no stale worktree entries in the persistent mirror: the
 // prune runs after the scratch tree is deleted, not before it, on every path
 // (here a decline and a resolution off the one mirror). The mirror survives

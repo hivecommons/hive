@@ -467,8 +467,17 @@ func tryDerivedConflictMerge(ctx context.Context, cfg *config.Config, logger *sl
 	if derivedConflictLedgerFor().known(key, now) {
 		return false
 	}
-	budget.spent = true
 	outcome, attempted := resolve(ctx, cfg, logger, pr, fullRepo)
+	if attempted {
+		// The pass's one merge slot is spent only once the attempt has
+		// actually run. A pre-check refusal (no resolver on the base
+		// branch is the common one) is settled per head by the ledger
+		// below, and a transient pre-check failure — a failed script
+		// existence read, a failed credential lookup — costs one REST
+		// read: neither may consume the whole pass's budget in
+		// milliseconds.
+		budget.spent = true
+	}
 	if !attempted {
 		// A refused pre-condition (no resolver on the base branch is the
 		// common one on repositories without the script): record it so the

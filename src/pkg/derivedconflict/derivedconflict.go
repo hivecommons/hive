@@ -89,11 +89,13 @@ type Request struct {
 	BaseRef string
 	// Remote is the HTTPS remote URL (a local path in tests).
 	Remote string
-	// CredEnv builds the credentialed environment for git commands run in
-	// dir (github.Client.GitReadEnv): the token as an http extraHeader on
+	// CredEnv builds the credentialed git pairs for a command run in dir
+	// (github.Client.GitReadEnv): the token as an http extraHeader on
 	// exactly the remote, plus the hardened config pairs. It is used only
 	// for the fetch and the push, never for a command that reads PR
-	// content. Nil means no credential (tests, local remotes).
+	// content; the runner appends its pairs to the process environment,
+	// which those two commands may see. Nil means no credential (tests,
+	// local remotes).
 	CredEnv func(dir string) []string
 	// Committer is the merge commit's author and sign-off.
 	Committer Signature
@@ -157,8 +159,14 @@ func (r *Runner) run(ctx context.Context, dir string, env []string, name string,
 	return run(ctx, dir, env, name, args...)
 }
 
-// runCommand is the default commandRunner: the process environment plus env,
-// bounded by the command timeout (the fetch by the longer fetch timeout).
+// runCommand is the default commandRunner. env is the command's WHOLE
+// environment — nil inherits the process environment — bounded by the
+// command timeout (the fetch by the longer fetch timeout). The list is
+// authoritative, never a suffix on the unfiltered process environment:
+// that would hand back every variable plainEnv strips (for a duplicated
+// name the first, unfiltered occurrence is the one the child reads), so
+// only credEnv — the fetch and the push, which carry the credential by
+// contract — builds on the process environment itself.
 func runCommand(ctx context.Context, dir string, env []string, name string, args ...string) (string, int, error) {
 	timeout := DefaultCommandTimeout
 	if name == "git" && len(args) > 0 && args[0] == "fetch" {
@@ -168,7 +176,7 @@ func runCommand(ctx context.Context, dir string, env []string, name string, args
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- name and args are built by this package from validated inputs, never from the pull request
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -277,12 +285,16 @@ func mergeIdentEnv(req Request) []string {
 	}
 }
 
-// credEnv is the credentialed environment for the fetch and the push in dir.
+// credEnv is the complete environment for the fetch and the push in dir:
+// the process environment — these are the two commands that carry the
+// credential by contract, and git needs PATH and the like — plus the
+// hardened git pairs and, through req.CredEnv, the token header.
 func credEnv(req Request, dir string) []string {
+	base := os.Environ()
 	if req.CredEnv == nil {
-		return github.PushBranchGitEnv(dir, req.Remote, "")
+		return append(base, github.PushBranchGitEnv(dir, req.Remote, "")...)
 	}
-	return req.CredEnv(dir)
+	return append(base, req.CredEnv(dir)...)
 }
 
 // firstLine is a command's first output line, trimmed.
@@ -327,6 +339,12 @@ func (r *Runner) Attempt(ctx context.Context, req Request) Outcome {
 	}
 	if !github.ValidPushBranchName(req.HeadRef) {
 		return decline(fmt.Sprintf("head ref %q is not a branch this runner may push", req.HeadRef))
+	}
+	// Defense-in-depth on the fetch refspec (its + prefix already blocks
+	// option injection): the base ref is pull-request-supplied like the
+	// head ref, so it gets the same branch-name refusal.
+	if !github.ValidPushBranchName(req.BaseRef) {
+		return decline(fmt.Sprintf("base ref %q is not a branch this runner may merge", req.BaseRef))
 	}
 	if strings.HasPrefix(strings.TrimSpace(req.Remote), "-") {
 		return decline("refusing the remote URL")
@@ -455,9 +473,14 @@ func (r *Runner) scriptPath() string {
 	return DefaultScriptPath
 }
 
-// AttemptTimeout is the bound the caller wraps one attempt in; the cold
-// mirror fetch is the long pole and is paid once per repository.
-const AttemptTimeout = 10 * time.Minute
+// AttemptTimeout is the bound the caller wraps one attempt in, sized from
+// the fetch timeout — the cold mirror fetch is the long pole and is paid
+// once per repository — plus a command budget for the worktrees, the
+// resolver, the commit and the push. It must exceed DefaultFetchTimeout:
+// an attempt bound below the fetch timeout cuts off every slow cold clone
+// before the fetch's own bound, erroring it to an hourly retry, so the
+// fetch timeout could never take effect.
+const AttemptTimeout = DefaultFetchTimeout + 4*DefaultCommandTimeout
 
 // String renders an outcome for logs and ledgers.
 func (o Outcome) String() string {
