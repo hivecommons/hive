@@ -200,7 +200,11 @@
       f.needsHuman = !!f.needsHuman;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
-      f.health = typeof f.health === 'string' ? f.health : '';
+      // A saved filter from before "Your turn" and "Moving" took these two over
+      // (hivecommons/hive#28903) becomes the count that replaced it.
+      if (f.health === 'waiting-for-you') f.waitingOnYou = true;
+      else if (f.health === 'checking') f.health = 'moving';
+      if (['moving', 'waiting-outside', 'stuck'].indexOf(f.health) < 0) f.health = '';
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
       // its filter folds into Your turn, so a stored filter or an old
       // am.needsHuman=1 link migrates here instead of surviving as an
@@ -258,7 +262,7 @@
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.stages && f.stages.length && f.stages.indexOf(stageTrackerRowStage(item)) < 0) return false;
       if (f.waitingOnYou && !members.some(m => m.waiting_on_you && (f.yourTurnKind === 'all' || typeof stageTrackerYourTurnMatch !== 'function' || stageTrackerYourTurnMatch(m, f.yourTurnKind)))) return false;
-      if (f.health && typeof stageTrackerHealthMatch === 'function' && !members.some(m => stageTrackerHealthMatch(m, f.health))) return false;
+      if (f.health && typeof stageTrackerHealthMatch === 'function' && !stageTrackerHealthMatch(item, f.health)) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
@@ -815,6 +819,7 @@
     function stageTrackerPage(rows, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
       if (weightOf) return stageTrackerUnitPage(rows || [], f, weightOf);
+      if (typeof _hamPageHold !== 'undefined' && _hamPageHold) return stageTrackerUnitPage(rows || [], f, () => 1);
       const total = (rows || []).length;
       const pages = Math.max(1, Math.ceil(total / f.size));
       const page = Math.min(f.page, pages);

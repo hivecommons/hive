@@ -913,11 +913,12 @@
       // below it are laid out around it.
       for (const k of diff.removed) {
         if (k === STAGE_TRACKER_HEADER_KEY || regrouped(k, subsOf(old[k]), nowDrawn)) { old[k].remove(); }
-        else stageTrackerRowExit(old[k], animate, reduced);
+        else stageTrackerRowExit(old[k], animate && (typeof hamRowOnScreen !== 'function' || hamRowOnScreen(old[k])), reduced);
         out.exited++;
       }
       const back = {};
       for (const k of diff.added) back[k] = true;
+      const entered = [];
       let idx = 0;
       const place = node => {
         while (el.children[idx] && el.children[idx] !== node && el.children[idx].classList.contains('ham-leaving')) idx++;
@@ -936,9 +937,10 @@
         if (prev && !moved && stageTrackerRowAnimating(prev)) { place(prev); out.deferred++; continue; }
         const node = stageTrackerRowNode(r.key, r.html);
         if (prev) { el.replaceChild(node, prev); out.replaced++; }
-        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY && !regrouped(r.key, r.subs || [], wasDrawn)) stageTrackerRowEnter(node, opts); }
+        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY && !regrouped(r.key, r.subs || [], wasDrawn)) entered.push(node); }
         place(node);
       }
+      entered.filter(n => typeof hamRowAmongShown !== 'function' || hamRowAmongShown(n)).forEach(n => stageTrackerRowEnter(n, opts));
       return out;
     }
     // A maintainer typing a note in this row: the refresh keeps the node

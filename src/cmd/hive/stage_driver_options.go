@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
@@ -118,6 +119,11 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	if cfg == nil {
 		return
 	}
+	// The self-satisfaction pass asks the one rule under the same configured
+	// settings the Activity Monitor's rows read (decisions.one_rule), so a
+	// hive with tuned settings cannot see the board's text and the labelling
+	// take different answers from one rule (hivecommons/hive#28600).
+	opts.OneRuleSettings = func() askpolicy.Settings { return cfg.Decisions.OneRuleSettings() }
 	opts.SelfSatisfyPolicy = func() automerge.SelfSatisfyPolicy {
 		enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
 		return automerge.SelfSatisfyPolicy{

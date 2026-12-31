@@ -1235,6 +1235,13 @@ type FrontendFeatures struct {
 	// chip to the header (the Overview gauge needs no flag). Only the flag
 	// travels here; owners fetch readings from /api/providers/headroom.
 	SubscriptionGaugeHeader bool `json:"subscription_gauge_header"`
+	// ContributeEvalEnabled mirrors hub.contribute_eval_enabled (#28741):
+	// the Head-to-head (eval) surfaces — the Governor panel tile here, the
+	// Operations page card on /contribute — render and fetch their results
+	// only while the operator switched evaluation mode on. The Settings >
+	// Hub switch itself stays visible either way; only the result boxes
+	// follow the flag.
+	ContributeEvalEnabled bool `json:"contribute_eval_enabled"`
 }
 
 // FrontendSecurity summarizes the effective operator security posture for compact dashboard display.
@@ -2579,11 +2586,19 @@ func (s *Server) Start() error {
 		Handler:     handler,
 		ReadTimeout: dashboardReadTimeout,
 		IdleTimeout: dashboardIdleTimeout,
+		// Connection-level timing for the request log's queue_ms/accept_ms
+		// (hivecommons/hive#28839): the wait a slow spell adds in front of
+		// the handlers is invisible to duration_ms, which starts at the
+		// handler. Both hooks receive the conn exactly as Accept returned
+		// it, so the timingListener wrapper is what they see.
+		ConnState:   observeConnState,
+		ConnContext: connTimingContext,
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
+	ln = &timingListener{Listener: ln}
 	// The readiness gate is already open on "boot complete" by now (the boot
 	// phases run before Start in the composition root), but /api/readyz also
 	// requires a bound listener so a failed or not-yet-run bind never reads as
@@ -2639,6 +2654,12 @@ func serveStopReason(err error) string {
 type serverTimingResponseWriter struct {
 	http.ResponseWriter
 	start time.Time
+	// queue is the wait from the connection reading the request to the
+	// handler chain starting (hivecommons/hive#28839), known only when the
+	// request came off a listener this server accepted (the Start() chain);
+	// timed says whether it is.
+	queue time.Duration
+	timed bool
 	wrote bool
 }
 
@@ -2648,7 +2669,15 @@ func (w *serverTimingResponseWriter) Unwrap() http.ResponseWriter {
 
 func (w *serverTimingResponseWriter) WriteHeader(status int) {
 	if !w.wrote {
-		w.Header().Add("Server-Timing", fmt.Sprintf("app;dur=%.1f", float64(time.Since(w.start).Microseconds())/1000))
+		// app;dur is the handler's own time. queue;dur is everything the
+		// request waited inside this process before the handler chain
+		// started — during a slow spell the two together say whether the
+		// hive's process or something in front of it held the request.
+		timing := fmt.Sprintf("app;dur=%.1f", float64(time.Since(w.start).Microseconds())/1000)
+		if w.timed {
+			timing += fmt.Sprintf(", queue;dur=%.1f", float64(w.queue.Microseconds())/1000)
+		}
+		w.Header().Add("Server-Timing", timing)
 		w.wrote = true
 	}
 	w.ResponseWriter.WriteHeader(status)
@@ -2698,7 +2727,13 @@ func (w *serverTimingResponseWriter) ReadFrom(r io.Reader) (int64, error) {
 
 func (s *Server) withServerTiming(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&serverTimingResponseWriter{ResponseWriter: w, start: time.Now()}, r)
+		start := time.Now()
+		tw := &serverTimingResponseWriter{ResponseWriter: w, start: start}
+		if q, _, _, ok := connQueueWait(r.Context(), start); ok {
+			tw.queue = q
+			tw.timed = true
+		}
+		next.ServeHTTP(tw, r)
 	})
 }
 

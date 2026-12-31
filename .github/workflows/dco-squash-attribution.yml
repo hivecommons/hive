@@ -47,9 +47,13 @@ permissions:
 jobs:
   squash-attribution:
     name: Sign-off survives the squash
-    # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
-    # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    # Required on v5. Routed through vars.HIVE_LIGHT_RUNNER_LABELS (#28932):
+    # unset, it runs on ubuntu-latest, so a GitHub-hosted runner outage can
+    # now block merges this gate would otherwise clear — the trade-off for
+    # light gates no longer queueing behind the heavy pool. Set the variable
+    # to the pool's labels to ride out a hosted outage on the self-hosted
+    # pool, as this gate did before.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     # Which base branches count as release branches: their own scripts judge
     # the pull request (see the `rules` checkout below). The list is not a

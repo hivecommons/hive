@@ -14,11 +14,8 @@
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px">
-        <h2 style="font-size:1rem;margin:var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="planCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+        <div class="config-header"><h2 class="config-title" id="plan-modal-title">${title}</h2><button type="button" class="config-close" data-action="planCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -347,7 +344,7 @@
     }
 
     async function restartAgent(agent) {
-      if (!(await hiveConfirm(`Restart ${agent}? This will kill the current session and start fresh.`))) return;
+      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again from the beginning.', confirmLabel: 'Restart agent', danger: true }))) return;
       const toast = showToast(`Restarting ${agent}...`, 'info', true);
       const res = await fetch(`/api/restart/${agent}`, { method: 'POST' });
       const data = await res.json();
@@ -414,7 +411,7 @@
       const why = gw
         ? `The ${method} gateway has no API key — ${method} needs one before this agent can run.`
         : `No ${method} gateway is configured — ${method} needs ${GATEWAY_KEY_REQUIRED_METHODS.includes(method) ? 'an endpoint and API key' : 'an endpoint'} before this agent can run.`;
-      if (!(await hiveConfirm(`${why}\n\nOpen Settings → Model Gateways to set it up? Unsaved changes in this dialog will be discarded.`))) {
+      if (!(await hiveConfirm({ title: 'Set up the model connection first?', message: `${why}\n\nThis opens Settings, Model Gateways. Changes you have not saved here are lost.`, confirmLabel: 'Open Model Gateways', danger: false }))) {
         return false;
       }
       // Land directly on a NEW gateway form pre-set to this method's kind
@@ -447,7 +444,7 @@
         // centered buttons, 480px max width (#1787).
         overlay.className = 'gh-auth-overlay cred-dialog-overlay';
         overlay.innerHTML = `<div class="gh-auth-modal" style="max-width:480px;text-align:left">
-          <h3 style="color:var(--amber);text-align:center">Configure LiteLLM</h3>
+          <h3 class="hive-dialog-title">Configure LiteLLM</h3>
           <p style="margin:0 0 14px;line-height:1.5">No LiteLLM gateway is configured yet. Enter the gateway URL and your API key (editable later under Settings → Model Gateways → Legacy LiteLLM endpoint).</p>
           <div class="config-field">
             <label>Endpoint URL</label>
@@ -462,18 +459,18 @@
             <div class="config-field mt-4">
               <label>Read Key From Environment Variable</label>
               <input type="text" id="litellm-setup-keyenv" placeholder="HIVE_LITELLM_API_KEY" style="width:100%;box-sizing:border-box">
-              <div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-1)">Enter the NAME of an environment variable on the hive container that contains your key (self-hosted installs). Hosted users: paste your key in the API Key field above instead.</div>
+              <div class="muted-xs mt-1">Enter the NAME of an environment variable on the hive container that contains your key (self-hosted installs). Hosted users: paste your key in the API Key field above instead.</div>
             </div>
             <div class="config-field">
               <label>Read Key From File Path</label>
               <input type="text" id="litellm-setup-keyfile" placeholder="/secrets/litellm_api_key" style="width:100%;box-sizing:border-box">
-              <div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-1)">Path to a file that contains your key, such as a Kubernetes Secret mount (self-hosted installs).</div>
+              <div class="muted-xs mt-1">Path to a file that contains your key, such as a Kubernetes Secret mount (self-hosted installs).</div>
             </div>
           </details>
           <div id="litellm-setup-result" style="display:none;font-size:var(--fs-sm);margin:0 0 10px;white-space:pre-wrap;line-height:1.4"></div>
-          <div style="display:flex;gap:var(--sp-4);justify-content:center">
-            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
+          <div class="hive-dialog-buttons">
             <button class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
+            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
           </div></div>`;
         document.body.appendChild(overlay);
         overlay.style.display = 'flex';

@@ -95,6 +95,12 @@ type Param struct {
 	// DisplayName is the Run now form's label; empty shows Name. Templates,
 	// the API and trigger tokens always use Name.
 	DisplayName string `json:"display_name,omitempty"`
+	// Group, when set, names the section the Run now form files this
+	// param's input under, so a multi-stage workflow can present its
+	// inputs stage by stage. Empty leaves the input unsectioned. It is
+	// presentation only: a param is still entered once and substituted
+	// wherever {{params.<name>}} appears.
+	Group       string `json:"group,omitempty"`
 	Description string `json:"description,omitempty"`
 	Required    bool   `json:"required,omitempty"`
 	Default     string `json:"default,omitempty"`

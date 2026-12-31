@@ -13,7 +13,7 @@ const (
 	reasonRiskHigh        = "High risk: "
 	reasonUnreadableLead  = "The hive could not read "
 	reasonUnreadableTail  = "; a person must look."
-	reasonSentinelEarly   = "A security flag stands on this pull request: it needs your security sign-off."
+	reasonSentinelUnread  = "A security flag stands on this pull request: it needs your security sign-off."
 	reasonAuthorHold      = "The person behind this work is not trusted here yet: admit them, or close it?"
 	reasonUntrusted       = "An outside contributor wrote this; it passed review and CI and is ready to merge."
 	reasonTriage          = "This issue waits for triage to be accepted before any work starts."
@@ -95,27 +95,19 @@ func (s Settings) decidePR(f Facts) *Ask {
 	if what := strings.TrimSpace(f.Unreadable); what != "" && (security || f.SecurityUnknown) {
 		return &Ask{Kind: AskPRSecurity, Reason: reasonUnreadableLead + what + reasonUnreadableTail}
 	}
-	g := f
-	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
-	// A change request that stands on the current head (the hive's review, any
-	// of its perspectives, or a person with write access) answers every open
-	// question except the owner's own (question below): the item is the
-	// author's or the fixer's, and nobody is asked. A security or trust
-	// question that was open is asked again once a new commit has passed
-	// review (hivecommons/hive#28794). A person's request the author has
-	// pushed past is not standing (fixPushed below).
-	if question == "" && (f.ChangesRequested || (f.PersonChangeRequest && !f.PushedSinceChangeRequest)) && !f.Superseded {
+	if f.FixOwed() {
 		return nil
 	}
+	g := f
 	if s.SecurityReviewAsks && f.SecurityReviewRequiresPerson {
-		// The security perspective's question is the ask, not a change
-		// request; a change request beside it was handled above.
-		g.ReviewFinished, g.ChangesRequested = true, false
+		// The security perspective's question is the ask, not a change request.
+		g.ReviewFinished = true
 	}
+	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
 	if question != "" {
 		// The review ended on a question for the owner: that is its verdict,
 		// and it is not a change the author owes.
-		g.ReviewFinished, g.ReviewRequiresPerson, g.ChangesRequested = true, false, false
+		g.ReviewFinished, g.ReviewRequiresPerson = true, false
 		if f.ReviewRiskHigh {
 			question = reasonRiskHigh + question
 		}
@@ -127,10 +119,14 @@ func (s Settings) decidePR(f Facts) *Ask {
 		g.PersonChangeRequest = false
 	}
 	if !g.Ready() {
-		// A security flag is the owner's to sign off as soon as it stands;
-		// it does not wait for the head to be ready.
-		if f.SentinelFlag && !f.Superseded {
-			return &Ask{Kind: AskPRSecurity, Reason: reasonSentinelEarly}
+		// A security flag waits for the review like every other ask, except
+		// where none is coming, and never for the base branch to stand still:
+		// no lane refreshes a flagged head.
+		reviewed, unread := g, g
+		reviewed.BehindBase = false
+		unread.BehindBase, unread.ReviewFinished = false, true
+		if f.SentinelFlag && (reviewed.Ready() || f.NoReviewComing && unread.Ready()) {
+			return &Ask{Kind: AskPRSecurity, Reason: reasonSentinelUnread}
 		}
 		return nil
 	}
