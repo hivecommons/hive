@@ -84,9 +84,12 @@ func TestRouteHumanWorkflowFenceApprovalOverOptionalRed(t *testing.T) {
 	}
 
 	// The flag means nothing without the fence it names: a plain head with
-	// a red check is red CI, whoever would approve it.
+	// a red check is red CI, whoever would approve it. The head stays
+	// self-authored, as the fenced ones above, so its repair stage is 070
+	// (FixingStageFor picks 071/072 by author kind otherwise).
 	stray := readyEvidence()
 	stray.Checks = CheckSummary{Total: 3, Green: 2, Red: []string{"e2e"}, Known: true}
+	stray.SelfAuthored = true
 	stray.ApprovalOverOptionalRed = true
 	if r := RouteHuman(stray); r.Stage != Fixing || r.LaneReason != "check-failing:e2e" {
 		t.Fatalf("stray flag without a fence: route = %+v, want 070 check-failing:e2e", r)
