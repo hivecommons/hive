@@ -993,7 +993,7 @@ func TestWS_RelayVersionFloorWarning(t *testing.T) {
 	s.deps = &Dependencies{Config: &config.Config{}}
 
 	// Set a version floor on the hub.
-	s.deps.Config.Hub.ContributeMinRelayVersion = "v6.242.0"
+	s.deps.Config.Hub.ContributeMinRelayVersion = "v6.475.0"
 
 	token, _ := registerWSUser(t, s, "floor-user")
 
@@ -1010,7 +1010,7 @@ func TestWS_RelayVersionFloorWarning(t *testing.T) {
 		RegistrationToken: token,
 		CLIBackend:        "claude",
 		Capabilities: &ContributorCapabilities{
-			RelayVersion: "v6.240.0", // Below floor
+			RelayVersion: "v6.474.0", // Below floor
 		},
 	})
 	authOK := readMsg(t, conn)
@@ -1021,15 +1021,30 @@ func TestWS_RelayVersionFloorWarning(t *testing.T) {
 	if authOK.RelayVersionFloorWarning == "" {
 		t.Fatal("expected RelayVersionFloorWarning in auth_ok for relay below floor")
 	}
-	if !strings.Contains(authOK.RelayVersionFloorWarning, "v6.240.0") ||
-		!strings.Contains(authOK.RelayVersionFloorWarning, "v6.242.0") {
+	if !strings.Contains(authOK.RelayVersionFloorWarning, "v6.474.0") ||
+		!strings.Contains(authOK.RelayVersionFloorWarning, "v6.475.0") {
 		t.Errorf("floor warning missing version info: %q", authOK.RelayVersionFloorWarning)
+	}
+
+	for _, ready := range []WSMessage{
+		{Type: "ready"},
+		{Type: "ready", FixOnly: true},
+		{Type: "ready", RelayVersion: "unknown"},
+		{Type: "ready", RelayVersion: "v6.475.0"},
+	} {
+		if err := conn.WriteJSON(ready); err != nil {
+			t.Fatal(err)
+		}
+		if got := readMsg(t, conn); got.Type != "task_unavailable" || got.Reason != "relay_update_required" ||
+			!strings.Contains(got.Message, "v6.475.0") {
+			t.Fatalf("ready from outdated relay = %+v, want update guidance", got)
+		}
 	}
 }
 
-// TestWS_RelayVersionNoFloorWarning asserts that when no floor is configured,
-// no warning is sent even for old relay versions.
-func TestWS_RelayVersionNoFloorWarning(t *testing.T) {
+// TestWS_RelayVersionBuiltInFloorWarning asserts that when no floor is configured,
+// the built-in repair floor warns and holds work for old relay versions.
+func TestWS_RelayVersionBuiltInFloorWarning(t *testing.T) {
 	s, ts := setupWSTest(t)
 	defer ts.Close()
 
@@ -1051,15 +1066,40 @@ func TestWS_RelayVersionNoFloorWarning(t *testing.T) {
 		RegistrationToken: token,
 		CLIBackend:        "claude",
 		Capabilities: &ContributorCapabilities{
-			RelayVersion: "v1.0.0", // Very old, but no floor set
+			RelayVersion: "v1.0.0", // Below the built-in floor
 		},
 	})
 	authOK := readMsg(t, conn)
 	if authOK.Type != "auth_ok" {
 		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
 	}
-	if authOK.RelayVersionFloorWarning != "" {
-		t.Errorf("unexpected floor warning when no floor configured: %q", authOK.RelayVersionFloorWarning)
+	if !strings.Contains(authOK.RelayVersionFloorWarning, relayAICreditRepairFloor) {
+		t.Errorf("missing built-in floor in warning: %q", authOK.RelayVersionFloorWarning)
+	}
+	if err := conn.WriteJSON(WSMessage{Type: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMsg(t, conn); got.Type != "task_unavailable" || got.Reason != "relay_update_required" {
+		t.Fatalf("default floor did not hold work: %+v", got)
+	}
+}
+
+// TestWS_RelayVersionNoFloorWarning covers a relay with no version to compare
+// under the default policy, and the explicit warn-only operator setting.
+func TestWS_RelayVersionNoFloorWarning(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	s.deps = &Dependencies{Config: &config.Config{}}
+	if notice, hold := s.contributeHub.relayVersionPolicy(""); notice != "" || hold {
+		t.Fatalf("unversioned relay under default policy: notice=%q hold=%v", notice, hold)
+	}
+	s.deps.Config.Hub.ContributeMinRelayVersion = "warn-only"
+	conn := &ContributorConnection{capabilities: &ContributorCapabilities{RelayVersion: "v1.0.0"}}
+	if notice, _ := s.contributeHub.relayVersionPolicy("v1.0.0"); !strings.Contains(notice, relayAICreditRepairFloor) {
+		t.Fatalf("warn-only floor notice = %q", notice)
+	}
+	if got := s.contributeHub.relayWriteVersionGate(conn); got != nil {
+		t.Fatalf("warn-only floor held work: %+v", got)
 	}
 }
 
@@ -1072,7 +1112,7 @@ func TestWS_RelayVersionAtFloorNoWarning(t *testing.T) {
 	// Initialize config for the test.
 	s.deps = &Dependencies{Config: &config.Config{}}
 
-	s.deps.Config.Hub.ContributeMinRelayVersion = "v6.242.0"
+	s.deps.Config.Hub.ContributeMinRelayVersion = "v6.475.0"
 
 	token, _ := registerWSUser(t, s, "at-floor-user")
 
@@ -1088,7 +1128,7 @@ func TestWS_RelayVersionAtFloorNoWarning(t *testing.T) {
 		RegistrationToken: token,
 		CLIBackend:        "claude",
 		Capabilities: &ContributorCapabilities{
-			RelayVersion: "v6.242.0", // Exactly at floor
+			RelayVersion: "v6.475.0", // Exactly at floor
 		},
 	})
 	authOK := readMsg(t, conn)

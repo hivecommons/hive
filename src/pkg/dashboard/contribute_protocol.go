@@ -914,9 +914,8 @@ func sanitizeCapabilityTokens(in []string) []string {
 // If either version is empty or cannot be parsed, returns 0 (unknown, treat as equal).
 // A pre-release suffix ("v6.242.0-rc1") makes the dotted part non-numeric, so
 // such a version compares as equal to everything: it is never below a floor
-// (advisory-only, so a release candidate is admitted rather than warned about)
-// and never above one. Floors are therefore only meaningful against clean
-// release tags, which is what relays report (git describe --tags --abbrev=0).
+// and never above one. Callers that require a clean release must validate the
+// version separately.
 func RelayVersionCompare(a, b string) int {
 	a = strings.TrimSpace(strings.TrimPrefix(a, "v"))
 	b = strings.TrimSpace(strings.TrimPrefix(b, "v"))

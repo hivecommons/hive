@@ -333,27 +333,35 @@ func (s *Server) handleCompanionEnd(w http.ResponseWriter, r *http.Request) {
 // ?channel=call|mic&seq=N&probability=P (quorum-companion#100): the
 // probability that the speaker on channel finished their turn at chunk seq.
 // The hint is only recorded in the log and answered 204; it never ends a
-// turn. Q2 is decided (hivecommons/hive#21411): the model runs in the
-// companion, off by default, and whether to act on the hint waits on the
-// consented real-speech scorecard of quorum-companion#194.
+// turn. The per-hint record stays at Debug, which a default hive (info
+// level) drops, so the route also counts every answer per channel and
+// outcome on /metrics (metrics_meetings_companion.go) and the meetings
+// manager logs the first hint of a meeting at Info (#29257). Q2 is decided
+// (hivecommons/hive#21411): the model runs in the companion, off by
+// default, and whether to act on the hint waits on the consented
+// real-speech scorecard of quorum-companion#194.
 func (s *Server) handleCompanionTurn(w http.ResponseWriter, r *http.Request) {
 	cs, ok := s.companionService(w, r)
 	if !ok {
 		return
 	}
+	counters := globalCompanionTurnCounters()
 	q := r.URL.Query()
 	channel := q.Get("channel")
 	if channel != "call" && channel != "mic" {
+		counters.record(channel, companionTurnInvalid)
 		jsonError(w, "channel must be call or mic", http.StatusBadRequest)
 		return
 	}
 	seq, err := strconv.Atoi(q.Get("seq"))
 	if err != nil || seq < 0 {
+		counters.record(channel, companionTurnInvalid)
 		jsonError(w, "seq must be a non-negative integer", http.StatusBadRequest)
 		return
 	}
 	probability, err := strconv.ParseFloat(q.Get("probability"), 64)
 	if err != nil || math.IsNaN(probability) || probability < 0 || probability > 1 {
+		counters.record(channel, companionTurnInvalid)
 		jsonError(w, "probability must be a number from 0 to 1", http.StatusBadRequest)
 		return
 	}
@@ -362,10 +370,12 @@ func (s *Server) handleCompanionTurn(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), meetingsCallTimeout)
 		defer cancel()
 		if err := ts.CompanionTurn(ctx, id, requestUser(r), requestIsOwner(r), channel, seq, probability); err != nil {
+			counters.record(channel, companionTurnRefused)
 			s.companionError(w, r, err)
 			return
 		}
 	}
+	counters.record(channel, companionTurnAccepted)
 	if s.logger != nil {
 		s.logger.Debug("[meetings] companion turn hint", "meeting", id, "channel", channel, "seq", seq, "probability", probability)
 	}

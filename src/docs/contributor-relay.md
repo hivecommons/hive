@@ -730,7 +730,9 @@ repositories' test suites for real
 **Claude's Bypass Permissions consent ([#19049](https://github.com/hivecommons/hive/issues/19049)).** The container launches `claude` with `--dangerously-skip-permissions --permission-mode bypassPermissions`, inside the sandboxed container only. Claude Code asks you to confirm that mode once per user config, and the dialog's default selection is `No, exit`, so a bare Enter makes Claude exit to the shell. Claude Code's documented switch for this is the user-scope setting `skipDangerousModePermissionPrompt` in `~/.claude/settings.json` ([permission modes](https://code.claude.com/docs/en/permission-modes)). The container entrypoint now merges `"skipDangerousModePermissionPrompt": true` into the staged `settings.json` (your other keys are kept; an unparsable file is left alone) and only when the launch is already in bypass mode, so it answers a prompt for a posture the relay already requested and grants nothing new. Your host `~/.claude/settings.json` is never modified: only the per-run staged copy is. If the dialog still appears, the relay selects `Yes, I accept` (Down, a short pause, a check that the cursor moved, then Enter) and never presses Enter while `No, exit` is selected. If Claude exits to the shell at that prompt, the relay relaunches it up to three times and reports `Claude exited at the permissions prompt` in its log and as `cli_reason` in the relay status instead of waiting silently. Workaround on an older relay: add `"skipDangerousModePermissionPrompt": true` to `~/.claude/settings.json` on the host before `just contribute-hive claude` (it is staged into the container), or run `claude --dangerously-skip-permissions` once on the host and accept the dialog. The recipe prints a
 `Staged:` line naming exactly what it copied.
 
-**Claude's attribution keys, on every launch ([#26730](https://github.com/hivecommons/hive/issues/26730)).** Independently of bypass mode, the same merge into the staged `~/.claude/settings.json` also seeds `"attribution": {"commit": "", "pr": ""}` and `"includeCoAuthoredBy": false`, only when absent, so the CLI itself stops adding its co-author trailer and "Generated with" footer to the container's commits and pull request bodies; an explicit value in your staged settings wins, the same posture as on the hub ([outbound-prose.md](outbound-prose.md#ai-tool-attribution)). A `commit-msg` hook installed into every clone the container makes from launch on backs this up at the git level, removing a coding-tool credit line (a `Co-authored-by:`, `Assisted-by:` or `Generated-by:` naming one, or a "Generated with"-style footer) and every `Signed-off-by:` except the committer's own; its limits (`--no-verify`, pre-existing clones, a repository's own `core.hooksPath`, `--author` overrides) are listed there too. The worker git hooks close the pre-existing-clone and `core.hooksPath` gaps and cover local mode: they travel in the agent's environment, remove a tool's or a model's `Signed-off-by:` at commit time, and refuse a push or a lent fix push that still carries one; the same goes for a line crediting an AI tool unless `HIVE_AGENT_STRIP_AI_COAUTHORS` is off ([outbound-prose.md](outbound-prose.md#worker-git-hooks)).
+**Claude's attribution keys, on every launch ([#26730](https://github.com/hivecommons/hive/issues/26730)).** The container seeds `"attribution": {"commit": "", "pr": ""}` and `"includeCoAuthoredBy": false` in the staged `~/.claude/settings.json` only when those keys are absent. By default, interactive and headless `claude` and `litellm` contributor launches also pass those values through `--settings`, which takes precedence over staged attribution values. Set `HIVE_AGENT_STRIP_AI_COAUTHORS` to `false`, `0`, `off` or `no` to omit the launch-time attribution override. The staged settings still apply.
+
+The container installs a `commit-msg` hook in new clones. The [worker git hooks](outbound-prose.md#worker-git-hooks) also cover existing clones and local mode. They filter the commit message at both `prepare-commit-msg` and `commit-msg`, including when the commit uses `--no-verify`. The worker hooks and the lent fix push still enforce the tool sign-off rule when the attribution override is off.
 
 Important environment variables:
 
@@ -2096,16 +2098,18 @@ hub:
 
 ### Relay version floor
 
-Relays also report the hive release version they run (`relay_version` on `auth_response` and each `ready`), resolved from the `HIVE_RELAY_VERSION` env var or the nearest release tag in the checkout the relay runs from. The hub stores it per relay instance with a last-seen timestamp and surfaces it read-only in the fleet view and the contributor listing (`relay_instances` on `GET /api/contributors`); it is never used to route or gate work.
+The hub now holds issue, standby, Clanker review, and PR fix work by default when a relay reports a release older than v6.473.0.
+That release includes the commit hook from v6.470.0 and adds repair for affected PRs.
+The relay can still connect and gets an update message.
+Update your Hive checkout or pull a newer contributor image, then restart the relay using the same launch command.
+Once updated, the relay can repair an affected PR it owns through the normal fix queue.
 
-| Control | Config key | Behavior |
-|---|---|---|
-| **Relay version floor** | `contribute_min_relay_version` | Minimum hive release version (e.g. `v6.242.0`) a relay must run. **Empty = no floor.** A relay that reports an older version at connect time is admitted but warned on `auth_ok` with a plain-language message naming the floor and its own version, so its contributor knows to update. This is a warning, not a rejection: the connection is never dropped for the version alone. A relay reporting an empty or unparseable version (running outside a checkout) is treated as unknown, which is never below the floor; a pre-release tag of the floor's own release (`v6.242.0-rc1`) compares as equal to it and is never below it either. |
-
-```yaml
-hub:
-  contribute_min_relay_version: v6.242.0
-```
+Set `hub.contribute_min_relay_version: warn-only` to keep the warning and allow work.
+A clean release value such as `v6.475.0` or `6.475.0` requires a reported release and raises the floor if it exceeds the built-in minimum.
+Malformed floor values leave the default in place.
+With the default, unversioned builds remain eligible.
+The hub uses the relay's self-reported version at authentication for work eligibility and displays later ready reports in the fleet view.
+The commit hooks and PR check still enforce the attribution rules.
 
 ### Trust tiers and individual controls
 

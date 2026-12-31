@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.5)
+
+### Fixed
+
+- Contributor workers strip AI credit even when a commit skips verification, and the hub tells outdated relays to upgrade before handing them contributor work ([#28951](https://github.com/hivecommons/hive/issues/28951)).
+
+## 2026-12-31 (v6.521.4)
+
+### Security
+
+- The hub now remembers each GitHub webhook delivery it has dispatched for an hour and drops a replay of it, so a captured delivery can no longer be re-relayed to spokes with a fresh relay signature that outlives the spoke's own replay window; redeliveries the hub never accepted, and any after a hub restart, still process ([#29272](https://github.com/hivecommons/hive/issues/29272)).
+
 ## 2026-12-31 (v6.521.3)
 
 ### Fixed
