@@ -32,7 +32,8 @@ func changeServer(t *testing.T, labels []string, broken string) ChangeFactsReade
 				ls = append(ls, map[string]string{"name": l})
 			}
 			body = map[string]any{"number": 7, "state": "open", "title": "fix", "commits": 1, "changed_files": 1, "labels": ls,
-				"user": map[string]any{"login": "sam"}, "head": map[string]any{"sha": "h1"}, "body": "text"}
+				"user": map[string]any{"login": "sam"}, "head": map[string]any{"sha": "h1"}, "body": "text",
+				"base": map[string]any{"ref": "main"}}
 		case strings.HasSuffix(path, "/status"):
 			body = map[string]any{"statuses": []map[string]any{{"context": "tide", "state": "pending"}, {"context": "build", "state": "error"}}}
 		case strings.HasSuffix(path, "/check-runs"):
@@ -47,6 +48,10 @@ func changeServer(t *testing.T, labels []string, broken string) ChangeFactsReade
 			body = []map[string]any{{"sha": "h1", "commit": map[string]any{"message": "fix it"}}}
 		case strings.HasSuffix(path, "/files"):
 			body = []map[string]any{{"filename": "b.go", "previous_filename": ".gitlab-ci.yml", "status": "renamed"}}
+		case strings.HasSuffix(path, "/protection/required_status_checks"):
+			// The target branch main requires "test" and "e2e"; only "test"
+			// has a check run on the head.
+			body = map[string]any{"contexts": []string{"test", "e2e"}}
 		default:
 			http.NotFound(w, r)
 			return
@@ -110,5 +115,28 @@ func TestGitHubChangeFactsMarksUnreadParts(t *testing.T) {
 	}
 	if _, err := changeServer(t, nil, "").ReadChangeFacts(context.Background(), "o/r", "!7"); err == nil {
 		t.Error("an id that is not a number was read")
+	}
+}
+
+// The branch requires "test" and "e2e"; only "test" reported on the head, so
+// the reader names "e2e" as required and not reported.
+func TestGitHubChangeFactsNamesRequiredNotReported(t *testing.T) {
+	got, err := changeServer(t, nil, "").ReadChangeFacts(context.Background(), "o/r", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.RequiredRead || strings.Join(got.RequiredNotReported, ",") != "e2e" {
+		t.Fatalf("required read = %v, not reported = %v, want e2e", got.RequiredRead, got.RequiredNotReported)
+	}
+}
+
+// A branch whose required-check list cannot be read is unread, not empty.
+func TestGitHubChangeFactsRequiredListUnread(t *testing.T) {
+	got, err := changeServer(t, nil, "/protection/required_status_checks").ReadChangeFacts(context.Background(), "o/r", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RequiredRead || got.RequiredNotReported != nil {
+		t.Fatalf("required read = %v, not reported = %v, want the list unread", got.RequiredRead, got.RequiredNotReported)
 	}
 }
