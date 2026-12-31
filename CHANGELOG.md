@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.506.4)
+
+### Changed
+
+- The agent settings General tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (bead, lane, kick, governor, ACMM level, cadence, relay) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- fix: correct stale Go file-size ratchet entries and run the check on v6 pushes (#29134)
+
+## 2026-12-31 (v6.506.3)
+
+### Fixed
+
+- The retries of a pull request workers cannot move keep their books straight (hivecommons/hive#28361): an adopt-now the hive takes by itself once the adoption grace has elapsed is marked as that and no longer as a fork takeover no worker may push to, so the row, the supersede note and the close note name the elapsed grace on any branch; a worker's late report lands on the turn the board already ended as a push when the head moved, instead of adding the same turn to the history twice; and red pushes cut from the capped list before a person's last decision no longer lengthen the pauses after it. The docs now say the row's history shows the newest 10 of the 20 attempts kept, and that the health line's failing count is not a filter.
+
+## 2026-12-31 (v6.506.2)
+
+### Changed
+
+- The Go file-size ratchet is now enforced: a pull request that grows an oversized non-test Go file past its baseline entry in `src/.go-file-size-ratchet.txt`, or adds a new non-test Go file over 800 lines, fails CI instead of merging with a warning annotation. The baseline was reset once at the current v6 line counts (284 entries), so the shrink-only rule applies from today's state ([#29106](https://github.com/hivecommons/hive/issues/29106)).
+
+### Fixed
+
+- One issue, one worker, whichever of a fleet's connections asks: a live task lease now holds its issue against a new hand-out even when the asking relay connection runs under the same contributor identity as the lease. Until now the asker's own lease was skipped ("asking for work says you are not holding a task"), a rule written for one relay with one connection; a fleet that runs several connections under one identity could be handed the same issue twice within a minute, ending in two pull requests minutes apart. Resuming a dropped task is unaffected — it goes through the task lease, not selection — and completing, failing or abandoning a task still releases the issue at once ([#29086](https://github.com/hivecommons/hive/issues/29086)).
+- Hive News: picking a time window while reading the Feed now switches to the newspaper page where it is drawn, a failed second pick no longer leaves automatic refresh off, the `config_news` audit entry records the three `show_*` settings, and settings are read and written under a lock (#29100).
+- A Forgejo server error (5xx, 429, timeout or network failure) while the forgejo close-on-merge and queue sweeps read the hive's own user now logs at INFO and retries on the next sweep, instead of a WARN per repo that self-reported as `unclassified_error_repeated` with a misleading `forgejo.login` hint ([#29101](https://github.com/hivecommons/hive/issues/29101)).
+
+### Security
+
+- The hub's webhook relay signature now binds `X-GitHub-Event`, so a captured relayed delivery can no longer be re-dispatched under another event name on a hosted spoke; the hub signs the bound shape only for spokes whose heartbeat reports `webhook_relay_event_bound`, and spokes still accept the unbound shape older hubs and hive-mx mail relays send ([#29067](https://github.com/hivecommons/hive/issues/29067)).
+
+## 2026-12-31 (v6.506.1)
+
+### Changed
+
+- The Settings → Security tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (sentinel, sweep, kick, governor, ACMM level, lane, fail-open/fail-closed, substrate actor) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
 ## 2026-12-31 (v6.506.0)
 
 ### Added
