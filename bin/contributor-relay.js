@@ -16541,9 +16541,10 @@ function retirePushedCheckouts(task, reason) {
 }
 
 // checkoutsInUse lists the workspace checkouts a task the relay still holds
-// may work in: the task leaving, the current task, every parked task and every
-// live parallel fix session. A paused fix session stays in parallelFixes
-// until it finishes, so it is covered by the same loop.
+// may work in: the task leaving, the current task, every parked task, every
+// live parallel fix session and a fix preempting the primary. A paused fix
+// session stays in parallelFixes until it finishes, so it is covered by the
+// same loop.
 function checkoutsInUse(task) {
   const keep = new Set();
   const keepCheckoutOf = (t, workspace) => {
@@ -16557,6 +16558,16 @@ function checkoutsInUse(task) {
   // (spawnParallelFix records it at spawn time, because a park can move
   // activeWorkspaceDir while the session runs).
   for (const entry of parallelFixes.values()) keepCheckoutOf(entry.task, entry.workspace || activeWorkspaceDir);
+  // A fix preempting the primary (preemptInteractiveSession) runs in the
+  // primary's own pane and is tracked only in the preemptingFix variable,
+  // never in parallelFixes — without this line a sweep an earlier task exit
+  // started can delete the live fix session's checkout mid-session, exactly
+  // when it is cleanest and most fully pushed: right after the fix pushed its
+  // branch. The keep set is rebuilt per removal, so a preempt that begins
+  // while a sweep is still reading is picked up however late it starts. The
+  // live activeWorkspaceDir is the right one: preempt mode is interactive-only
+  // and a park (the only thing that moves it) is headless-only.
+  if (preemptingFix) keepCheckoutOf(preemptingFix, activeWorkspaceDir);
   return keep;
 }
 
@@ -21471,6 +21482,10 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // The fix preempting the primary pane (preemptInteractiveSession): a test
+    // sets the variable the checkout-retirement keep set reads (#29083),
+    // as the interrupt path itself would on an interactive relay.
+    setPreemptingFix: (v) => { preemptingFix = v; },
     // Pull-request open permission asks (hivecommons/hive#26375).
     PR_ASK_DIR,
     PR_OPEN_ASK_CAP,

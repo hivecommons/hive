@@ -2491,6 +2491,47 @@ test('#29083 a live parallel fix session keeps its checkout through a primary-ta
   } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+test('#29083 a fix preempting the primary keeps its checkout even when it preempts mid-sweep', async () => {
+  // preemptInteractiveSession runs the fix in the primary's own pane and
+  // tracks it only in the preemptingFix variable, never in parallelFixes. The
+  // sweep an earlier task exit started is deliberately not awaited and runs
+  // for seconds to minutes, so a preempt can begin while its git reads are in
+  // flight: the keep set is rebuilt per removal, and that rebuild must pick
+  // the preempting fix's checkout up. The stub lands the preempt on the
+  // sweep's FIRST read of that checkout — after the enumeration's keep-set
+  // check, before the rebuilt keep set gates the removal — so only the
+  // rebuild can spare it.
+  const { ws, checkout, other } = workspaceWithSecondCheckout();
+  const third = path.join(ws, 'third', 'repo');
+  fs.mkdirSync(path.join(third, '.git'), { recursive: true });
+  let relay;
+  let preempted = false;
+  const preempt = (args) => {
+    if (relay && args[1] === other && !preempted) {
+      preempted = true;
+      relay.setPreemptingFix({ task_id: 'fx-29083-preempt', task_gen: 1, kind: 'fix-pr', repo: 'other/repo', number: 9, title: 'fix' });
+    }
+    return FULLY_PUSHED_GIT(args[1])(args);
+  };
+  relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_WORKSPACE_DIR: ws, HIVE_RELAY_RETIRE_CHECKOUTS: '1' },
+    gitReplies: preempt,
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCurrentTask({ task_id: 't-29083-preempt', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'retire' });
+    relay.stopAgentForTaskExit({ reason: 'test task exit' });
+    await relay.getRetireSweepDone();
+    assert.ok(preempted, 'the sweep must read the fix\'s checkout for this test to pin the mid-sweep race');
+    assert.ok(relay.__execFileCalls.some(c => c.bin === 'git' && c.args[1] === other),
+      'the sweep\'s git reads must have run in the fix\'s checkout: the preempt landed mid-sweep, past the enumeration\'s keep-set check');
+    assert.ok(fs.existsSync(other), 'the preempting fix\'s checkout must stay: the session is live in the primary\'s pane');
+    assert.ok(!fs.existsSync(third), 'an unrelated fully-pushed checkout is still retired');
+    assert.ok(fs.existsSync(checkout), 'the exiting task\'s own checkout must stay');
+  } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
 test('#29083 hidden entries and non-repository directories under the workspace are not touched', async () => {
   // Parked-task slots and fix worktrees live in hidden top-level entries and
   // hold work by definition; a directory that is not owner/repo shaped is not
