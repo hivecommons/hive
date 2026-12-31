@@ -395,6 +395,9 @@ var healthDefs = []LabelDef{
 }
 
 func definition(s Stage) (Definition, bool) {
+	if s < 0 && IsWorkflowStageNumber(-int(s)) {
+		return Definition{Stage: s, Number: -int(s), Slug: "workflow", Issue: true, PR: true}, true
+	}
 	for _, d := range Table {
 		if d.Stage == s {
 			return d, true
@@ -478,7 +481,7 @@ func (s Stage) Before(other Stage) bool {
 // from it (hivecommons/hive#14586). 010, 015, 017, 018 and the 045 park
 // are before the claim and keep the label.
 func (s Stage) SettlesTriage() bool {
-	return s != None && !s.Before(Claimed) && s != IssueNeedsDecision
+	return s != None && !IsWorkflowStageNumber(s.Number()) && !s.Before(Claimed) && s != IssueNeedsDecision
 }
 
 // YieldsToAdoption reports whether a live adoption (Record.AdoptionLive)
@@ -1082,7 +1085,7 @@ func IsLegacy(label string) bool {
 // build, a PR stage past it that Enforce clamps back on its next pass).
 func CarriesStageAtLeast(labels []string, min Stage) bool {
 	cur := Current(labels)
-	return cur != None && !cur.Before(min)
+	return cur != None && (!IsWorkflowStageNumber(cur.Number()) || IsWorkflowStageNumber(min.Number())) && !cur.Before(min)
 }
 
 // CoversIssue reports whether s, read off an ISSUE, says an open PR covers
@@ -1132,18 +1135,28 @@ var Renames = map[string]Stage{
 
 // Current returns the stage a label set carries, or None. A `stage/NNN-*`
 // label is read by its number (StageOfLabel), so a workflow model's own
-// slug in a built-in number band carries that stage (#19611); a label at a
-// number the table does not have, or a health marker, yields None. Should an
-// item transiently carry two stage labels (mid-migration, before the
-// reconciler's next pass), the furthest along wins. Labels are normalized
+// slug in a built-in number band carries that stage (#19611). A built-in
+// stage takes precedence over a workflow stage during reconciliation.
+// Within either group, the furthest along wins. Labels are normalized
 // (lowercased and trimmed) before matching, so Current and IssueCoveredByPR
 // agree on case handling.
 func Current(labels []string) Stage {
-	cur := None
+	builtin, workflow := None, None
 	for _, l := range labels {
-		if s, ok := StageOfLabel(l); ok && cur.Before(s) {
-			cur = s
+		s, ok := StageOfLabel(l)
+		if !ok {
+			continue
+		}
+		if IsWorkflowStageNumber(s.Number()) {
+			if workflow.Before(s) {
+				workflow = s
+			}
+		} else if builtin.Before(s) {
+			builtin = s
 		}
 	}
-	return cur
+	if builtin != None {
+		return builtin
+	}
+	return workflow
 }
