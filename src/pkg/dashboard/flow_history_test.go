@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -168,5 +169,54 @@ func TestStageTrackerFlowConfig(t *testing.T) {
 	c.Dashboard.StageTracker.FlowWindowM, c.Dashboard.StageTracker.FlowSustainedH = 99999, 999
 	if c.StageTrackerFlowWindow() != 24*time.Hour || c.StageTrackerFlowSustainedHours() != 24 {
 		t.Fatal("a value past a day is capped at a day")
+	}
+}
+
+// What the Flow card can be narrowed by is on every item of the long record
+// (hivecommons/hive#28911).
+func TestFlowRecordItems(t *testing.T) {
+	simple := func(stage string) *StageTrackerSimple { return &StageTrackerSimple{Stage: stage} }
+	resp := &StageTrackerResponse{
+		Workflows: &StageTrackerWorkflows{Repos: map[string]StageTrackerWorkflow{"acme/docs": {Name: "docs", Version: "2"}, "acme/broken": {Name: "x", Version: "1", Error: "missing"}}},
+		Items: []StageTrackerItem{
+			{Kind: "issue", Repo: "acme/console", Number: 1, Author: "rita", AuthorKind: authorKindHuman, EndUserIssue: true, HealthGroup: askpolicy.GroupMoving, Simple: simple(simpleStageCI)},
+			{Kind: "pr", Repo: "acme/console", Number: 2, NestedUnder: 1, Author: "hive[bot]", AuthorKind: authorKindHive, HealthGroup: askpolicy.GroupMoving, Simple: simple(simpleStageCI)},
+			{Kind: "pr", Repo: "acme/docs", Number: 3, Author: "ben", AuthorKind: authorKindClanker, HealthGroup: askpolicy.GroupHeld, Simple: simple(simpleStageReview)},
+			{Kind: "pr", Repo: "acme/broken", Number: 1, Author: "renovate[bot]", AuthorKind: authorKindHuman, Simple: simple(simpleStageReview)},
+		}}
+	got := flowRecordItems(resp)
+	if len(got) != 4 {
+		t.Fatalf("%d items, want every open item", len(got))
+	}
+	if g := got[0]; !g.Tags.EndUser || g.Tags.Author != autobalance.FlowAuthorContributor || !g.Working || g.Stage != simpleStageCI {
+		t.Errorf("an end user's issue: %+v", g)
+	}
+	if g := got[1]; !g.Tags.EndUser || g.Tags.Author != autobalance.FlowAuthorHive || g.Working || g.Stage != "" {
+		t.Errorf("the change drawn on its row: %+v, want it for the end user, with no stage of its own", g)
+	}
+	if g := got[2]; g.Tags.EndUser || g.Tags.Author != autobalance.FlowAuthorContributor || g.Tags.Workflow != "docs@2" || g.Working {
+		t.Errorf("a contributor's worker, on hold: %+v", g)
+	}
+	if g := got[3]; g.Tags.EndUser || g.Tags.Author != "" || g.Tags.Workflow != got[0].Tags.Workflow || g.Tags.Workflow == "" {
+		t.Errorf("another bot, in a repository whose workflow does not load: %+v, want no author and the default workflow", g)
+	}
+}
+
+func TestFlowRecordAuthor(t *testing.T) {
+	for name, c := range map[string]struct {
+		it   StageTrackerItem
+		want string
+	}{
+		"a producer under a person's account": {StageTrackerItem{Kind: "issue", Author: "rita", AuthorKind: authorKindHuman, Origin: "quality"}, autobalance.FlowAuthorHive},
+		"a person":                            {StageTrackerItem{Kind: "issue", Author: "rita", AuthorKind: authorKindHuman}, autobalance.FlowAuthorContributor},
+		"a person, on the dashboard":          {StageTrackerItem{Kind: "issue", Author: "hive[bot]", AuthorKind: authorKindHive, Origin: config.OriginSourceDashboard}, autobalance.FlowAuthorContributor},
+		"another bot's issue":                 {StageTrackerItem{Kind: "issue", Author: "renovate[bot]", AuthorKind: authorKindHive}, ""},
+		"the hive's change":                   {StageTrackerItem{Kind: "pr", Author: "rita", AuthorKind: authorKindHive}, autobalance.FlowAuthorHive},
+		"a contributor's worker":              {StageTrackerItem{Kind: "pr", Author: "ben", AuthorKind: authorKindClanker}, autobalance.FlowAuthorContributor},
+		"nobody knows":                        {StageTrackerItem{Kind: "pr", Author: "x"}, ""},
+	} {
+		if got := flowRecordAuthor(c.it); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }
