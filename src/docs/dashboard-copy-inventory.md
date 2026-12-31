@@ -1608,18 +1608,23 @@ Details also has four target boxes, form notes and two validation messages.
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
 
-Details also has, while the switch is on Auto, the bounds form and Auto's own lines (hivecommons/hive#28692, plan step 3):
+Details also has, while the switch is on Auto, the bounds form and Auto's own lines, with the switch's Auto position carrying its own hover (hivecommons/hive#28692, plan step 3):
 
+- *The hive applies the advice itself, one step at a time, within bounds. Only at level 5 and 6* (the switch's Auto position, its hover)
 - *Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.* (Details, unless Auto is held)
 - *Auto is held to Advise: the lowest level in force on the watched repositories is 4, and Auto needs 5.* (Details and the answer's `auto_held`; the switch keeps the owner's choice)
 - *Auto may move quality, scanner.* (Details, the producers the bounds name)
 - *Auto may move every producer the advice names.* (Details, with none set)
 - *Producers Auto may move* (the box's label)
+- *The producers Auto may move, by name. Empty is every one the advice names* (its hover)
 - *all* (its placeholder)
 - *At least every* (a box's label, in minutes)
+- *The least time between turns Auto leaves in place* (its hover)
 - *at most every* (a box's label, in minutes)
+- *The most time between turns Auto leaves in place* (its hover)
 - *Wait after a change* (a box's label, in minutes)
-- *Save Auto's bounds* (its button)
+- *How long Auto waits after a change before another* (its hover)
+- *Save Auto’s bounds* (its button)
 - *At least every must be a number of minutes from 1 to 1440.* (a validation message, its label leading it)
 - *flow controller changed quality in busy from 3h to 4h, Dec 31, 10:00. Undo it in Details.* (the note where the advice's button was, from the change log's newest entry by the flow controller)
 

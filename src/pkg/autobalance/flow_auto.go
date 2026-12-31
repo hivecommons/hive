@@ -78,6 +78,8 @@ func flowEvery(cadence string) (time.Duration, bool) {
 
 // flowWaitWords names a cool-down for the hold sentence's "in the last …":
 // "hour" for the default, "2 hours" or "90 minutes" for one the owner set.
+// A fraction of a minute rounds up, so the words never name less wait than
+// the bounds set.
 func flowWaitWords(d time.Duration) string {
 	if d%time.Hour == 0 {
 		switch n := int(d / time.Hour); n {
@@ -87,7 +89,7 @@ func flowWaitWords(d time.Duration) string {
 			return fmt.Sprintf("%d hours", n)
 		}
 	}
-	n := int(d / time.Minute)
+	n := int((d + time.Minute - 1) / time.Minute)
 	if n == 1 {
 		return "minute"
 	}

@@ -31,7 +31,7 @@ func TestBoundFlowChanges(t *testing.T) {
 		"a floor drops a step that is too fast":    {FlowAutoBounds{Min: 3 * time.Hour}, "scanner,"},
 		"a ceiling drops a step that is too slow":  {FlowAutoBounds{Max: 3 * time.Hour}, "strategist,"},
 		"a range the steps stay inside keeps them": {FlowAutoBounds{Min: time.Hour, Max: 8 * time.Hour}, "strategist,scanner,"},
-		"a value not of the ladder is dropped":     {FlowAutoBounds{Min: time.Hour, Max: 8 * time.Hour}, "strategist,scanner,"},
+		"a value not of the ladder is dropped":     {FlowAutoBounds{Max: 8 * time.Hour}, "strategist,scanner,"},
 	} {
 		if got := names(BoundFlowChanges(plan, c.bound)); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
@@ -84,5 +84,8 @@ func TestFlowWaitWords(t *testing.T) {
 	}
 	if got := flowWaitWords(90 * time.Minute); got != "90 minutes" {
 		t.Errorf("90 minutes: %q", got)
+	}
+	if got := flowWaitWords(90 * time.Second); got != "2 minutes" {
+		t.Errorf("90 seconds: %q", got)
 	}
 }
