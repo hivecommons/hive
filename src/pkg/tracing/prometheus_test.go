@@ -22,8 +22,9 @@ func scrape(t *testing.T, hiveID string) string {
 }
 
 // recordRequests records two requests on a hub-shaped pair of instruments,
-// one tunnel failure and one hijacked connection on the counters /metrics
-// must also expose (#28530), plus one count on an instrument it must not.
+// one tunnel failure, one hijacked connection and one dropped pending
+// webhook on the counters /metrics must also expose (#28530, #29018), plus
+// one count on an instrument it must not.
 func recordRequests(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -45,6 +46,10 @@ func recordRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pendingDropped, err := m.Int64Counter("hub.webhook.pending.dropped", metric.WithDescription("Drops."))
+	if err != nil {
+		t.Fatal(err)
+	}
 	other, err := m.Int64Counter("github.requests")
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +63,7 @@ func recordRequests(t *testing.T) {
 	tunnelFailures.Add(ctx, 2, metric.WithAttributes(attribute.String("reason", "tunnel_offline")))
 	connections.Add(ctx, 1, metric.WithAttributes(attribute.String("method", "GET"),
 		attribute.String("route", "GET /api/tunnel")))
+	pendingDropped.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", "expired")))
 	other.Add(ctx, 1, metric.WithAttributes(attribute.String("caller", "unbounded")))
 }
 
@@ -77,6 +83,9 @@ hive_hub_requests_total{hive_id="h1",method="GET",route="GET /a\"b\\c",status_cl
 # HELP hive_hub_tunnel_failures_total Failures.
 # TYPE hive_hub_tunnel_failures_total counter
 hive_hub_tunnel_failures_total{hive_id="h1",reason="tunnel_offline"} 2
+# HELP hive_hub_webhook_pending_dropped_total Drops.
+# TYPE hive_hub_webhook_pending_dropped_total counter
+hive_hub_webhook_pending_dropped_total{hive_id="h1",reason="expired"} 1
 `
 
 // TestPrometheus_NoCollector is the default deployment of #28204: metrics on,
