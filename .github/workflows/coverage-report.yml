@@ -117,8 +117,8 @@ jobs:
         # branch, a release line, a branch with protection rules, or the head
         # of an open change request. A branch that does not exist yet has
         # neither protection nor open change requests; a branch that exists
-        # but whose state cannot be read refuses the publish rather than
-        # guessing.
+        # but whose state cannot be read — or whose existence the probe
+        # cannot establish — refuses the publish rather than guessing.
         env:
           BRANCH: ${{ inputs.publish-branch }}
           GH_TOKEN: ${{ github.token }}
@@ -127,13 +127,26 @@ jobs:
           set -euo pipefail
           default=$(gh api "repos/$REPO" --jq .default_branch)
           branch_q=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$BRANCH")
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-            protected=$(gh api "repos/$REPO/branches/$branch_q" --jq .protected)
-            open_prs=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$branch_q&state=open" --jq length)
-          else
-            protected=false
-            open_prs=0
-          fi
+          # git ls-remote --exit-code reserves exit 2 for "no matching refs"
+          # (the branch does not exist yet); every other non-zero exit — 128
+          # on transport or auth failure — means the probe could not tell.
+          # Only exit 2 may take the new-branch path; anything else refuses.
+          probe=0
+          git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1 || probe=$?
+          case "$probe" in
+            0)
+              protected=$(gh api "repos/$REPO/branches/$branch_q" --jq .protected)
+              open_prs=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$branch_q&state=open" --jq length)
+              ;;
+            2)
+              protected=false
+              open_prs=0
+              ;;
+            *)
+              echo "::error::git ls-remote exited $probe: cannot tell whether publish-branch '$BRANCH' exists; refusing to publish" >&2
+              exit 1
+              ;;
+          esac
           python3 .hive-contract/.github/scripts/hive-coverage.py check-branch \
             --branch "$BRANCH" --default "$default" --protected "$protected" --open-prs "$open_prs"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

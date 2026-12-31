@@ -140,8 +140,11 @@ import os
 import sys
 
 if sys.argv[1:2] == ["ls-remote"]:
-    # git ls-remote --exit-code --heads origin <branch>
-    sys.exit(0 if os.environ.get("FAKE_BRANCH_EXISTS") == "1" else 2)
+    # git ls-remote --exit-code --heads origin <branch>: exit 0 = the branch
+    # exists, 2 = no matching refs (git's reserved code for it), anything
+    # else (e.g. 128 on transport/auth failure) = the probe could not tell.
+    default = "0" if os.environ.get("FAKE_BRANCH_EXISTS") == "1" else "2"
+    sys.exit(int(os.environ.get("FAKE_LS_REMOTE_EXIT", default)))
 print("fake git: only ls-remote is supported", file=sys.stderr)
 sys.exit(1)
 '''
@@ -249,6 +252,24 @@ class GuardStepRuns(unittest.TestCase):
         r = self.run_guard("hive-coverage", FAKE_DEFAULT="main", FAKE_BRANCH_EXISTS="1",
                            FAKE_BRANCH_API_FAIL="1")
         self.assertNotEqual(r.returncode, 0)
+
+    def test_ls_remote_transport_failure_refuses(self):
+        # git reserves exit 2 for "no matching refs" and exits 128 on
+        # transport/auth failure; only exit 2 may take the new-branch path.
+        # A probe that could not tell must refuse, not treat the branch as
+        # new and publish un-inspected.
+        for probe in ("128", "1"):
+            with self.subTest(probe=probe):
+                r = self.run_guard("hive-coverage", FAKE_DEFAULT="main",
+                                   FAKE_LS_REMOTE_EXIT=probe)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("ls-remote", r.stderr)
+
+    def test_ls_remote_exit_2_still_takes_the_new_branch_path(self):
+        # The reserved no-matching-refs exit keeps its meaning even when
+        # spelled explicitly: a not-yet-existing branch publishes.
+        r = self.run_guard("hive-coverage", FAKE_DEFAULT="main", FAKE_LS_REMOTE_EXIT="2")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_slashed_branch_reaches_the_api_as_one_segment(self):
         r = self.run_guard("coverage/data", FAKE_DEFAULT="main", FAKE_BRANCH_EXISTS="1",
