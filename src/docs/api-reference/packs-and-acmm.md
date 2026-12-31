@@ -37,7 +37,7 @@ For a PR hold release, send `{"held": false, "type": "pr", "head": "<displayed h
 | `GET` | `/api/acmm/evaluation` | Dashboard auth/session | ACMMEvaluation — combined codebase + operational result, cached server-side for 1 hour (`acmmEvalTTL`) See [details](#get-apiacmmevaluation). | `pkg/dashboard/api.go`, `pkg/dashboard/api_acmm_eval.go` |
 | `POST` | `/api/acmm/issue` | Owner only | ACMMCreate Issue — files on GitHub or, with `governor.acmm.issue_tracker: work_source` / body `tracker: "work_source"` on a Linear-sourced hive, on Linear; response `tracker` says which. A GitHub response lists the `labels` the issue carries; when a label could not be created or found (for example `acmm` without permission to create labels), only that label is left off and named in `labels_missing`, so a gap issue filed without `ai-fix-requested`, which may never reach the work queue, is never reported as a plain create ([#25113](https://github.com/hivecommons/hive/issues/25113)). See [ACMM policy matrix](../acmm-policy-matrix.md#where-acmm-gap-issues-are-filed) | `pkg/dashboard/api.go` |
 | `GET` | `/api/acmm/issues` | Owner only | Preview a batch of ACMM gap issues for one managed repository without writing anything. Query `selection=<JSON>` See [details](#get-apiacmmissues). | `pkg/dashboard/api.go`, `pkg/dashboard/acmm_issue_batch.go` |
-| `POST` | `/api/acmm/issues` | Owner only | Confirm a preview from `GET /api/acmm/issues` and file it. Body is exactly `{"preview_id" See [details](#post-apiacmmissues). | `pkg/dashboard/api.go`, `pkg/dashboard/acmm_issue_batch.go` |
+| `POST` | `/api/acmm/issues` | Owner only | Confirm a preview from `GET /api/acmm/issues` and file it. See [details](#post-apiacmmissues). | `pkg/dashboard/api.go`, `pkg/dashboard/acmm_issue_batch.go` |
 | `GET` | `/api/acmm-recommendation` | Dashboard auth/session | Advisory level-up recommendation (`acmmadvisor.Recommendation`, JSON): never changes the applied level — see [ACMM advisor](../acmm-advisor.md) | `pkg/dashboard/api.go` |
 | `GET` | `/api/hive-advice` | Dashboard auth/session | Weekly owner advice (`hiveadvisor.Result`, JSON) shared with the advisory digest: recommendations with `items`, `links` (Overview export paths) and `bands`; `bands[]` rule text; `counts` naming the governor actionable queue vs. the Overview total. Which recommendations show is frozen for 7 days; their numbers refresh every call — see [Owner advice](../advisory.md#owner-advice) | `pkg/dashboard/api.go`, `pkg/dashboard/api_hive_advice.go` |
 
@@ -162,7 +162,6 @@ Audited as `repo_item_sentinel_confirm` under the dashboard user; the operator-a
 ### GET /api/acmm/evaluation
 
 ACMMEvaluation — combined codebase + operational result, cached server-side for 1 hour (`acmmEvalTTL`).
-ACMMEvaluation — combined codebase + operational result, cached server-side for 1 hour (`acmmEvalTTL`).
 `?refresh=1` (the dashboard's "🔄 Re-evaluate" button, #5877) bypasses the hourly TTL but is debounced server-side: requests within 1 minute of the last evaluation (`acmmRefreshDebounce`) still serve the cache, since a full refresh costs up to ~29 GitHub GetContents calls per repo.
 The response's `last_evaluated_at` timestamp reports when the cached evaluation was computed.
 When the cache has expired (or `?refresh=1` asks) while the GitHub API budget is conserve or critical, the pass is skipped with no GitHub calls: the last result is served with `stale: true` and `stale_reason`, or, before any pass has run, an empty result with `error` set to the same reason.
@@ -184,8 +183,7 @@ The actionable rows are saved under `preview_id`, bound to the signed-in owner, 
 
 ### POST /api/acmm/issues
 
-Confirm a preview from `GET /api/acmm/issues` and file it. Body is exactly `{"preview_id".
-"…"}` (unknown fields or a second value are `400`).
+Confirm a preview from `GET /api/acmm/issues` and file it. Body is exactly `{"preview_id": "…"}` (unknown fields or a second value are `400`).
 The preview is consumed once and only by the owner who made it: an expired, already-used or other owner's `preview_id` is `409` (preview again), as is a change of the repository's issue tracker or team since the preview; a repository no longer managed is `400`.
 Files only the rows the preview marked actionable, on the same tracker (GitHub, or Linear under `governor.acmm.issue_tracker: work_source`), and answers `{repo, tracker, team, items: [{criterion_id, level, action, issue_number, issue_url, identifier, reason, error, labels_missing}]}` with `action` `created`, `reuse`, `skip` or `failed` (with `error`) per row; a `created` row filed without a label it was meant to carry names it in `labels_missing` ([#25113](https://github.com/hivecommons/hive/issues/25113))
 

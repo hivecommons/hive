@@ -1,6 +1,6 @@
 100755 c69613f1ac6f123aa53a0c0ffc80db1859241070 src/scripts/betty-latency-report.sh
 100755 6ccd6a372fbdf93b1706628b7a45cbdb9b2969ba src/scripts/check-action-pins.sh
-100755 57de9fc812a09a998e09b26ea60cc61e87174391 src/scripts/check-api-reference-citations.sh
+100755 49f8ab5172131e68b045651ca4caa92ff0dec927 src/scripts/check-api-reference-citations.sh
 100755 0b39959b7bf221334175e665318585a47a4363bf src/scripts/check-branch-protection.sh
 100644 4b52dcdcca132cfb89074ca77b1e294e957d51d7 src/scripts/check-buzzsaw-pin.sh
 100755 3a1f3086e23cdc7f958860895895ac310986dc4b src/scripts/check-changelog-fragment.sh

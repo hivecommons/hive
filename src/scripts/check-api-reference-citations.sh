@@ -108,7 +108,7 @@ extract_linenos() {
   grep -noE 'pkg/[A-Za-z0-9_/.-]+\.go:[0-9]+' "$DOC" || true
 }
 
-# Does $2 (a file under src/) register "<method> <path>"?
+# Does $1 (a file under src/) register "<method> <path>"?
 registers() {
   local target="${SRC_ROOT}/$1" method="$2" path="${3%%\?*}" tail needle ident const_pkg const_name
   [ -f "$target" ] || return 1
