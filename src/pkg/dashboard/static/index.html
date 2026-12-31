@@ -3493,6 +3493,7 @@
     .repo-ci-pressure-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; text-transform: uppercase; border: 1px solid color-mix(in srgb, var(--indigo) 45%, transparent); background: color-mix(in srgb, var(--indigo) 12%, transparent); color: var(--indigo); cursor: help; }
     .repo-ci-pressure-pill[data-level="saturated"] { border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
     .repo-coverage-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); cursor: help; }
+    .repo-producer-visit-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; border: 1px solid color-mix(in srgb, var(--orange) 45%, transparent); background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange); cursor: help; }
     .repo-card-reference { border-style: dashed; opacity: 0.85; }
     .repo-reference-provider { color: var(--muted); }
     .repo-reference-link { color: inherit; text-decoration: none; }
@@ -59503,6 +59504,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<span class="repo-coverage-pill" title="${esc(repoCoverageTip(sum))}">🛡 ${sum.covered}/${sum.total}</span>`;
     }
 
+    // The producer rotation flag (hivecommons/hive#28769): coverage says a
+    // producer role is HANDED this repository; this pill says when a
+    // producer last actually visited it. The incident behind the issue was
+    // two repositories covered on paper that no producer pass ever reached,
+    // with nothing reporting the difference. Silent while the repository is
+    // visited within its expected rotation (a producer cadence times the
+    // repositories that role covers); present when it has gone past it; and
+    // absent on a paused repository, whose pill already says no agent work
+    // runs there.
+    function repoProducerVisitPillHTML(r) {
+      if (!r || !r.producerRotationOverdue || r.paused) return '';
+      const hours = Math.round((Number(r.producerRotationSeconds) || 0) / 3600);
+      const windowText = hours >= 1 ? ' (expected within ~' + hours + 'h)' : '';
+      const tip = r.lastProducerVisit
+        ? 'Producer rotation: the last producer visit was ' + formatDashboardDateTime(r.lastProducerVisit) + ', older than the expected rotation' + windowText + '.'
+        : 'Producer rotation: no producer visit is recorded while this hive\'s producers visit other repositories' + windowText + '. Coverage is not a pass — check the producer fleet\'s rotation.';
+      return `<span class="repo-producer-visit-pill" title="${esc(tip)}">🕘 ${r.lastProducerVisit ? 'producer overdue' : 'producer unvisited'}</span>`;
+    }
+
     function renderRepos(repos) {
       refreshSectionCardShell('repos-section');
       if (_repoResizeDrag || _repoOrderDrag) return;
@@ -59822,6 +59842,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ ${r.archived ? 'archived' : 'paused'}</span>` : '';
         // Role coverage gap (#28769): which roles cover this repository.
         const coveragePill = repoCoveragePillHTML(r);
+        // Producer rotation flag (#28769): when a producer last visited it.
+        const producerVisitPill = repoProducerVisitPillHTML(r);
         const ciPressurePill = r.ciPressure && r.ciPressure.level && r.ciPressure.level !== 'normal'
           ? `<span class="repo-ci-pressure-pill" data-level="${esc(r.ciPressure.level)}" title="${esc('CI queue: ' + r.ciPressure.queued + ' queued, ' + r.ciPressure.inProgress + ' running, oldest queued ' + Math.round(r.ciPressure.oldestQueuedAgeS / 60) + 'm')}">CI ${esc(r.ciPressure.level)}</span>` : '';
         // Red-main circuit breaker (#13630): a required check red on the
@@ -59913,7 +59935,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${cardForge.kind === 'github'
             ? `<div class="repo-provider-label" style="color:${isPublic ? 'var(--muted)' : 'var(--indigo)'}" title="This repo lives on ${esc(hostLabel)}${isPublic ? '' : ' (GitHub Enterprise), not public github.com'}">${esc(hostLabel)}${isPublic ? '' : ' · Enterprise'}</div>`
             : `<div class="repo-provider-label" data-forge="${esc(cardForge.kind)}" style="color:var(--indigo)" title="This repo lives on ${esc(cardForge.name)} at ${esc(cardForge.host)}">${cardForge.icon} ${esc(cardForge.name)} · ${esc(cardForge.host)}</div>`}
-          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${coveragePill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
+          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${coveragePill}${producerVisitPill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
           <div class="repo-stats">
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.issuesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.issues >= 0 ? r.issues : '?'}</span>${iSpark}</div><div class="label">issues</div></a>${issueBreakdown}</div>
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.changesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.prs >= 0 ? r.prs : '?'}</span>${pSpark}</div><div class="label">PRs</div></a>${prBreakdown}</div>

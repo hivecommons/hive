@@ -333,6 +333,7 @@ func postRoleTurn(t *testing.T, s *Server, user string, body map[string]any) (in
 }
 
 func TestRoleTurnReportsAccountForTheTurn(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
 	s := cadenceServer(t, governor.ModeBusy)
 	allowed := producerAllowed(t, s, "role=quality", "alice")
 	grantedAt := allowed.Cadence.LastTurn.StartedAt
@@ -346,20 +347,28 @@ func TestRoleTurnReportsAccountForTheTurn(t *testing.T) {
 	}
 
 	// A finish report for another turn changes nothing.
-	code, stale := postRoleTurn(t, s, "alice", map[string]any{"role": "quality", "turn_id": "quality-old", "phase": "finished", "status": "ok", "issues_filed": 9})
+	code, stale := postRoleTurn(t, s, "alice", map[string]any{"role": "quality", "turn_id": "quality-old", "phase": "finished",
+		"status": "ok", "issues_filed": 9, "repo": "myorg/repo1"})
 	if code != http.StatusOK || !stale.OK || stale.Recorded || stale.Turn != nil || !strings.Contains(stale.Reason, "quality-old") {
 		t.Fatalf("stale finish = %d %+v, want ok but not recorded", code, stale)
 	}
 	if rec, _ := s.roleTurns().get("quality"); !rec.FinishedAt.IsZero() || rec.IssuesFiled != 0 {
 		t.Fatalf("a stale finish changed the current turn: %+v", rec)
 	}
+	if visit, ok := s.repoVisits().get("myorg/repo1"); ok {
+		t.Fatalf("a stale finish recorded a producer visit: %+v", visit)
+	}
 
 	// The real finish records the outcome; counts are clamped, status bounded.
 	code, done := postRoleTurn(t, s, "alice", map[string]any{"role": "quality", "turn_id": allowed.TurnID, "phase": " Finished ",
+		"repo":   "myorg/repo1",
 		"status": strings.Repeat("x", roleTurnMaxStatusLen+10), "issues_filed": roleTurnMaxIssues + 5, "issues_verified": -3})
 	if code != http.StatusOK || !done.Recorded || done.Turn == nil || done.Turn.FinishedAt == "" ||
 		done.Turn.IssuesFiled != roleTurnMaxIssues || done.Turn.IssuesVerified != 0 || len(done.Turn.Status) != roleTurnMaxStatusLen {
 		t.Fatalf("finish report = %d %+v turn %+v", code, done, done.Turn)
+	}
+	if visit, ok := s.repoVisits().get("myorg/repo1"); !ok || visit.TurnID != allowed.TurnID {
+		t.Fatalf("current finish recorded visit %+v, want turn %q", visit, allowed.TurnID)
 	}
 	// The finish does not make the next turn due: the cadence runs from the start.
 	if got := producerAllowed(t, s, "role=quality", "alice"); got.Allowed {
