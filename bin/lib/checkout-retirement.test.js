@@ -91,10 +91,12 @@ test('the rule refuses a checkout that is not a full repository on disk', async 
   // its own whose unpushed work the git reads cannot see.
   for (const [name, shape] of [
     ['a .git file', dir => {
-      fs.rmSync(path.join(dir, '.git'));
+      // tmpCheckout made `.git` a directory; rmSync without recursive refuses
+      // a directory outright (EISDIR), so the empty directory goes first.
+      fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
       fs.writeFileSync(path.join(dir, '.git'), 'gitdir: ../elsewhere\n');
     }],
-    ['initialized submodules', dir => fs.mkdirSync(path.join(dir, '.git', 'modules', 'sub'))],
+    ['initialized submodules', dir => fs.mkdirSync(path.join(dir, '.git', 'modules', 'sub'), { recursive: true })],
   ]) {
     const dir = tmpCheckout('checkout-retirement-shape-');
     try {
@@ -181,6 +183,10 @@ test('a checkout that cannot be removed is logged and kept, never thrown', { ski
     assert.ok(errors.some(e => /Could not remove the owner\/repo checkout/.test(e)),
       `the failure must be logged, not thrown; got ${JSON.stringify(errors)}`);
   } finally {
+    // The fixture's read-only directory survived the removal on purpose, and
+    // rmSync cannot unlink from it until the bits go back — without this the
+    // cleanup itself throws EACCES out of the test.
+    try { fs.chmodSync(path.join(dir, 'ro'), 0o755); } catch { /* already gone */ }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
