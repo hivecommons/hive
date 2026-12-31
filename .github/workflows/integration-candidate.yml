@@ -2391,7 +2391,34 @@ jobs:
       working-directory: src
       run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
     - name: Fail on HIGH-severity findings
-      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
+      env:
+        BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+        GATE_PYTHON: ${{ steps.base_commit.outputs.python }}
+        GATE_GIT: ${{ steps.base_commit.outputs.git }}
+      run: |
+        set -euo pipefail
+        trusted="${RUNNER_TEMP}/gosec-high-gate"
+        rm -rf "${trusted}"
+        mkdir -p "${trusted}/.github/scripts"
+        "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
+        "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
+        "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json"
+    env:
+      GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
+  security-gosec-gate-selftest:
+    needs:
+    - subject
+    - security-required-context-scope
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    name: gosec HIGH gate self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Gosec HIGH gate self-test
+      run: python3 .github/scripts/test-gosec-high-gate.py
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
   security-golangci-lint:
@@ -2670,6 +2697,7 @@ jobs:
     - security-required-context-scope
     - security-govulncheck
     - security-gosec
+    - security-gosec-gate-selftest
     - security-golangci-lint
     - security-action-pins
     - security-notice-drift
