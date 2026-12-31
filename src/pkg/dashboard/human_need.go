@@ -294,6 +294,11 @@ func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
 	if it.Advisory != nil {
 		return HumanNeedNone
 	}
+	if it.Stage == trackerNumberNeedsDecision && stageTrackerFixOwed(it) {
+		// Still at the decision stage, and its review asked for changes: the
+		// fix comes first and the next stage pass moves it.
+		return HumanNeedTransient
+	}
 	reason := it.Reason
 	if it.reasonOnOtherHead {
 		// The stage store observed this reason on a commit the PR has since

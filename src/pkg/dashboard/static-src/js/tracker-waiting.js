@@ -58,7 +58,7 @@
     function stageTrackerWaitingTitle(w, nowMs) {
       // Beside the decisions: plain waits on you, and rows the hive could not
       // move. Neither is a decision, and neither is silent.
-      const beyond = (w.ownerWaits ? '\n' + w.ownerWaits + ' waiting for something only you can do' : '') + (w.stuck ? '\n' + w.stuck + ' stuck: the hive ran out of steps' : '');
+      const beyond = (w.ownerWaits ? '\n' + w.ownerWaits + ' waiting on a step only you can take' : '') + (w.stuck ? '\n' + w.stuck + ' stuck: the hive ran out of steps' : '');
       if (!w.count) return 'Nothing is in your turn' + beyond;
       const lines = w.items.slice(0, STAGE_TRACKER_WAITING_TOOLTIP_MAX).map(it => {
         const since = it.since ? Date.parse(it.since) : NaN;
