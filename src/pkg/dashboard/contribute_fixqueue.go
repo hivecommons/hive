@@ -836,7 +836,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 	var target *ContributorConnection
 	var targetPong time.Time
 	for _, c := range conns {
-		if !relaySupportsFixPR(c) {
+		if !relaySupportsFixPR(c) || h.relayWriteHold(c) != "" {
 			continue
 		}
 		// hivecommons/hive#26207: no pushed fix to a socket whose read loop
@@ -1665,8 +1665,8 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 // selectFixOnlyTaskInTurn is the fix-only selection itself, inside the
 // rotation's record of the `ready`.
 func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSMessage {
-	if reason := repoScopeGateReason(c); reason != "" {
-		return h.taskUnavailable(reason)
+	if msg := h.selectionAdmissionGate(c); msg != nil {
+		return msg
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
