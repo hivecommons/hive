@@ -55,9 +55,9 @@ The gate is a **presentation gate only**. Agents, the CLI, `hivectl` and the API
 | `intermediate` | 1 | Regular contributors, more sections |
 | `advanced` | 2 | Operators and maintainers, full control |
 
-The tier is stored per viewer (future: hub-account roaming). Unknown tiers default to `beginner` so a bad persisted value can never unlock an advanced bundle.
+The tier is stored with the viewer's account on the hive, so every browser that account signs in with shows the same menu. Unknown tiers default to `beginner` so a bad persisted value can never unlock an advanced bundle.
 
-The store is the browser's `localStorage`, one key per hive (`hive.experience.tier.<hive id>`), so the tier follows neither the account nor another browser: an owner who never picked a tier in a given browser is on `beginner` there — the getting-started gate's first-run pass switches a fresh browser to `beginner` once, unless the viewer already has a personal skin pick (js/onboarding-gate.js `hiveFirstRunAutoSwitch`). Before the first status frame names the hive, the last visit's answer already stands: js/experience.js remembers the hive, level and tier the last status frame resolved to (`hive.dashboard.experienceLast`), js/experience-boot.js puts it on `<html>` (`xp-l<level>`, `xp-tier-<tier>`) while the page is still being parsed, and css/experience.css gates the tier-tagged controls at render time off those classes — so a control above the tier never shows first and hides when the frame arrives on a hive that is still starting.
+The store is `GET`/`PUT /api/experience/tier` (`src/pkg/dashboard/viewlevel/handlers.go`, kept in `/data/dashboard-view-levels.json`). The browser's `localStorage` key `hive.experience.tier.<hive id>` is a cache of it: the account's choice wins, and a choice above `beginner` that a browser made before the hive kept them is taken over once. An account that never chose is on `beginner`, and the getting-started gate's first-run pass (js/onboarding-gate.js `hiveFirstRunAutoSwitch`) only sets that starting point; it never replaces a choice the account made. On a hive without sign-in the choice stays in the browser. The first line of the left menu names the view and how many sections it hides, with a button that shows them all (js/nav-menu.js); Settings, Appearance has the same choice as **Menu view**. Before the first status frame names the hive, the last visit's answer already stands: js/experience.js remembers the hive, level and tier the last status frame resolved to (`hive.dashboard.experienceLast`), js/experience-boot.js puts it on `<html>` (`xp-l<level>`, `xp-tier-<tier>`) while the page is still being parsed, and css/experience.css gates the tier-tagged controls at render time off those classes — so a control above the tier never shows first and hides when the frame arrives on a hive that is still starting.
 
 ### ACMM levels (L1–L6)
 
@@ -74,10 +74,10 @@ From ADR-0003 (`src/docs/adr/0003-acmm-autonomy-levels.md`):
 
 ### Section visibility matrix
 
-The matrix in `src/pkg/dashboard/experience.go` (`experienceLevelSections`) defines which of the 27 dashboard sections are visible at each level × tier. Each level's beginner set contains the previous level's beginner set; intermediate and advanced add to that level's beginner set.
+The matrix in `src/pkg/dashboard/experience.go` (`experienceLevelSections`) defines which of the 28 dashboard sections are visible at each level × tier. Each level's beginner set contains the previous level's beginner set; intermediate and advanced add to that level's beginner set.
 
 **Example (L3):**
-- Beginner: overview, sessions, agents, FAQ, advisory, activity monitor, PR throughput, review queue
+- Beginner: overview, sessions, agents, FAQ, advisory, activity monitor, Hive News, PR throughput, review queue
 - Intermediate: + knowledge, inbox, calendar, search, contributors, meetings, repos, runs
 - Advanced: + token panel, ACMM eval, audit, debug, logs
 
@@ -121,7 +121,7 @@ These are applied once when the layer resolves; the viewer can override them in 
   "apiVersion": "experience.hivecommons.dev/v1",
   "levels": [1,2,3,4,5,6],
   "tiers": ["beginner","intermediate","advanced"],
-  "sections": [...],  // all 27 section IDs in template order
+  "sections": [...],  // all 28 section IDs in template order
   "controls": [...],  // the 6 experience controls with minLevel and tier
   "layers": [
     { "level": 1, "tier": "beginner", "visibleSections": [...], "hiddenSections": [...], "collapsedSections": [...], "defaults": {...}, "allowedControls": [], "fullConsole": false },

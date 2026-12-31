@@ -24,7 +24,7 @@ const (
 
 func amFenceReposSchema() map[string]any {
 	scope := map[string]any{"type": "string", "enum": config.ContributorLaneWorkflowFenceScopes}
-	return map[string]any{"type": "object", "description": "owner/repo to that repository's own workflow fence scope: all fences every workflow / action edit, human_merge_paths only edits to files in its human_merge_paths. null removes the repository's override so it uses the hive-wide contributor_lane.workflow_fence_scope again. Repositories you do not name keep theirs; the hive-wide value is not changed.", "additionalProperties": map[string]any{"anyOf": []any{scope, map[string]any{"type": "null"}}}}
+	return map[string]any{"type": "object", "description": "owner/repo to that repository's own workflow fence scope: all fences every fenced file (a CI workflow / action file, a boundary-guard rule file, or a pinned workflow golden file), human_merge_paths only edits to files in its human_merge_paths. null removes the repository's override so it uses the hive-wide contributor_lane.workflow_fence_scope again. Repositories you do not name keep theirs; the hive-wide value is not changed.", "additionalProperties": map[string]any{"anyOf": []any{scope, map[string]any{"type": "null"}}}}
 }
 
 // amFenceRepoOverrides reads the overrides as the hive reported them, a list
@@ -194,13 +194,13 @@ func amFenceReposFinish(plan *amPlan, current map[string]any, beforeValues map[s
 		if was == config.ContributorLaneWorkflowFenceScopeHumanMergePaths || now != config.ContributorLaneWorkflowFenceScopeHumanMergePaths {
 			continue
 		}
-		note := c.field.key + "[" + repo + "] " + amFenceScopeLabel(before, repo, hiveWideScope) + " → " + amFenceScopeLabel(after, repo, hiveWideScope) + ": workflow edits outside human-merge paths in " + repo + " merge without an owner Approve"
+		note := c.field.key + "[" + repo + "] " + amFenceScopeLabel(before, repo, hiveWideScope) + " → " + amFenceScopeLabel(after, repo, hiveWideScope) + ": fenced-file edits outside human-merge paths in " + repo + " merge without an owner Approve"
 		if !hasPaths(repo) {
 			note += " (" + repo + " has no human_merge_paths entry yet, so it keeps the full fence until one is set)"
 		}
 		c.notes = append(c.notes, note)
 	}
-	reminder := "A repository whose scope is human_merge_paths but which has no human_merge_paths entry keeps the full fence: every workflow edit there still waits for an owner Approve."
+	reminder := "A repository whose scope is human_merge_paths but which has no human_merge_paths entry keeps the full fence: every fenced-file edit there still waits for an owner Approve."
 	if len(noPaths) > 0 {
 		reminder += " Of the repositories named here, " + strings.Join(noPaths, ", ") + " " + amFenceHasHave(len(noPaths)) + " no human_merge_paths entry."
 	} else {

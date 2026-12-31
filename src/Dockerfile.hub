@@ -70,6 +70,9 @@ ARG KUBECTL_SHA256_ARM64=3ad73beb978d0457a1f5368c79dd8bbc0b2205bce24ed74c7a14c30
 # re-pushing the 3.24 tag, so a freshly resolved digest alone still ships
 # stale OpenSSL/BusyBox/musl/zlib (#28733). Upgrade every installed package
 # to the repo's current build; --no-cache leaves no index behind.
+# image-cve-scan.yml (#28731) gates this: it fails on any fixed
+# HIGH/CRITICAL finding in the published image that .github/trivy-ignore.yaml
+# does not carry a reviewed, expiring entry for.
 RUN apk upgrade --no-cache
 RUN apk add --no-cache ca-certificates curl && \
     ARCH="${TARGETARCH:-$(uname -m)}" && \

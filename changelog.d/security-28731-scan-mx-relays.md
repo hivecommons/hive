@@ -1,0 +1,1 @@
+- The weekly image CVE scan now also gates the published `hive-mx` and `hive-relays` images (both verified clean with trivy 0.77.0 against their `v6-latest` tags), extending the `hive-hub` coverage; the Node-based images (`hive`, `hive-contributor`, `hive-fakehub`) stay out until npm ships a tar-8 dependency tree and their remaining fixable debt is cleared (#28731).

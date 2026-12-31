@@ -35,7 +35,7 @@ ones to:
    This holds today and is easy to assume backwards:
    - Issues are sorted by actionable rank tier, then (inside tier 0) by `governor.labels.priority_order`, then
      **oldest first**, before any cap is applied
-     (`RankActionableIssues`, `src/pkg/github/client.go:7209-7256`, descending `AgeMinutes` as the final key).
+     (`RankActionableIssues`, `src/pkg/github/client.go:7305-7351`, descending `AgeMinutes` as the final key).
    - PRs are sorted by **review class then oldest-first within class**
      (`SortPullRequestsForReview`, `src/pkg/github/review_priority.go:334`;
      fixes → refactors/docs → tests).
@@ -118,6 +118,7 @@ in `src/pkg/scheduler/kick_layout.go` and asserted by
 | 9 | `REPO-SCOPED CADENCE TARGET` | per cadence target |
 | 10 | `AUTHORIZED REPOS` | when repos are paused/scoped |
 | 10b | producer issue cap (`PRODUCER ISSUE CAP`, #28748) | per role + config (producer agents only) |
+| 10c | `REPOS HELD BELOW THE HIVE'S LEVEL` (repositories a repo policy holds below the hive's ACMM level are written at their own level — [#28677](https://github.com/hivecommons/hive/issues/28677)) | when an operator holds a served repo below the hive's ACMM level |
 | 11–14 | hold-gated PR coordination, red-PR and review-thread fix-before-new, PR follow-up handoff | every kick (data-bearing) |
 | 15–17 | guide flow line, in-flight note, maintainer notes, customer context, `MERGE POLICY` (the kick's repos' effective `auto_merge` policy and who last changed it), question answer contract | every kick (notes, customer context and `MERGE POLICY` only when they have data; `MERGE POLICY` only while the dashboard installs its history lookup) |
 | 18 | in-progress claim rule | whenever the kick lists issues |

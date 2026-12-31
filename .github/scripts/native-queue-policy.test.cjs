@@ -167,11 +167,11 @@ test('malformed group identity is rejected', () => {
   }
 });
 
-test('every one of the eleven protections needs exact-head evidence', () => {
+test('every one of the twelve protections needs exact-head evidence', () => {
   const definitions = { ...POLICY_CHECKS, ...BUILD_CHECKS };
-  assert.equal(Object.keys(definitions).length, 11);
+  assert.equal(Object.keys(definitions).length, 12);
   const runs = checks(sha(11));
-  assert.equal(evidenceForHead(runs, sha(11), definitions).length, 11);
+  assert.equal(evidenceForHead(runs, sha(11), definitions).length, 12);
   for (const run of runs) {
     assert.throws(() => evidenceForHead(runs.filter(r => r.id !== run.id), sha(11), definitions), PendingEvidence);
     for (const change of [
@@ -190,7 +190,7 @@ test('no Actions-generated DCO, stale success, or skipped policy proof', () => {
     assert.throws(() => evidenceForHead([...runs, { ...dco, id: 999, ...change }], sha(11), POLICY_CHECKS));
   }
   const technical = runs.map(r => Object.hasOwn(BUILD_CHECKS, r.name) ? { ...r, conclusion: 'skipped' } : r);
-  assert.equal(evidenceForHead(technical, sha(11), BUILD_CHECKS).length, 6);
+  assert.equal(evidenceForHead(technical, sha(11), BUILD_CHECKS).length, 7);
 });
 
 test('provider enumeration UNKNOWN blocks both admission paths without retry or substituted proof', async () => {

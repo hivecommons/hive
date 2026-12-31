@@ -2,8 +2,10 @@ package automerge
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 )
@@ -117,6 +119,90 @@ func TestTrainPRLetsADisjointPullRequestMergeBesideIt(t *testing.T) {
 		trainPRLandServe(t, c, true, map[string][]string{"10": {"a.go"}, "11": {"b.go"}})
 		if reason, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front); err != nil || !strings.HasPrefix(reason, "train-pr:open#") {
 			t.Fatalf("reason/err = %q/%v, want the member parked", reason, err)
+		}
+	})
+}
+
+// trainPRSiblingPlanFixture builds a lane plan whose one group on main
+// seats the given numbers in order, every member marked TrainPR — the
+// served bases' rule: ready members form one group whatever they touch —
+// with the file list files names per number. The first number is the front.
+func trainPRSiblingPlanFixture(files map[string][]string, numbers ...int) *mergeTrainPlan {
+	seated := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	var members []mergeTrainMember
+	for i, n := range numbers {
+		members = append(members, mergeTrainMember{
+			Number: n, Base: "main", Head: "b", HeadSHA: trainPRSHA(n), Files: files[strconv.Itoa(n)],
+			MergeableState: "clean", Readiness: mergeTrainReadinessReady, TrainPR: true,
+			SeatedSince: seated.Add(time.Duration(i) * time.Minute),
+		})
+	}
+	groups := groupMergeTrains(members)
+	plan := &mergeTrainPlan{lane: stageLaneTrusted, displayRepo: "acme/widget", owner: "acme", repo: "widget", groups: groups, byNumber: map[int]*mergeTrainGroup{}}
+	for _, g := range groups {
+		for _, n := range g.Order {
+			plan.byNumber[n] = &g
+		}
+	}
+	return plan
+}
+
+// hivecommons/hive#28944: the lands-beside question is asked at the
+// sibling's place in the lane, not only at the merge point. On a served
+// base the ready members form one group whatever they touch and the open
+// train's own members ride it with their landable park reason, so the
+// front is often one the open train holds; every ready pull request behind
+// it waited for the whole train although its merge would not have
+// disturbed the proof.
+func TestTrainPRSiblingsThatShareNothingWithTheOpenTrainMergeBesideIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		own      string
+		bypassed bool
+		parks    bool
+	}{
+		"shares no file with the train":       {"other.go", false, false},
+		"shares a file with a member":         {"b.go", false, true},
+		"changes dependencies":                {"go.mod", false, true},
+		"skipped its own refresh for a train": {"other.go", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _, _, number := trainPRReconcileFixture(t, trainPRPending, 10, 11)
+			trainPRLandServe(t, c, true, map[string][]string{"10": {"a.go"}, "11": {"b.go"}, "99": {tc.own}})
+			// The lane's group seats the open train's own front (#10, which
+			// the session holds) and, behind it, the ready #99.
+			plan := trainPRSiblingPlanFixture(map[string][]string{"10": {"a.go"}, "99": {tc.own}}, 10, 99)
+			if tc.bypassed {
+				plan.trainPRBypassed = map[int]bool{99: true}
+			}
+			if g, ok := plan.group(99); !ok || g.Front() != 10 {
+				t.Fatalf("group = %+v, want #10 in front of the sibling", g)
+			}
+			sibling := trainPRMemberPR(99, trainPRSHA(99))
+			if parks := c.mergeTrainParksSibling(trainPRContext(plan, 99), plan, sibling); parks != tc.parks {
+				t.Fatalf("parksSibling = %v, want %v", parks, tc.parks)
+			}
+			if tc.parks {
+				return
+			}
+			// Handed to the lane's normal path, the sibling passes every
+			// gate again and the merge point lets it merge beside the train.
+			reason, err := c.tryTrainPullRequest(trainPRContext(plan, 99), sibling)
+			if err != nil || reason != "" {
+				t.Fatalf("reason/err = %q/%v, want the sibling to merge beside train #%d", reason, err, number)
+			}
+			if slices.Contains(fake.closed, number) || slices.Contains(fake.merged, number) {
+				t.Fatalf("closed = %v merged = %v: the sibling disturbed the open train", fake.closed, fake.merged)
+			}
+		})
+	}
+	// A member of the open train never leaves its place for this, front or
+	// sibling.
+	t.Run("a member never does", func(t *testing.T) {
+		c, _, _, _, number := trainPRReconcileFixture(t, trainPRPending, 10, 11)
+		trainPRLandServe(t, c, true, map[string][]string{"10": {"a.go"}, "11": {"b.go"}})
+		plan := trainPRSiblingPlanFixture(map[string][]string{"10": {"a.go"}, "11": {"b.go"}}, 10, 11)
+		if parks := c.mergeTrainParksSibling(trainPRContext(plan, 11), plan, trainPRMemberPR(11, trainPRSHA(11))); !parks {
+			t.Fatalf("member #11 left its place behind the front of train #%d", number)
 		}
 	})
 }

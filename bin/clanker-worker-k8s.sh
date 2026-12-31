@@ -87,9 +87,14 @@
 #   HIVE_CLANKER_WORKER_SECRET   lane Secret name (default clanker-secrets)
 #   HIVE_CLANKER_PRODUCER_SECRET producer Secret name (default
 #                                clanker-producer-secrets)
-#   HIVE_CLANKER_PRODUCER_REPOS  producer only, required: comma-separated
-#                                owner/name repositories, one the focus of
-#                                each run
+#   HIVE_CLANKER_PRODUCER_REPOS  producer only, optional: the comma-separated
+#                                owner/name repositories of the FALLBACK list
+#                                for a hive that cannot be reached. The list
+#                                a run rotates across comes from the hive
+#                                itself (GET /api/contribute/role-repos,
+#                                hivecommons/hive#28769); nothing needs to be
+#                                set for a producer to cover every managed
+#                                repository.
 #
 # Every value above (and the namespace argument) is checked against the
 # narrow shape it must have before it lands in the YAML, the rule
@@ -200,10 +205,12 @@ k8s_iso_valid_name "$PRODUCER_SECRET" ||
 # quoted YAML scalar, so the fields cannot carry anything else.
 [[ "$SCHEDULE" =~ ^[0-9A-Za-z*,/?-]+( [0-9A-Za-z*,/?-]+){4}$ ]] ||
   die "HIVE_CLANKER_WORKER_SCHEDULE must be a five-field cron schedule, not '$SCHEDULE'"
-if [[ "$KIND" == "producer" ]]; then
-  if [[ -z "$PRODUCER_REPOS" ]]; then
-    die "HIVE_CLANKER_PRODUCER_REPOS is required for a producer (comma-separated owner/name)"
-  fi
+if [[ "$KIND" == "producer" && -n "$PRODUCER_REPOS" ]]; then
+  # Optional since hivecommons/hive#28769: the producer entry point takes its
+  # repository list from the hive (GET /api/contribute/role-repos), and this
+  # value is only the fallback for a hive that cannot be reached. Still
+  # shape-checked when set, so a value that could inject a key into the
+  # manifest is refused, not emitted.
   [[ "$PRODUCER_REPOS" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$ ]] ||
     die "HIVE_CLANKER_PRODUCER_REPOS must be comma-separated owner/name repositories, not '$PRODUCER_REPOS'"
 fi
@@ -423,6 +430,14 @@ YAML
 # ── Producer turns ───────────────────────────────────────────────────────────
 
 emit_producer_configmap() {
+  # The worker-side repository list is the FALLBACK only
+  # (hivecommons/hive#28769): the entry point takes its repositories from the
+  # hive, so the line is emitted only when an operator set one, and an unset
+  # value does not become a configured empty list.
+  local repos_line=""
+  if [[ -n "$PRODUCER_REPOS" ]]; then
+    repos_line="  HIVE_PRODUCER_REPOS: \"${PRODUCER_REPOS}\""
+  fi
   cat <<YAML
 ---
 # Producer configuration. No credential is in here: the gate token and the
@@ -438,7 +453,7 @@ $(labels "    ")
 data:
   HIVE_URL: "${HIVE_BASE}"
   HIVE_PRODUCER_ROLE: "${ROLE}"
-  HIVE_PRODUCER_REPOS: "${PRODUCER_REPOS}"
+${repos_line}
   # The most issues one turn files. How OFTEN a turn runs is the governor's
   # cadence, not this and not the schedule.
   HIVE_PRODUCER_MAX_ISSUES: "2"

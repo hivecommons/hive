@@ -185,7 +185,9 @@
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
+      if (typeof navMenuWaitsFor === 'function' && navMenuWaitsFor(page)) { showToast(oneSectionName(page) + ' is not loaded yet. Try again in a moment.', 'info'); return; }
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
       showToast((bySkin ? 'This skin' : 'Your current view') + ' does not show ' + oneSectionName(page) + '. Showing Overview.', 'info', opts);
@@ -201,7 +203,9 @@
       oneSectionLeaveAgent();
       if (!oneSectionAvailable(page)) { oneSectionFallBack(page); return; }
       const same = page === _onePage;
-      oneSectionShow(page, { top: true, focus: true, address: same ? 'replace' : 'push' });
+      // The Feed is one long list: coming back to it returns to the card.
+      const keep = !same && typeof hiveNewsFeedKeepsPlace === 'function' && hiveNewsFeedKeepsPlace(page);
+      oneSectionShow(page, { top: !keep, focus: true, address: same ? 'replace' : 'push' });
       if (typeof hfOnNavigate === 'function') hfOnNavigate(page);
     }
     // An agent of the left menu is a page of its own.

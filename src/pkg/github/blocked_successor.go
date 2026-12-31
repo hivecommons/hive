@@ -35,7 +35,10 @@ package github
 // `Issue.duplicateOf`, the one place GitHub exposes it (the REST issue and
 // REST timeline carry no canonical issue).
 //
-// A "Superseded by #N" number is in the closed item's own repository. A
+// "Superseded by #N" may also be written "Replaced by #N" or "Closing in favour
+// of #N" (replacedByRE), and counts from the same places: the closed item's
+// own body (supersededByBody) as well as a comment one of the accounts above
+// wrote. The number is in the closed item's own repository. A
 // chain (A replaced by B, B replaced by C) is followed for at most
 // blockedSuccessorMaxHops hops per lookup. Only a successor that is already
 // declared when the sweep sees the blocker closed is followed: a line
@@ -311,6 +314,33 @@ func (c *Client) blockedSuccessorTrustedComment(cm *gh.IssueComment, itemAuthor 
 	return trustedCommentAssociations[strings.ToUpper(strings.TrimSpace(cm.GetAuthorAssociation()))]
 }
 
+// replacedByRE matches the other ways people say a closed item lives on in
+// another one: "Replaced by #N", "Closing this in favour of #N". Only at the
+// start of a line, and only with the `#`, so a sentence about something else
+// ("the helper was replaced by 3 functions") names no successor.
+var replacedByRE = regexp.MustCompile(`(?im)^\W*(?:replaced by|clos(?:ed|ing)(?: (?:this|it))?(?: (?:pr|pull request|issue))? in favou?r of)\s+#([1-9][0-9]*)\b`)
+
+// replacedByStatement reads the successor the other wordings name:
+// "Replaced by #N", "Closing this in favour of #N" (replacedByRE).
+func replacedByStatement(text string) (int, bool) {
+	if m := replacedByRE.FindStringSubmatch(text); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// supersededByBody reads the replacement a closed item's own body names:
+// every wording counts there, as "Superseded by #N" always has, because the
+// body is the item's own text whoever last edited it.
+func supersededByBody(body string) (int, bool) {
+	if n, ok := ParseSupersededBy(body); ok {
+		return n, true
+	}
+	return replacedByStatement(body)
+}
+
 // blockedSuccessorStatement reads the successor a comment declares for the
 // item it sits on. A comment carrying one of the blocked sweeps' own markers
 // is bookkeeping about what that item waits on ("Re-targeted: blocker #A was
@@ -320,7 +350,10 @@ func blockedSuccessorStatement(text string) (int, bool) {
 		blockedOnIssueMarkerRE.MatchString(text) || blockedSuccessorMarkerRE.MatchString(text) {
 		return 0, false
 	}
-	return ParseSupersededBy(text)
+	if n, ok := ParseSupersededBy(text); ok {
+		return n, true
+	}
+	return replacedByStatement(text)
 }
 
 // blockedSuccessorDeclared returns the number a trusted statement names as
@@ -330,7 +363,7 @@ func blockedSuccessorStatement(text string) (int, bool) {
 // fails for a reason that may pass is returned, and the caller keeps the
 // hold within the grace (blockedSuccessorLookupFailed).
 func (c *Client) blockedSuccessorDeclared(ctx context.Context, repo string, number int, body, author string) (int, bool, error) {
-	if n, ok := ParseSupersededBy(body); ok && n != number {
+	if n, ok := supersededByBody(body); ok && n != number {
 		return n, true, nil
 	}
 	owner, name := c.splitRepo(repo)

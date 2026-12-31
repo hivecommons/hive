@@ -223,7 +223,7 @@
       // experience layer decides what shows at that level; the skin returns
       // to the hive default look.
       try {
-        if (typeof hiveExperienceSetTier === 'function') hiveExperienceSetTier('beginner', status || window._lastStatus || {});
+        if (typeof hiveExperienceStartTier === 'function') hiveExperienceStartTier('beginner', status || window._lastStatus || {});
       } catch (e) {}
       try {
         await fetch('/api/skins/selection', {

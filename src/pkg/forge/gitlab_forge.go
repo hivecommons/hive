@@ -63,6 +63,11 @@ func newGitLabForge(token string, opts Options) (*gitLabForge, error) {
 
 func (f *gitLabForge) Kind() Kind { return KindGitLab }
 
+// gitlabFacts are the facts the GitLab adapter reports (facts.go). It reads
+// and writes issues, merge requests and labels, but reports no approval
+// facts yet; adding one means adding it here.
+var gitlabFacts = []Fact{}
+
 // glProject is the subset of a GitLab project we map onto Repo.
 type glProject struct {
 	ID                int    `json:"id"`

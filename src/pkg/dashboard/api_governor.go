@@ -3420,7 +3420,7 @@ func (s *Server) handleGovernorAddAgent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := config.ValidateAgentNameNotReserved(body.Name); err != nil {
+	if err := config.ValidateAgentName(body.Name); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

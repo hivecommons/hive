@@ -517,8 +517,8 @@ func (s Stage) YieldsToAdoptionFor(e *Evidence) bool {
 		return false
 	}
 	if strings.TrimSpace(e.CauseReason) != "" || e.ManualMergeRule {
-		// A lane rule the hive never merges unattended (tests removed, CI
-		// workflow edits, human-merge path): adopting the PR does not make
+		// A lane rule the hive never merges unattended (tests removed,
+		// fenced-file edits, human-merge path): adopting the PR does not make
 		// the merge the hive's, so the person's 085 stands.
 		return false
 	}

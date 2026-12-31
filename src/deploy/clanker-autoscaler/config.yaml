@@ -65,6 +65,9 @@ data:
   # Producer gating.
   BP_HIGH_THRESHOLD: "80"
   MERGE_TARGET_PER_HR: "30"
+  # Used in place of BP_HIGH_THRESHOLD while the hive weighs repositories.
+  # 0: three hours of merges at the target.
+  WORKABLE_HIGH_THRESHOLD: "0"
   PRODUCER_CAP_LOW: "3"
   PRODUCER_CAP_HIGH: "4"
   SHARED_CI_CHECKS: "coverage,mutation,native-queue-policy,dco"

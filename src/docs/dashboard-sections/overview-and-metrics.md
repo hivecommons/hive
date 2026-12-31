@@ -281,7 +281,7 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
-**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. See [The Flow panel](../flow-panel.md).
+**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. It also says how far the running build is behind its target and, when merged fixes are not deployed, offers the one **Request upgrade** button. Its **Your turn** list says what waits for you and what the adjudicator recommends. See [The Flow panel](../flow-panel.md).
 
 **Where the work went.** The next card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
 
@@ -467,3 +467,50 @@ Bars inside the last 30 days are built from the snapshots; older bars use the pe
 The per-day totals start accruing the day the hive first runs this version, so on an upgraded hive they reach back only as far as the snapshots that were present then.
 
 When the running agents' configured models have recorded no usage for more than 24 hours, a warning above the headline names those models and when they last recorded anything, and the run-rate is suffixed **(recording incomplete)** — the figures then reflect only the models still being recorded (`recording` on `/api/cost`).
+
+## Hive News
+
+A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again.
+
+**What it tells you.** A busy hive finishes more work in a day than a person can follow. This section reads like a newspaper, so you can catch up in a minute:
+
+- **The top** says how much was finished, of what kind, and in how many projects.
+- **The lead story and the highlights** are the biggest things that happened. One busy project cannot fill them.
+- **A section for each kind of work**: changes you may need to act on, safety, new features, problems and fixes, guides and docs, tests and checks, upkeep, new versions, other work.
+- **Project by project** lists every project with its stories, and names the projects without news.
+- **Past editions** opens any earlier day by year, month and day.
+
+Each story has a headline, a short summary, a line that says what this kind of work is for, and a list of the issues and pull requests behind it. A pull request is one proposed change to a project; it is *finished* when it is merged, which means it became part of the project.
+
+**Two ways to read.** The switch at the top changes the view, and this browser remembers which one you picked.
+
+- **Newspaper** is the front page described above, one day at a time.
+- **Feed** is one long list of cards, newest first, across all days. Older cards load as you scroll, down to the oldest edition, where the list says it has ended. A story is one card. An item that is not part of a named story is a card of its own. What was finished or reported after the newest edition is already here, on top.
+
+Going to another section and back, or a reload of the page, returns to the card you were at.
+The Feed does not move by itself. New cards wait behind a bar that says, for example, **3 new**, until you click it. An item is not shown again as its own card right after a story told it. On a keyboard, Page Down and Page Up go from card to card, and Control+End leaves the list.
+
+**How the numbers are worked out.**
+
+- An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted. On the day the clocks change it covers 23 or 25 hours, so nothing is missed or told twice.
+- *Finished* counts pull requests merged in that time. *Being worked on* counts open pull requests that changed in that time. *Reported* counts issues opened in that time that are still open.
+- The figures come from the hive's own records, the same ones the Hive activity monitor uses. Nothing is written by an AI model yet: the hive groups the work by the kind, the project and the words the titles share, and every item is in exactly one story.
+- The page does not say that something got better, faster or worse. Nothing here measures that, and such a claim needs a source you can check.
+- A change that three or more projects got with the same title is told as one story.
+- The line under the date says how many items the edition was made from, when, and which hours it covers.
+- An edition is never changed after it is out. If the newest file is damaged, the page opens the one before it, and the list of past editions says which day cannot be read. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
+
+**Pictures.** Every story has a picture that the hive draws from the story's own facts: the initials of its projects, a sign for the kind of work, and a small bar of how much is finished, being worked on and reported.
+Section headings use the same signs.
+A before and after chart appears, with a **How we know** line, only for a story that records both values and where they came from; the plain editions record none.
+The same story always gets the same picture, editions published earlier get pictures too, and nothing is fetched or sent anywhere.
+
+**Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
+
+**Search.** One box above the Newspaper and the Feed reaches every stored edition, not just the day on the page. A story matches when every word of your query appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its project or its number (`42` and `#42` both find item 42). Results are listed newest edition first, and each one opens the story inside its edition, in the Newspaper view. Work that is on the Feed but not yet in an edition is found once the next edition is out. An edition whose file cannot be read is skipped, not searched, so one damaged file cannot blank the memory.
+
+**What it is good for.** Read it in the morning to see what changed while you were away, go back to a day to see when something was finished, or search the whole archive to find the day a change landed.
+
+**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
+
+**Settings that change it.** `dashboard.news.enabled`, `dashboard.news.publish_at` and `dashboard.news.window_h`. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.

@@ -840,7 +840,7 @@
         html += `<span>Queue limit: ${exp.fastFail.queueMax}</span>`;
         html += `<span>MTTR limit: ${exp.fastFail.mttrMax}min</span>`;
         html += '</div>';
-        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Immediately stop the running experiment and withdraw its proposed repo change. Results collected so far will be saved for analysis.">Abort Experiment</button>`;
+        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Stop the running experiment: the lab stops observing it, its scope is released and a pending gate is answered with abort. Results collected so far are kept; a repo change already proposed is not withdrawn.">Stop Experiment</button>`;
         html += '</div>';
       }
 
@@ -869,7 +869,7 @@
         } else {
           html += '<div style="margin-top:10px">';
           html += '<button class="hv-btn btn-primary nous-btn nous-btn-approve" data-action="nousApprove" title="Approve this experiment proposal and start running it. Nous will open the proposed repo change and measure it for the configured experiment duration.">Apply</button>';
-          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal. Nous will discard it and generate a new hypothesis based on collected data.">Reject</button>';
+          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal: any active experiment is stopped and a pending gate, if any, is answered with abort.">Reject</button>';
           html += '</div>';
         }
         html += '</div>';
@@ -1134,27 +1134,39 @@
       } catch (e) { showToast('Approve failed: ' + e.message, 'error'); }
     }
 
+    // Reject and Abort both POST /api/nous/abort, which stops the experiment
+    // (#28844): the active campaign is paused and a pending gate is answered
+    // with abort. Neither withdraws a repo change the experiment agent may
+    // already have opened — nothing in the hive can — so the confirmations
+    // and toasts say what actually happens.
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'The active experiment is stopped and a pending gate, if any, is answered with abort. Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
-        showToast('Proposal rejected', 'success');
+        const j = await r.json();
+        if (!j.ok) { showToast(j.error || 'Reject failed', 'error'); return; }
+        // The response says what was actually stopped; a rejection with no
+        // running campaign must not claim one was (#28844).
+        showToast(j.paused ? 'Proposal rejected — the active experiment is stopped' : 'Proposal rejected', 'success');
         fetchNousStatus();
       } catch (e) { showToast('Reject failed: ' + e.message, 'error'); }
     }
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'The lab stops observing it and releases its scope; anything collected so far is kept and it can be resumed. A repo change already proposed is not withdrawn by this.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
-        if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
+        if (!r.ok) { showToast('Stop failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
         const j = await r.json();
-        if (j.ok) { showToast('Experiment aborted: ' + j.aborted, 'success'); fetchNousStatus(); }
-        else showToast(j.error || 'Abort failed', 'error');
-      } catch (e) { showToast('Abort failed: ' + e.message, 'error'); }
+        if (!j.ok) { showToast(j.error || 'Stop failed', 'error'); return; }
+        showToast(j.paused
+          ? ('Experiment #' + ((j.campaign && j.campaign.id) || '?') + ' stopped — it stops observing until resumed' + (j.gateAborted ? '; the pending gate was answered with abort' : ''))
+          : 'No active experiment to stop', 'success');
+        fetchNousStatus();
+      } catch (e) { showToast('Stop failed: ' + e.message, 'error'); }
     }
 
     // ── Nous Config Dialog ──────────────────────────────────────────────────

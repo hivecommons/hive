@@ -1,0 +1,1 @@
+- Every Hive News story now has a picture the hive draws from the story's own facts, with the projects' initials, a sign for the kind of work and a small chart of its counts, and section headings use the same signs; editions already published get them too, and nothing leaves the hive ([#28912](https://github.com/hivecommons/hive/issues/28912)).
