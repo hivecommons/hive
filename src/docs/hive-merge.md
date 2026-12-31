@@ -2916,11 +2916,13 @@ instead, with the `lands-with-merge-train` label. An approval through the
 dashboard puts it in line first and is written after that, so its labels merge
 nothing on their own ([#28920](https://github.com/hivecommons/hive/issues/28920)).
 
-- With a second ready pull request the lanes build a train. A lone one waits
+- With a second ready pull request that shares files with it the lanes build a
+  train. A lone one waits
   `partner_wait` (default 10 minutes, counted from when the hive reads its checks
   green, and standing still while a train is open), then leaves the line and
-  merges alone. The clock is kept in memory, like the forecast numbers: after a
-  restart it starts again.
+  merges alone — and so does one that shares files with no other ready pull
+  request, which no train can carry. The clock is kept in memory, like the
+  forecast numbers: after a restart it starts again.
 - Not put in line: a fork, a pull request a person must merge (a hold,
   `needs-human`, a human-merge path, an oversize label), one the hive may not
   label, and one that may merge beside the open train. They keep the path they
@@ -3039,7 +3041,10 @@ it compares two forecasts and opens a train only when the train is at least
   one more CI run, because it is tested again after that merge.
 
 How long checks take is the median of the last 10 green pull requests on the
-base; with fewer than 3 the answer is "one at a time". While that is the answer,
+base; with fewer than 3 the answer is "one at a time". So it is where no two
+ready pull requests share files: a train is one group of pull requests that
+share files and a group of one is dropped, so no train can form however long
+the queue is. While that is the answer,
 everything works as with trains off: the labelling pass and approvals label as
 usual. A train that is already open is finished. The merge queue header's hover says
 which it is and why, for example "Merging one at a time: checks take about 22
@@ -3375,6 +3380,11 @@ A PR is labelled only when all of these hold:
 - it does not carry both `lgtm` and `approved` yet — a head wearing only one
   of the two gets the other on the pass's next sweep — and this head has not
   already been labelled by the pass;
+- on a base the hive lands with trains it is put in line for a train rather
+  than labelled, and while an open train it cannot merge beside is tested it
+  waits; one that may merge beside the open train, or whose `partner_wait` has
+  run out, is labelled as usual (see **Standing in line**,
+  [#28920](https://github.com/hivecommons/hive/issues/28920));
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label;
 - it wears no `size/xl` or `size/xxl` label: an oversize change stays a
