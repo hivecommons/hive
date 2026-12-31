@@ -1,1 +1,0 @@
-- Worker manifests from `bin/clanker-worker-k8s.sh` ask for node disk and limit it: 8 and 15 GiB for a worker, 2 and 8 GiB for a producer. The scheduler no longer packs them onto a node until it evicts pods. Change it with `HIVE_CLANKER_WORKER_DISK_REQUEST` and `HIVE_CLANKER_WORKER_DISK_LIMIT` ([#29083](https://github.com/hivecommons/hive/issues/29083)).

@@ -504,6 +504,8 @@ The Feed does not move by itself. New cards wait behind a bar that says, for exa
 - The line under the date says how many items the edition was made from, when, and which hours it covers.
 - An edition is never changed after it is out. If the newest file is damaged, the page opens the one before it, and the list of past editions says which day cannot be read. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
 
+**A time of your own.** Pick the last 6 hours, the last 24 hours, the last 7 days, or a from and a to date. The page shows an edition for that time, marked **On demand**. It is made for you: it is not added to the past editions and changes none of them. If the time starts before the oldest merge the hive has on record, the page says so.
+
 **Pictures.** Every story has a picture that the hive draws from the story's own facts: the initials of its projects, a sign for the kind of work, and a small bar of how much is finished, being worked on and reported.
 Section headings use the same signs.
 A before and after chart appears, with a **How we know** line, only for a story that records both values and where they came from; the plain editions record none.
@@ -517,4 +519,4 @@ The same story always gets the same picture, editions published earlier get pict
 
 **When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
 
-**Settings that change it.** `dashboard.news.enabled`, `dashboard.news.publish_at` and `dashboard.news.window_h`. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.
+**Settings that change it.** The owner has a settings button on the section: on or off, publishing time, how many hours an edition covers, and whether highlights, themes and projects are shown. A save needs no restart. The same settings are `dashboard.news.enabled`, `publish_at`, `window_h`, `show_highlights`, `show_themes` and `show_projects`. While the news is off only the owner sees the section. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.

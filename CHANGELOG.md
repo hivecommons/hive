@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.505.0)
+
+### Added
+
+- Hive News now groups work by stronger signals than title words: items linked to the same issue are one story, then shared labels, then the folders a merged pull request changed, then the titles. The merged ledger keeps each merge's labels, linked issues and top folders (read once through the forge layer, while an edition is collected in the background — a reader opening the page asks the code host for nothing); a code host that cannot list changed files falls back to labels and titles, and published editions are unchanged ([#28897](https://github.com/hivecommons/hive/issues/28897)).
+- Click Working on the Flow panel to see its stages: how many items stand at each, how long an item takes there, what is usual, and how long the oldest has stood. The slowest stage is ringed and an old item is marked, each with where the figure is from. The list follows the card's four choices and a workflow's own columns ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Finish the wire-mirror parity registry (relay-status, contribute-registration, crux/api, spoke protocol) (#29071)
+
+### Changed
+
+- Worker manifests from `bin/clanker-worker-k8s.sh` ask for node disk and limit it: 8 and 15 GiB for a worker, 2 and 8 GiB for a producer. The scheduler no longer packs them onto a node until it evicts pods. Change it with `HIVE_CLANKER_WORKER_DISK_REQUEST` and `HIVE_CLANKER_WORKER_DISK_LIMIT` ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+
+### Fixed
+
+- The Flow panel shows **Request upgrade** only when the hive offers an upgrade. The button was visible all the time ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Every kick now carries one id and its trigger's slug on its `agent.send_kick` span, and a governor kick carries the same id on its `agent.kick` span, its audit log line and its dashboard audit record, so the whole leg of one kick is joinable during triage and concurrent kick sources are told apart (#28931). Only the slug before the first colon is stamped — the node id, repo and CI run id a mention or action dispatch carries stay in the audit trail — so span attributes still never hold issue or PR numbers, run ids or free text. The remote kick POST also propagates W3C `traceparent` and the kick id, so a sidecar runtime's delivery span (and its queued record, when the sandbox cap defers the kick) joins the hive's trace and carries the same id instead of rooting anonymously.
+
 ## 2026-12-31 (v6.504.1)
 
 ### Fixed
