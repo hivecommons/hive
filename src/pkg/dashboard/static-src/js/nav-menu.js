@@ -70,7 +70,11 @@
       const viewKnown = settled('view') && settled('layers') && !!window._lastStatus;
       const all = viewKnown && NAV_MENU_SOURCES.every(settled);
       if (all || _navMenuFailed.size) _navMenuWaiting = false;
-      navMenuHold(source => (source === 'view' || source === 'layers') ? viewKnown : settled(source));
+      // navMenuHold lives in the body-top script (js/nav-menu-boot.js), a
+      // separate classic script some harnesses evaluate apart from this one,
+      // so it is reached through the same typeof guard as every other
+      // cross-script call; without it the menu is simply not held.
+      if (typeof navMenuHold === 'function') navMenuHold(source => (source === 'view' || source === 'layers') ? viewKnown : settled(source));
       const entries = navMenuEntries();
       navMenuLine(entries);
       // Kept for the next visit once every answer is in.
