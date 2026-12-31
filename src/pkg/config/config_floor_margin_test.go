@@ -297,3 +297,79 @@ func TestDashboardThemeWrappers(t *testing.T) {
 		t.Error("full and preview CSS differ but share an ETag")
 	}
 }
+
+func TestHubConfigAccessorsFloorMargin(t *testing.T) {
+	if got := (HubConfig{}).FixLentPushMode(); got != DefaultFixLentPushMode {
+		t.Errorf("empty FixLentPushMode() = %q, want %q", got, DefaultFixLentPushMode)
+	}
+	if got := (HubConfig{ContributeFixLentPush: "unknown"}).FixLentPushMode(); got != DefaultFixLentPushMode {
+		t.Errorf("unknown FixLentPushMode() = %q, want %q", got, DefaultFixLentPushMode)
+	}
+	if got := (HubConfig{ContributeFixLentPush: "  FALLBACK "}).FixLentPushMode(); got != FixLentPushFallback {
+		t.Errorf("trimmed FixLentPushMode() = %q, want %q", got, FixLentPushFallback)
+	}
+
+	if got := (HubConfig{}).FixLentPushMinTier(); got != DefaultFixLentPushMinTier {
+		t.Errorf("empty FixLentPushMinTier() = %q, want %q", got, DefaultFixLentPushMinTier)
+	}
+	if got := (HubConfig{ContributeFixLentPushMinTier: "bogus"}).FixLentPushMinTier(); got != DefaultFixLentPushMinTier {
+		t.Errorf("unknown FixLentPushMinTier() = %q, want %q", got, DefaultFixLentPushMinTier)
+	}
+	if got := (HubConfig{ContributeFixLentPushMinTier: " Contributor "}).FixLentPushMinTier(); got != "contributor" {
+		t.Errorf("trimmed FixLentPushMinTier() = %q, want contributor", got)
+	}
+
+	if got := (HubConfig{}).TaskMCPRelatedWorkRecencyDaysOrDefault(); got != DefaultTaskMCPRelatedWorkRecencyDays {
+		t.Errorf("default TaskMCPRelatedWorkRecencyDaysOrDefault() = %d, want %d", got, DefaultTaskMCPRelatedWorkRecencyDays)
+	}
+	if got := (HubConfig{TaskMCPRelatedWorkRecencyDays: 7}).TaskMCPRelatedWorkRecencyDaysOrDefault(); got != 7 {
+		t.Errorf("TaskMCPRelatedWorkRecencyDaysOrDefault() = %d, want 7", got)
+	}
+
+	if got := (HubConfig{}).TaskMCPHistoryLimitOrDefault(); got != DefaultTaskMCPHistoryLimit {
+		t.Errorf("default TaskMCPHistoryLimitOrDefault() = %d, want %d", got, DefaultTaskMCPHistoryLimit)
+	}
+	if got := (HubConfig{TaskMCPHistoryLimit: 42}).TaskMCPHistoryLimitOrDefault(); got != 42 {
+		t.Errorf("TaskMCPHistoryLimitOrDefault() = %d, want 42", got)
+	}
+
+	if got := (HubConfig{}).TaskMCPKnowledgeLimitOrDefault(); got != DefaultTaskMCPKnowledgeLimit {
+		t.Errorf("default TaskMCPKnowledgeLimitOrDefault() = %d, want %d", got, DefaultTaskMCPKnowledgeLimit)
+	}
+	if got := (HubConfig{TaskMCPKnowledgeLimit: 15}).TaskMCPKnowledgeLimitOrDefault(); got != 15 {
+		t.Errorf("TaskMCPKnowledgeLimitOrDefault() = %d, want 15", got)
+	}
+
+	if got := (HubConfig{}).TaskMCPDependenciesLimitOrDefault(); got != DefaultTaskMCPDependenciesLimit {
+		t.Errorf("default TaskMCPDependenciesLimitOrDefault() = %d, want %d", got, DefaultTaskMCPDependenciesLimit)
+	}
+	if got := (HubConfig{TaskMCPDependenciesLimit: 9}).TaskMCPDependenciesLimitOrDefault(); got != 9 {
+		t.Errorf("TaskMCPDependenciesLimitOrDefault() = %d, want 9", got)
+	}
+
+	off, on := false, true
+	if !(HubConfig{}).AdjudicatorShadow() {
+		t.Error("nil AdjudicatorShadow() = false, want true")
+	}
+	if !(HubConfig{AdjudicatorShadowMode: &on}).AdjudicatorShadow() {
+		t.Error("true AdjudicatorShadow() = false, want true")
+	}
+	if (HubConfig{AdjudicatorShadowMode: &off}).AdjudicatorShadow() {
+		t.Error("false AdjudicatorShadow() = true, want false")
+	}
+
+	if (HubConfig{}).HeartbeatsToHub() || (HubConfig{Enabled: true}).HeartbeatsToHub() {
+		t.Error("HeartbeatsToHub() should be false unless Enabled and URL are set")
+	}
+	hb := HubConfig{Enabled: true, URL: "https://hub.example"}
+	if !hb.HeartbeatsToHub() {
+		t.Error("HeartbeatsToHub() = false, want true")
+	}
+	if hb.ListedPubliclyOnHub() {
+		t.Error("ListedPubliclyOnHub() = true when IsPublic is false")
+	}
+	hb.IsPublic = true
+	if !hb.ListedPubliclyOnHub() {
+		t.Error("ListedPubliclyOnHub() = false when IsPublic is true")
+	}
+}
