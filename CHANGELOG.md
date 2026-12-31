@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.3)
+
+### Fixed
+
+- An issue blocked on its own parent no longer stays blocked after the part it needs has merged: the block ends once a pull request that belongs to the parent ("Refs #N", "Part of #N") merges after the block began, and a contributor relay's verdict naming the parent records the issue marker the sweep can end instead of a native "blocked by" link ([#29166](https://github.com/hivecommons/hive/issues/29166)).
+
 ## 2026-12-31 (v6.521.2)
 
 ### Fixed
