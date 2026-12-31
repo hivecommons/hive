@@ -1,8 +1,10 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -205,5 +208,65 @@ func TestCloseOnMergeUntickedMarkerIsNotACloseMarker(t *testing.T) {
 	}
 	if checked, unchecked := countTaskListBoxes("## Verification\n\n- [x] a\n- [ ] b\n"); checked != 1 || unchecked != 1 {
 		t.Fatalf("countTaskListBoxes = (%d, %d), want (1, 1)", checked, unchecked)
+	}
+}
+
+// TestSyncIssueStageLabels_MergedFullFixPRLeavesIssueWithUntickedBoxes pins
+// that the issue-stage lane's merged-PR close (handleMergedPRIssueStage)
+// honours the same unticked-boxes gate as close-on-merge, leaving the issue
+// open without a "Fixed by" comment and booking its fall to 010 as progress,
+// while still closing once every box is ticked.
+func TestSyncIssueStageLabels_MergedFullFixPRLeavesIssueWithUntickedBoxes(t *testing.T) {
+	mergedPRUntickedHoldLogged = coveredByPRLabelState{}
+	t.Cleanup(func() { mergedPRUntickedHoldLogged = coveredByPRLabelState{} })
+
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	key := stagelabels.Key("acme/widgets", 64)
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	makeResult := func(body string, labels ...string) *ActionableResult {
+		result := &ActionableResult{}
+		result.Issues = IssueResultFromItems([]Issue{{
+			Repo: "acme/widgets", Number: 64, Body: body, Labels: labels,
+			ClaimContext: &IssueClaimContext{PRNumber: 67, PRURL: "https://x/pr/67", Closing: true, MergedPR: true},
+		}})
+		return result
+	}
+	sweep := func(result *ActionableResult) IssueStageResult {
+		fake.seed(result)
+		ResetRateLimitPacingForTest()
+		resetRESTAccountingForTest(t, stageNow())
+		return SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	}
+
+	unticked := makeResult("- [x] done\n- [ ] still open\n", stagelabels.CoveredByPR.Label())
+	res := sweep(unticked)
+	if res.MergedPRIssuesClosed != 0 || res.Comments != 0 {
+		t.Fatalf("unticked: result = %+v, want no close and no comment", res)
+	}
+	fake.mu.Lock()
+	_, closed := fake.closed[64]
+	commentCount := fake.comments[64]
+	fake.mu.Unlock()
+	if closed || commentCount != 0 {
+		t.Fatalf("unticked: closed=%v comments=%d, want false and 0", closed, commentCount)
+	}
+	if rec, ok := store.Get(key); !ok || rec.Stage != stagelabels.Actionable || rec.LastRegression != "" {
+		t.Fatalf("unticked: store record = %+v (ok=%v), want 010-actionable with no regression", rec, ok)
+	}
+
+	ticked := makeResult("- [x] done\n- [x] also done\n", stagelabels.Actionable.Label())
+	res = sweep(ticked)
+	if res.MergedPRIssuesClosed != 1 || res.Comments != 1 {
+		t.Fatalf("ticked: result = %+v, want 1 close and 1 comment", res)
+	}
+	fake.mu.Lock()
+	_, closed = fake.closed[64]
+	fake.mu.Unlock()
+	if !closed {
+		t.Fatalf("ticked: expected issue 64 to be closed")
 	}
 }

@@ -3,12 +3,14 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path"
 	"regexp"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -77,6 +79,55 @@ func (c *Client) ensureCloseOnMergeUntickedNote(ctx context.Context, owner, repo
 		return fmt.Errorf("creating unticked-boxes note on %s/%s#%d: %w", owner, repo, number, err)
 	}
 	return nil
+}
+
+// mergedPRUntickedHoldLogged remembers, per issue and PR, that the stage
+// sweep already said at INFO that it is leaving an unticked-boxes issue open.
+var mergedPRUntickedHoldLogged coveredByPRLabelState
+
+// mergedPRIssueStageHeldForUntickedBoxes reports whether the issue stage
+// sweep must leave the issue alone, with no "Fixed by" note and no close,
+// because the issue body still has unticked task-list boxes.
+func mergedPRIssueStageHeldForUntickedBoxes(client *Client, in IssueStageInput, logger *slog.Logger) bool {
+	checked, unchecked := countTaskListBoxes(in.Body)
+	if unchecked == 0 {
+		return false
+	}
+	if logger == nil {
+		return true
+	}
+	pr := 0
+	if in.Claim != nil {
+		pr = in.Claim.PRNumber
+	}
+	owner, name := "", in.Repo
+	if client != nil {
+		owner, name = client.splitRepo(in.Repo)
+	}
+	key := fmt.Sprintf("%s/%s#%d pr=%d", owner, name, in.Number, pr)
+	const msg = "issue stage labels: merged PR names an issue with unticked task-list boxes; leaving it open and writing nothing"
+	if mergedPRUntickedHoldLogged.has(key) {
+		logger.Debug(msg, "repo", in.Repo, "issue", in.Number, "pr", pr, "checked", checked, "unchecked", unchecked)
+		return true
+	}
+	mergedPRUntickedHoldLogged.mark(key)
+	logger.Info(msg, "repo", in.Repo, "issue", in.Number, "pr", pr, "checked", checked, "unchecked", unchecked)
+	return true
+}
+
+// mergedPRUntickedFallIsProgress reports whether the issue stage sweep is
+// moving an issue with unticked task-list boxes to its unclaimed stage because
+// the PR that claimed it with a closing keyword merged, so no regression is
+// booked or narrated.
+func mergedPRUntickedFallIsProgress(in IssueStageInput, stage stagelabels.Stage) bool {
+	if stage != stagelabels.Actionable && stage != stagelabels.TriageNeeded && stage != stagelabels.OpenForDiscussion {
+		return false
+	}
+	if in.Claim == nil || !in.Claim.MergedPR || !in.Claim.Closing {
+		return false
+	}
+	_, unchecked := countTaskListBoxes(in.Body)
+	return unchecked > 0
 }
 
 var citedPathTokenPattern = regexp.MustCompile("`([^`\n]+)`")

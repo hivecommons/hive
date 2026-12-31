@@ -4364,8 +4364,9 @@ reference or wording such as "#N stays open". Such a PR labels the issue
 whose own text closes it, never by a branch name, claim or comment link
 alone.
 
-An issue whose own body still has unticked task-list boxes is never closed by
-the sweep either, whatever the merged PR's text claimed: the boxes are the
+An issue whose own body still has unticked task-list boxes is never closed on
+merge either (neither by close-on-merge nor by the issue-stage lane's
+merged-PR close), whatever the merged PR's text claimed: the boxes are the
 same work-remains signal the task-list sweep trusts, so the strong-claim
 close is withheld (verdict `unticked_task_boxes`) and the issue gets one
 `<!-- hive:close-on-merge-unticked -->` note naming the merged PR
