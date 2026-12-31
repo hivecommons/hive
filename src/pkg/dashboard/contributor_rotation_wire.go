@@ -893,24 +893,6 @@ func (s *Server) laneRotationGranted(role, login, holder, model string, number i
 	}
 }
 
-// modelPreferenceRank is model's place in the hive's model preference.
-func (s *Server) modelPreferenceRank(model string) int {
-	cfg, _ := s.rotationConfig()
-	return config.ModelPreferenceRank(model, cfg.ModelPreference)
-}
-
-// logPreferredHandOut records which model got an item while a model preference
-// is set, in the log and for GET /api/config/model-preference. rank counts from 0, the most preferred group.
-func (s *Server) logPreferredHandOut(role, repo string, number int, login, model string, rank int) {
-	s.logger.Info("[contribute] work handed out by model preference",
-		"role", role, "repo", repo, "number", number, "login", login, "model", model, "rank", rank)
-	cfg, _ := s.rotationConfig()
-	s.contributorRotationStore().noteHandOut(modelPreferenceHandOut{
-		At: time.Now().UTC().Format(time.RFC3339), Role: role, Repo: repo, Number: number, Login: login,
-		Model: model, Group: modelPreferenceGroup(rank, len(cfg.ModelPreference)),
-	})
-}
-
 // ── Status payload ──────────────────────────────────────────────────────────
 
 // FrontendContributorRotation is the round-robin as the dashboard reads it on
