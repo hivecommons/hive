@@ -215,3 +215,27 @@ func TestTrainLandsBase(t *testing.T) {
 		t.Fatal("a base the engine does not serve, with no train open, is landed by trains")
 	}
 }
+
+// An approval asks the merge engine first: once the pull request stands in line
+// it wears the hold label, and both labels record the approval without handing
+// it to Tide (hivecommons/hive#28920).
+func TestQueuePRAutoMergeAsksForAPlaceInTheTrainLineFirst(t *testing.T) {
+	rec := &trainQueueRecorder{}
+	c := trainQueueClient(t, rec)
+	c.SetTrainServing("acme/widget", "main", true, "", 2)
+	labelledBefore := -1
+	c.SetTrainAdmission(func(_ context.Context, repo string, number int) bool {
+		labelledBefore = len(rec.added)
+		return repo == "acme/widget" && number == 7
+	})
+	res, err := c.QueuePRAutoMergeWithNoteResult(context.Background(), "acme/widget", 7, "alice", "")
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if !res.LandsWithTrain || labelledBefore != 0 {
+		t.Fatalf("lands_with_train = %v, labels written before the engine was asked = %d, want it in line first", res.LandsWithTrain, labelledBefore)
+	}
+	if !slices.Contains(rec.added, prowLgtmLabel) || !slices.Contains(rec.added, prowApprovedLabel) {
+		t.Fatalf("labels added = %v, want the approval recorded", rec.added)
+	}
+}
