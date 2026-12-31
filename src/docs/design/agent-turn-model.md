@@ -137,7 +137,7 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:455`), which computes
   the due list via `agentsDueForKickReport` at `src/pkg/governor/governor.go:561-562` and returns it.
 - The driving loop is a single ticker in `main`:
-  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7599`, loop at
+  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7602`, loop at
   `src/cmd/hive/main.go:8005`, evaluation via `deps.runEval` at
   `src/cmd/hive/main.go:7831` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
   message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1365`
@@ -167,7 +167,7 @@ CLI subprocess.
 | Watchdog failure count, crash-loop latch, backoff deadline, healthy-since, conditions | same file, `snapshot.PersistedState.Watchdog` | `src/pkg/snapshot/state.go:48`; `watchdog.PersistedAgent` `src/crux/watchdog/reconciler.go:216` |
 | Fleet-breaker engagement + held set | same file, `BreakerState` | `src/pkg/snapshot/state.go:56` |
 | Governor budget/spend/eval history, cadence overrides, ACMM level | same file | `src/pkg/snapshot/state.go:16-42` |
-| **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` (`src/pkg/dashboard/prompt_history.go:390`), wired via `SetRecordPromptCallback` at `src/cmd/hive/main.go:4968` |
+| **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` (`src/pkg/dashboard/prompt_history.go:390`), wired via `SetRecordPromptCallback` at `src/cmd/hive/main.go:4973` |
 | **Rendered terminal scrollback, per kick** | `/data/logs/kicks/<agent>/<ts>-<reason>.log` | `src/crux/agent/kick_logs.go:22` (`defaultKickLogDir`); writer `archiveKickLogLocked` `src/crux/agent/kick_logs.go:170` |
 | Token-usage summary | `/data/token-summary.json` | `src/pkg/tokens/collector.go:202`, `:608-611` |
 | Structured audit trail | `/data/audit.jsonl`, reloaded into a ring at boot | `src/pkg/dashboard/audit.go:23`, `loadFromDisk` `:189` |
