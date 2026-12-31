@@ -26,7 +26,8 @@ import "strings"
 // the gather attributes to the hive; a person's hold stays a person's, as
 // the verdict's own comment promises. The confirmation is also never
 // carried out on an adopted head whose reviewer swarm still requires a
-// person, a call the adopted branch keeps out of the delegate's reach. The
+// person, a call the adopted branch keeps out of the delegate's reach, nor
+// on a sentinel-alert head, whose label only a person clears. The
 // caller sets Input.ReviewerHandoff only while the recorded ruling — or,
 // for the in-pod adjudicator's hand-off, the relayed verdict review —
 // covers the head, so a new head leaves the hand-off void and the ordinary
@@ -101,13 +102,17 @@ func decideReviewerHandoff(in Input, ref string) (Decision, bool) {
 // merger's /hive approve would leave standing. An adopted pull request
 // whose reviewer swarm still requires a person on the current head never
 // earns it, so the confirmation stays with the maintainer the hand-off
-// named. Because decidePR evaluates a standing hand-off before the
-// sentinel, adopted-by-hive and competing-PR rules, such a pull request is
-// answered with reviewer-handoff-maintainer rather than the wording of
-// RuleAdoptedSecurityFinding, sentinel-untrusted or the survivor rule; the
-// park and every merge gate still stand either way.
+// named. A sentinel-alert head never earns it either: the sentinel label
+// is cleared only by a person, and the executor defers a confirmation's
+// approval on such a head while its label actions would still run —
+// voiding the hand-off with no release and no retry — so the step defers
+// to the maintainer instead. Because decidePR evaluates a standing
+// hand-off before the sentinel, adopted-by-hive and competing-PR rules,
+// such a pull request is answered with reviewer-handoff-maintainer rather
+// than the wording of RuleAdoptedSecurityFinding, sentinel-untrusted or
+// the survivor rule; the park and every merge gate still stand either way.
 func reviewerHandoffConfirmEarned(in Input) bool {
-	if !in.ReviewerHandoffConfirm || !in.CIGreen || len(fixList(in)) != 0 {
+	if !in.ReviewerHandoffConfirm || in.SentinelAlert || !in.CIGreen || len(fixList(in)) != 0 {
 		return false
 	}
 	return !(in.AdoptedByHive && in.ReviewerRequiresHuman)

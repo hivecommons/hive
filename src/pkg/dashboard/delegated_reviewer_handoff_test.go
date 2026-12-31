@@ -272,6 +272,36 @@ func TestDelegatedDecisionConfirmsOnlyTheHivesOwnHandoffHold(t *testing.T) {
 	}
 }
 
+// A sentinel-alert head never earns the confirmation, even when the ruling
+// is confirmable and the hold is the hive's own: the sentinel label is
+// cleared only by a person, and the executor defers a confirmation's
+// approval on such a head while its label actions would still run — voiding
+// reviewer-handoff with no release and no retry. The hand-off defers to the
+// maintainer instead, and no write touches the pull request.
+func TestDelegatedDecisionNeverConfirmsOverASentinelAlert(t *testing.T) {
+	mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff", "sentinel-alert"},
+		timeline: []map[string]any{{"event": "labeled", "label": map[string]any{"name": "needs-human"},
+			"actor":      map[string]any{"login": "hive[bot]", "type": "User"},
+			"created_at": "2026-12-30T10:00:00Z"}}}
+	srv := newDelegatedServer(t, mock)
+	srv.clankerLaneClaims().recordRuling(srv.canonicalLaneRepo("testorg/testrepo"), 8, clankerLaneRuling{
+		HeadSHA: delegatedOrderingHead, Outcome: "repair", Holder: "alice",
+		NextStep: "confirm the adjudicator's REPAIR below", NeedsHumanKept: adjudicationKeptSettingOff,
+	})
+
+	w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, map[string]string{"X-Hive-Role": config.RoleMerger})
+	job := decodeDelegatedJob(t, w)
+	if w.Code != http.StatusOK || job.Status != delegatedJobStatusDone || job.Decision == nil {
+		t.Fatalf("code=%d job=%+v", w.Code, job)
+	}
+	if job.Decision.Rule != delegatedecision.RuleReviewerHandoff || !job.Decision.KeepsPark {
+		t.Fatalf("rule = %s keepsPark=%v, want the deferred recommendation", job.Decision.Rule, job.Decision.KeepsPark)
+	}
+	if len(mock.added) != 0 || len(mock.removed) != 0 {
+		t.Fatalf("a sentinel-alert head must see no label writes: added %v removed %v", mock.added, mock.removed)
+	}
+}
+
 // The confirmation writes its label transition only after re-reading the
 // pull request it is about to release: a head that moved since the
 // decision's gather fails the whole confirmation before any write, so the
