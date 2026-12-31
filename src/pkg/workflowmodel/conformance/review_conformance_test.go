@@ -55,7 +55,7 @@ func TestWorkflowReviewPerspectives(t *testing.T) {
 				authorKind string
 			}{
 				{name: "opener=human", author: "contributor", hiveAuth: false, authorKind: "human"},
-				{name: "opener=hive-agent", author: "hive", hiveAuth: true, authorKind: "agent"},
+				{name: "opener=hive-agent", author: "hive-bot[bot]", hiveAuth: true, authorKind: "agent"},
 			} {
 				for _, level := range []string{"L6", "L5"} {
 					t.Run(opener.name+"/level="+level, func(t *testing.T) {
@@ -77,6 +77,7 @@ func TestWorkflowReviewPerspectives(t *testing.T) {
 							RequireApproval:      true,
 							FanOut:               true,
 							CombinedPerspectives: true,
+							AIAuthor:             "hive-bot[bot]",
 							Perspectives:         set,
 							ReviewerAgents:       []string{"reviewer"},
 							FixerAgent:           "fixer",
