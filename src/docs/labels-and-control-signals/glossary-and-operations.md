@@ -141,7 +141,7 @@ What it changes:
 
 ## How labels reach agents
 
-Most hard gates run before an agent sees work. Enumeration first excludes standing meta issues, then moves held items to the Hold list. It next excludes exempt/tracking work and issues carrying `blocked`, reporter-confirmation or hard-suppress labels. The blocked test is independent of the hold/exempt tests: a bare `blocked` label is sufficient to stop issue admission.
+Most hard gates run before an agent sees work. Enumeration first excludes standing meta issues, then moves held items to the Hold list. It next excludes exempt/tracking work and issues carrying `blocked`, reporter-confirmation or hard-suppress labels. The blocked test is independent of the hold/exempt tests: an issue wearing `blocked` is excluded while an item it names is still open — whether it is, is read from GitHub at every listing and before every claim, not remembered ([#29179](https://github.com/hivecommons/hive/issues/29179)) — and is workable the moment that item closes, before the sweep takes the label off. The label alone stops nothing, whoever put it on; to keep workers off an issue, use `hold`.
 
 The issue-level hard-suppress set includes `needs-human`, `needs-direction`, `needs-decision`, `needs-spec` and decision/prior-art stage parks (`hardSuppressIssueLabels` in `src/pkg/github/labels.go`). The configured `project.issue_filter.require_labels` then admits or rejects remaining work (`src/pkg/github/client.go:1690-1899`). Reporter-trust triage also applies when enabled; the exact ordering and visibility effects are recorded in its reference entry.
 

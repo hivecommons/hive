@@ -9,8 +9,9 @@ package github
 // re-reported by eight agents in two weeks). When the verdict's reason names
 // its blocker, the hub records it in a form the hive already lifts on close:
 //
-//   - an open issue becomes a native GitHub "blocked by" link, which
-//     ReconcileHiveHardSuppress lifts once every native blocker is closed —
+//   - an open issue becomes a native GitHub "blocked by" link, which holds
+//     the issue while it is open and releases it the moment it closes (the
+//     live blocked read, then the blocked sweep taking the label off) —
 //     except the issue's own parent, which closes only after the issue itself
 //     does: that report gets the issue form of the blocked-on marker instead
 //     (hivecommons/hive#29166), which the blocked sweep ends once a pull
