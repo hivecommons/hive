@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -68,7 +70,7 @@ func TestFlowHourEntryUnderTarget(t *testing.T) {
 	if len(hours) != 1 {
 		t.Fatalf("hours = %+v, want one entry", hours)
 	}
-	want := "15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting."
+	want := "15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting. Nothing changed."
 	if got := hours[0]; got.Line != want || !got.Start.Equal(time.Date(2026, 12, 30, 15, 0, 0, 0, time.UTC)) || got.Restarted {
 		t.Fatalf("entry = %+v,\nwant line %q for 15:00 and no restart", got, want)
 	}
@@ -126,7 +128,7 @@ func TestFlowHourRestartInsideTheHour(t *testing.T) {
 	f := newFlowHourFixture(t, "", config.FlowSummaryOff)
 	f.r.StartedAt = time.Date(2026, 12, 30, 15, 40, 0, 0, time.UTC)
 	entry := f.build(false)[0]
-	if !entry.Restarted || !strings.HasSuffix(entry.Line, " The hive restarted.") {
+	if !entry.Restarted || !strings.HasSuffix(entry.Line, " The hive restarted. Nothing changed.") {
 		t.Fatalf("entry = %+v, want the restart named", entry)
 	}
 }
@@ -139,7 +141,7 @@ func TestFlowHourNamesWhatTheHourSaw(t *testing.T) {
 	f.h.SeeHour(time.Date(2026, 12, 30, 15, 30, 0, 0, time.UTC), false, true)
 	entry := f.build(false)[0]
 	if !entry.BaseRed || !entry.BudgetOut ||
-		!strings.HasSuffix(entry.Line, " The base branch was failing its checks. The forge request budget was used up.") {
+		!strings.HasSuffix(entry.Line, " The base branch was failing its checks. The forge request budget was used up. Nothing changed.") {
 		t.Fatalf("entry = %+v, want the red base and the budget named", entry)
 	}
 	// What the hour before saw does not carry into the next one.
@@ -192,7 +194,7 @@ func TestFlowHourStaleBoardHoldsTheOpenCount(t *testing.T) {
 	if entry.Open != nil {
 		t.Fatalf("entry = %+v, want no open count recorded", entry)
 	}
-	if want := "15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour."; entry.Line != want {
+	if want := "15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. Nothing changed."; entry.Line != want {
 		t.Fatalf("line = %q, want %q", entry.Line, want)
 	}
 
@@ -245,5 +247,195 @@ func TestFlowSummarySetting(t *testing.T) {
 	channel := "123"
 	if err := applyNotificationsExtra(cfg, notificationsExtraBody{DiscordChannelID: &channel}); err != nil || cfg.Notifications.FlowSummary != config.FlowSummaryEveryHour {
 		t.Fatalf("an unrelated save changed flow_summary to %q (err %v)", cfg.Notifications.FlowSummary, err)
+	}
+}
+
+// The hourly record (hivecommons/hive#28750): a change to a producer's cadence
+// or to a flow target is kept with the flow history, in the same file, and
+// kept only as long as the rest of it.
+func TestFlowChangeLogKeptWithTheHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flow-history.json")
+	h := newFlowHistory(path)
+	h.NoteChange(autobalance.FlowChange{What: "quality", From: "3h", To: "4h", By: autobalance.FlowChangeByOwner}, flowHourNow.Add(-90*time.Minute))
+	h.NoteChange(autobalance.FlowChange{What: "scanner", From: "15m", To: "1h", By: autobalance.FlowChangeByHive}, flowHourNow.Add(-30*time.Minute))
+	got := h.ChangesBetween(time.Time{}, flowHourNow)
+	if len(got) != 2 || got[0].What != "quality" || got[1].What != "scanner" {
+		t.Fatalf("changes = %+v, want oldest first", got)
+	}
+	if got[1].Line != "scanner from 15m to 1h, by the hive" || !got[1].At.Equal(flowHourNow.Add(-30*time.Minute).UTC()) {
+		t.Fatalf("change = %+v, want the line written and the time kept", got[1])
+	}
+	// A restart reads them back.
+	if got = newFlowHistory(path).ChangesBetween(time.Time{}, flowHourNow); len(got) != 2 || got[1].What != "scanner" {
+		t.Fatalf("after a restart changes = %+v, want the same two", got)
+	}
+	// Kept for as long as the flow history. The window is [from, to), so the
+	// query ends after the change, not on it.
+	future := flowHourNow.Add(flowHistoryRetention + time.Hour)
+	h.NoteChange(autobalance.FlowChange{What: "reviewer", From: "2h", To: "1h", By: autobalance.FlowChangeByDrain}, future)
+	if got = h.ChangesBetween(time.Time{}, future.Add(time.Minute)); len(got) != 1 || got[0].What != "reviewer" {
+		t.Fatalf("past the retention changes = %+v, want only the newest", got)
+	}
+}
+
+// The hour's entry says the changes saved inside it, and only those; an hour
+// without one says so.
+func TestFlowHourEntrySaysTheChanges(t *testing.T) {
+	f := newFlowHourFixture(t, "", config.FlowSummaryOff)
+	f.h.NoteChange(autobalance.FlowChange{What: "quality", From: "3h", To: "4h", By: autobalance.FlowChangeByOwner}, time.Date(2026, 12, 30, 15, 20, 0, 0, time.UTC))
+	// 16:01 falls in the hour after the one whose entry is written next.
+	f.h.NoteChange(autobalance.FlowChange{What: "scanner", From: "15m", To: "1h", By: autobalance.FlowChangeByHive}, time.Date(2026, 12, 30, 16, 1, 0, 0, time.UTC))
+	entry := f.build(false)[0]
+	if len(entry.Changes) != 1 || entry.Changes[0].What != "quality" {
+		t.Fatalf("entry changes = %+v, want the one inside the hour", entry.Changes)
+	}
+	if want := " Changed: quality from 3h to 4h, by the owner."; !strings.HasSuffix(entry.Line, want) {
+		t.Fatalf("line = %q, want it to end with %q", entry.Line, want)
+	}
+	// The next hour takes the other change, not this one.
+	f.r.Now = flowHourNow.Add(time.Hour)
+	next := f.build(false)[0]
+	if len(next.Changes) != 1 || next.Changes[0].What != "scanner" || !strings.HasSuffix(next.Line, " Changed: scanner from 15m to 1h, by the hive.") {
+		t.Fatalf("next entry = %+v, want the change that fell in it", next)
+	}
+}
+
+// A cadence the owner saves is in the hourly record, with what it was before:
+// one entry per save that moved it, oldest first. Both saves here move the
+// value — the fixture starts idle at 15m, the first save takes it to 10m and
+// the second to 30m — because a save that changes nothing records nothing.
+func TestFlowChangeLogCadenceSave(t *testing.T) {
+	flowTestPath(t)
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
+	if rec := doPut(s, "/api/config/agent/scanner/cadences", map[string]int64{"idle": 600}); rec.Code != http.StatusOK {
+		t.Fatalf("first save: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := doPut(s, "/api/config/agent/scanner/cadences", map[string]int64{"idle": 1800}); rec.Code != http.StatusOK {
+		t.Fatalf("second save: status %d body %s", rec.Code, rec.Body.String())
+	}
+	changes := s.flowHistory().ChangesBetween(time.Time{}, time.Now())
+	if len(changes) < 2 {
+		t.Fatalf("changes = %+v, want one per save, oldest first", changes)
+	}
+	first := changes[0]
+	if first.What != "scanner" || first.From != "15m" || first.To != "10m" || first.By != autobalance.FlowChangeByOwner {
+		t.Fatalf("changes = %+v, want the first save scanner from 15m to 10m by the owner", changes)
+	}
+	last := changes[len(changes)-1]
+	if last.What != "scanner" || last.From != "10m" || last.To != "30m" || last.By != autobalance.FlowChangeByOwner {
+		t.Fatalf("changes = %+v, want the last save scanner from 10m to 30m by the owner", changes)
+	}
+	if last.Line != "scanner from 10m to 30m, by the owner" {
+		t.Fatalf("line = %q", last.Line)
+	}
+	// A save that changes nothing records nothing.
+	before := len(s.flowHistory().ChangesBetween(time.Time{}, time.Now()))
+	if rec := doPut(s, "/api/config/agent/scanner/cadences", map[string]int64{"idle": 1800}); rec.Code != http.StatusOK {
+		t.Fatalf("same save: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if after := len(s.flowHistory().ChangesBetween(time.Time{}, time.Now())); after != before {
+		t.Fatalf("an unchanged save recorded %d changes", after-before)
+	}
+}
+
+// The flow targets the owner saves are in the hourly record, one per target
+// moved, "none" for one not set.
+func TestFlowChangeLogFlowTargetSave(t *testing.T) {
+	flowTestPath(t)
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
+	body := map[string]any{"targets": map[string]any{"merges_per_hour_min": 20, "merges_per_hour_max": 30}}
+	if rec := doPut(s, "/api/config/governor/flow-balance", body); rec.Code != http.StatusOK {
+		t.Fatalf("save: status %d body %s", rec.Code, rec.Body.String())
+	}
+	changes := s.flowHistory().ChangesBetween(time.Time{}, time.Now())
+	if len(changes) != 2 {
+		t.Fatalf("changes = %+v, want the two targets moved", changes)
+	}
+	want := map[string]string{"minimum merges per hour": "20", "maximum merges per hour": "30"}
+	for _, c := range changes {
+		if want[c.What] != c.To || c.By != autobalance.FlowChangeByOwner {
+			t.Fatalf("change = %+v, want target %q moved to %q by the owner", c, c.What, want[c.What])
+		}
+	}
+	// A save of another setting records nothing.
+	before := len(s.flowHistory().ChangesBetween(time.Time{}, time.Now()))
+	if rec := doPut(s, "/api/config/governor/flow-balance", map[string]any{"enabled": true}); rec.Code != http.StatusOK {
+		t.Fatalf("enabled save: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if after := len(s.flowHistory().ChangesBetween(time.Time{}, time.Now())); after != before {
+		t.Fatalf("an unchanged targets save recorded %d changes", after-before)
+	}
+}
+
+// A plan the owner applies is the hive's change in the hourly record, and
+// undoing it is the owner's.
+func TestFlowChangeLogFlowBalanceApply(t *testing.T) {
+	flowTestPath(t)
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
+	s.flowBalance.remember(&autobalance.Suggestion{ID: "s1", Fingerprint: "f1", At: time.Now().UTC(),
+		Changes: []autobalance.Change{{Agent: "scanner", Mode: "idle", To: "2h"}}})
+	rec := doPost(s, "/api/flow-balance/apply", map[string]string{"id": "s1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("apply: status %d body %s", rec.Code, rec.Body.String())
+	}
+	changes := s.flowHistory().ChangesBetween(time.Time{}, time.Now())
+	if len(changes) != 1 || changes[0].What != "scanner" || changes[0].To != "2h" || changes[0].By != autobalance.FlowChangeByHive {
+		t.Fatalf("changes = %+v, want scanner to 2h by the hive", changes)
+	}
+	if line := changes[0].Line; !strings.HasPrefix(line, "scanner from ") || !strings.HasSuffix(line, " to 2h, by the hive") {
+		t.Fatalf("line = %q", line)
+	}
+	// Undoing it puts the value back, and the undo is the owner's change.
+	var answer struct {
+		Change struct {
+			ID string `json:"id"`
+		} `json:"change"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || answer.Change.ID == "" {
+		t.Fatalf("apply answer = %s (err %v), want the change's id", rec.Body.String(), err)
+	}
+	if rec := doPost(s, "/api/flow-balance/undo", map[string]string{"id": answer.Change.ID}); rec.Code != http.StatusOK {
+		t.Fatalf("undo: status %d body %s", rec.Code, rec.Body.String())
+	}
+	changes = s.flowHistory().ChangesBetween(time.Time{}, time.Now())
+	if len(changes) != 2 || changes[1].What != "scanner" || changes[1].From != "2h" || changes[1].To != changes[0].From || changes[1].By != autobalance.FlowChangeByOwner {
+		t.Fatalf("changes = %+v, want the undo to put back what the apply moved, by the owner", changes)
+	}
+}
+
+// Drain mode's pauses and restores are in the hourly record as drain mode's.
+func TestFlowChangeLogDrainMode(t *testing.T) {
+	flowTestPath(t)
+	s, _ := drainTestServer(t)
+	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200})
+	changes := s.flowHistory().ChangesBetween(time.Time{}, time.Now())
+	if len(changes) != 4 { // one per mode: strategist 8h, 4h, 1h and 15m to pause
+		t.Fatalf("engage changes = %+v, want one per mode", changes)
+	}
+	for _, c := range changes {
+		if c.What != "strategist" || c.To != "pause" || c.By != autobalance.FlowChangeByDrain || c.From == "" || c.From == "pause" {
+			t.Fatalf("engage change = %+v, want strategist to pause by drain mode", c)
+		}
+	}
+	// An engaged hold extended records nothing: no cadence moved.
+	before := len(s.flowHistory().ChangesBetween(time.Time{}, time.Now()))
+	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "extend": true})
+	if after := len(s.flowHistory().ChangesBetween(time.Time{}, time.Now())); after != before {
+		t.Fatalf("an extend recorded %d changes", after-before)
+	}
+	if rec := doPost(s, "/api/producers/hold", map[string]any{"action": "release"}); rec.Code != http.StatusOK {
+		t.Fatalf("release: status %d body %s", rec.Code, rec.Body.String())
+	}
+	changes = s.flowHistory().ChangesBetween(time.Time{}, time.Now())
+	if len(changes) != 8 {
+		t.Fatalf("after release changes = %+v, want the four restores too", changes)
+	}
+	for _, c := range changes[4:] {
+		if c.What != "strategist" || c.From != "pause" || c.To == "pause" || c.By != autobalance.FlowChangeByDrain {
+			t.Fatalf("release change = %+v, want strategist restored from pause by drain mode", c)
+		}
 	}
 }
