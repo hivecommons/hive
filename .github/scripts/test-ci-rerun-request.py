@@ -47,13 +47,15 @@ print(out)
 
 
 class RequestTest(unittest.TestCase):
-    def request(self, sender=APP, pr=None, run=None, roles=None, refuse=False, **env):
+    def request(self, sender=APP, pr=None, run=None, roles=None, refuse=False, job=None, **env):
         """Run the script; returns (exit code, POSTed paths, output)."""
         get = {
             "repos/o/r/pulls/7": {"state": "open", "head": {"sha": HEAD}, "labels": [], **(pr or {})},
             "repos/o/r/actions/runs/99": {"event": "pull_request", "head_sha": HEAD, "status": "completed",
                                           "conclusion": "failure", "run_attempt": 1, **(run or {})},
         }
+        get["repos/o/r/actions/jobs/55"] = {"run_id": 99, "run_attempt": 1, "status": "in_progress",
+                                            "conclusion": "success", **(job or {})}
         for login, role in (roles or {}).items():
             get["repos/o/r/collaborators/%s/permission" % login] = {"permission": role}
         with tempfile.TemporaryDirectory() as tmp:
@@ -88,6 +90,19 @@ class RequestTest(unittest.TestCase):
             with self.subTest(conclusion=conclusion):
                 code, posts, out = self.request(run={"conclusion": conclusion})
                 self.assertEqual((code, posts), (0, ["repos/o/r/actions/runs/99/" + endpoint]), out)
+
+    def test_reruns_one_finished_job_left_unfinished(self):
+        run = {"conclusion": "success"}
+        code, posts, out = self.request(run=run, REQ_JOB="55")
+        self.assertEqual((code, posts), (0, ["repos/o/r/actions/jobs/55/rerun"]), out)
+        # A job really running, or one that reported, is left alone.
+        self.assertNothingToDo(run=run, job={"conclusion": None}, REQ_JOB="55")
+        self.assertNothingToDo(run=run, job={"status": "completed"}, REQ_JOB="55")
+        self.assertNothingToDo(run=run, job={"run_attempt": 2}, REQ_JOB="55")
+        self.assertNothingToDo(run={"conclusion": "action_required"}, REQ_JOB="55")
+        self.assertRefused(run=run, job={"run_id": 98}, REQ_JOB="55")
+        self.assertRefused(run={"conclusion": "success", "run_attempt": 3}, job={"run_attempt": 3}, REQ_JOB="55")
+        self.assertRefused(run=run, REQ_JOB="55;id")
 
     def test_who_may_ask(self):
         for role in ("admin", "write"):
