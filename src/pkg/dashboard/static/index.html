@@ -28299,18 +28299,130 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
-    // " — Xm left" for a 095 row whose payload carries the soak remaining.
-    function stageTrackerSoakLeft(item) {
-      const sec = Number(item.soak_remaining_seconds) || (item.merge_gate && Number(item.merge_gate.soak_remaining_seconds)) || 0;
+    // " — Xm left" for a 095 row whose payload carries the soak's end time
+    // (soak.until, else merge_gate.soak_until). The countdown is worked out
+    // here from the end time — the payload ships no seconds-left field, so
+    // an unchanged board keeps its ETag and the poll answers 304
+    // (hivecommons/hive#28840). nowMs is optional (the clock helpers' rule)
+    // so the cue tick passes its own instead of patching Date.now.
+    function stageTrackerSoakLeft(item, nowMs) {
+      if (typeof nowMs !== 'number') nowMs = Date.now();
+      const soak = item && item.soak, mg = item && item.merge_gate;
+      const until = (soak && soak.until && Date.parse(soak.until)) || (mg && mg.soak_until && Date.parse(mg.soak_until)) || 0;
+      const sec = until > 0 ? Math.floor((until - nowMs) / 1000) : 0;
       if (sec <= 0) return '';
       const min = Math.ceil(sec / 60);
       return ' — ' + (min >= 60 ? Math.floor(min / 60) + 'h' + (min % 60 ? (min % 60) + 'm' : '') : min + 'm') + ' left';
     }
 
+    // The 095 caption exactly as the server ships it while the window runs
+    // (stageTrackerSoakCaptionSoaking, stage_tracker_caption.go): without
+    // its countdown, because the caption is serialized into the ETag-hashed
+    // body and a now-derived word would move the ETag on every rebuild
+    // (hivecommons/hive#28840). stageTrackerSoakCaptionLive appends the
+    // countdown the page works out from the same end time the headline
+    // uses, so the sentence reads as it always did.
+    const STAGE_TRACKER_SOAK_CAPTION = 'Admitted by the automerge lane; soaking';
+    // Pure: the countdown tail for an item — its own clock, else the first
+    // of its linked PRs (an issue row carries no clock of its own, so its
+    // covering PR's serves).
+    function stageTrackerSoakTailOf(item, nowMs) {
+      let left = stageTrackerSoakLeft(item, nowMs);
+      if (!left && item && Array.isArray(item.linked_prs)) {
+        for (const lp of item.linked_prs) { left = stageTrackerSoakLeft(lp, nowMs); if (left) break; }
+      }
+      return left;
+    }
+    // Pure: the 095 caption with its countdown restored — "Admitted by the
+    // automerge lane; soaking — 12m left". Matches the row's caption, the
+    // issue caption that embeds it ("Covered by PR #102 — …") and the
+    // nested linked_prs copy (an issue row carries no clock of its own, so
+    // its covering PR's serves); a caption that already carries a tail —
+    // an older server's "soaking — 12m left" — is left alone. The base and
+    // the tail are remembered on the item so the cue tick can move the
+    // words again without a payload (stageTrackerSoakCaptionSync).
+    function stageTrackerSoakCaptionLive(item, nowMs) {
+      const cap = String((item && item.caption) || '');
+      if (!cap || !cap.endsWith(STAGE_TRACKER_SOAK_CAPTION)) return cap;
+      const left = stageTrackerSoakTailOf(item, nowMs);
+      if (item && typeof item === 'object') { item._soakCapBase = cap; item._soakCapTail = left; }
+      return left ? cap + left : cap;
+    }
+    // Destructive, once per payload: give every 095 caption its countdown
+    // back. Runs where the payload arrives, before the note pass, so the
+    // event line keeps refreshing the words in place under an unchanged
+    // note_changed_at instead of opening a new note (hivecommons/hive#15729).
+    function stageTrackerSoakCaptionsLive(d, nowMs) {
+      if (!d || !Array.isArray(d.items)) return;
+      for (const it of d.items) {
+        if (!it) continue;
+        if (it.caption) it.caption = stageTrackerSoakCaptionLive(it, nowMs);
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) if (lp && lp.caption) lp.caption = stageTrackerSoakCaptionLive(lp, nowMs);
+      }
+    }
+    // Destructive, on the cue tick (15 s): keep the page-computed countdown
+    // moving while the poll answers 304 (hivecommons/hive#28840). A 304
+    // carries no body, so renderStageTracker — and with it the caption pass
+    // above — never runs between payloads; this re-derives each tailed
+    // caption's " — Xm left" from the same end time and swaps the words in
+    // place, through the row's text nodes and its title / aria-label
+    // attributes, so the row's stage word, the note line and the tucked
+    // note tooltip keep ticking alongside the gate pill's own clock
+    // (stageTrackerSoakTick). The payload's caption is re-tailed too, so
+    // the next full render draws the same words the reader already sees.
+    function stageTrackerSoakCaptionSync(el, nowMs) {
+      if (!el || typeof el.querySelectorAll !== 'function' || typeof stageTrackerItemKey !== 'function') return;
+      const board = typeof _stageTracker === 'object' ? _stageTracker : null;
+      if (!board || !Array.isArray(board.items)) return;
+      nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
+      // One key can name two objects — a PR that is both a top-level row
+      // and an issue's nested linked_prs entry — so the map carries every
+      // tailed object the key names.
+      const want = {};
+      const put = it => {
+        if (!it || !it._soakCapBase) return;
+        const k = stageTrackerItemKey(it);
+        (want[k] || (want[k] = [])).push(it);
+      };
+      for (const it of board.items) {
+        if (!it) continue;
+        put(it);
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) put(lp);
+      }
+      if (!Object.keys(want).length) return;
+      for (const row of Array.from(el.querySelectorAll('[data-ham-key],[data-ham-sub-key]'))) {
+        const key = typeof row.getAttribute === 'function' ? (row.getAttribute('data-ham-sub-key') || row.getAttribute('data-ham-key')) : null;
+        for (const it of (want[key] || [])) {
+          const tail = stageTrackerSoakTailOf(it, nowMs);
+          if (tail === it._soakCapTail) continue;
+          stageTrackerSoakSwapText(row, it._soakCapTail, tail);
+          it.caption = it._soakCapBase + tail;
+          it._soakCapTail = tail;
+        }
+      }
+    }
+    // Swap one countdown tail for the next through a node's text and its
+    // title / aria-label attributes — the gate pill's tip swap
+    // (stageTrackerSoakTick), generalized to every surface a caption
+    // reaches. The tail is plain words, never markup, so a split-and-join
+    // is exact; next '' (the window ended) removes it.
+    function stageTrackerSoakSwapText(node, prev, next) {
+      if (!node || !prev) return;
+      if (node.nodeType === 3) {
+        if (node.nodeValue && node.nodeValue.indexOf(prev) >= 0) node.nodeValue = node.nodeValue.split(prev).join(next);
+        return;
+      }
+      for (const attr of ['title', 'aria-label']) {
+        const v = typeof node.getAttribute === 'function' ? node.getAttribute(attr) : null;
+        if (v && typeof node.setAttribute === 'function' && v.indexOf(prev) >= 0) node.setAttribute(attr, v.split(prev).join(next));
+      }
+      for (const c of Array.from(node.childNodes || [])) stageTrackerSoakSwapText(c, prev, next);
+    }
+
     /* ---- Merge gate (hivecommons/hive#15073) --------------------------------
        Pure helpers over the payload's merge_gate {state, reason,
-       sweep_running, last_sweep_at, next_sweep_at, soak_until,
-       soak_remaining_seconds}: the pill word with its live detail, the
+       sweep_running, last_sweep_at, next_sweep_at, soak_until}: the
+       pill word with its live detail, the
        plain-words sentence the leading glyph carries as tooltip + aria-label,
        and the glyph itself. Every row on the gate gets the glyph — a sweep
        on it now spins, a wait shows the clock — so two rows in the same
@@ -28745,8 +28857,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        lane's clock for the head: it must sit unchanged for window_s before
        the hive merges it. One clock serves 095 (admitted, soaking) and a
        trust-blocked head at 060/080 that sits through the same window.
-       Older payloads fall back to merge_gate.soak_until /
-       soak_remaining_seconds. Static text only — no spinner. */
+       Older payloads fall back to merge_gate.soak_until. Static text only —
+       no spinner. */
     // Pure: the clock for a row, or null when it is not soaking.
     //   until / started / windowS / head — from the payload
     //   restarted — the clock's head is not the row's head: a push
@@ -28760,8 +28872,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (soak && soak.until) {
         until = Date.parse(soak.until); windowS = Number(soak.window_s) || 0; head = String(soak.head_sha || ''); started = soak.started_at ? Date.parse(soak.started_at) : 0; fromSoak = true;
       } else {
-        const soakSec = Number(mg.soak_remaining_seconds) || Number(src && src.soak_remaining_seconds) || Number(item && item.soak_remaining_seconds) || 0;
-        until = mg.soak_until ? Date.parse(mg.soak_until) : (soakSec > 0 ? nowMs + soakSec * 1000 : 0);
+        until = mg.soak_until ? Date.parse(mg.soak_until) : 0;
       }
       if (!(until > 0)) return null;
       const rowHead = String((src && src.head) || (item && item.head) || '');
@@ -35300,6 +35411,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (n.textContent !== t) n.textContent = t;
       }
       if (typeof stageTrackerGateCountdownSync === 'function') stageTrackerGateCountdownSync(el, nowMs);
+      // The 095 captions' page-computed countdown rides the same tick: a
+      // 304 answers no body, so nothing else moves those words between
+      // payloads (hivecommons/hive#28840).
+      if (typeof stageTrackerSoakCaptionSync === 'function') stageTrackerSoakCaptionSync(el, nowMs);
       if (typeof stageTrackerNoteSync === 'function') stageTrackerNoteSync(el, nowMs);
     }
     let _stageTrackerCueTimer = null;
@@ -39466,6 +39581,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         data = hamUpdateTake(data, readers);
       }
       const updateMark = typeof hamUpdateBegin === 'function' ? hamUpdateBegin() : null;
+      // The 095 caption ships without its countdown so the payload (and its
+      // ETag) stays byte-stable while a soak runs (#28840); the page adds
+      // the words back here, before anything reads the captions.
+      if (data && typeof data === 'object' && typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);
       if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       // Row-action feedback rides the payload: a result toast leaves and a
@@ -45466,9 +45585,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // its last item at 100 "Merging", the gate waiting for GitHub's word.
     function stageTrackerMergingHoldItem(hold, key) {
       const base = hold && hold.item ? hold.item : { kind: 'pr' };
-      const mg = Object.assign({}, base.merge_gate || {}, { state: 'merging', merging_since: new Date(hold.since).toISOString(), held: true, sweep_running: false, next_sweep_at: '', soak_until: '', soak_remaining_seconds: 0 });
+      const mg = Object.assign({}, base.merge_gate || {}, { state: 'merging', merging_since: new Date(hold.since).toISOString(), held: true, sweep_running: false, next_sweep_at: '', soak_until: '' });
       if (hold.path) mg.merge_path = hold.path;
-      return Object.assign({}, base, { stage: STAGE_TRACKER_MERGE_QUEUE, stage_slug: 'merge-queue', stage_label: 'stage/100-merge-queue', merge_gate: mg, caption: 'Merging — waiting for GitHub to confirm; ✓ follows', actor: 'hive', stage_actor: Object.assign({}, base.stage_actor || {}, { kind: 'hive', login: '', why: 'hive issued the merge; the row advances to ✓ once GitHub confirms' }), soak_remaining_seconds: 0, modifiers: (Array.isArray(base.modifiers) ? base.modifiers : []).filter(m => m !== 'stalled' && m !== 'blocked'), held_merging: true });
+      return Object.assign({}, base, { stage: STAGE_TRACKER_MERGE_QUEUE, stage_slug: 'merge-queue', stage_label: 'stage/100-merge-queue', merge_gate: mg, caption: 'Merging — waiting for GitHub to confirm; ✓ follows', actor: 'hive', stage_actor: Object.assign({}, base.stage_actor || {}, { kind: 'hive', login: '', why: 'hive issued the merge; the row advances to ✓ once GitHub confirms' }), modifiers: (Array.isArray(base.modifiers) ? base.modifiers : []).filter(m => m !== 'stalled' && m !== 'blocked'), held_merging: true });
     }
     // Pure: the payload as rendered — its items plus a synthesised row for
     // every live hold the payload dropped; d itself when there is none.
@@ -64656,7 +64775,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '11rem';
+    const FLOW_PANEL_HEIGHT = '12rem', FLOW_PANEL_PHONE_HEIGHT = '17rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -64665,7 +64784,7 @@ function burnAreaChart() {
       const made = document.createElement('div');
       made.id = 'flow-panel';
       made.className = 'prt-card advisory-subsection-card flow-panel';
-      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.style.minHeight = document.documentElement.getAttribute('data-ff') === 'phone' ? FLOW_PANEL_PHONE_HEIGHT : FLOW_PANEL_HEIGHT;
       made.textContent = 'Reading what the hive produces, works on and merges…';
       counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
       return made;

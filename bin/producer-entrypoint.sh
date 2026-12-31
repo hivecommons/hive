@@ -56,7 +56,12 @@
 #
 # HIVE_PRODUCER_MAX_ISSUES stays the cap on issues per turn. The governor has
 # no per-mode issue cap; it paces how often a turn runs, not how much one
-# turn files.
+# turn files. The hive may state its own number (governor.producer_max_issues,
+# hivecommons/hive#28748): the producer-allowed answer carries it as
+# producer_max_issues, and the LOWER of the hive's number and this job's
+# HIVE_PRODUCER_MAX_ISSUES is the cap — whoever runs the machine keeps the
+# final say. A hive that states no number, or an older hive whose answer has
+# no such field, changes nothing.
 #
 # GitHub writes go through the image's gh wrapper with
 # HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
@@ -268,6 +273,23 @@ else
   TURN_ID="$(drain_field turn_id)"
   if [ -n "$TURN_ID" ]; then
     echo "[producer] governor: mode=$(drain_field mode) cadence=$(drain_field cadence.cadence) enforced=$(drain_field cadence.enforced) turn=$TURN_ID"
+  fi
+fi
+
+# ── Hive issue cap (hivecommons/hive#28748) ──
+# The producer-allowed answer carries the hive's producer_max_issues for this
+# role (empty when the hive states no number, when the check was skipped as a
+# 404 on an older hive, or when the answer is unreadable). The LOWER of it and
+# the job's own HIVE_PRODUCER_MAX_ISSUES is the cap, so whoever runs the
+# machine keeps the final say.
+GOV_MAX_ISSUES="$(drain_field producer_max_issues)"
+case "$GOV_MAX_ISSUES" in ''|*[!0-9]*) GOV_MAX_ISSUES="" ;; esac
+if [ -n "$GOV_MAX_ISSUES" ] && [ "$GOV_MAX_ISSUES" -gt 0 ]; then
+  if [ "$GOV_MAX_ISSUES" -lt "$MAX_ISSUES" ]; then
+    echo "[producer] hive producer_max_issues=$GOV_MAX_ISSUES caps this turn below the job's HIVE_PRODUCER_MAX_ISSUES=$MAX_ISSUES"
+    MAX_ISSUES="$GOV_MAX_ISSUES"
+  else
+    echo "[producer] hive producer_max_issues=$GOV_MAX_ISSUES; the job's own cap $MAX_ISSUES stays (the lower wins)"
   fi
 fi
 

@@ -52,10 +52,15 @@ func stageTrackerSoakFrom(rec stagelabels.Record, hasRec bool, head string, wind
 	if !ok {
 		return nil
 	}
-	until := now.Add(left)
-	if !rec.LastSeen.IsZero() {
-		until = rec.LastSeen.Add(left)
+	// The deadline is LastSeen plus what was left — a fixed instant. A
+	// record with no LastSeen has no anchor to place it on: rather than
+	// derive one from now (which would move the payload, and its ETag, on
+	// every rebuild, hivecommons/hive#28840), the row ships no clock and
+	// the page shows no countdown for it.
+	if rec.LastSeen.IsZero() {
+		return nil
 	}
+	until := rec.LastSeen.Add(left)
 	if window <= 0 {
 		window = left
 	}
