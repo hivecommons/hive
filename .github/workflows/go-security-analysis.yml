@@ -548,8 +548,69 @@ jobs:
         # in-repo surface.
         run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
 
+      # The gate judges this pull request, so its script and its baseline
+      # cannot come from the pull request's own tree (#28988): a pull request
+      # that edits either could exempt itself from this security gate. Both
+      # are extracted from the base commit the pin step captured — before any
+      # PR-head code ran in this job — into a trusted tree under RUNNER_TEMP,
+      # with their relative layout so the script's own default finds the
+      # baseline next to itself. A pull request that weakens the gate or
+      # grows the baseline is still judged by the base branch's rules, and an
+      # edit to either file takes effect only from the next push to the base
+      # branch, through review.
+      #
+      # --no-replace-objects, -I, GATE_PYTHON and GATE_GIT are kept as
+      # defence in depth even though #29013 fenced every earlier step: the
+      # extraction re-reads the pinned commit after the scan has parsed the
+      # pull request's source, and the wiring itself is a reviewed PR away
+      # from running something unfenced again — a `git replace` or a PATH an
+      # unfenced step planted must not stand an impostor in for the pinned
+      # commit or the interpreter, and the judge runs `python3 -I` so a
+      # PYTHONPATH is ignored (the gate imports stdlib only; both tools were
+      # resolved by the pin step, before anything could touch PATH). A
+      # missing or unreadable extraction fails closed, exactly like a missing
+      # report or baseline.
       - name: Fail on HIGH-severity findings
-        run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
+        env:
+          # The base commit pinned above, before any PR-head code ran (#28988).
+          BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+          GATE_PYTHON: ${{ steps.base_commit.outputs.python }}
+          GATE_GIT: ${{ steps.base_commit.outputs.git }}
+        run: |
+          set -euo pipefail
+          trusted="${RUNNER_TEMP}/gosec-high-gate"
+          rm -rf "${trusted}"
+          mkdir -p "${trusted}/.github/scripts"
+          "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
+          "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
+          "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json"
+
+  # The gate's own regression tests, in their own job (#29013). They run the
+  # pull request's copies of test-gosec-high-gate.py and the gate script it
+  # exercises, and judge nothing — the verdict comes from the gosec job
+  # above, whose steps never execute PR-head code. The split is the point:
+  # as a step of the gosec job the self-test was PR-head code running in the
+  # job that judges the PR, and even placed after the verdict it could have
+  # replaced the cached gosec binary under RUNNER_TEMP before the job's
+  # post-step saves that directory into the actions cache, planting an
+  # impostor for the PR's next run. Here it shares nothing with the gosec
+  # job: no trusted tree, no reports, no binary, no cache entry.
+  gosec-gate-selftest:
+    needs: required-context-scope
+    # Same gate as the gosec job: the self-test is only worth running when
+    # the scan it validates would run.
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    name: gosec HIGH gate self-test
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # This job runs the pull request's own test code; nothing here
+          # pushes, so nothing needs credentials in .git/config.
+          persist-credentials: false
+      - name: Gosec HIGH gate self-test
+        run: python3 .github/scripts/test-gosec-high-gate.py
 
   golangci-lint:
     needs: required-context-scope
