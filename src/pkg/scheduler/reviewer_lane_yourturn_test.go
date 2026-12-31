@@ -157,3 +157,42 @@ func TestReviewerLaneYourTurnOneReadPerKick(t *testing.T) {
 		t.Errorf("the kick listed %d items, but holds %d", got, len(msgs[0].reviewerLaneYourTurnItems))
 	}
 }
+
+// An empty first read is an empty offer, not "read again": with escalated
+// work keeping the kick alive, a seam that gains an item on its second call
+// must not leak into the message, because the hold and hand-out (built from
+// the first, empty read) would never cover it.
+func TestReviewerLaneYourTurnEmptyFirstReadIsHonoured(t *testing.T) {
+	s := reviewerTestScheduler(t, reviewerLaneMinACMMLevel, reviewerFixture)
+	late := []ReviewerLaneYourTurnItem{{
+		Repo: "test-org/console", Number: 851, ID: "851", Type: "issue",
+		Revision: "digest-late", Title: "Ask: late arrival",
+		Ask: "a person must decide", State: "no check failing",
+	}}
+	reads := 0
+	SetReviewerLaneYourTurn(func() []ReviewerLaneYourTurnItem {
+		reads++
+		if reads == 1 {
+			return nil
+		}
+		return late
+	})
+	t.Cleanup(func() {
+		SetReviewerLaneYourTurn(nil)
+		SetReviewerLaneYourTurnHandOut(nil)
+		resetReviewerLaneInPodOffers()
+	})
+	msgs := s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	if len(msgs) != 1 {
+		t.Fatalf("kicks = %d, want one adjudicator kick (escalated work)", len(msgs))
+	}
+	if reads != 1 {
+		t.Fatalf("the kick build read the your-turn seam %d times, want one", reads)
+	}
+	if strings.Contains(msgs[0].Message, "#851") {
+		t.Errorf("the message listed an item the empty first read never offered:\n%s", msgs[0].Message)
+	}
+	if n := len(msgs[0].reviewerLaneYourTurnItems); n != 0 {
+		t.Errorf("the kick holds %d items, want none", n)
+	}
+}
