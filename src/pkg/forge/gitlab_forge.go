@@ -76,10 +76,14 @@ type glProject struct {
 	WebURL            string `json:"web_url"`
 	DefaultBranch     string `json:"default_branch"`
 	Description       string `json:"description"`
+	Archived          bool   `json:"archived"`
 	Namespace         struct {
 		FullPath string `json:"full_path"`
 		Path     string `json:"path"`
 	} `json:"namespace"`
+	ForkedFromProject *struct {
+		PathWithNamespace string `json:"path_with_namespace"`
+	} `json:"forked_from_project"`
 }
 
 // glUser is the author/assignee shape returned inline on issues and MRs.
@@ -154,6 +158,10 @@ func (f *gitLabForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 	if owner == "" {
 		owner, _ = splitOwnerLast(full)
 	}
+	parent := ""
+	if p.ForkedFromProject != nil {
+		parent = p.ForkedFromProject.PathWithNamespace
+	}
 	return &Repo{
 		FullName:      full,
 		Owner:         owner,
@@ -161,6 +169,8 @@ func (f *gitLabForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		URL:           p.WebURL,
 		DefaultBranch: p.DefaultBranch,
 		Description:   p.Description,
+		Archived:      p.Archived,
+		Parent:        parent,
 	}, nil
 }
 

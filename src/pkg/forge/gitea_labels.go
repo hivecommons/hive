@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -213,4 +214,24 @@ func (e *giteaStatusError) Error() string {
 func isGiteaStatus(err error, code int) bool {
 	var se *giteaStatusError
 	return errors.As(err, &se) && se.status == code
+}
+
+// IsUnavailable reports whether err says the Gitea/Forgejo server could not
+// answer right now: a 5xx or 429 status, a timeout, or a network error. Such a
+// failure says nothing about the token or the configuration and clears on its
+// own, so a sweep retries on its next pass instead of warning with a
+// configuration hint (hivecommons/hive#29101).
+func IsUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var se *giteaStatusError
+	if errors.As(err, &se) {
+		return se.status >= http.StatusInternalServerError || se.status == http.StatusTooManyRequests
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne)
 }

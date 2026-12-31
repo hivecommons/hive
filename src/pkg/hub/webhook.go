@@ -172,7 +172,10 @@ func (s *HubServer) relayWebhookToSpoke(event string, header http.Header, body [
 		s.logger.Debug("ignoring webhook for unmanaged repository", "event", event, "repo", evt.Repository.FullName)
 		return
 	}
-	type relayTarget struct{ hiveID, dashboardURL string }
+	type relayTarget struct {
+		hiveID, dashboardURL string
+		eventBound           bool
+	}
 	targets := make([]relayTarget, 0, len(hives))
 	skipped := 0
 	s.mu.RLock()
@@ -181,7 +184,7 @@ func (s *HubServer) relayWebhookToSpoke(event string, header http.Header, body [
 			skipped++
 			continue
 		}
-		targets = append(targets, relayTarget{h.ID, h.DashboardURL})
+		targets = append(targets, relayTarget{h.ID, h.DashboardURL, h.WebhookRelayEventBound})
 	}
 	s.mu.RUnlock()
 	if skipped > 0 {
@@ -202,7 +205,7 @@ func (s *HubServer) relayWebhookToSpoke(event string, header http.Header, body [
 		payload := append([]byte(nil), body...)
 		hdr := forward.Clone()
 		if relayKey != "" {
-			signWebhookRelayHeaders(hdr, relayKey, time.Now(), delivery, payload)
+			signWebhookRelayHeaders(hdr, relayKey, time.Now(), delivery, relayEventForMAC(event, t.eventBound), payload)
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), webhookPushTimeout)
