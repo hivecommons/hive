@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.502.0)
+
+### Added
+
+- The Flow panel's Details now say how far the running build is behind, how many of the missing changes are fixes, and when the last upgrade landed — unknown is said as unknown, never as up to date, and a changelog gap too large to read whole is unknown rather than an undercount — and offer one Request upgrade button when no other suggestion shows, merged fixes are not deployed and the last upgrade is longer ago than six hours; while an upgrade runs the panel's sentence says so. The hub also gains an `interval` auto-upgrade mode (at most one upgrade per minimum number of hours, default 12, `HIVE_UPGRADE_INTERVAL_HOURS`), beside instant, daily and weekly, and relays that minimum to the spoke on the heartbeat policy's cooldown fields. (#28744)
+- When no worker may push the fix a pull request needs, for example because its commit messages must be rewritten, the hive no longer offers the branch to one worker after another. Its author gets 30 minutes (`hub.pr_copy_after`). Then the hive opens its own pull request on the same commits, or hands them to a worker that can push. An offer nobody who can push takes ends after an hour (`hub.pr_stuck_after`). The original stays open until the copy merges, and nobody's branch is rewritten ([#28951](https://github.com/hivecommons/hive/issues/28951)). Every copy the hive makes of a contributor's pull request, in any workflow mode, now leaves out commit message lines that credit an AI tool, because the copy would fail the same check.
+
+### Fixed
+
+- The `action pins resolve` CI gate no longer fails when a pinned action's repository sits in an organization whose IP allow list blocks the self-hosted runner fleet (first hit: `aquasecurity/trivy-action`, #28837). The refusal is deterministic, so the old "re-run" advice could never clear it; the gate now reports the pin as `UNVERIFIED` and leaves it to the workflow's own run to prove the pin fetches, while a definite 404/422 still fails as `MISSING-SHA`.
+
+### Security
+
+- Add a weekly Trivy HIGH/CRITICAL scan of the published hub image (new `image-cve-scan.yml` workflow) with an expiring reviewed-exceptions allow list for the kubectl 1.36.8 release binary's residual CVEs. The hub's Alpine findings are already cleared at build time by the `apk upgrade --no-cache` that #28765 landed for #28733 (it is in this branch's base), so the image scans clean apart from the reviewed kubectl exceptions (#28731).
+
 ## 2026-12-31 (v6.501.0)
 
 ### Added
