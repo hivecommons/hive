@@ -119,6 +119,15 @@ type taskLease struct {
 	// finishPR is the draft pull request the task was told to finish, 0 for
 	// fresh work (WSTaskAssign.FinishPR). Persisted for the same reason.
 	finishPR int
+	// fixRepo / fixForge carry the task's fix-repository target
+	// (hivecommons/hive#28829): the managed repository the fix belongs to
+	// when it is not the repository the issue is in, and its forge. The
+	// resume path re-mints the credential for that repository, not the
+	// issue's. Persisted, so a reconnect or a hub restart cannot hand a
+	// resumed session a credential for the wrong repository. Empty for every
+	// ordinary task.
+	fixRepo  string
+	fixForge string
 }
 
 // leaseTTL is how long a hub-issued task lease remains re-adoptable after the last
@@ -1212,6 +1221,12 @@ type persistedLease struct {
 	BundleKeys []string `json:"bundle_keys,omitempty"`
 	// FinishPR; omitempty keeps a fresh-work lease's record unchanged.
 	FinishPR int `json:"finish_pr,omitempty"`
+	// FixRepo / FixForge (#28829): the managed repository the task's fix
+	// belongs to when it is not the issue's repository, and its forge. The
+	// resume path re-mints the credential for that repository. omitempty
+	// keeps an ordinary lease's record byte-for-byte unchanged.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 }
 
 // setLeaseClaim records an issue claim on an existing lease (#8380). A lease
@@ -1362,6 +1377,8 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 			StageRetries:    l.stageRetries,
 			BundleKeys:      l.bundleKeys,
 			FinishPR:        l.finishPR,
+			FixRepo:         l.fixRepo,
+			FixForge:        l.fixForge,
 		}
 		if !l.claimExpiresAt.IsZero() {
 			exp := l.claimExpiresAt

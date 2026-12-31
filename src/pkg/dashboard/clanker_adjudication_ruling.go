@@ -70,6 +70,9 @@ type clankerLaneRuling struct {
 	Outcome    string    `json:"outcome"`
 	Holder     string    `json:"holder"`
 	At         time.Time `json:"at"`
+	// NextStep is a hand-off's one step for a maintainer, as its comment gives
+	// it. It is shown to a person and read by nothing that decides.
+	NextStep string `json:"next_step,omitempty"`
 	// Pending is set while the comment is posted and the labels are not. The
 	// row stays on offer then, and the next verdict finishes these labels
 	// instead of posting a second comment.
