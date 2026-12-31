@@ -47,8 +47,8 @@ type FlowHour struct {
 	Line string `json:"line"`
 }
 
-// Who changed a cadence or a flow target, as the change log keeps it. The
-// settings are owner-only, so a person's change is the owner's.
+// Who changed a cadence or a flow target, as the hourly record of what changed
+// keeps it. The settings are owner-only, so a person's change is the owner's.
 const (
 	FlowChangeByOwner = "owner"
 	FlowChangeByHive  = "hive"
@@ -57,8 +57,7 @@ const (
 
 // FlowChange is one change to a producer's cadence or to a flow target, written
 // where the setting is saved (hivecommons/hive#28750): what changed, from what
-// to what, who changed it and when. The hourly entry says it in one line, and
-// the Flow panel lists the changes under Details.
+// to what, who changed it and when. The hourly entry says it in one line.
 type FlowChange struct {
 	// At is when the change was saved.
 	At time.Time `json:"at"`

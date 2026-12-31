@@ -12,6 +12,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
 - Beside that sentence, and only for it, a button: **Start a fix**, shown while the base is red and no fix is under way ([#28743](https://github.com/hivecommons/hive/issues/28743)). It files or reuses the shared `[shared-ci]` tracking issue for the checks failing on the base, at most five checks a click, and kicks the agent that issue is routed to, the `ci-maintainer`. It never reverts or merges anything. It is the owner's: the endpoint refuses anybody else, and the button is hidden for one. A second click reuses the tracker the first filed; it files nothing twice. Which checks, since when and the fix under way are in Details.
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
+- **Run producers less often** / **Run producers more often**, the advice's own button beside the sentence, only while the advice moves producers and no cool-down holds. One click applies the whole plan — every movable producer one step — and the sentence then says to wait for the effect. It is the owner's, like any change of how often a producer runs. What it did is in the change log in Details, and can be undone there.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
 - **Request upgrade**, a button under the sentence, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
@@ -217,15 +218,17 @@ The hive writes it from the numbers the panel shows, at the first reading after 
 - The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written. An hour whose only reading came from a board still stale or restoring says nothing about open work: the count is held rather than written as 0, as the panel holds its numbers for the same states.
 - An hour in which the hive restarted says "The hive restarted." An hour in which the base branch failed its checks, or the forge request budget was used up (the API budget in critical mode), names that too, even if it cleared before the hour ended.
 - Each hour is written once. The entries are kept in `/data/flow-history.json` for as long as the rest of the flow history (48 hours), so a restart neither loses nor repeats one.
-- Every entry ends with the hour's changes from the change log below, such as "Changed: quality from 3h to 4h, by the owner." Several changes are separated by semicolons, and an hour without one says "Nothing changed."
+- Every entry ends with the hour's changes from the record below, such as "Changed: quality from 3h to 4h, by the owner." Several changes are separated by semicolons, and an hour without one says "Nothing changed."
 
-## The change log
+## What changed in the hour
 
-Every change to a producer's cadence or to a flow target is written where the setting is saved, whoever made it: the owner in the cadence dialog or the Flow panel's targets, the hive when the owner applies a flow-balance suggestion, and drain mode pausing or restoring a producer.
+Every change to a producer's cadence or to a flow target is written where the setting is saved, whoever made it: the owner in the cadence dialog or the Flow panel's targets, the hive when the owner applies a suggestion or the panel's advice (and the owner again when an entry of the change log below is undone), and drain mode pausing or restoring a producer.
 Each record says what changed, from what to what, who changed it and when: "quality from 3h to 4h, by the owner", "scanner from 15m to 1h, by the hive", "scanner from 1h to pause, by drain mode".
 A flow target says its own name and "none" for a value not set: "minimum merges per hour from none to 20, by the owner".
-The records are kept in `/data/flow-history.json` with the rest of the flow history (48 hours), listed under Details newest first, and drawn on by the hourly entry above.
-Applying a suggestion with one click, Undo and Auto are not part of this.
+The records are kept in `/data/flow-history.json` with the rest of the flow history (48 hours) and serve the hourly entries above; each entry carries its hour's changes in its `changes` field.
+A cadence template applied in bulk is not itemized — it moves every producer at once, and the audit line (`config_governor_cadence_template`) names it.
+
+This record is the hourly summary's. The plans the panel's Apply moved, and their Undo, are [the change log](#the-change-log) below, kept separately for undo; the two name the same moves differently, and only this one feeds the hourly entries.
 
 The entry can also be sent through the [notification channels](notifications.md#hourly-flow-summary) that are set up.
 That is off by default, and set in **Settings → Notifications**, not on the card.
@@ -263,7 +266,17 @@ governor:
 
 Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
 
-The panel saves through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
+## The change log
+
+Every applied plan is recorded: who asked for it, which producer in which governor mode, from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first. It is kept for 30 days, but the board's answer carries only the last 7 days of it, so Details shows a week and no more; what is older stays stored, out of sight and without an Undo.
+
+- Each entry has one **Undo**. Undo puts the from-values back, one click, and it is the owner's like the apply. It starts the cool-down too, as any change of how often a producer runs does.
+- Undo is refused when somebody changed a value since the apply, and the refusal says which producer now runs what: quietly putting back an older value would discard their change.
+- An entry says who undid it. Nothing is undone twice.
+
+The panel's button applies through `POST /api/flow-balance/apply` with the plan's `id`; `POST /api/flow-balance/undo` with an entry's `id` puts it back. Both are owner-only, audited (`flow_balance_apply`, `flow_balance_undo`) and refused with `409` when the id is stale — the hive no longer stands behind that plan, or a value moved since. The entries also ride the `changes` field of the `flow.control` block.
+
+The panel saves its settings through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
 Its numbers are the `flow.control` block of `GET /api/stage-tracker`, whose field-level shape is in [the API reference](api-reference/dashboard-misc.md).
 
 ## How the advice is made

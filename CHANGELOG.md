@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.516.1)
+
+### Changed
+
+- No code compares a workflow's name with `hive-default` any more; it asks what the workflow declares. Nothing changes for repositories on hive-default. In the Activity Monitor, a repository bound to an unedited copy of hive-default is now drawn exactly like one on hive-default, without a workflow badge. The new setting `workflow.unbound_path` (default `true`) can be set to `false` to run repositories with no workflow of their own through the built-in hive-default file, as a bound repository runs its workflow ([#28655](https://github.com/hivecommons/hive/issues/28655)).
+
+### Fixed
+
+- Claude token totals no longer count the same API message several times: expect Claude tokens, estimated cost and budget use to drop (by roughly half on the hive this was measured on), and review token budgets that were set against the old numbers. Spend in the open budget window can read as zero once, right after the upgrade. The report-only ccusage comparison also keeps agents such as `scanner-2` and `ci-maintainer` apart, and Hive's own per-agent rows re-attribute the same way: sessions in a numbered or dashed agent's tree that were counted under the first part of the name (`scanner-2` as `scanner`) now count under the agent that owns the tree ([#26111](https://github.com/hivecommons/hive/issues/26111)).
+- A relay scanner's workspace no longer keeps every checkout it ever worked: with `HIVE_RELAY_RETIRE_CHECKOUTS=1`, set by the generated task-pod ConfigMap of the brokered relay manifests (and honoured by both the relay and the task-pod runner that owns every checkout there), a checkout is removed after a task exit once it provably holds nothing that is not pushed (clean tree, no ignored file, no file hidden by a skip-worktree or assume-unchanged mark, no gitlink or initialized submodule holding a repository of its own, no stash, every commit on a remote, no linked worktree, and no running task, parked task, parallel fix session or preempting fix still on it — a task pod's keep set keyed on the repository the task works, the fix repository of a #28829 fix-repo task rather than the issue's), so the disk a relay fills stops growing without end ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+- The hive re-runs an optional check once when its own agents found the failure was a network or runner problem, instead of holding the merge until a person re-runs it ([#29147](https://github.com/hivecommons/hive/issues/29147)).
+- The stall fallback no longer adds `needs-human` while the build jobs before a required check are still running ([#29146](https://github.com/hivecommons/hive/issues/29146)), or to a pull request the board has not read again since a restart ([#29192](https://github.com/hivecommons/hive/issues/29192)).
+- A pull request on a branch the hive did not write that conflicts with its base is now carried on in the hive's own pull request after `hub.pr_copy_after`, without waiting for a worker's "not writable" report; the clock counts from when it began to conflict, so a push that leaves the conflict no longer restarts it, a conflict back within a day goes on from the earlier time, and the hive waits while the author is online ([#29180](https://github.com/hivecommons/hive/issues/29180)).
+- A pull request the merge gate holds on a failed or cancelled optional run no longer reads "In the merge queue: it is ready". The row names the run and is on the waiting list, as on the Overview card ([#29193](https://github.com/hivecommons/hive/issues/29193)).
+- A security-flagged fork pull request no longer promises that the hive updates its branch or takes it over. The row and the hive's comment name the flag, and the row shows whether the author's relay is online ([#29176](https://github.com/hivecommons/hive/issues/29176)).
+
+### Security
+
+- The widening walk that repairs an agent's world-writable inference HOME (`ensureWorldWritable`) now runs its directory reads and chmods through an `os.Root` pinned at the tree root, closing the rename race that let an agent swap a walked entry for a symlink between the walk's type check and the chmod and aim the hive's privileged `chmod 0666/0777` at any file the hive user can reach ([#29219](https://github.com/hivecommons/hive/issues/29219)); a won race can now at worst widen another entry inside the agent's own tree, the same descriptor discipline the permissions watcher's `pinEntry` already follows.
+
 ## 2026-12-31 (v6.516.0)
 
 ### Added

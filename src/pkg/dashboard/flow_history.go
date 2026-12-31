@@ -474,18 +474,6 @@ func (h *flowHistory) ChangesBetween(from, to time.Time) []autobalance.FlowChang
 	return out
 }
 
-// Changes lists the changes of the last day, newest first.
-func (h *flowHistory) Changes(now time.Time) []autobalance.FlowChange {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	since := now.Add(-flowSeriesSpan)
-	var out []autobalance.FlowChange
-	for i := len(h.changes) - 1; i >= 0 && !h.changes[i].At.Before(since); i-- {
-		out = append(out, h.changes[i])
-	}
-	return out
-}
-
 // flowHistoryOnce is the server's sampled history and the guard that loads the
 // flow history once.
 type flowHistoryOnce struct {
@@ -494,6 +482,9 @@ type flowHistoryOnce struct {
 	// record is the long record the Flow card is narrowed with
 	// (hivecommons/hive#28911).
 	record *autobalance.FlowRecorder
+	// changes is the Flow panel's change log: what its Apply moved, who
+	// asked and why, kept for undo (hivecommons/hive#28692, plan step 2).
+	changes *autobalance.FlowChangeLog
 	// filters is what each account narrowed the Flow card to (flow_filter.go).
 	filters flowFilterStore
 	usual   flowUsualCache
@@ -528,6 +519,14 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		// The change log sits beside the history file, not in the record's own
+		// directory: it is the panel's undo memory, not a series the card is
+		// narrowed with.
+		changeDir := ""
+		if path != "" {
+			changeDir = filepath.Dir(path)
+		}
+		s.flow.changes = autobalance.OpenFlowChangeLog(changeDir)
 		record := s.flow.record
 		s.flow.history.opened = func(e flowOpenedIssue) {
 			record.NoteOpened(autobalance.FlowEvent{Key: flowRecordKey("issue", e.Repo, e.Number), Repo: e.Repo, At: e.OpenedAt}, time.Now())

@@ -17,20 +17,25 @@ const ChangesFirstReason = "a reviewer asked for changes, so the question for a 
 // the self-merge hold the question placed until a review approves
 // (BlocksSelfMerge).
 //
-// It leaves alone a head somebody rejected, and one whose fix cycle is spent:
-// the hive has no further fix to ask for, so the person is asked. So does a
-// question the operator escalated (SelfAuthoredDecisionPolicy=escalate,
-// Aggregate.DecisionEscalated) or the reviewer marked high risk
-// (Aggregate.DecisionRiskHigh): those are a person's by an explicit ruling,
-// ahead of any change a sibling perspective wants.
+// Every perspective's change request counts, whatever its findings are rated.
+// On its own a request with only low findings on a pull request the hive did
+// not write is notes and does not hold the head (NonBlockingChangeRequest).
+// Beside a question for a person it does: the head stops either way, so it is
+// changed before anybody is asked. A question the reviewer marked high risk, or
+// one the operator escalates (SelfAuthoredDecisionPolicy=escalate), waits the
+// same way and stays a person's once the new head has passed review.
 //
-// AggregateReports ends with it and Normalize starts with it, so a verdict
-// recorded before the rule existed reads the same as a fresh one.
+// It leaves alone a head somebody rejected, and one whose fix cycle is spent:
+// the hive has no further fix to ask for, so the person is asked.
+//
+// AggregateReports ends with it and Normalize starts with it, so a stored
+// verdict reads the same as a fresh one. One stored before NotedChangeRequests
+// existed gains its low-rated requests when its reports are next collected.
 func changesFirst(a Aggregate) Aggregate {
-	if a.Verdict != VerdictRequiresHuman || FixCycleCapReached(a) || a.DecisionEscalated || a.DecisionRiskHigh {
+	if a.Verdict != VerdictRequiresHuman || FixCycleCapReached(a) {
 		return a
 	}
-	asked := false
+	asked := len(a.NotedChangeRequests) > 0
 	for _, v := range a.Perspectives {
 		switch v {
 		case VerdictReject:
@@ -49,6 +54,9 @@ func changesFirst(a Aggregate) Aggregate {
 	a.DecisionRequested = false
 	a.DecisionQuestion = ""
 	a.Perspectives = maps.Clone(a.Perspectives)
+	for _, p := range a.NotedChangeRequests {
+		a.Perspectives[p] = VerdictChangesRequested
+	}
 	markRequiresHumanPerspectivesAsChangesRequested(&a)
 	a.Reasons = append(slices.Clone(a.Reasons), ChangesFirstReason)
 	sortReasons(a.Reasons)

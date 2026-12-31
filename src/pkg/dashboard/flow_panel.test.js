@@ -13,12 +13,12 @@ const answer = control => ({
   open_issues: 31, open_prs: 53, health: { moving: 49 }, merged: { velocity_series: [20, 22, 24] },
   flow: { produced_series: [9, 12], moving_series: [44, 47], control: Object.assign({
     enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, in_work_max: 90, waiting_for_person_max: 10 },
-    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.', source: '138 rows the hive can move now, from the activity monitor. The limit is 90.' },
+    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90.', source: '138 rows the hive can move now, from the activity monitor. The limit is 90.' },
     by_producers: 8, by_people: 4, by_unknown: 0,
     stages: { ready: 3, working: 9, ci: 12, review: 21, merging: 4, person: 6, stuck: 2 }, open_series: [80, 84],
     merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5,
     advice: { state: 'slower', line: 'Run the producers one step less often.', limit: { stage: 'review', count: 21, line: 'Review: 21 changes are in review.' },
-      changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h', reason: 'x' }] },
+      id: 'abc123', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h', reason: 'x' }] },
   }, control) },
 });
 
@@ -26,7 +26,7 @@ test('the top level is four numbers, one sentence and one switch, with no target
   const v = panel.view(answer());
   assert.deepEqual([v.produced, v.working, v.open, v.merged], ['12 per hour', '49 in work', '84 items', '24 per hour']);
   assert.equal(v.mergedOutside, false);
-  assert.equal(v.say, 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.');
+  assert.equal(v.say, 'Too much in work: 138 items against a limit of 90.');
   assert.deepEqual(v.lines, { produced: [9, 12], working: [44, 47, 49], open: [80, 84, 84], merged: [20, 22, 24] });
 
   const top = panel.markup().split('<details')[0];
@@ -40,8 +40,8 @@ test('the top level is four numbers, one sentence and one switch, with no target
   // "Beside the sentence" starts at the sentence: the filters' Show all is
   // above it and not an action on the sentence.
   const beside = (state.split('data-flow="say"')[1] || '');
-  assert.ok((state.match(/<button/g) || []).length <= 3, 'the card itself: Show all, Start a fix and Request upgrade, each hidden until it applies');
-  assert.ok((beside.match(/<button/g) || []).length <= 2, 'beside the sentence: Start a fix and Request upgrade, each hidden until it applies');
+  assert.ok((state.match(/<button/g) || []).length <= 4, 'the card itself: Show all, the advice\'s Apply, Start a fix and Request upgrade, each hidden until it applies');
+  assert.ok((beside.match(/<button/g) || []).length <= 3, 'beside the sentence: the advice\'s Apply, Start a fix and Request upgrade, each hidden until it applies');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
   assert.equal(count(/<select/g), 4, 'and no other');
@@ -114,6 +114,37 @@ test('no numbers yet is a dash, never 0, and off still says how things are', () 
   const off = panel.view(answer({ enabled: false, advice: undefined, say: { line: 'On target. Nothing needs you.' } }));
   assert.equal(off.enabled, false);
   assert.equal(off.say, 'On target. Nothing needs you.');
+  assert.equal(off.apply, null, 'no button without an advice');
+});
+
+// The advice's one button and the change log it feeds (plan step 2): the
+// button carries the suggestion the sentence no longer spells out.
+test('the advice\'s button: one beside the sentence, only with a plan to apply', () => {
+  const v = panel.view(answer());
+  assert.deepEqual(v.apply, { id: 'abc123', words: 'Run producers less often' });
+  assert.equal(panel.view(answer({ advice: { state: 'faster', id: 'def456', changes: [{ agent: 'quality', mode: 'busy', from: '4h', to: '3h' }] } })).apply.words, 'Run producers more often');
+  // Nothing to apply, or no id the hive stands behind: no button.
+  for (const advice of [undefined, { state: 'steady', line: 'Within the targets.' }, { state: 'slower', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] }, { state: 'slower', id: 'abc123', changes: [] }]) {
+    assert.equal(panel.view(answer({ advice })).apply, null, String(advice && advice.state));
+  }
+  // The button is the whole hive's: a narrowed card does not offer it.
+  assert.equal(panel.filtered(answer(), narrowed(), { repo: 'acme/buzzsaw' }).apply, null);
+});
+
+test('the change log: who asked, what moved, from, to, and whether it was undone', () => {
+  const log = { changes: [
+    { id: 'e2', at: '2026-12-31T10:00:00Z', who: 'local', why: '8 items are in work, the target is at most 3.', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] },
+    { id: 'e1', at: '2026-12-31T09:00:00Z', who: 'local', changes: [{ agent: 'quality', mode: 'busy', from: '2h', to: '3h' }, { agent: 'scanner', mode: 'busy', from: '1h', to: '2h' }], undone: true, undone_by: 'local' },
+  ] };
+  const v = panel.view(answer(log));
+  const clock = iso => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  assert.deepEqual(v.changes.map(c => c.words), [
+    'local changed quality in busy from 3h to 4h, ' + clock('2026-12-31T10:00:00Z') + '.',
+    'local changed quality in busy from 2h to 3h, scanner in busy from 1h to 2h, ' + clock('2026-12-31T09:00:00Z') + '.',
+  ]);
+  assert.equal(v.changes[0].why, '8 items are in work, the target is at most 3.');
+  assert.deepEqual([v.changes[0].undone, v.changes[1].undone, v.changes[1].undoneBy], [false, true, 'local']);
+  assert.deepEqual(panel.view(answer({ changes: [] })).changes, [], 'nothing applied, no log');
 });
 
 test('targets: empty is the default, and a wrong number is refused with a plain sentence', () => {
@@ -370,18 +401,6 @@ test('Your turn says nothing before the hive sent it, and an empty list is a lis
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });
 
-test('the change log is in Details, newest first, and no heading without changes (#28750)', () => {
-  const changes = [
-    { at: '2026-12-30T15:20:00Z', what: 'scanner', from: '15m', to: '1h', by: 'hive', line: 'scanner from 15m to 1h, by the hive' },
-    { at: '2026-12-30T14:20:00Z', what: 'quality', from: '3h', to: '4h', by: 'owner', line: 'quality from 3h to 4h, by the owner' },
-  ];
-  const details = panel.view(answer({ changes })).details;
-  const at = details.indexOf('What changed, newest first:');
-  assert.ok(at >= 0, 'a heading before the changes');
-  assert.deepEqual(details.slice(at + 1), changes.map(c => c.line));
-  assert.ok(!panel.view(answer()).details.includes('What changed, newest first:'), 'no heading without changes');
-});
-
 test('the hourly summaries are in Details, newest first, and the card has no control for sending them (#28750)', () => {
   const hours = [
     { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
@@ -393,26 +412,6 @@ test('the hourly summaries are in Details, newest first, and the card has no con
   assert.deepEqual(details.slice(at + 1), hours.map(h => h.line));
   assert.ok(!panel.view(answer()).details.includes('Hour by hour, newest first:'), 'no heading without entries');
   assert.doesNotMatch(panel.markup(), /flow_summary|flowSummary|notif/i);
-});
-
-// The steady state after a day: both lists are in Details, and each heading
-// stands over its own lines, the change log after the hourly entries.
-test('the change log follows the hourly entries in Details, each under its own heading (#28750)', () => {
-  const hours = [
-    { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
-    { start: '2026-12-30T14:00:00Z', line: '14:00 to 15:00 UTC: 22 merged, on target.' },
-  ];
-  const changes = [
-    { at: '2026-12-30T15:20:00Z', what: 'scanner', from: '15m', to: '1h', by: 'hive', line: 'scanner from 15m to 1h, by the hive' },
-    { at: '2026-12-30T14:20:00Z', what: 'quality', from: '3h', to: '4h', by: 'owner', line: 'quality from 3h to 4h, by the owner' },
-  ];
-  const details = panel.view(answer({ hours, changes })).details;
-  const atHours = details.indexOf('Hour by hour, newest first:');
-  const atChanges = details.indexOf('What changed, newest first:');
-  assert.ok(atHours >= 0, 'a heading before the hourly entries');
-  assert.ok(atChanges > atHours, 'the change log heading comes after it');
-  assert.deepEqual(details.slice(atHours + 1, atChanges), hours.map(h => h.line), 'the hourly entries under their heading');
-  assert.deepEqual(details.slice(atChanges + 1), changes.map(c => c.line), 'the change lines under theirs');
 });
 
 // The menu's Throughput chip and the card read one number (health.moving) and
@@ -953,12 +952,14 @@ test('a red base branch: the sentence, the button and what Details says', () => 
   const narrowed = panel.filtered(answer(), { view: { series: {}, say: { line: 'Review is the limit.', source: 'x' } }, produced: 2, open: 9, working: 4, merged: 1, queue: { change: 0 } }, { repo: 'acme/console' });
   assert.equal(narrowed.startFix, false);
 
-  // Two actions sit beside the sentence: this change's Start a fix and the
-  // Request upgrade button the upgrade half put there (#28888). Each is the
-  // owner's: the endpoints refuse anybody else.
+  // Three actions sit beside the sentence: the advice's Apply (plan step 2),
+  // this change's Start a fix and the Request upgrade button the upgrade half
+  // put there (#28888). Each is the owner's: the endpoints refuse anybody
+  // else, and the sentence's subject picks the one that shows.
   const beside = panel.markup().split('data-flow="say"')[1] || '';
   assert.match(beside, /data-flow-start-fix[^>]*>Start a fix</);
   const actions = beside.split('<section')[0];
   assert.match(actions, /data-flow-upgrade[^>]*>Request upgrade</);
-  assert.equal((actions.match(/<button/g) || []).length, 2, 'the fix and upgrade buttons beside the sentence, nothing else');
+  assert.match(actions, /data-flow-apply[^>]*hidden></);
+  assert.equal((actions.match(/<button/g) || []).length, 3, 'the apply, fix and upgrade buttons beside the sentence, nothing else');
 });
