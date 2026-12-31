@@ -1,0 +1,489 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/hivenews"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// hiveNewsFixture is a server whose status, tracker rows and merged ledger
+// hold one day of work in a public and a private repository.
+func hiveNewsFixture(t *testing.T, end time.Time) *Server {
+	t.Helper()
+	t.Setenv("HIVE_PUBLIC_REPOS", "myorg/repo1")
+	old := hiveNewsDir
+	hiveNewsDir = filepath.Join(t.TempDir(), "hive-news")
+	t.Cleanup(func() { hiveNewsDir = old })
+	isolateMergedLedger(t)
+	s := newTestServer()
+	s.deps = testDeps(t)
+	s.status = &StatusPayload{Repos: []FrontendRepo{{Name: "repo1", Full: "myorg/repo1"}, {Name: "repo2", Full: "myorg/repo2"}, {Name: "quiet", Full: "myorg/quiet"}}}
+	in, before := end.Add(-time.Hour), end.Add(-30*time.Hour)
+	after := end.Add(time.Hour)
+	s.stageTrackerBuildFn = func(*StatusPayload, *stagelabels.Store, time.Time) StageTrackerResponse {
+		return StageTrackerResponse{Items: []StageTrackerItem{
+			{Repo: "myorg/repo1", Number: 10, Kind: "pr", Title: "✨ Dark theme", UpdatedAt: &in},
+			{Repo: "myorg/repo1", Number: 11, Kind: "pr", Title: "✨ Not touched today", UpdatedAt: &before},
+			{Repo: "myorg/repo2", Number: 12, Kind: "issue", Title: "Secret plan", Labels: []string{"kind/bug"}, CreatedAt: &in},
+			{Repo: "myorg/repo2", Number: 13, Kind: "issue", Title: "Old report", CreatedAt: &before, UpdatedAt: &in},
+			{Repo: "myorg/repo2", Number: 14, Kind: "issue", Title: "Next day's plan", CreatedAt: &after},
+		}}
+	}
+	for _, e := range []MergedLedgerEntry{
+		{Repo: "myorg/repo1", Number: 1, Title: "🐛 Fix the footer", URL: "https://forge.test/1", MergedAt: in},
+		{Repo: "myorg/repo2", Number: 2, Title: "🔒 Hide the list", MergedAt: end.Add(-24 * time.Hour)},
+		{Repo: "myorg/repo1", Number: 3, Title: "Next day", MergedAt: end},
+		{Repo: "myorg/repo1", Number: 4, Title: "Day before", MergedAt: before},
+	} {
+		s.mergedLedger().Record(e, end)
+	}
+	return s
+}
+
+func getNews(t *testing.T, s *Server, path string, into any) int {
+	t.Helper()
+	s.mux = http.NewServeMux()
+	registerHiveNewsRoutes(s)
+	rr := httptest.NewRecorder()
+	s.mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+	if into != nil {
+		if err := json.Unmarshal(rr.Body.Bytes(), into); err != nil {
+			t.Fatalf("GET %s: %v: %s", path, err, rr.Body.String())
+		}
+	}
+	return rr.Code
+}
+
+// The edition is made from the merged ledger and the tracker, for exactly
+// the window, and is served after a restart from the same directory.
+func TestHiveNewsPublishesFromTheHivesRecords(t *testing.T) {
+	now := time.Now()
+	due := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	s := hiveNewsFixture(t, due)
+	s.deps.Config.Dashboard.News.PublishAt = "00:00"
+	p := hiveNewsPublisher(s)
+	p.Now = func() time.Time { return due.Add(time.Hour) }
+
+	var empty hiveNewsResponse
+	if code := getNews(t, s, "/api/news", &empty); code != http.StatusOK || !empty.Enabled || empty.Edition != nil || empty.Archive == nil {
+		t.Fatalf("before the first edition: %d %+v", code, empty)
+	}
+	if got := p.PublishDue(context.Background()); len(got) == 0 || got[0] != due.Format(hivenews.DateLayout) {
+		t.Fatalf("published %v", got)
+	}
+	var news hiveNewsResponse
+	if code := getNews(t, s, "/api/news", &news); code != http.StatusOK || news.Edition == nil {
+		t.Fatalf("no edition served: %d", code)
+	}
+	e := news.Edition
+	// Issue 14 was created after the window's end, so it waits for the next
+	// edition instead of being told on two consecutive days.
+	if want := (hivenews.Counts{Merged: 2, Open: 1, Reported: 1}); e.Counts != want || e.GeneratedFrom != 4 {
+		t.Fatalf("counts = %+v from %d items, want %+v from 4", e.Counts, e.GeneratedFrom, want)
+	}
+	private := map[string]bool{}
+	for _, r := range e.Repos {
+		private[r.Repo] = r.Private
+	}
+	if len(private) != 3 || private["myorg/repo1"] || !private["myorg/repo2"] || !private["myorg/quiet"] || !e.HasPrivate {
+		t.Fatalf("repositories drawn on = %v, has private %v", private, e.HasPrivate)
+	}
+	for _, story := range e.Stories {
+		if story.Private != (story.Repos[0] == "myorg/repo2") {
+			t.Fatalf("story %q of %v has private %v", story.Headline, story.Repos, story.Private)
+		}
+	}
+	var day hivenews.Edition
+	if code := getNews(t, s, "/api/news/"+strings.ReplaceAll(e.Date, "-", "/"), &day); code != http.StatusOK || day.Headline != e.Headline {
+		t.Fatalf("day route: %d %q", code, day.Headline)
+	}
+	// Both routes draw every story's picture; the stored edition keeps none
+	// (hivecommons/hive#28912).
+	for name, served := range map[string]*hivenews.Edition{"newest": e, "day": &day} {
+		if served.Art == nil || len(served.Art.Pictures) != len(served.Stories) || len(served.Art.Signs) != len(served.Themes) {
+			t.Fatalf("%s route pictures = %+v", name, served.Art)
+		}
+	}
+	if stored, err := hivenews.NewStore(hiveNewsDir).Get(e.Date); err != nil || stored.Art != nil {
+		t.Fatalf("stored edition: %v, pictures %+v", err, stored.Art)
+	}
+}
+
+// Search reaches every stored edition, newest first, and each result says
+// the edition and story it opens (#28899).
+func TestHiveNewsSearchAcrossEditions(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	mk := func(date, headline string) hivenews.Edition {
+		return hivenews.Edition{Version: hivenews.SchemaVersion, Date: date, Headline: headline,
+			Stories: []hivenews.Story{{ID: "story-1", Headline: headline,
+				Summary: "1 change finished: myorg/repo1#1",
+				Items:   []hivenews.Item{{Repo: "myorg/repo1", Number: 1, State: hivenews.StateMerged, Title: headline}}}}}
+	}
+	store := hivenews.NewStore(hiveNewsDir)
+	for _, e := range []hivenews.Edition{
+		mk("2026-12-30", "✨ Search every edition"),
+		mk("2026-12-29", "🐛 Unrelated docker fix"),
+	} {
+		if err := store.Publish(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var resp hiveNewsSearchResponse
+	if code := getNews(t, s, "/api/news/search?q=edition", &resp); code != http.StatusOK {
+		t.Fatalf("search: %d", code)
+	}
+	if resp.Query != "edition" || len(resp.Results) != 1 {
+		t.Fatalf("resp = %+v", resp)
+	}
+	r := resp.Results[0]
+	if r.EditionDate != "2026-12-30" || r.StoryID != "story-1" || r.Headline != "✨ Search every edition" {
+		t.Fatalf("result = %+v", r)
+	}
+	if len(r.MatchedNames) != 1 || r.MatchedNames[0] != "myorg/repo1#1" {
+		t.Fatalf("matched names = %v", r.MatchedNames)
+	}
+	// A query that matches nothing answers an empty list, not an error.
+	if code := getNews(t, s, "/api/news/search?q=nothing", &resp); code != http.StatusOK || len(resp.Results) != 0 || resp.Results == nil {
+		t.Fatalf("no matches: %d %+v", code, resp)
+	}
+}
+
+func TestHiveNewsRoutesRefuse(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	for path, want := range map[string]int{
+		"/api/news/2026/02/30": http.StatusBadRequest,
+		"/api/news/2026/1/xx":  http.StatusBadRequest,
+		"/api/news/2020/01/01": http.StatusNotFound,
+	} {
+		if got := getNews(t, s, path, nil); got != want {
+			t.Errorf("GET %s = %d, want %d", path, got, want)
+		}
+	}
+	off := false
+	s.deps.Config.Dashboard.News.Enabled = &off
+	var news hiveNewsResponse
+	if code := getNews(t, s, "/api/news", &news); code != http.StatusOK || news.Enabled {
+		t.Fatalf("switched off: %d %+v", code, news)
+	}
+	if got := getNews(t, s, "/api/news/2020/01/01", nil); got != http.StatusNotFound {
+		t.Fatalf("a day while switched off = %d", got)
+	}
+	if got := getNews(t, s, "/api/news/search?q=x", nil); got != http.StatusNotFound {
+		t.Fatalf("search while switched off = %d", got)
+	}
+}
+
+// Until the hive has read its repositories it does not know the open work,
+// so it publishes nothing rather than an edition that can never be corrected.
+func TestHiveNewsWaitsForTheFirstStatus(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	s.status = nil
+	if got := hiveNewsPublisher(s).PublishDue(context.Background()); got != nil {
+		t.Fatalf("published %v without a status", got)
+	}
+}
+
+func TestHiveNewsSectionIsWired(t *testing.T) {
+	html := indexHTML(t)
+	for _, want := range []string{
+		`data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span>`,
+		`id="hive-news-section" data-dashboard-section="hive-news-section"`,
+		`'activity-monitor-section','hive-news-section','knowledge-section'`,
+		`'hive-news-section': { title: '📰 Hive News', summary: 'daily summary' }`,
+		`'hive-news-section': { heading: 'Hive News', help:`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html is missing %q", want)
+		}
+	}
+}
+
+// The page is drawn from an edition with escaped text and web links only, a
+// refresh with the same edition draws nothing, and a past day stays open.
+func TestHiveNewsPage(t *testing.T) {
+	html := indexHTML(t)
+	block := indexSliceBetween(t, html, "    // ---- Hive News (hivecommons/hive#28901)", "    // ---- end Hive News")
+	runNodeScript(t, `
+const assert = require('node:assert/strict');
+`+jsFunc(t, html, "esc")+`
+const els = {};
+let draws = 0;
+const host = { _h: '', get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; draws++; } };
+els['hive-news'] = host; els['hive-news-section'] = { hidden: false };
+const nav = { hidden: false };
+// hiveNewsStyle adds /hive-news.css through createElement/head; the stub
+// records the ask so the test can pin that the sheet is requested once.
+const made = [];
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.formatDashboardDateTime = v => String(v);
+global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
+const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
+global.hiveNewsView = () => {}; global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
+const story = (id, over) => Object.assign({ id, theme: 'fix', headline: id + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, items: [{ repo: 'o/r', number: 1, title: 'T', url: 'https://forge.test/1', state: 'merged' }] }, over);
+const art = { pictures: { s0: '<svg id="p0"></svg>' }, signs: { fix: '<svg id="sign-fix"></svg>' }, sources: { s0: 'Measured <i>' } };
+const edition = date => ({ date, art, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
+  lead: 's0', highlights: ['s1'], themes: [{ theme: 'fix', title: 'Problems and fixes', stories: ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'] }],
+  repos: [{ repo: 'o/r', counts: { merged: 1 }, stories: ['s0', 's9'] }, { repo: 'o/quiet', counts: {}, stories: [] }],
+  stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n))) });
+const archive = ['2026-12-30', '2026-12-29', '2025-11-02'].map(date => ({ date, headline: 'Head ' + date }));
+let newest = '2026-12-30', list = archive;
+global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { enabled: true, edition: edition(newest), archive: list } : edition(p.slice('/api/news/'.length).replace(/\//g, '-')) });
+`+block+`
+(async () => {
+  await hiveNewsLoad();
+  assert.equal(made.length, 1, 'the news stylesheet is asked for once');
+  assert.equal(made[0]._h, '/hive-news.css', 'the stylesheet is the served hive-news sheet');
+  const out = host.innerHTML;
+  assert.ok(out.includes('Generated from 9 items at c'), 'the edition says what it was made from');
+  assert.ok(out.includes('s0 &lt;b&gt;') && !out.includes('<b>'), 'text is escaped');
+  assert.ok(!out.includes('javascript:') && out.includes('href="https://forge.test/1"'), 'only web links are links');
+  assert.equal(out.split('🔒 private').length - 1, 1);
+  for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
+  assert.equal(out.split('<svg id="p0"></svg>').length - 1, 1, 'the story carries its picture');
+  assert.ok(out.includes('<svg id="sign-fix"></svg>Problems and fixes'), 'the section heading carries its sign');
+  assert.ok(out.includes('How we know</strong> Measured &lt;i&gt;'), 'a comparison shows its source, escaped');
+  assert.ok(out.includes('Show 2 more stories'));
+  assert.ok(out.includes('No news from: quiet.'));
+  // The archive's folds are pinned by their data-keep keys, not their labels:
+  // hiveNewsDate renders the month name through formatDashboardDateTime, which
+  // this test stubs as a pass-through (5ced1222), so the label text is not the
+  // month name here.
+  assert.deepEqual([...out.matchAll(/<details[^>]*data-keep="news:archive:([^"]*)"[^>]* open>/g)].map(m => m[1]), ['2026', '2026-12'], 'the archive opens at the edition on the page');
+  assert.ok(summaries['hive-news-section'].endsWith('Head 2026-12-30'));
+
+  await hiveNewsLoad();
+  assert.equal(draws, 1, 'a refresh with the same edition draws nothing');
+  await hiveNewsOpen('2026-12-29');
+  assert.equal(_hiveNews.shown, '2026-12-29');
+  newest = '2026-12-31'; list = [{ date: newest, headline: 'New' }].concat(archive);
+  await hiveNewsLoad();
+  assert.equal(_hiveNews.shown, '2026-12-29', 'a reader of a past day keeps it when a new edition is out');
+  assert.equal(draws, 2);
+  await hiveNewsOpen('2026-12-31');
+  await hiveNewsLoad();
+  assert.equal(draws, 3);
+  await hiveNewsOpen('../x');
+  assert.equal(draws, 3);
+
+  hiveNewsShow(null);
+  const before = draws;
+  hiveNewsShow(null);
+  assert.equal(draws, before, 'before the first edition a refresh draws nothing either');
+  assert.ok(host.innerHTML.includes('There is no edition yet'));
+
+  // Search (#28899): the box above the page lists matching stories from
+  // every stored edition, and a result opens its story in its edition.
+  els['hive-news-search'] = { value: ' docker ' };
+  const resultsBox = { hidden: true, innerHTML: '' };
+  els['hive-news-results'] = resultsBox;
+  const searchCount = { textContent: '' };
+  els['hive-news-search-count'] = searchCount;
+  const pageFetch = global.fetch;
+  global.fetch = async p => ({ ok: true, json: async () => p.indexOf('/api/news/search') === 0 ? {
+    query: 'docker', results: [
+      { edition_date: '2026-12-30', story_id: 's1', headline: 'D <b>', snippet: 'S', matched_names: ['o/r#2'] },
+      { edition_date: '2026-12-29', story_id: 's2', headline: 'H', snippet: 'S2' }
+    ] } : { enabled: true, edition: edition(newest), archive: list } });
+  await hiveNewsSearch();
+  assert.ok(resultsBox.innerHTML.includes('hive-news-result'), 'results are drawn');
+  assert.ok(resultsBox.innerHTML.includes('D &lt;b&gt;'), 'result text is escaped');
+  assert.ok(resultsBox.innerHTML.includes('data-action="hiveNewsOpenStory" data-arg0="2026-12-30" data-arg1="s1"'), 'a result opens its story in its edition');
+  assert.equal(resultsBox.hidden, false);
+  assert.equal(searchCount.textContent, '2 stories');
+  global.fetch = pageFetch;
+  await hiveNewsOpenStory('2026-12-29', 's2');
+  assert.equal(_hiveNews.shown, '2026-12-29', 'opening a result shows its edition');
+  // From the Feed, a result of the day that is already open shows the Newspaper.
+  const viewBefore = global.hiveNewsView;
+  let switched = '';
+  global.hiveNewsView = v => { switched = v; };
+  await hiveNewsOpenStory('2026-12-29', 's2');
+  assert.equal(switched, 'paper', 'a result opened from the Feed switches to the Newspaper');
+  global.hiveNewsView = viewBefore;
+  // An emptied box hides the results again.
+  els['hive-news-search'].value = '';
+  await hiveNewsSearch();
+  assert.equal(resultsBox.hidden, true);
+  assert.equal(searchCount.textContent, '');
+  global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
+  await hiveNewsLoad();
+  assert.ok(els['hive-news-section'].hidden && nav.hidden, 'switched off, the section and its menu entry go');
+})().catch(err => { console.error(err); process.exit(1); });
+`)
+}
+
+// The Feed has what was recorded after the newest edition on top, without
+// asking a code host, and pages back through the editions.
+func TestHiveNewsFeedRoute(t *testing.T) {
+	now := time.Now()
+	due := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	s := hiveNewsFixture(t, due)
+	s.deps.Config.Dashboard.News.PublishAt = "00:00"
+	p := hiveNewsPublisher(s)
+	p.Now = func() time.Time { return due.Add(time.Hour) }
+	if got := p.PublishDue(context.Background()); len(got) == 0 {
+		t.Fatal("nothing published")
+	}
+	var first, second hivenews.FeedPage
+	if code := getNews(t, s, "/api/news/feed?limit=2", &first); code != http.StatusOK || len(first.Cards) != 2 || first.Next == "" {
+		t.Fatalf("first page: %d %+v", code, first)
+	}
+	// Reported and merged after the edition's end: on top, not in it.
+	for i, want := range []string{"Next day's plan", "Next day"} {
+		if c := first.Cards[i]; c.Headline != want || c.Kind != hivenews.CardItem {
+			t.Fatalf("card %d is %q (%s), want %q", i, c.Headline, c.Kind, want)
+		}
+	}
+	if code := getNews(t, s, "/api/news/feed?limit=50&after="+url.QueryEscape(first.Next), &second); code != http.StatusOK || second.Next != "" {
+		t.Fatalf("second page: %d %+v", code, second)
+	}
+	seen := map[string]bool{}
+	for _, c := range append(first.Cards, second.Cards...) {
+		if seen[c.Key] {
+			t.Errorf("card %s is there twice", c.Key)
+		}
+		seen[c.Key] = true
+		if c.Private != (c.Repos[0] == "myorg/repo2") {
+			t.Errorf("card %s of %v has private %v", c.Key, c.Repos, c.Private)
+		}
+	}
+	if len(seen) < 4 {
+		t.Fatalf("the feed has %d cards: %v", len(seen), seen)
+	}
+	if code := getNews(t, s, "/api/news/feed?after=nonsense", nil); code != http.StatusBadRequest {
+		t.Errorf("a made-up place = %d", code)
+	}
+	off := false
+	s.deps.Config.Dashboard.News.Enabled = &off
+	if code := getNews(t, s, "/api/news/feed", nil); code != http.StatusNotFound {
+		t.Errorf("the feed while switched off = %d", code)
+	}
+}
+
+// The Feed adds older cards below what is on the page, counts newer ones
+// without drawing them, and starts again only when the reader asks.
+func TestHiveNewsFeedPage(t *testing.T) {
+	html := indexHTML(t)
+	paper := indexSliceBetween(t, html, "    // ---- Hive News (hivecommons/hive#28901)", "    // ---- end Hive News")
+	feed := indexSliceBetween(t, html, "    // ---- Hive News: the Feed (hivecommons/hive#28914)", "    // ---- end Hive News: the Feed")
+	runNodeScript(t, `
+const assert = require('node:assert/strict');
+`+jsFunc(t, html, "esc")+`
+const mk = over => Object.assign({ hidden: false, attrs: {}, _h: '', writes: 0, scrollTop: 0, rect: { top: 5000 }, focused: 0,
+  get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; this.writes++; },
+  insertAdjacentHTML(where, h) { assert.equal(where, 'beforeend'); this._h += h; },
+  setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; }, addEventListener() {},
+  getClientRects() { return feedHost.hidden ? [] : [1]; }, getBoundingClientRect() { return this.rect; },
+  querySelector(q) { return q === 'button' && this._h.includes('<button') ? {} : null; }, focus() { this.focused++; } }, over);
+const bar = mk(), end = mk(), firstCard = mk(), list = mk({ get firstElementChild() { return firstCard; } });
+const feedHost = mk({ hidden: true, querySelector: q => ({ '.news-feed-bar': bar, '.news-feed-list': list, '.news-feed-end': end })[q], get firstElementChild() { return this._h ? bar : null; } });
+const paperHost = mk(), section = mk({ id: 'hive-news-section', scrollHeight: 9000, clientHeight: 800 });
+const buttons = ['paper', 'feed'].map(v => mk({ attrs: { 'data-arg0': v } }));
+const els = { 'hive-news': paperHost, 'hive-news-feed': feedHost, 'hive-news-feed-end': end, 'hive-news-section': section };
+global.document = { getElementById: id => els[id] || null, querySelectorAll: () => buttons, querySelector: () => null, addEventListener() {}, createElement: () => ({}), head: { appendChild() {} }, scrollingElement: mk() };
+global.window = { innerHeight: 800, addEventListener() {} };
+global.getComputedStyle = () => ({ overflowY: 'auto' });
+const frames = []; global.requestAnimationFrame = fn => frames.push(fn);
+const store = {}, tab = {}; global.hivePrefs = { text: k => store[k] || '', set: (k, v) => { store[k] = v; }, session: { get: k => tab[k] || null, set: (k, v) => { tab[k] = v; } } };
+global.setTimeout = () => 1; global.sectionReaderScrolledAt = () => 0; global.sectionScrollIntended = () => {}; global.sectionToTop = s => { s.scrollTop = 0; };
+global.formatDashboardDateTime = v => String(v); global.refreshSectionCardShell = global.setSectionSummary = () => {};
+global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
+const card = (n, over) => Object.assign({ key: 'k' + n, kind: 'item', at: new Date(1e12 + n * 1e6).toISOString(), theme: 'fix', theme_title: 'Problems and fixes', headline: 'H' + n + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, picture: '<svg></svg>', items: [{ repo: 'o/r', number: n, title: 'T', url: 'https://forge.test/' + n, state: 'merged' }] }, over);
+let cards = [9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => card(n)), asked = [], fail = false;
+cards[1] = card(8, { kind: 'story', private: true, items: [{ repo: 'o/r', number: 80, title: 'bad', url: 'javascript:alert(1)', state: 'open' }, { repo: 'o/r', number: 81, title: 'T', state: 'merged' }] });
+global.fetch = async p => { asked.push(p); if (fail) throw new Error('down'); const after = new URL(p, 'http://x').searchParams.get('after'); const from = after ? cards.findIndex(c => c.key === after) + 1 : 0; const got = cards.slice(from, from + 3); return { ok: true, json: async () => ({ cards: got, next: from + 3 < cards.length ? got[2].key : '' }) }; };
+`+paper+feed+`
+const drawn = () => [...list.innerHTML.matchAll(/data-news-card="([^"]*)"/g)].map(m => m[1]);
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle(); };
+(async () => {
+  hiveNewsView('', false);
+  assert.ok(feedHost.hidden && !paperHost.hidden && !store['hive.dashboard.newsView'], 'the newspaper is what a new reader gets');
+  assert.equal(asked.length, 0, 'the feed is not loaded before it is asked for');
+  section.scrollTop = 300;
+  hiveNewsView('feed'); await settle();
+  assert.ok(!feedHost.hidden && paperHost.hidden);
+  assert.equal(store['hive.dashboard.newsView'], 'feed', 'the choice is remembered');
+  assert.deepEqual(buttons.map(b => b.attrs['aria-pressed']), ['false', 'true']);
+  assert.deepEqual(drawn(), ['k9', 'k8', 'k7']);
+  assert.ok(!list.innerHTML.includes('<b>') && !list.innerHTML.includes('javascript:'), 'text is escaped and only web links are links');
+  assert.equal(list.innerHTML.split('🔒 private').length - 1, 1);
+  assert.ok(list.innerHTML.includes('Read the 2 items behind this story') && list.innerHTML.includes('Open #9 in r'));
+  assert.equal(list.attrs['aria-busy'], 'false');
+
+  await frame();
+  assert.equal(drawn().length, 3, 'the end is far below the screen: nothing is loaded');
+  end.rect = { top: 1500 };
+  const before = list.innerHTML, writes = list.writes;
+  hiveNewsFeedQueue(); hiveNewsFeedQueue(); await frame();
+  assert.deepEqual(drawn(), ['k9', 'k8', 'k7', 'k6', 'k5', 'k4'], 'near the end the next page comes');
+  assert.ok(list.innerHTML.startsWith(before) && list.writes === writes, 'the cards on the page are not drawn again');
+
+  // Newer cards arrive while the reader is in the middle.
+  end.rect = { top: 5000 }; section.scrollTop = 2000;
+  await frame(); await hiveNewsFeedCheck();
+  assert.equal(bar.innerHTML, '', 'nothing new, no bar');
+  cards = [card(11), card(10)].concat(cards);
+  const page = list.innerHTML;
+  await hiveNewsFeedCheck();
+  assert.ok(bar.innerHTML.includes('>2 new<'), bar.innerHTML);
+  assert.ok(list.innerHTML === page && section.scrollTop === 2000, 'the page stands still');
+  const barWrites = bar.writes;
+  await hiveNewsFeedCheck();
+  assert.equal(bar.writes, barWrites, 'the same count is not drawn again');
+  end.rect = { top: 100 };
+  hiveNewsFeedQueue(); await frame();
+  assert.deepEqual(drawn(), ['k9', 'k8', 'k7', 'k6', 'k5', 'k4', 'k3', 'k2', 'k1'], 'reading on neither repeats nor pulls in new cards');
+  assert.equal(end.innerHTML, 'That is all the news there is.');
+  cards = [14, 13, 12].map(n => card(n)).concat(cards);
+  await hiveNewsFeedCheck();
+  assert.ok(bar.innerHTML.includes('>3+ new<'), 'a whole page of new cards may not be all');
+  end.rect = { top: 5000 };
+  await hiveNewsFeedNew();
+  assert.deepEqual(drawn(), ['k14', 'k13', 'k12']);
+  assert.ok(section.scrollTop === 0 && firstCard.focused === 1 && bar.innerHTML === '', 'the click goes to the newest card');
+
+  // An older card that was never reached is not news.
+  assert.deepEqual(hiveNewsFeedFresh([card(9), card(3)], new Set(['k9']), card(8).at), { n: 0, more: false });
+
+  // The way back to each view's own place.
+  section.scrollTop = 700;
+  hiveNewsView('paper');
+  assert.equal(section.scrollTop, 300);
+  const count = asked.length;
+  await hiveNewsFeedCheck(); hiveNewsFeedQueue(); await frame();
+  assert.equal(asked.length, count, 'the feed asks nothing while the newspaper is open');
+  hiveNewsView('feed'); await settle();
+  assert.equal(section.scrollTop, 700);
+  assert.equal(drawn().length, 3, 'the cards are still there');
+
+  assert.ok(hiveNewsFeedKeepsPlace('hive-news-section') && !hiveNewsFeedKeepsPlace('repos-section'), 'the menu comes back to the card');
+  // A reload goes down to the card the reader was at.
+  Object.assign(_hiveNewsFeed, { view: '', open: false, keys: new Set(), next: '' });
+  tab['hive.dashboard.newsFeedPlace'] = { key: 'k7', off: -40 };
+  const cardEl = mk({ attrs: { 'data-news-card': 'k7' }, rect: { top: 900 } });
+  document.querySelectorAll = q => q.includes('data-news-card') ? [cardEl] : buttons;
+  section.rect = { top: 100 }; section.scrollTop = 0; asked = [];
+  hiveNewsView('feed', false); await settle(); await settle();
+  assert.deepEqual(drawn(), ['k14', 'k13', 'k12', 'k11', 'k10', 'k9', 'k8', 'k7', 'k6']);
+  assert.equal(section.scrollTop, 840, 'the card is back where it was');
+  assert.ok(asked.every(a => a.includes('limit=50')));
+  hiveNewsView('paper', false); await hiveNewsFeedMore(true); hiveNewsView('feed', false);
+
+  fail = true; end.rect = { top: 100 }; hiveNewsFeedQueue(); await frame();
+  assert.ok(end.innerHTML.includes('could not be loaded') && end.innerHTML.includes('hiveNewsFeedMore'));
+  const tries = asked.length; hiveNewsFeedQueue(); await frame();
+  assert.equal(asked.length, tries, 'a failed page is not asked for again and again');
+  fail = false; await hiveNewsFeedMore(); assert.equal(drawn().length, 6);
+})().catch(err => { console.error(err); process.exit(1); });
+`)
+}

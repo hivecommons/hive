@@ -1132,7 +1132,13 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			result[i].NextUpdateStatus = "candidate-continuous"
 			result[i].UpgradeWhyNotNow = "waiting for the hub's next poll and the idle/health gates"
 		} else if result[i].AutoUpgrade {
-			decision := shouldAutoUpgradeNow(result[i].AutoUpgradeMode, "", time.Now())
+			// Interval mode gates on the timestamp of the hive's last
+			// automatic upgrade, not on a calendar-day key.
+			lastAt := time.Time{}
+			if sh := saasByID[result[i].ID]; sh != nil {
+				lastAt = sh.AutoUpgradeLastAt
+			}
+			decision := shouldAutoUpgradeNowSince(result[i].AutoUpgradeMode, "", lastAt, time.Now())
 			if !decision.Allowed {
 				result[i].UpgradeWhyNotNow = decision.Reason
 			}

@@ -103,3 +103,41 @@ func TestEnrichSignatureBaseRedThresholdAndGreenTip(t *testing.T) {
 		}
 	}
 }
+
+// Four PRs on one base SHA fail the AI credit check and the base has no run of
+// it: it is each PR's own verdict, never red on the base (#29016). An ordinary
+// check failing the same way is still marked.
+func TestEnrichSignatureBaseRedSkipsMessageRewriteChecks(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widget/commits/main/check-runs", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "check_runs": []map[string]any{}})
+	})
+	mux.HandleFunc("/repos/acme/widget/actions/jobs/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "name": "job", "steps": []map[string]any{
+			{"name": "Check", "conclusion": "failure"},
+		}})
+	})
+	mux.HandleFunc("/repos/acme/widget/pulls/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"filename": "README.md"}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+
+	var prs []PullRequest
+	for n := 201; n <= 204; n++ {
+		prs = append(prs, PullRequest{Repo: "acme/widget", Number: n, BaseRef: "main", BaseSHA: "aaa", CIStatus: "failure",
+			FailingChecks: []string{AICreditCheck, "unit"}, FailingCheckRunIDs: []int64{int64(n), int64(n)}})
+	}
+	c.enrichBaseBranchRed(context.Background(), prs)
+	for _, pr := range prs {
+		if !reflect.DeepEqual(pr.BaseRedChecks, []string{"unit"}) {
+			t.Fatalf("PR %d: BaseRedChecks=%v, want [unit] only", pr.Number, pr.BaseRedChecks)
+		}
+		// No run on the base was read for it, so a tracker may not call the
+		// base branch red for the signature rule's mark (#29016).
+		if len(pr.BaseRedChecksRunRead) != 0 {
+			t.Fatalf("PR %d: BaseRedChecksRunRead=%v, want none", pr.Number, pr.BaseRedChecksRunRead)
+		}
+	}
+}

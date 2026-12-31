@@ -118,7 +118,7 @@ def http_error(code):
 class FakeHive:
     """Stands in for hive_get(). Each value is a payload or an exception to raise."""
 
-    def __init__(self, stages=None, status=None, lanes=None, track=None):
+    def __init__(self, stages=None, status=None, lanes=None, track=None, weights=None):
         self.stages = board() if stages is None else stages
         self.status = {"timestamp": FRESH, "clankerAgents": []} if status is None else status
         self.lanes = lanes or {}
@@ -126,6 +126,8 @@ class FakeHive:
         # predates the signal gives: HTTP 404, so the pool keeps its lane
         # sizing and every pre-signal fixture below still exercises it.
         self.track = http_error(404) if track is None else track
+        # How producers are spread over repositories. 404: an older hive.
+        self.weights = http_error(404) if weights is None else weights
 
     def __call__(self, path):
         if path == "/api/stage-tracker":
@@ -134,6 +136,8 @@ class FakeHive:
             answer = self.status
         elif path == "/api/adjudicator/track-record":
             answer = self.track
+        elif path == "/api/producers/repo-weights":
+            answer = self.weights
         else:
             role = re.search(r"role=([a-z-]+)", path).group(1)
             default = {"offerable_total": 0, "total": 0, "generated_at": FRESH}
@@ -1644,6 +1648,60 @@ class ProducerCapStandback(Harness):
         # A read status, even one without governor fields, is known.
         sig, _ = self.sense(self.hive())
         self.assertTrue(sig["producer_max_hive_known"])
+
+
+class WeighedRepositories(Harness):
+    """hivecommons/hive#28991. Fixture: 30 Dec 2026, 106 open issues in one
+    repository, 18 of them workable, cut the cap for all sixteen, and it could
+    not come back because merges stayed under the target."""
+
+    def cap(self, bp, velocity, weights=None):
+        self.mod.hive_get = FakeHive(weights=weights)
+        return self.mod.producer_cap_for({
+            "bp_issues": bp, "velocity": velocity,
+            "producer_backlog": self.mod.producer_backlog()})[0]
+
+    def repo(self, workable, held=False, state="measured", open_issues=106):
+        return {"state": state, "held_back": held, "open_issues": open_issues, "workable_issues": workable}
+
+    def on(self, *repos, state="on"):
+        return {"state": state, "repos": list(repos)}
+
+    def setUp(self):
+        super().setUp()
+        self.high = self.mod.WORKABLE_HIGH_THRESHOLD
+
+    def test_issues_nobody_can_work_on_do_not_throttle(self):
+        self.assertEqual(self.cap(135, 1, self.on(self.repo(18), self.repo(5))), self.mod.PRODUCER_CAP_HIGH)
+
+    def test_too_many_workable_issues_still_throttle(self):
+        self.assertEqual(self.cap(1, 1, self.on(self.repo(self.high), self.repo(1))), self.mod.PRODUCER_CAP_LOW)
+        self.assertIsNone(self.cap(1, 1, self.on(self.repo(self.high))))
+        self.assertIsNone(self.cap(1, self.mod.MERGE_TARGET_PER_HR, self.on(self.repo(self.high + 1))))
+
+    def test_a_full_or_paused_repository_does_not_throttle_the_others(self):
+        full, paused = self.repo(self.high + 1, held=True), self.repo(self.high + 1, state="paused")
+        self.assertEqual(self.cap(400, 1, self.on(full, paused, self.repo(1))), self.mod.PRODUCER_CAP_HIGH)
+
+    def test_the_cap_stays_low_when_every_repository_is_full(self):
+        self.assertEqual(self.cap(1, 99, self.on(self.repo(50, held=True), self.repo(0, state="paused"))), self.mod.PRODUCER_CAP_LOW)
+
+    def test_without_weighting_the_rule_is_the_old_one(self):
+        high = self.mod.BP_HIGH_THRESHOLD
+        older_hive = {"state": "on", "repos": [{"state": "measured", "held_back": False, "open_issues": 1}]}
+        for weights in (None, self.on(self.repo(1), state="off"), self.on(self.repo(1), state="learning"), {"state": "on"}, [], older_hive):
+            self.assertEqual(self.cap(high + 1, 1, weights), self.mod.PRODUCER_CAP_LOW, weights)
+            self.assertIsNone(self.cap(high - 1, 1, weights), weights)
+
+    def test_sense_reads_the_weights(self):
+        sig, _ = self.sense(FakeHive(weights=self.on(self.repo(18), self.repo(5), self.repo(9, held=True))))
+        self.assertEqual(sig["producer_backlog"], {"repos": 2, "workable": 23})
+        sig, _ = self.sense(FakeHive())
+        self.assertIsNone(sig["producer_backlog"])
+
+    def test_the_threshold_follows_the_merge_target_unless_set(self):
+        self.assertEqual(self.high, self.mod.WORKABLE_HOURS * self.mod.MERGE_TARGET_PER_HR)
+        self.assertEqual(load({"ROLES": self.roles, "WORKABLE_HIGH_THRESHOLD": "7"}).WORKABLE_HIGH_THRESHOLD, 7)
 
 
 if __name__ == "__main__":

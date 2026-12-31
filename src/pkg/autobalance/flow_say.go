@@ -16,6 +16,7 @@ const (
 	FlowSayBase      = "base"       // the base branch fails its checks
 	FlowSayBudget    = "budget"     // the forge request budget is used up
 	FlowSaySettling  = "settling"   // a restart, or the board is still being read
+	FlowSayUpgrade   = "upgrade"    // the hive's own upgrade is being applied
 	FlowSayUncounted = "uncounted"  // the one rule is off, so what is in work is not counted
 	FlowSayPerson    = "person"     // too much waits for a person
 	FlowSayMerging   = "merging"    // merges are under target, and this stage holds the most
@@ -65,6 +66,8 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{About: FlowSaySettling, Line: "The hive restarted a short while ago. The numbers settle within 20 minutes."}
 	case r.Restoring || r.Stale:
 		return FlowSentence{About: FlowSaySettling, Line: "The hive is still reading the repositories, so these numbers may be out of date."}
+	case r.Upgrading:
+		return FlowSentence{About: FlowSayUpgrade, Line: "An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes."}
 	case r.NoHealth:
 		return FlowSentence{About: FlowSayUncounted, Line: "The one rule is off, so what is in work is not counted."}
 	case t.PersonMax > 0 && s.Person > t.PersonMax:
@@ -159,6 +162,8 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 			return "The last scan of the repositories is not complete, from the hive's own scan."
 		}
 		return "The hive's own start time, " + r.StartedAt.UTC().Format("15:04") + " UTC."
+	case FlowSayUpgrade:
+		return "An upgrade is under way, from the hive's own record of it: the marker the upgrade writes, the hub's report of the roll, or the panel's own request."
 	case FlowSayUncounted:
 		return "The count of what is in work is the health line, which the one rule's summary of the board makes; the rule is off (decisions.one_rule.mode), from the hive's configuration."
 	case FlowSayPerson:

@@ -1,0 +1,1 @@
+- The Flow panel can show only a part of the work: one repository, one workflow, work for end users or internal work, and work of the hive or of contributors. The choices combine, are kept for your account, and share the Repo choice of the Throughput section. Where the hive has no history for a choice yet, it says so ([#28911](https://github.com/hivecommons/hive/issues/28911)).

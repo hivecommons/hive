@@ -370,6 +370,20 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			}
 			_ = json.NewEncoder(w).Encode([]wireLabel{})
 
+		case strings.HasSuffix(path, "/events") && r.Method == http.MethodGet:
+			// The label events ListIssueEvents reads, served from the
+			// same records as the timeline (holdLabelHiveApplied). An
+			// issue with no timeline recorded answers 404, as before:
+			// only a test that names its events reads them.
+			var n int
+			fmt.Sscanf(path, "issues/%d/events", &n)
+			events, ok := rec.timelines[n]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(events)
+
 		case strings.HasSuffix(path, "/timeline") && r.Method == http.MethodGet:
 			rec.timelineReads++
 			if rec.timelineStatus != 0 {
@@ -517,6 +531,9 @@ func TestSweepIssueUnparkCommandsApproveClearsParkingLabels(t *testing.T) {
 	}
 	if result.Unparked[0].Actor != "maintainer" {
 		t.Fatalf("actor = %q", result.Unparked[0].Actor)
+	}
+	if result.Unparked[0].Command != "approve" {
+		t.Fatalf("command = %q, want the command the person wrote", result.Unparked[0].Command)
 	}
 	removed := strings.Join(rec.removed[7], ",")
 	if !strings.Contains(removed, "needs-decision") {

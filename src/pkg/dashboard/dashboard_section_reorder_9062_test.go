@@ -15,6 +15,7 @@ var dashboardLayoutIDs9062 = []string{
 	"pr-throughput-section",
 	"repos-section",
 	"activity-monitor-section",
+	"hive-news-section",
 	"knowledge-section",
 	"search-section",
 	"inbox-section",
@@ -45,6 +46,7 @@ var dashboardDefaultNavOrder9062 = []string{
 	"pr-throughput-section",
 	"repos-section",
 	"activity-monitor-section",
+	"hive-news-section",
 	"knowledge-section",
 	"search-section",
 	"inbox-section",
@@ -65,7 +67,7 @@ var dashboardDefaultNavOrder9062 = []string{
 
 var dashboardDefaultLayoutOrder9062 = append([]string{}, dashboardLayoutIDs9062...)
 
-const dashboardDefaultLayoutTemplate9062 = `DASHBOARD_LAYOUT_TEMPLATE={main:['overview-section','governor','runs-section','pr-throughput-section','repos-section','activity-monitor-section','knowledge-section','search-section','inbox-section','calendar-section','meetings-section','customers-section','review-queue-section','contributors-section','advisory-section','token-panel','cost-panel','sessions-section','acmm-eval-section','debug-section','audit-section','approvals-section','nous-section','logs-section','agents-section','agent-activity-section','faq-section']}`
+const dashboardDefaultLayoutTemplate9062 = `DASHBOARD_LAYOUT_TEMPLATE={main:['overview-section','governor','runs-section','pr-throughput-section','repos-section','activity-monitor-section','hive-news-section','knowledge-section','search-section','inbox-section','calendar-section','meetings-section','customers-section','review-queue-section','contributors-section','advisory-section','token-panel','cost-panel','sessions-section','acmm-eval-section','debug-section','audit-section','approvals-section','nous-section','logs-section','agents-section','agent-activity-section','faq-section']}`
 
 func jsArray9062(ids []string) string {
 	var b strings.Builder
@@ -332,7 +334,7 @@ if (middle !== 'nous-section,logs-section,agents-section,agent-activity-section,
 if (new Set(got).size !== got.length) throw new Error('duplicate ids: '+JSON.stringify(got));
 const moved = dashboardLayoutNormalize({v:1, main:['faq-section','cost-panel','overview-section']}).main;
 if (moved[0] !== 'faq-section') throw new Error('operator-moved FAQ not respected: '+JSON.stringify(moved));
-if (moved.length !== 27) throw new Error('missing sections not restored: '+moved.length);
+if (moved.length !== 28) throw new Error('missing sections not restored: '+moved.length);
 `
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {

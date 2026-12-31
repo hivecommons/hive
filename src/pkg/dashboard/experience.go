@@ -48,6 +48,7 @@ var experienceSections = []string{
 	"pr-throughput-section",
 	"repos-section",
 	"activity-monitor-section",
+	"hive-news-section",
 	"knowledge-section",
 	"search-section",
 	"inbox-section",
@@ -150,17 +151,17 @@ var experienceLevelSections = map[int]map[string][]string{
 	2: {
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 		},
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 			"acmm-eval-section", "audit-section", "debug-section", "logs-section",
@@ -169,12 +170,12 @@ var experienceLevelSections = map[int]map[string][]string{
 	3: {
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -182,7 +183,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		},
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -193,12 +194,12 @@ var experienceLevelSections = map[int]map[string][]string{
 	4: {
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -206,7 +207,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		},
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -217,13 +218,13 @@ var experienceLevelSections = map[int]map[string][]string{
 	5: {
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"knowledge-section", "inbox-section", "calendar-section",
@@ -232,7 +233,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		},
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"knowledge-section", "inbox-section", "calendar-section",
@@ -244,14 +245,14 @@ var experienceLevelSections = map[int]map[string][]string{
 	6: {
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"repos-section", "agent-activity-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
-			"advisory-section", "activity-monitor-section",
+			"advisory-section", "activity-monitor-section", "hive-news-section",
 			"pr-throughput-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"repos-section", "agent-activity-section",
@@ -262,7 +263,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		"advanced": {
 			// Every section in experienceSections, today's full dashboard.
 			"overview-section", "governor", "runs-section", "pr-throughput-section",
-			"repos-section", "activity-monitor-section", "knowledge-section",
+			"repos-section", "activity-monitor-section", "hive-news-section", "knowledge-section",
 			"search-section", "inbox-section", "calendar-section", "meetings-section",
 			"customers-section", "review-queue-section", "contributors-section",
 			"advisory-section", "token-panel", "cost-panel", "sessions-section",

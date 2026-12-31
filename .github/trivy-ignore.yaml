@@ -1,0 +1,65 @@
+# Trivy allow list for the images this repository PUBLISHES
+# (.github/workflows/image-cve-scan.yml). Those images are expected to scan
+# clean: fix a finding by moving the package, not by adding an entry here.
+# An entry is only for a prebuilt upstream binary with no fixed release to
+# move to, whose vulnerable code this repository does not reach — the rule
+# established for the same kubectl binary in hivecommons/vexa#135. Each entry
+# names the file and package version it was found in, so it covers nothing
+# else, and expires: on that date the finding fails the scan again and is
+# re-read (#28731).
+#
+# Every entry below is the kubectl release binary in the hub image
+# (usr/local/bin/kubectl), pinned at 1.36.8 by #28756: kubectl supports API
+# servers one minor version either side, the managed clusters run Kubernetes
+# 1.36 and 1.37 (src/deploy/substrate.md), and kubectl 1.38 would be out of
+# skew for the 1.36 clusters — so within the skew constraint there is no
+# fixed release to move to. 1.36.8 was built with Go 1.26.11 and
+# golang.org/x/net 0.62.0; the fixes below ship in Go 1.26.12/1.27.5 and
+# x/net 0.64.0. All entries expire together on 2027-01-18, one weekly scan
+# after Kubernetes 1.38.1's scheduled 2027-01-12, by which time patch
+# releases built with fixed toolchains should exist to re-evaluate the pin
+# against.
+vulnerabilities:
+  - id: CVE-2026-97044
+    paths:
+      - "usr/local/bin/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.62.0"
+    statement: "Hub image kubectl 1.36.8 (golang.org/x/net 0.62.0): IDNA conversion of a long invalid Unicode hostname burns CPU. The only caller of x/net/idna reachable in kubectl is the x/net/http2 custom connection-pool path, which kubectl does not use (the same analysis hivecommons/vexa#135 made for this binary); the stdlib copy is covered by the separate stdlib entry. Remove and move the pin when a kubectl release usable within the one-minor skew ships x/net 0.64.0 or later."
+    expired_at: 2027-01-18
+  - id: CVE-2026-97044
+    paths:
+      - "usr/local/bin/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.11"
+    statement: "Hub image kubectl 1.36.8 (Go 1.26.11): the stdlib copy of the same IDNA hostname-label DoS, fixed in Go 1.26.12. The hostname net/http converts for every request is the API server address from the hub's kubeconfig (kubectlForCluster), never agent- or cluster-controlled input, so the trigger string has no untrusted source. Remove when a kubectl 1.36.x/1.37.x release built with Go 1.26.12 or later is in skew."
+    expired_at: 2027-01-18
+  - id: CVE-2026-97047
+    paths:
+      - "usr/local/bin/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.11"
+      - "pkg:golang/golang.org/x/net@v0.62.0"
+    statement: "Hub image kubectl 1.36.8: excessive CPU in ReverseProxy forwarding a response with a very large number of trailers from a malicious backend, via http2 server trailer deduplication. Trivy did not report this for the binary at review time (2026-12-30); the entry is pre-emptive, so a database that starts mapping it does not redden a reviewed finding (#28731 asked for the same reachability check vexa#135 made for CVE-2026-97044). The hub's kubectl surface is imperative client subcommands only (get/create/patch/set/apply via kubectlForCluster) — it never runs 'kubectl proxy', the only subcommand that builds an httputil.ReverseProxy, and kubectl proxy serves plain HTTP/1.1, not the http2 server path where the inefficient deduplication lives. Fixed in Go 1.26.12 and x/net 0.64.0."
+    expired_at: 2027-01-18
+  - id: CVE-2026-97048
+    paths:
+      - "usr/local/bin/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.11"
+    statement: "Hub image kubectl 1.36.8 (Go 1.26.11): excessive allocations parsing a Content-Type or Content-Disposition header carrying many unused RFC 2231 continuation parameters, in Request form parsing, httputil.ReverseProxy and mime/multipart. The hub's kubectl reads JSON API-server responses and never form- or multipart-parses them, and it never runs 'kubectl proxy' (the only ReverseProxy in kubectl), so a malicious API server has no parsing path to reach. Fixed in Go 1.26.12."
+    expired_at: 2027-01-18
+  - id: CVE-2026-97049
+    paths:
+      - "usr/local/bin/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.11"
+    statement: "Hub image kubectl 1.36.8 (Go 1.26.11): a Content-Disposition header with a small field/file name inside a long value pins the header in memory — the same form/multipart parsing family as CVE-2026-97048, with the same non-reach (no form parsing, no ReverseProxy in the hub's kubectl surface). Fixed in Go 1.26.12."
+    expired_at: 2027-01-18
+  - id: CVE-2026-97053
+    paths:
+      - "usr/local/bin/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.11"
+    statement: "Hub image kubectl 1.36.8 (Go 1.26.11): an HTTPS proxy can observe the content of a request when a client configured with an https:// proxy sends a plaintext http:// request through it — the encrypted proxy connection is then pooled under the target host's address. The hub's kubectl always requests https:// API server URLs and no https:// proxy is configured for it, so the misplacement has no plaintext request to act on. Fixed in Go 1.26.12."
+    expired_at: 2027-01-18

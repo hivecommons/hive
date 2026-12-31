@@ -131,6 +131,24 @@ func TestAgentScaleHistorySurvivesRestartWithoutADip(t *testing.T) {
 	}
 }
 
+// Observe writes in the background so a slow volume never holds the roster
+// read. SaveAndWait waits for those writes and flushes, so a caller about to
+// remove the file's directory (a test taking down its temp folder) cannot
+// race a write against the removal.
+func TestAgentScaleSaveAndWaitWaitsForTheBackgroundWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "h.json")
+	r := warmedAgentScale(path)
+	r.Observe(scaleT0, scaleWorkers("scanner", 3, 1))
+	r.SaveAndWait()
+
+	// The write the sample started has finished: a recorder over the same
+	// file reloads what it recorded.
+	next := &AgentScaleRecorder{Path: path}
+	if s := oneAgentScale(t, next, scaleT0); s.N[AgentScaleBuckets-1] != 3 || s.Busy[AgentScaleBuckets-1] != 1 {
+		t.Fatalf("reloaded n/busy = %v/%v, want the three workers, one busy, that the background save wrote", scaleTail(s.N, 1), scaleTail(s.Busy, 1))
+	}
+}
+
 func TestAgentScaleDamagedFileStartsEmpty(t *testing.T) {
 	for name, body := range map[string]string{
 		"not json":     "{",
