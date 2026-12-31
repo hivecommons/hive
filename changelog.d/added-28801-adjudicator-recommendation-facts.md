@@ -1,0 +1,1 @@
+- Check an adjudicator's approval against facts the hive reads itself (#28801)
