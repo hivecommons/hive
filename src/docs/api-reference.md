@@ -264,8 +264,8 @@ summary and the `health_deep_read` diagnostic tool.
 | `PUT` | `/api/config/advisor/agent/{name}` | Owner only | Advisor Agent Override Set (set or clear one agent's override; null/empty clears it) | `pkg/dashboard/api.go:90` |
 | `GET` | `/api/config/channels` | Owner only | Settings → Channels payload (GitHub mention/Actions triggers, chat bots, escalation sinks, read-only dashboard chat status, admin MCP status with the effective `writesEnabled` and its `writesSource` (`config`, `env` or `default`), mention-eligible agents); secrets masked | `pkg/dashboard/api.go:287` |
 | `PUT` | `/api/config/channels` | Owner only | Partial update of the same surfaces, plus `adminMcp.writesEnabled` (the `admin_mcp.writes_enabled` switch, which overrides `HIVE_ADMIN_MCP_ENABLE_WRITES` once set) or `adminMcp.writesFollowEnv: true` (clears it so the env or the default decides; sending both is a 400); a change is audited as `config_admin_mcp_writes`; validated against a copy so a 400 applies nothing; masked echo keeps a secret, empty clears it; hot-reloads mention poller and escalation sinks | `pkg/dashboard/api.go:288` |
-| `GET` | `/api/config/news` | Owner only | Hive News settings: the effective `dashboard.news` values (`enabled`, `publishAt`, `windowH`, `showHighlights`, `showThemes`, `showProjects`). | `pkg/dashboard/hive_news.go:231` |
-| `PUT` | `/api/config/news` | Owner only | Saves any of the same fields without a restart; an invalid value changes nothing. `409` when the hive has no writable config. Audited as `config_news`. | `pkg/dashboard/hive_news.go:232` |
+| `GET` | `/api/config/news` | Owner only | Hive News settings: the effective `dashboard.news` values (`enabled`, `publishAt`, `windowH`, `showHighlights`, `showThemes`, `showProjects`). | `pkg/dashboard/hive_news.go:245` |
+| `PUT` | `/api/config/news` | Owner only | Saves any of the same fields without a restart; an invalid value changes nothing. `409` when the hive has no writable config. Audited as `config_news`. | `pkg/dashboard/hive_news.go:246` |
 
 ## Agents and controls
 
