@@ -119,7 +119,7 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	}
 	if changes {
 		by := "the review"
-		if len(it.ChangesRequestedBy) > 0 {
+		if len(it.ChangesRequestedBy) > 0 && !(it.changesRequestedOnOlderCommit && reviewAskedForChanges(review)) {
 			by = strings.ReplaceAll(strings.Join(it.ChangesRequestedBy, ", "), "@", "")
 		}
 		owes = append(owes, "Changes requested by "+by+".")

@@ -117,7 +117,8 @@ in `src/pkg/scheduler/kick_layout.go` and asserted by
 | 8 | resolved policy body (`${GH_AUTH}` is a constant; `${ISSUE_LIST}`/`${PR_LIST}`/… stay where the template puts them) | from the first list on |
 | 9 | `REPO-SCOPED CADENCE TARGET` | per cadence target |
 | 10 | `AUTHORIZED REPOS` | when repos are paused/scoped |
-| 10b | `REPOS HELD BELOW THE HIVE'S LEVEL` (repositories a repo policy holds below the hive's ACMM level are written at their own level — [#28677](https://github.com/hivecommons/hive/issues/28677)) | when an operator holds a served repo below the hive's ACMM level |
+| 10b | producer issue cap (`PRODUCER ISSUE CAP`, #28748) | per role + config (producer agents only) |
+| 10c | `REPOS HELD BELOW THE HIVE'S LEVEL` (repositories a repo policy holds below the hive's ACMM level are written at their own level — [#28677](https://github.com/hivecommons/hive/issues/28677)) | when an operator holds a served repo below the hive's ACMM level |
 | 11–14 | hold-gated PR coordination, red-PR and review-thread fix-before-new, PR follow-up handoff | every kick (data-bearing) |
 | 15–17 | guide flow line, in-flight note, maintainer notes, customer context, `MERGE POLICY` (the kick's repos' effective `auto_merge` policy and who last changed it), question answer contract | every kick (notes, customer context and `MERGE POLICY` only when they have data; `MERGE POLICY` only while the dashboard installs its history lookup) |
 | 18 | in-progress claim rule | whenever the kick lists issues |

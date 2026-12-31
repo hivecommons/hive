@@ -166,6 +166,8 @@ func clankerClaimKindForSource(source string) string {
 		return clankerItemKindIssue
 	case string(clankerLaneCadence):
 		return clankerItemKindTurn
+	case string(clankerLaneYourTurn):
+		return clankerItemKindRecommendation
 	}
 	return taskKindFixPR
 }
