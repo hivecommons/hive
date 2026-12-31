@@ -1497,7 +1497,7 @@ Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the 
 
 ### The deterministic auto-balancer
 
-`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it never applies anything by itself. When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
+`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it applies nothing by itself — save in the Flow panel's **Auto** position, where the hive applies the advice itself within bounds (below). When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
 
 The rules:
 

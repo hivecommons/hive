@@ -293,7 +293,7 @@ Every applied plan is recorded: who asked for it, which producer in which govern
 
 The panel's button applies through `POST /api/flow-balance/apply` with the plan's `id`; `POST /api/flow-balance/undo` with an entry's `id` puts it back. Both are owner-only, audited (`flow_balance_apply`, `flow_balance_undo`) and refused with `409` when the id is stale — the hive no longer stands behind that plan, or a value moved since. The entries also ride the `changes` field of the `flow.control` block. Auto's own applies are audited as `flow_auto_apply` and recorded the same way, as the *flow controller*.
 
-The panel saves its settings through `PUT /api/config/governor/flow-balance` with any of `enabled`, `mode`, `bounds`, `targets` and `average_since`.
+The panel saves its settings through `PUT /api/config/governor/flow-balance` with any of `enabled`, `mode`, `bounds`, `targets` and `average_since`. The mode carries the switch's whole position — the radio sends it alone — so `advise` and `auto` also switch the panel on and `off` switches it off.
 Its numbers are the `flow.control` block of `GET /api/stage-tracker`, whose field-level shape is in [the API reference](api-reference/dashboard-misc.md).
 
 ## How the advice is made

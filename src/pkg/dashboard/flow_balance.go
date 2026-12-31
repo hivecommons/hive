@@ -657,7 +657,9 @@ func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance
 // governor.flow_balance.targets.in_work_max and
 // governor.flow_balance.targets.waiting_for_person_max. A key that is absent
 // is left alone; targets and bounds are replaced as a block; an empty
-// average_since goes back to the default window.
+// average_since goes back to the default window. The mode carries the
+// switch's whole position: off also clears enabled, and advise and auto also
+// set it, because the radio sends the mode alone.
 func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -688,14 +690,22 @@ func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Req
 	if body.Mode != nil {
 		// The switch's three positions: "off" is enabled=false, "advise" the
 		// default and "auto" the hive applying the advice itself
-		// (hivecommons/hive#28692, plan step 3).
+		// (hivecommons/hive#28692, plan step 3). The radio sends the mode
+		// alone, so every position sets Enabled itself: picking advise or auto
+		// with the panel off switches it on, as picking off switches it off —
+		// an owner whose pick left the panel off would see the radio hold it
+		// while nothing runs.
 		switch mode := strings.TrimSpace(*body.Mode); mode {
 		case "off":
 			off := false
 			next.Enabled = &off
 		case config.FlowModeAdvise:
+			on := true
+			next.Enabled = &on
 			next.Mode = ""
 		case config.FlowModeAuto:
+			on := true
+			next.Enabled = &on
 			next.Mode = config.FlowModeAuto
 		default:
 			jsonError(w, "mode must be one of off, advise or auto", http.StatusBadRequest)

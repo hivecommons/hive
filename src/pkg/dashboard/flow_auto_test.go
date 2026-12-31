@@ -246,6 +246,30 @@ func TestFlowAutoRecordsOnlyWhatItWrote(t *testing.T) {
 	}
 }
 
+func TestFlowAutoRestampsAndRecordsWhatItReplaced(t *testing.T) {
+	s, g, now := flowAutoServer(t)
+	// A hand edit lands between the board that built the plan and the apply:
+	// the entry is stamped with what the write replaced
+	// (hivecommons/hive#28750), so Undo puts the hand value back rather than
+	// the stale one the plan was built on, and the hourly record says the
+	// same change, by the hive.
+	g.Modes["busy"].Cadences["strategist"] = "45m"
+	s.flowBalance.rememberAdvice(&autobalance.FlowAdvice{
+		ID: "plan", Line: "why", Changes: []autobalance.Change{
+			{Mode: "busy", Agent: "strategist", From: "1h", To: "2h"},
+		},
+	})
+	s.flowAutoApply("plan", now)
+	entries := s.flow.changes.Since(now.Add(-time.Hour))
+	if len(entries) != 1 || len(entries[0].Changes) != 1 || entries[0].Changes[0].From != "45m" || entries[0].Changes[0].To != "2h" {
+		t.Fatalf("change log = %+v, want one entry stamped strategist from the hand-edited 45m to 2h", entries)
+	}
+	recorded := s.flowHistory().ChangesBetween(now.Add(-time.Hour), now.Add(time.Hour))
+	if len(recorded) != 1 || recorded[0].What != "strategist" || recorded[0].From != "45m" || recorded[0].To != "2h" || recorded[0].By != autobalance.FlowChangeByHive {
+		t.Fatalf("hourly record = %+v, want strategist from 45m to 2h by the hive", recorded)
+	}
+}
+
 func TestFlowBalanceSettingsPutModeAndBounds(t *testing.T) {
 	s, g, _ := flowPanelServer(t)
 	const path = "/api/config/governor/flow-balance"
@@ -259,6 +283,18 @@ func TestFlowBalanceSettingsPutModeAndBounds(t *testing.T) {
 	}
 	if put(map[string]any{"mode": "off"}) != http.StatusOK || g.FlowBalanceEnabled() {
 		t.Fatalf("mode off left the advice on: %+v", g.FlowBalance)
+	}
+	// The radio sends the mode alone, so every position carries the switch's
+	// on and off itself: picking advise or auto with the panel off switches it
+	// on, as picking off switches it off. Off→Advise first, then Off→Auto.
+	if put(map[string]any{"mode": "advise"}) != http.StatusOK || !g.FlowBalanceEnabled() || g.FlowMode() != config.FlowModeAdvise {
+		t.Fatalf("off to advise: enabled %t, mode %q", g.FlowBalanceEnabled(), g.FlowMode())
+	}
+	if put(map[string]any{"mode": "off"}) != http.StatusOK || g.FlowBalanceEnabled() {
+		t.Fatalf("mode off left the advice on again: %+v", g.FlowBalance)
+	}
+	if put(map[string]any{"mode": "auto"}) != http.StatusOK || !g.FlowBalanceEnabled() || g.FlowMode() != config.FlowModeAuto {
+		t.Fatalf("off to auto: enabled %t, mode %q", g.FlowBalanceEnabled(), g.FlowMode())
 	}
 	if put(map[string]any{"mode": "wrong"}) != http.StatusBadRequest {
 		t.Error("an unknown mode is stored")

@@ -112,10 +112,11 @@ func (s *Server) flowAutoConsider(advice *autobalance.FlowAdvice, now time.Time)
 
 // flowAutoApply applies one advice the hive still stands behind, clipped to
 // Auto's bounds. It mirrors the owner's Apply (flow_apply.go) — the same
-// cadence write, the same record and the same audit, recording only the
-// changes it actually wrote — with two differences: who is the flow
-// controller, and a plan whose bounds leave nothing is recorded as done
-// rather than retried on every board build.
+// cadence write (writeCadenceChanges, with its From re-stamp), the same
+// hourly record, change log and audit, recording only the changes it actually
+// wrote — with two differences: who is the flow controller, and a plan whose
+// bounds leave nothing is recorded as done rather than retried on every board
+// build.
 func (s *Server) flowAutoApply(id string, now time.Time) {
 	if s.deps == nil || s.deps.Config == nil {
 		return
@@ -150,20 +151,7 @@ func (s *Server) flowAutoApply(id string, now time.Time) {
 		return
 	}
 	prevCadences := deepCopyCadences(gov)
-	applied := []autobalance.Change{}
-	for _, c := range changes {
-		mode, ok := gov.Modes[c.Mode]
-		if !ok {
-			continue
-		}
-		if mode.Cadences == nil {
-			mode.Cadences = map[string]config.Cadence{}
-		}
-		mode.Cadences[c.Agent] = config.Cadence(c.To)
-		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
-		gov.Modes[c.Mode] = mode
-		applied = append(applied, c)
-	}
+	applied := writeCadenceChanges(gov, changes)
 	if len(applied) == 0 {
 		// No governor mode is in force for what the bounds left — the owner
 		// removed it after the board that remembered the plan — so nothing
@@ -184,6 +172,13 @@ func (s *Server) flowAutoApply(id string, now time.Time) {
 	}
 
 	at := now.UTC()
+	// The hourly record (hivecommons/hive#28750): the hive moved these itself.
+	// A change that moved nothing records nothing, like the owner's Apply.
+	for _, c := range applied {
+		if c.From != c.To {
+			s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: c.From, To: c.To, By: autobalance.FlowChangeByHive}, at)
+		}
+	}
 	entry := autobalance.FlowChangeEntry{
 		ID: advice.ID + "." + fmt.Sprintf("%d", at.Unix()), At: at, Who: flowAutoWho, Why: advice.Line, Changes: applied,
 	}
