@@ -52,7 +52,6 @@ GUARD_ENV_BASH = "${{ steps.base_commit.outputs.bash }}"
 # #29013: the PATH the guard step (and so the trusted script's internal
 # git/grep/sed lookups) runs with, collected by the pin step.
 GUARD_ENV_PATH = "${{ steps.base_commit.outputs.trusted_path }}"
-PIN_TOOL_LIST = "for tool in git bash grep sed tr cut basename mktemp cat cp rm mkdir; do"
 TRUSTED_DIR = 'trusted="${RUNNER_TEMP}/changelog-fragment-guard"'
 EXTRACT_SCRIPT = '"${GUARD_GIT}" --no-replace-objects show "${BASE_SHA}:src/scripts/check-changelog-fragment.sh"'
 TRUSTED_GUARD = '"${GUARD_BASH}" "${trusted}/src/scripts/check-changelog-fragment.sh" "$BASE_REF"'
@@ -64,6 +63,10 @@ UNTRUSTED_GUARD_PREFIX = "src/scripts/check-changelog-fragment.sh"
 # keep in step with the pin step's collection loop in the workflow.
 TRUSTED_PATH_TOOLS = ("git", "bash", "grep", "sed", "tr", "cut", "basename",
                       "mktemp", "cat", "cp", "rm", "mkdir")
+# The pin step's collection loop, derived from the same tuple so the two
+# cannot drift apart: a stale copy of the loop string failed silently and
+# made the fixture exercise a different trust boundary than production.
+PIN_TOOL_LIST = "for tool in " + " ".join(TRUSTED_PATH_TOOLS) + "; do"
 
 
 def job_steps():

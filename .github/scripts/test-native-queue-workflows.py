@@ -17,13 +17,14 @@ def workflow(name):
 
 
 class NativeQueueWorkflows(unittest.TestCase):
-    def test_six_required_contexts_have_unfiltered_group_triggers(self):
+    def test_seven_required_contexts_have_unfiltered_group_triggers(self):
         expected = {
             "v2-ci.yml": ["build-and-test"],
             "v2-tests.yml": ["test", "coverage"],
             "go-security-analysis.yml": [
                 "golangci-lint",
                 "gosec (insecure patterns)",
+                "gosec HIGH gate self-test",
                 "govulncheck (known vulnerabilities)",
             ],
         }

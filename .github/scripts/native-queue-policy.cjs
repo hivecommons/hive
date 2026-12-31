@@ -51,6 +51,12 @@ const BUILD_CHECKS = {
   coverage: ['v2-tests.yml', ['pull_request']],
   'golangci-lint': ['go-security-analysis.yml', ['pull_request']],
   'gosec (insecure patterns)': ['go-security-analysis.yml', ['pull_request']],
+  // The gate's own regression tests, split out of the gosec job (#29013) so
+  // no PR-head code runs in the job that judges the PR. Required here for
+  // the same reason the gosec job is: a PR that breaks the gate script or
+  // its baseline must not pass admission with a red-but-ignored check and
+  // land a gate that then fails closed for every later PR.
+  'gosec HIGH gate self-test': ['go-security-analysis.yml', ['pull_request']],
   'govulncheck (known vulnerabilities)': ['go-security-analysis.yml', ['pull_request']],
 };
 const SHA = /^[a-f0-9]{40}$/;
