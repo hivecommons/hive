@@ -237,7 +237,7 @@ func (s *Server) liftDelegatedParkLabels(ctx context.Context, in delegatedecisio
 // solicited write (the operator chose Let hive decide), shared by the
 // decision's own label actions and the park-label lift.
 func delegatedRemoveLabel(ctx context.Context, client *ghpkg.Client, repo string, number int, label string) error {
-	return client.RemoveLabel(ctx, repo, number, label)
+	return client.RemoveLabel(ctx, repo, number, label) // writeback:solicited the operator chose Let hive decide on this row; this is that decision's own label action
 }
 
 func delegatedLabelMeta(label string) (color, description string) {
