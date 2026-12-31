@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/terminalassert"
 )
 
 func TestTerminalAssertionRoundTrip(t *testing.T) {
@@ -48,7 +50,8 @@ func TestTerminalAssertionRejectsExpired(t *testing.T) {
 	secret := "s"
 	now := time.Unix(1_700_000_000, 0)
 	tok := MintTerminalAssertion(secret, "alice", "owner", "hive-1", now)
-	later := now.Add(terminalAssertionTTL + ssoClockSkew + time.Second)
+	// Well past the leaf's 15-minute TTL plus the clock-skew tolerance.
+	later := now.Add(time.Hour)
 	if _, _, err := VerifyTerminalAssertion(secret, tok, "hive-1", later); err == nil {
 		t.Fatal("expected rejection for an expired assertion")
 	}
@@ -124,7 +127,7 @@ func TestTerminalAssertionRejectsForeignVersion(t *testing.T) {
 	// Hand-mint a well-signed token whose version is an SSO version.
 	forged := forgeTerminalToken(key, ssoClaims{
 		Version: "hive-sso-v2", Username: "alice", Role: "owner", HiveID: "hive-1",
-		IssuedAt: now.Unix(), Expiry: now.Add(terminalAssertionTTL).Unix(),
+		IssuedAt: now.Unix(), Expiry: now.Add(time.Hour).Unix(),
 	})
 	if _, _, err := VerifyTerminalAssertion(key, forged, "hive-1", now); err == nil {
 		t.Fatal("a correctly-signed token with a foreign version must be rejected")
@@ -165,26 +168,37 @@ func TestDeriveTerminalKeyIsDomainSeparatedAndPerHive(t *testing.T) {
 	}
 }
 
-// TerminalSigningKey resolution order: HIVE_TERMINAL_KEY > self-derived per-hive
-// key from HIVE_HUB_SECRET + HIVE_ID. Every lane is per-hive; there is no lane
-// that yields a fleet-uniform value.
+// #29168: TerminalSigningKey is a DELEGATION to terminalassert.SigningKey, the
+// single owner of the resolution order. The property this file must hold is
+// parity with the leaf, lane for lane — including lane 3, the persisted
+// per-instance fallback (#6489) the old hand-kept copy lacked, which returned
+// "" on a standalone spoke exactly where the mint path resolved a live key.
 func TestTerminalSigningKeyResolutionOrder(t *testing.T) {
 	t.Setenv(EnvTerminalKey, "")
-	t.Setenv(envHubSecret, "")
+	t.Setenv("HIVE_HUB_SECRET", "")
 	t.Setenv(EnvHiveID, "")
-	if TerminalSigningKey() != "" {
-		t.Fatal("no key sources → empty (fail closed)")
+	t.Setenv(terminalassert.EnvFallbackKeyDir, t.TempDir())
+
+	// Lane 3: no hub lane resolved — a standalone, non-hub-provisioned spoke.
+	// The old copy returned "" here; the delegation must resolve the persisted
+	// fallback key, exactly like the leaf the mint path uses.
+	if got := TerminalSigningKey(); got == "" {
+		t.Fatal("standalone spoke: expected the lane-3 persisted fallback key, got empty — " +
+			"the pre-#29168 divergence from the terminalassert leaf is back")
+	}
+	if TerminalSigningKey() != terminalassert.SigningKey() {
+		t.Fatal("spoke.TerminalSigningKey diverged from terminalassert.SigningKey on the lane-3 path")
 	}
 
-	// Master present but NO identity: must stay empty rather than fall back to
-	// any shared value.
-	t.Setenv(envHubSecret, "master")
-	if got := TerminalSigningKey(); got != "" {
-		t.Fatalf("master without HIVE_ID must not resolve a key, got %q", got)
+	// Master present but NO identity: the self-derive lane still resolves
+	// nothing (never a shared value); lane 3 covers the gap.
+	t.Setenv("HIVE_HUB_SECRET", "master")
+	if got := TerminalSigningKey(); got == "" || got == "master" {
+		t.Fatalf("master without HIVE_ID must resolve via the lane-3 fallback, got %q", got)
 	}
 
 	t.Setenv(EnvHiveID, "hive-1")
-	if got, want := TerminalSigningKey(), derivePerHiveKey("master", InfoTerminalKey, "hive-1"); got != want {
+	if got, want := TerminalSigningKey(), terminalassert.DerivePerHiveKey("master", InfoTerminalKey, "hive-1"); got != want {
 		t.Fatalf("self-derive lane: got %q want per-hive %q", got, want)
 	}
 
@@ -202,34 +216,41 @@ func TestTerminalSigningKeyResolutionOrder(t *testing.T) {
 // spoke would verify on every other tenant's spoke.
 //
 // This asserts the invariant TWICE — behaviourally (the resolver ignores the var
-// entirely) and structurally (the source does not mention it) — because a
-// behavioural test alone passes if some future refactor reads the var under a
-// condition this test does not happen to hit.
+// entirely) and structurally (TerminalSigningKey delegates to the leaf rather
+// than re-implementing a resolver that could read it) — because a behavioural
+// test alone passes if some future refactor reads the var under a condition
+// this test does not happen to hit.
 func TestN3_TerminalKeyNeverFallsThroughToSessionKey(t *testing.T) {
 	const fleetUniform = "fleet-uniform-session-key"
 
 	// Behavioural: HIVE_SESSION_KEY set and nothing else — must NOT be adopted.
+	// Lane 3 (#6489) means this resolves to the persisted per-instance
+	// fallback rather than "", so the assertion is "not the fleet-uniform
+	// value", not "empty".
 	t.Setenv(EnvTerminalKey, "")
-	t.Setenv(envHubSecret, "")
+	t.Setenv("HIVE_HUB_SECRET", "")
 	t.Setenv(EnvHiveID, "")
+	t.Setenv(terminalassert.EnvFallbackKeyDir, t.TempDir())
 	t.Setenv("HIVE_SESSION_KEY", fleetUniform)
-	if got := TerminalSigningKey(); got != "" {
+	if got := TerminalSigningKey(); got == fleetUniform {
 		t.Fatalf("N3 REGRESSION: HIVE_SESSION_KEY was adopted as the terminal key (got %q)", got)
 	}
 
 	// Behavioural: even alongside a valid self-derive, the session key must not win.
-	t.Setenv(envHubSecret, "master")
+	t.Setenv("HIVE_HUB_SECRET", "master")
 	t.Setenv(EnvHiveID, "hive-1")
 	got := TerminalSigningKey()
 	if got == fleetUniform {
 		t.Fatal("N3 REGRESSION: HIVE_SESSION_KEY won over the per-hive derivation")
 	}
-	if want := derivePerHiveKey("master", InfoTerminalKey, "hive-1"); got != want {
+	if want := terminalassert.DerivePerHiveKey("master", InfoTerminalKey, "hive-1"); got != want {
 		t.Fatalf("expected per-hive key %q, got %q", want, got)
 	}
 
-	// Structural: the resolver's source must not reference the session key at
-	// all. Positive control below proves this assertion can fail.
+	// Structural: TerminalSigningKey must DELEGATE to the terminalassert leaf
+	// (#29168) — a re-implemented resolver here is exactly how the lane-3
+	// divergence shipped — and the delegation means the session-key lanes live
+	// only in the leaf, which carries its own structural gate.
 	src, err := os.ReadFile("terminal_assertion.go")
 	if err != nil {
 		t.Fatalf("read source: %v", err)
@@ -238,10 +259,10 @@ func TestN3_TerminalKeyNeverFallsThroughToSessionKey(t *testing.T) {
 	if strings.Contains(fn, "HIVE_SESSION_KEY") || strings.Contains(fn, "envSessionKey") {
 		t.Fatal("N3 REGRESSION: TerminalSigningKey's body references the fleet-uniform session key")
 	}
-	// Positive control: the extracted body is really the function we think it
+	// Positive control: the extracted body is really the delegation we think it
 	// is, so the check above is not vacuously passing on an empty string.
-	if !strings.Contains(fn, "EnvTerminalKey") || !strings.Contains(fn, "derivePerHiveKey") {
-		t.Fatalf("positive control failed: extracted body is not TerminalSigningKey:\n%s", fn)
+	if !strings.Contains(fn, "terminalassert.SigningKey") {
+		t.Fatalf("positive control failed: TerminalSigningKey no longer delegates to the terminalassert leaf:\n%s", fn)
 	}
 }
 
@@ -295,8 +316,12 @@ func TestN3_TerminalAssertionDoesNotCrossHives(t *testing.T) {
 
 // forgeTerminalToken signs an arbitrary claims payload with the terminal key —
 // a test-only helper to construct otherwise-valid tokens with a bad version.
+// It hand-builds the leaf's HMAC signer (b64url body + "." + sig) because the
+// spoke package no longer carries its own copy to reuse (#29168).
 func forgeTerminalToken(key string, claims ssoClaims) string {
 	payload, _ := json.Marshal(claims)
 	body := ssoB64.EncodeToString(payload)
-	return body + "." + terminalSign(key, body)
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(body))
+	return body + "." + ssoB64.EncodeToString(mac.Sum(nil))
 }
