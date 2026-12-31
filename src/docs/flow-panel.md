@@ -74,6 +74,13 @@ A band that gets thicker is where work piles up.
 Point at it, or use the arrow keys, to read the stage and count. **Show as a table** has the same numbers.
 
 The hive reads the board every 15 minutes at most and keeps it for 48 hours, also across a restart (`flow-history.json`).
+
+A second, longer record is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+It has one file per day in `flow-record/` beside that file, kept for 35 days.
+It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
+Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+It holds no names of people.
+What happened while the hive did not look is not in it.
 An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
 An item that comes and goes between two readings is not counted.
 An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
