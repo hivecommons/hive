@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hivenews"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -233,7 +235,7 @@ func TestHiveNewsSectionIsWired(t *testing.T) {
 		`data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span>`,
 		`id="hive-news-section" data-dashboard-section="hive-news-section"`,
 		`'activity-monitor-section','hive-news-section','knowledge-section'`,
-		`'hive-news-section': { title: '📰 Hive News', summary: 'daily summary' }`,
+		`'hive-news-section': { title: '📰 Hive News', summary: 'daily summary', settingsHtml: sectionSettingsGear('Hive News', 'hiveNewsOpenSettings', 'Hive News settings: on or off, publishing time, hours covered and sections', ' data-ux-tier="beginner" aria-haspopup="dialog"') }`,
 		`'hive-news-section': { heading: 'Hive News', help:`,
 	} {
 		if !strings.Contains(html, want) {
@@ -255,10 +257,15 @@ let draws = 0;
 const host = { _h: '', get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; draws++; } };
 els['hive-news'] = host; els['hive-news-section'] = { hidden: false };
 const nav = { hidden: false };
+// The block registers a role listener on window at load and the window picker
+// flips aria-pressed through querySelectorAll; the stubs stand in for both.
+// The reader is not the owner, so what is the owner's stays hidden when Hive
+// News is switched off.
+global.window = { _hiveRole: 'read' };
 // hiveNewsStyle adds /hive-news.css through createElement/head; the stub
 // records the ask so the test can pin that the sheet is requested once.
 const made = [];
-global.document = { getElementById: id => els[id] || null, querySelector: () => nav, createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
@@ -308,6 +315,15 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.equal(draws, 3);
   await hiveNewsOpen('../x');
   assert.equal(draws, 3);
+
+  // A failed poll leaves an on-demand edition on the page (it has no date).
+  const served = global.fetch;
+  hiveNewsShow(Object.assign(edition('2026-12-31'), { on_demand: true }));
+  const onDemand = host.innerHTML;
+  global.fetch = async () => { throw new Error('down'); };
+  await hiveNewsLoad();
+  assert.equal(host.innerHTML, onDemand, 'a failed poll keeps the edition on the page');
+  global.fetch = served;
 
   hiveNewsShow(null);
   const before = draws;
@@ -399,6 +415,144 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(els['hive-news-section'].hidden && nav.hidden, 'switched off, the section and its menu entry go');
 })().catch(err => { console.error(err); process.exit(1); });
 `)
+}
+
+// callNews serves one Hive News request on s, as the owner or as a reader.
+func callNews(t *testing.T, s *Server, method, path, body string, owner bool) (int, []byte) {
+	t.Helper()
+	s.mux = http.NewServeMux()
+	registerHiveNewsRoutes(s)
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if owner {
+		req.Header.Set("X-Hive-Role", "owner")
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+	}
+	rr := httptest.NewRecorder()
+	s.mux.ServeHTTP(rr, req)
+	return rr.Code, rr.Body.Bytes()
+}
+
+// The settings route is the owner's, checks the whole body before it changes
+// anything, and a save counts at once and is written to hive.yaml.
+func TestHiveNewsSettingsRoute(t *testing.T) {
+	s := newTestServer()
+	s.deps = testDeps(t)
+	s.deps.Config.SourcePath = filepath.Join(t.TempDir(), "hive.yaml")
+
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		if code, _ := callNews(t, s, method, hiveNewsConfigPath, `{}`, false); code != http.StatusForbidden {
+			t.Errorf("%s without the owner role = %d, want 403", method, code)
+		}
+	}
+	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`} {
+		if code, _ := callNews(t, s, http.MethodPut, hiveNewsConfigPath, bad, true); code != http.StatusBadRequest {
+			t.Errorf("PUT %s = %d, want 400", bad, code)
+		}
+	}
+	if !s.deps.Config.NewsEnabled() {
+		t.Fatal("a rejected save changed the live config")
+	}
+
+	// A save is marked, so a reload parked behind a governor cycle keeps it.
+	seq := config.DashboardSaveSeq()
+	code, raw := callNews(t, s, http.MethodPut, hiveNewsConfigPath,
+		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false}`, true)
+	if code != http.StatusOK {
+		t.Fatalf("PUT = %d: %s", code, raw)
+	}
+	if config.DashboardSaveSeq() == seq {
+		t.Error("the save did not mark the dashboard section as saved")
+	}
+	cfg := s.deps.Config
+	if set := hiveNewsSettings(s); set.Enabled || set.PublishAt != 8*time.Hour+30*time.Minute || set.Window != 7*24*time.Hour {
+		t.Errorf("settings after the save = %+v", set)
+	}
+	if got := cfg.NewsShownSections(); got != (config.NewsSections{Highlights: true, Projects: true}) {
+		t.Errorf("sections = %+v", got)
+	}
+	if saved, err := os.ReadFile(cfg.SourcePath); err != nil || !strings.Contains(string(saved), "publish_at:") || !strings.Contains(string(saved), "show_themes: false") {
+		t.Errorf("hive.yaml does not hold the settings (%v):\n%s", err, saved)
+	}
+	if code, _ := callNews(t, s, http.MethodGet, "/api/news/on-demand?hours=24", "", false); code != http.StatusNotFound {
+		t.Errorf("on demand while off = %d, want 404", code)
+	}
+
+	s.deps.Config.SourcePath = ""
+	if code, _ := callNews(t, s, http.MethodPut, hiveNewsConfigPath, `{"enabled":true}`, true); code != http.StatusConflict || cfg.NewsEnabled() {
+		t.Errorf("a save that cannot be written = %d, enabled %v; want 409 and no change", code, cfg.NewsEnabled())
+	}
+}
+
+func TestHiveNewsPickedWindow(t *testing.T) {
+	now := time.Date(2026, 3, 10, 15, 0, 0, 0, time.UTC)
+	day := func(d int) time.Time { return time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC) }
+	for query, want := range map[string][2]time.Time{
+		"hours=6":                       {now.Add(-6 * time.Hour), now},
+		"hours=168":                     {now.Add(-168 * time.Hour), now},
+		"from=2026-03-01&to=2026-03-02": {day(1), day(3)},
+		"from=2026-03-10&to=2026-03-20": {day(10), now},
+	} {
+		q, _ := url.ParseQuery(query)
+		start, end, err := hiveNewsPickedWindow(q, now, time.UTC)
+		if err != nil || !start.Equal(want[0]) || !end.Equal(want[1]) {
+			t.Errorf("%s = %v to %v (%v), want %v to %v", query, start, end, err, want[0], want[1])
+		}
+	}
+	for _, query := range []string{"", "hours=0", "hours=169", "hours=x", "from=2026-03-01", "from=2026-03-02&to=2026-03-01", "from=2026-03-11&to=2026-03-12", "from=1&to=2"} {
+		q, _ := url.ParseQuery(query)
+		if _, _, err := hiveNewsPickedWindow(q, now, time.UTC); err == nil {
+			t.Errorf("%q was accepted", query)
+		}
+	}
+}
+
+// An on-demand edition is marked, is not written to the archive, changes no
+// published edition and says when the merge record does not reach back far
+// enough.
+func TestHiveNewsOnDemandIsNotArchived(t *testing.T) {
+	now := time.Now()
+	s := hiveNewsFixture(t, now)
+
+	read := func(query string) hiveNewsOnDemandResponse {
+		t.Helper()
+		code, raw := callNews(t, s, http.MethodGet, "/api/news/on-demand?"+query, "", false)
+		var resp hiveNewsOnDemandResponse
+		if err := json.Unmarshal(raw, &resp); code != http.StatusOK || err != nil {
+			t.Fatalf("%s = %d (%v): %s", query, code, err, raw)
+		}
+		return resp
+	}
+	day := read("hours=24")
+	if e := day.Edition; !e.OnDemand || e.GeneratedFrom != 4 || e.Counts.Merged != 2 || len(e.Repos) != 3 {
+		t.Errorf("on demand edition = %+v", e)
+	}
+	// An on-demand edition is drawn on the same page, so it is illustrated
+	// like a published one (hivecommons/hive#28912).
+	if day.Edition.Art == nil || len(day.Edition.Art.Pictures) != len(day.Edition.Stories) || len(day.Edition.Art.Signs) != len(day.Edition.Themes) {
+		t.Errorf("on demand pictures = %+v", day.Edition.Art)
+	}
+	if day.RecordShort {
+		t.Error("a 24 hour window is inside the record")
+	}
+	if week := read("hours=168"); !week.RecordShort || week.RecordSince == nil {
+		t.Errorf("a window longer than the record must say so: %+v", week)
+	}
+	store := hivenews.NewStore(hiveNewsDir)
+	if archive, err := store.Archive(); err != nil || len(archive) != 0 {
+		t.Fatalf("an on-demand edition was archived: %v %v", archive, err)
+	}
+
+	published := hivenews.Edition{Version: hivenews.SchemaVersion, Date: now.Format(hivenews.DateLayout), Headline: "Published"}
+	if err := store.Publish(published); err != nil {
+		t.Fatal(err)
+	}
+	read("hours=24")
+	if got, err := store.Get(published.Date); err != nil || got.Headline != "Published" || got.OnDemand {
+		t.Errorf("the published edition changed: %+v %v", got, err)
+	}
+	if archive, _ := store.Archive(); len(archive) != 1 {
+		t.Errorf("archive = %v, want only the published edition", archive)
+	}
 }
 
 // The Feed has what was recorded after the newest edition on top, without

@@ -364,6 +364,7 @@ var filteredMapKeys = map[string]bool{
 	filterConfigFilter: true, filterAssignedToOthers: true, filterLiveGate: true,
 	filterArchivedRepo: true, filterCIPressure: true, filterRepoOutOfScope: true,
 	filterRepoPushHold: true, taskUnavailableRepoUnmintable: true,
+	filterForkArchived: true,
 }
 
 // withheldFilteredKey maps one ladder refusal code onto the
@@ -569,6 +570,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "outside the connection's repo scope"
 	case filterRepoPushHold:
 		return "repository push hold"
+	case filterForkArchived:
+		return "your fork is archived"
 	}
 	if tag, ok := withheldReasonTags[w.Reason]; ok {
 		return strings.ToLower(tag)

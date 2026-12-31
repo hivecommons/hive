@@ -769,8 +769,8 @@ func TestReviewerLaneMergeAfterGreenNamesHeldRepoRows(t *testing.T) {
 		t.Fatal("fixture produced no work list")
 	}
 	for name, rendered := range map[string]string{
-		"template":  s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, 6, workList, true),
-		"hardcoded": s.buildReviewerMessageHardcoded("adjudicator", 6, workList, true),
+		"template":  s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, 6, workList, true, nil),
+		"hardcoded": s.buildReviewerMessageHardcoded("adjudicator", 6, workList, true, nil),
 	} {
 		if !strings.Contains(rendered, label) {
 			t.Errorf("%s contract lost the held-repo merge-after-green clause:\n%s", name, rendered)

@@ -214,6 +214,15 @@ const (
 	// (approved|changes_requested|commented). This makes reviews a first-class
 	// audited activity instead of an invisible agent-CLI write.
 	AuditActionPRReviewed = "agent_pr_reviewed"
+	// AuditActionRecommendationRecorded is recorded when the review-request
+	// watcher records an adjudicator's recommendation through the dashboard's
+	// relay (event "recommendation", hivecommons/hive#28818). The
+	// recommendation writes nothing to the forge; the entry is the audit
+	// trail for the record that lands in the adjudication store, the same
+	// discipline record_verdict's agent_pr_reviewed entry follows. Detail
+	// carries recommendation=, the value stored (needs-owner when the fact
+	// check refused an approval).
+	AuditActionRecommendationRecorded = "agent_recommendation_recorded"
 	// AuditActionPRReviewObserved records a review someone other than the
 	// hive submitted (a person, or another bot), observed by the merged-PR
 	// settle scan once the PR merged or closed (hivecommons/hive#16116). It is
