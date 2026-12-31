@@ -24,11 +24,13 @@ func (e Evidence) AuthorRedChecks() []string {
 // OnlyOptionalRed is the one ruling on "only checks the base does not require
 // are red": it returns those checks and true when the head has a red check of
 // its own (AuthorRedChecks) and the base's required set holds none of them.
-// required nil means the set could not be read; an unknown base is not an
-// empty one, so the answer is false.
+// A base that requires no check by name has no optional one either: every red
+// check counts there and is fixed first (hivecommons/hive#29211). required nil
+// means the set could not be read; an unknown base is not an empty one, and
+// the answer is false either way.
 func (e Evidence) OnlyOptionalRed(required map[string]bool) ([]string, bool) {
 	red := e.AuthorRedChecks()
-	if required == nil || len(red) == 0 || slices.ContainsFunc(red, func(name string) bool { return required[name] }) {
+	if len(required) == 0 || len(red) == 0 || slices.ContainsFunc(red, func(name string) bool { return required[name] }) {
 		return nil, false
 	}
 	return red, true

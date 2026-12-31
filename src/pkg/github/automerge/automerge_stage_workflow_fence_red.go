@@ -2,7 +2,8 @@ package automerge
 
 // The workflow-path fence's standing on a head. Its owner-approval ask stays
 // alive over a red optional check (hivecommons/hive#29149): the ruling is
-// stagelabels.Evidence.OnlyOptionalRed.
+// stagelabels.Evidence.OnlyOptionalRed, which since #29211 also counts a base
+// that requires no check by name as having no optional red either.
 
 // workflowFenceManual reports whether a workflow-path PR at this head is
 // one a person must merge: the owner-approval release is off, or the lane
