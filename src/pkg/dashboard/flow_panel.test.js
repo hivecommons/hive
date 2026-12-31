@@ -278,6 +278,17 @@ test('per day and per kind: made, accepted, overridden, refused and why, and the
   assert.deepEqual(v.days[1].cells, ['20', '15', '5', '75%', '1 (a check failed 1)', '3 d']);
 });
 
+// The facts check.go's Check() emits beside the plain checks — the two the
+// required-check refusals name — must read as words, not as their tokens.
+test('the required-check refusals render in plain words, not as their tokens', () => {
+  const v = panel.adjView(adjAnswer({
+    kinds: [{ type: 'change', ask: 'Allow CI to run on this pull request?', made: 7, accepted: 3, overridden: 2, refused: 2,
+      refused_facts: { required_checks_unread: 1, required_check_not_reported: 1 }, median_wait_minutes: 61 }]
+  }));
+  assert.deepEqual(v.kinds[0].cells, ['7', '3', '2', 'not enough yet',
+    '2 (a check the target branch requires had not reported 1, the checks the target branch requires could not be read 1)', '1 h']);
+});
+
 test('a kind with fewer than 20 decided cases says "not enough yet", never a percentage', () => {
   const v = panel.adjView(adjAnswer());
   assert.equal(v.kinds[1].cells[3], 'not enough yet');

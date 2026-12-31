@@ -45,6 +45,8 @@
     check_failed: 'a check failed',
     check_cancelled: 'a check was cancelled',
     check_running: 'a check was still running',
+    required_checks_unread: 'the checks the target branch requires could not be read',
+    required_check_not_reported: 'a check the target branch requires had not reported',
     review_unfinished: 'the review had not finished',
     review_blocks: 'the review did not approve',
     review_defect: 'the review named a defect',

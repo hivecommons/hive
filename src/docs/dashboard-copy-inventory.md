@@ -1438,7 +1438,7 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 
 ### `static/flow-panel.js` (`adjView`, `adjHtml`, `adjRefresh`)
 
-The adjudicator half of the Flow card's Details
+The adjudicator half of the Flow card's Details, titled *The adjudicator*
 ([#28825](https://github.com/hivecommons/hive/issues/28825)).
 One sentence says whether bulk approval is safe to rely on.
 
@@ -1456,8 +1456,10 @@ The waiting line:
 - *3 items wait for a recommendation now; the oldest has waited 12 minutes. The target is 5 minutes.*
 - *No item waits for a recommendation now.*
 
-Two tables, by kind and by day, of made, accepted, overridden, agreement,
-refusals with why and minutes to a recommendation:
+Two tables, captioned *By kind of item, last 14 days* and *By day*, the first
+with a *Kind* column and the second a *Day* column, both then the same six:
+*Made*, *Accepted*, *Overridden*, *Agreement*, *Refused by the fact check*,
+*Minutes to recommend*:
 
 - *2 (the author is not trusted 1, a check failed 1)* (refusals, with why)
 - *21 m* (minutes to a recommendation)
@@ -1465,9 +1467,16 @@ refusals with why and minutes to a recommendation:
 - *not enough yet* (agreement below 20 decided cases)
 
 The self-tuning change log and freeze switch show when the endpoint carries them
-(#28821).
+(#28821). The freeze switch says one of:
 
-- *Self-tuning is in observe: …*
+- *Self-tuning is frozen: nothing changes by itself.*
+- *Self-tuning is in observe: it logs what it would change and changes nothing.*
+- *Self-tuning is on: it moves one step at a time, and every change is listed below.*
+
+The change log is captioned *Changes the adjudicator made to itself*, one
+sentence per change:
+
+- *the needs-owner threshold for changes that ask for CI: from 70% to 75%, because people decided otherwise in 8 of 10 decided cases. Dec 30, 14:00.*
 
 While it loads, and when the record could not be read:
 
@@ -1477,7 +1486,7 @@ While it loads, and when the record could not be read:
 No control in it: the panel never turns shadow mode off and never selects items.
 New ([#28825](https://github.com/hivecommons/hive/issues/28825)).
 
-- **Words** — 3 sentences + 2 tables of 7 columns
+- **Words** — 4 sentences + 2 tables of 7 columns, plus one sentence per self-tuning change
 - **Held by** — `flow_panel.test.js`
 
 ### `static/flow-panel.js` (`turnView`, `untick`, `drawTurn`, `approveTicked`), the *Your turn* list
