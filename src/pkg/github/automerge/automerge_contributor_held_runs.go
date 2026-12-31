@@ -89,8 +89,10 @@ func (c *Engine) approveHeldRunsForRegistryTrusted(ctx context.Context, displayR
 		return nil, reason
 	}
 	// Unscoped on purpose: approving held runs decides what code runs in CI,
-	// so every workflow / action edit stays a person's call whatever
-	// workflow_fence_scope narrows the merge fence to.
+	// so every fenced-file edit (contributorLaneWorkflowPaths, including the
+	// boundary guard's rule files and the pinned golden trees since #28724)
+	// stays a person's call whatever workflow_fence_scope narrows the merge
+	// fence to.
 	if contributorLaneTouchesWorkflowFiles(files) {
 		return nil, reason
 	}

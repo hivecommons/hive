@@ -17,7 +17,7 @@
   var UNKNOWN = '–';
   var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
   var TURN_RESULT_MS = 300000; // how long the result of an approval stays
-  var RECOMMENDS = { 'approve': 'approve', 'send-back': 'send it back', 'hold': 'hold', 'needs-owner': 'needs the owner' };
+  var RECOMMENDS = { 'approve': 'approve', 'send-back': 'send it back', 'hold': 'hold', 'close': 'close it', 'needs-owner': 'needs the owner' };
   // The Details line the panel builds from flow.control.not_moving (#28745).
   var notMovingPrefix = 'Not moving: ';
 
@@ -282,7 +282,7 @@
       name: row.repo + '#' + row.id, title: row.title || '',
       about: [row.author ? row.author + (row.author_trusted ? '' : ', not trusted') : '', row.since ? waited(row.since, now) : ''].filter(Boolean).join(' · '),
       flags: (row.flags || []).join(' · '), why: row.why || '',
-      said: rec ? 'Adjudicator: ' + (RECOMMENDS[rec.recommendation] || 'needs the owner') + '. ' + (rec.reason || '') : 'Waiting for the adjudicator.',
+      said: rec ? (rec.says || 'Adjudicator: ' + (RECOMMENDS[rec.recommendation] || 'needs the owner') + '.') + ' ' + (rec.reason || '') : 'Waiting for the adjudicator.',
       selectable: !!row.selectable, flagged: !!(row.flags || []).length, revision: row.revision || '',
     };
   }

@@ -1,24 +1,18 @@
 package autobalance
 
 import (
-	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/adjudication"
 )
 
 // The "Your turn" list of the Flow panel (hivecommons/hive#28692): one row per
 // item the board asks a person about, with what the adjudicator recommends. The
-// board decides which items ask; this only says when a recommendation still
-// stands and which rows may be approved together. It knows no forge: ids and
-// revisions are opaque strings.
-
-// What an adjudicator can recommend. The record is specified in
-// hivecommons/hive#28737.
-const (
-	RecommendApprove  = "approve"
-	RecommendSendBack = "send-back"
-	RecommendHold     = "hold"
-	RecommendOwner    = "needs-owner"
-)
+// board decides which items ask and when a recommendation stands
+// (pkg/adjudication, specified in hivecommons/hive#28737): the row carries the
+// record the board settled, so the one vocabulary governs every approval
+// surface. This only says which rows may be approved together. It knows no
+// forge: ids and revisions are opaque strings.
 
 // Flags name what a person must see before approving. A flagged row is never
 // selected in advance.
@@ -31,60 +25,24 @@ const (
 	FlagUntrusted = "Author not trusted"
 )
 
-// Recommendation is what the adjudicator said about one revision of an item.
+// Recommendation is what the adjudicator said about one revision of an item,
+// as the panel shows it: the settled record (adjudication.Record) in short.
 type Recommendation struct {
-	Recommendation string `json:"recommendation"`
+	// Recommendation is one of adjudication's words: approve, send-back,
+	// hold, close or needs-owner.
+	Recommendation adjudication.Recommendation `json:"recommendation"`
+	// Says is the recommendation in words, when the record has them.
+	Says string `json:"says,omitempty"`
+	// Shadow: the hive only watches how the adjudicator does
+	// (hub.adjudicator_shadow_mode), so nothing may be approved on its word.
+	Shadow bool `json:"shadow,omitempty"`
 	// Reason is one or two sentences.
 	Reason string `json:"reason"`
 	// Revision is what was judged: the head commit of a change. Empty when it
-	// is not on record, which is never so for RecommendApprove.
+	// is not on record, which is never so for an approval.
 	Revision string    `json:"revision,omitempty"`
 	By       string    `json:"by,omitempty"`
 	At       time.Time `json:"at,omitzero"`
-}
-
-// TurnFacts are what the hive itself knows about the item's current revision.
-type TurnFacts struct {
-	Revision string
-	// ReviewFinished: the hive's review reached a verdict on this revision.
-	ReviewFinished bool
-	// ChangeRequest: a review names a defect or asks for changes.
-	ChangeRequest bool
-	ChecksGreen   bool
-	// AICredit: a commit may carry an AI credit line.
-	AICredit bool
-}
-
-// SettleRecommendation returns the recommendation as it stands now. ok is false when it is
-// void: the item has another revision than the one judged. An approval the
-// hive's own facts speak against is turned into "needs the owner", whatever
-// the adjudicator wrote.
-func SettleRecommendation(rec Recommendation, f TurnFacts) (settled Recommendation, ok bool) {
-	if strings.TrimSpace(rec.Revision) == "" || rec.Revision != f.Revision {
-		return Recommendation{}, false
-	}
-	switch rec.Recommendation {
-	case RecommendSendBack, RecommendHold, RecommendOwner:
-		return rec, true
-	case RecommendApprove:
-	default:
-		return Recommendation{}, false
-	}
-	why := ""
-	switch {
-	case f.ChangeRequest:
-		why = "A review asks for changes."
-	case !f.ReviewFinished:
-		why = "The review of this version is not finished."
-	case f.AICredit:
-		why = "A commit may carry an AI credit line."
-	case !f.ChecksGreen:
-		why = "The checks have not passed."
-	}
-	if why != "" {
-		rec.Recommendation, rec.Reason = RecommendOwner, why
-	}
-	return rec, true
 }
 
 // TurnRow is one item that asks.
@@ -95,7 +53,8 @@ type TurnRow struct {
 	Under string `json:"under,omitempty"`
 	Repo  string `json:"repo"`
 	ID    string `json:"id"`
-	// Type is "issue" or "change", a pull request or a merge request.
+	// Type is adjudication.TypeIssue or adjudication.TypeChange, a pull
+	// request or a merge request.
 	Type          string     `json:"type"`
 	Title         string     `json:"title"`
 	URL           string     `json:"url,omitempty"`
@@ -117,12 +76,6 @@ type TurnRow struct {
 // plainApprove is false when approving the row means something else, such as
 // letting its checks run.
 func (r TurnRow) MayApproveTogether(plainApprove bool) bool {
-	return plainApprove && r.Type == TurnChange && r.Revision != "" && r.Recommendation != nil &&
-		r.Recommendation.Recommendation == RecommendApprove && r.Recommendation.Revision == r.Revision
+	return plainApprove && r.Type == adjudication.TypeChange && r.Revision != "" && r.Recommendation != nil &&
+		!r.Recommendation.Shadow && r.Recommendation.Recommendation == adjudication.Approve && r.Recommendation.Revision == r.Revision
 }
-
-// The two types of a TurnRow.
-const (
-	TurnIssue  = "issue"
-	TurnChange = "change"
-)

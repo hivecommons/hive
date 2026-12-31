@@ -57,12 +57,14 @@ Each says who opened it, why it asks, how long it has waited, and what the [adju
 - An approval counts only for the version the adjudicator judged. After a new commit the tick goes and the hive refuses the approval. The tick also goes when a flag is added after you ticked.
 - The adjudicator only recommends. Nothing is approved without your click, and what an approval leads to is the same as in the activity monitor.
 
-**Today the adjudicator does not recommend approvals**, so no row has a checkbox yet ([#28737](https://github.com/hivecommons/hive/issues/28737)).
-It rules only on the hive's own pull requests that got stuck. Where it recommends closing one, or hands it to a person, the row says "needs the owner".
+A row carries the adjudicator's recorded recommendation for the version it judged when one stands, the same record the item's own row shows ([#28737](https://github.com/hivecommons/hive/issues/28737)); a record on another version is not shown.
+**In [shadow mode](adjudicator-recommendations.md#shadow-mode), the default, no row has a checkbox.** The row says "The adjudicator would recommend: approve" and why, and you decide as before.
+The hive's own adjudicator does not record recommendations yet: it rules only on the hive's own pull requests that got stuck, and where it recommends closing one, or hands it to a person, the row says "needs the owner".
 Other rows say "Waiting for the adjudicator".
 
 The hive checks every approval of several itself: the item must be recommended for that version, whatever the page sent.
-A review that asks for changes, an unfinished review, checks that have not passed, or an AI credit line in a commit turn "approve" into "needs the owner".
+The facts that refuse an approval are the record's own, the same ones everywhere ([when the hive refuses an approval](adjudicator-recommendations.md#when-the-hive-refuses-an-approval)): a review that asks for changes, an unfinished review, checks that have not passed, an AI credit line in a commit, and the rest.
+They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
 ## Details

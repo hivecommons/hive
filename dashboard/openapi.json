@@ -6667,7 +6667,7 @@
                           },
                           "recommendation": {
                             "type": "object",
-                            "description": "The adjudicator's standing recommendation on a row that asks a person: the record as stored (repo, id, type, recommendation, reason, note, checked, revision, by, login, instance, at), plus requested and refusals when the hive stored needs-owner in place of an approval it re-checked against facts it reads itself. Absent when the item carries no standing record, or the record is void because the item's revision moved or it stopped asking."
+                            "description": "The adjudicator's standing recommendation on a row that asks a person: the record as stored (repo, id, type, recommendation, reason, note, checked, revision, by, login, instance, at), plus requested and refusals when an approval was refused - by the hive's own check when the record arrived, or by the board's re-check when the row is read (the stored record itself keeps what was stored). Absent when the item carries no standing record, or the record is void because the item's revision moved or it stopped asking."
                           },
                           "linked_pr": {
                             "type": "integer"

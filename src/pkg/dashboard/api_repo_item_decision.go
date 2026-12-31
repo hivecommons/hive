@@ -812,7 +812,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		if decision == repoItemDecisionAdopt {
 			// The engine refuses a forced or requested adoption of a head
-			// that edits workflow files on every pass: say so now rather
+			// that edits a fenced file on every pass: say so now rather
 			// than answer "queued" (hivecommons/hive#23330).
 			fenced, err := s.repoItemAdoptWorkflowFenced(ctx, repoFull, number)
 			if err != nil {

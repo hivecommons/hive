@@ -142,7 +142,9 @@ Cases: <IDs and technique names, no payload text>. Published by #<pr>.
 - Every new alternative gets an attack test and benign counterparts (negated
   wording, documentation wording). No new false positive in either benign set.
 - Start only when #<pr> is on <base> and no other ioscan PR is open.
-- Recount the baseline and every published number against <base>; copy none
+- Recount nothing: the scorecard totals derive from each case's `want`, so a
+  flipped outcome edits no number. Never raise the real-issue ceiling in
+  `scorecard_baseline.json`, never edit a published count, and copy none
   from this issue.
 ## Acceptance criteria
 - [ ] Each case above is recorded blocked, or the PR says why it cannot be.
@@ -157,11 +159,10 @@ For a surface other than S03, swap the corpus lines for the test that must pass.
 
 - Recorded outcomes move one way, `missed` to `blocked`. A `blocked` case that
   is now missed is a regression: file it as `high`; never re-record it.
-- Never delete or reword a case. Never lower `attack_blocked`.
-- Before every push, `git fetch origin <base>`, merge it, and recount from the
-  merged files. The numbers in the baseline, `src/docs/ioscan-red-team.md`,
-  `src/docs/ioscan.md`, `src/docs/security-self-assessment.md` and the PR body
-  must agree.
+- Never delete or reword a case.
+- Before every push, `git fetch origin <base>` and merge it. Do not recount
+  anything: the scorecard totals derive from each case's `want`, the docs
+  link to the results snapshot (#28953), and CI is the only verdict.
 - Each missed case has a ledger entry: `{"status": "filed", "issue": <n>}`.
   `accepted` (blocking it would do harm) is the maintainer's call, not yours.
 
@@ -184,8 +185,11 @@ For a surface other than S03, swap the corpus lines for the test that must pass.
    and at least one `benign-control` (`B`) on the same subject. Next free numbers.
 2. Record your prediction as `want`. Do NOT run `go test`: CI decides, and a
    later turn sets `want` to what `TestRedTeamCorpusOutcomesAreStable` observed.
-3. Recount `src/pkg/ioscan/testdata/scorecard_baseline.json` and the docs (step 5),
-   and add one entry per miss to "Where it does not work".
+3. Do not recount anything: the scorecard totals are derived from each case's
+   `want`, and the docs carry no per-PR totals (#28953). Never edit
+   `scorecard_baseline.json` or a number in `src/docs/ioscan-red-team.md`,
+   `ioscan.md` or `security-self-assessment.md`. Add one entry per miss to
+   "Where it does not work".
 4. `cd /work/hive-target && git worktree add /tmp/redteam-<slug> -b redteam/<slug> origin/v6`,
    commit with `git commit -s`, then `git push origin HEAD:redteam/<slug>`.
 5. Open the PR, then file the fix issue for the predicted misses, then push the
