@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Offline tests for hive-coverage.py (#28675)."""
+import importlib.util
+import json
+import pathlib
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("hive_coverage", HERE / "hive-coverage.py")
+hc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hc)
+
+TS = "2026-12-30T12:00:00Z"
+
+
+class BuildTests(unittest.TestCase):
+    def test_go(self):
+        d = hc.build("go", "mode: set\na.go:1.1,2.2 3 1\nb.go:1.1,2.2 1 0\n", "go test -cover", TS)
+        self.assertEqual((d["percent"], d["basis"]), (75.0, "statement"))
+        self.assertEqual(hc.validate(d), [])
+
+    def test_go_merges_duplicate_blocks(self):
+        d = hc.build("go", "mode: count\na.go:1.1,2.2 2 0\na.go:1.1,2.2 2 5\n", "go", TS)
+        self.assertEqual(d["percent"], 100.0)
+
+    def test_lcov(self):
+        d = hc.build("lcov", "LF:10\nLH:5\nend_of_record\nLF:10\nLH:10\n", "vitest", TS)
+        self.assertEqual((d["percent"], d["basis"]), (75.0, "line"))
+
+    def test_cobertura(self):
+        d = hc.build("cobertura", '<coverage line-rate="0.8123"></coverage>', "pytest-cov", TS)
+        self.assertEqual(d["percent"], 81.23)
+
+    def test_jacoco(self):
+        xml = '<report><counter type="BRANCH" missed="1" covered="1"/><counter type="LINE" missed="1" covered="3"/></report>'
+        self.assertEqual(hc.build("jacoco", xml, "JaCoCo", TS)["percent"], 75.0)
+
+    def test_empty_input_rejected(self):
+        for fmt in ("go", "lcov"):
+            with self.assertRaises(ValueError):
+                hc.build(fmt, "", "t", TS)
+
+
+class BranchGuardTests(unittest.TestCase):
+    def test_default_branch_refused(self):
+        self.assertIn("default branch", hc.branch_refusal("trunk-x", "trunk-x"))
+        self.assertIn("default branch", hc.branch_refusal("refs/heads/dev", "dev"))
+
+    def test_release_lines_refused(self):
+        for b in ("main", "master", "v6", "release/1.2", "release-2", ""):
+            self.assertIsNotNone(hc.branch_refusal(b, "other"), b)
+
+    def test_dedicated_branch_allowed(self):
+        for b in ("hive-coverage", "quality-badges", "coverage/data"):
+            self.assertIsNone(hc.branch_refusal(b, "main"), b)
+
+    def test_cli(self):
+        self.assertEqual(hc.main(["check-branch", "--branch", "main", "--default", "main"]), 1)
+        self.assertEqual(hc.main(["check-branch", "--branch", "hive-coverage", "--default", "main"]), 0)
+
+
+class ValidateTests(unittest.TestCase):
+    good = {"version": 1, "percent": 50, "basis": "line", "tool": "x", "timestamp": TS}
+
+    def test_good(self):
+        self.assertEqual(hc.validate(self.good), [])
+
+    def test_bad_fields(self):
+        for k, v in (("version", 2), ("percent", 101), ("percent", True), ("basis", "path"),
+                     ("tool", " "), ("timestamp", "yesterday")):
+            self.assertTrue(hc.validate(dict(self.good, **{k: v})), (k, v))
+
+    def test_not_object(self):
+        self.assertTrue(hc.validate([]))
+
+    def test_read_contract(self):
+        self.assertIsNotNone(hc.read_contract(json.dumps(self.good)))
+        self.assertIsNone(hc.read_contract("{not json"))
+        self.assertIsNone(hc.read_contract(json.dumps(dict(self.good, percent=-1))))
+        self.assertIsNone(hc.read_contract(None))
+
+
+if __name__ == "__main__":
+    unittest.main()
