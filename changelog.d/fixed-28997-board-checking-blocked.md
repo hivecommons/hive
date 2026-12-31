@@ -1,1 +1,0 @@
-- The activity monitor no longer shows a pull request as "checking" for hours while it conflicts with its base or a required check such as the sign-off check has failed. The row now says it conflicts, or names the failed check. A row that has read "checking" for more than two hours now reads stuck instead of waiting without end (#28997).

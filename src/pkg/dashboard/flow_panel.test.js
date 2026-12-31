@@ -391,6 +391,126 @@ test('no comparative word on the card without a source', () => {
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
 
+// The list Producing opens (#28989): where producers work now, per
+// repository, from GET /api/producers/repo-weights (#28991's contract). The
+// panel shows what the endpoint says and works out no share, reason or rank
+// of its own.
+const weightsAnswer = (repos, over) => Object.assign({
+  state: 'on', message: 'Producers favour the repositories with room.', as_of: '2026-12-30T15:10:00Z',
+  opened_window_minutes: 60, issues_opened: 20,
+  repos: repos || [
+    { repo: 'hivecommons/docs', state: 'measured', weight: 0.9, share: 0.45, held_back: false,
+      reason: 'Has room: 3 items in flight.', issues_opened: 9, issues_opened_share: 0.45, open_issues: 12,
+      inputs: [
+        { key: 'in_flight', value: 3, unit: 'items', measure: 'open issues and changes the hive may work on', record: 'the hive\u2019s board', as_of: '2026-12-30T15:10:00Z' },
+        { key: 'merges_per_hour', value: 6, unit: 'per hour', measure: 'changes merged', window_minutes: 1440, samples: 144, record: 'the hive\u2019s merge record', as_of: '2026-12-30T15:10:00Z' },
+      ] },
+    { repo: 'hivecommons/crux', state: 'measured', weight: 0.7, share: 0.35, held_back: false, reason: 'Has room: 2 items in flight.', open_issues: 8, inputs: [] },
+    { repo: 'hivecommons/hive', state: 'measured', weight: 0.05, share: 0.003, held_back: true,
+      reason: 'Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.',
+      open_issues: 109,
+      inputs: [
+        { key: 'checks_minutes', value: 34, unit: 'minutes', measure: 'median time a merged change spent in checks', window_minutes: 1440, samples: 57, record: 'Buzzsaw', as_of: '2026-12-30T15:05:00Z' },
+        { key: 'changes_opened_at', at: '2026-12-30T09:00:00Z', measure: 'median time the open changes were opened', samples: 61, record: 'the hive\u2019s board', as_of: '2026-12-30T15:10:00Z' },
+      ] },
+  ],
+}, over);
+
+test('only Producing opens, into a list that is closed until then', () => {
+  const whole = panel.markup();
+  assert.deepEqual([...whole.matchAll(/data-flow-open="([^"]+)"/g)].map(m => m[1]), ['producing']);
+  assert.match(whole, /<div title="[^"]*" data-flow-open="producing" role="button" tabindex="0" aria-expanded="false">/);
+  // Read-only, and empty until it is opened: no switch, box or button in it.
+  const list = whole.slice(whole.indexOf('data-flow-repos'), whole.indexOf('<p class="flow-say"'));
+  assert.equal(list, 'data-flow-repos hidden></div>');
+});
+
+test('Producing opens into where producers work now, per repository', () => {
+  const v = panel.reposView(weightsAnswer());
+  assert.equal(v.heading, 'Where producers work now');
+  assert.equal(v.canOpen, true);
+  assert.deepEqual(v.lines.map(l => l.repo), ['hivecommons/docs', 'hivecommons/crux', 'hivecommons/hive'], 'the endpoint\u2019s own order');
+  assert.deepEqual(v.lines.map(l => l.share), ['45%', '35%', '0%'], 'a share of 0 is listed too');
+  assert.equal(v.lines[2].reason, 'Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.');
+  assert.match(v.lead, /^Producers favour the repositories with room\. Worked out at /);
+  assert.equal(v.more, 0);
+});
+
+test('the order is the endpoint\u2019s; the panel ranks nothing', () => {
+  const given = ['b', 'a', 'c'].map((name, i) => ({ repo: name, share: [0.2, 0.5, 0.3][i], reason: 'r ' + name, inputs: [] }));
+  assert.deepEqual(panel.reposView(weightsAnswer(given)).lines.map(l => l.repo), ['b', 'a', 'c']);
+});
+
+test('with one repository there is nothing to compare, so Producing does not open', () => {
+  assert.equal(panel.reposView(weightsAnswer([{ repo: 'only', share: 1, reason: 'Has room.', inputs: [] }])).canOpen, false);
+  assert.equal(panel.reposView(weightsAnswer([])).canOpen, false);
+  // Nothing asked yet, or no answer given: it opens and says so.
+  assert.equal(panel.reposView(undefined).canOpen, true);
+  assert.equal(panel.reposView(null).canOpen, true);
+});
+
+test('more than five: the first five, then "and N more"', () => {
+  const seven = Array.from({ length: 7 }, (_, i) => ({ repo: 'r' + i, share: 0.1, reason: 'x', inputs: [] }));
+  const v = panel.reposView(weightsAnswer(seven));
+  assert.equal(v.lines.length, 7);
+  assert.equal(v.more, 2);
+});
+
+test('weighting off is said, and the shares are only what the weights would do', () => {
+  const v = panel.reposView(weightsAnswer(null, { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
+  assert.match(v.lead, /^Weighting is off\. Producers visit every repository in turn\. The shares are what the weights would do\. Worked out at .+\.$/);
+  assert.equal(v.lines[0].share, '45%');
+});
+
+test('not learned yet: no share is shown, and it says so', () => {
+  const v = panel.reposView(weightsAnswer([
+    { repo: 'a', state: 'not_measured', reason: 'Nothing to weigh by yet.', inputs: [] },
+    { repo: 'b', state: 'not_measured', reason: 'Nothing to weigh by yet.', inputs: [] },
+  ], { state: 'learning', message: 'Nothing was merged in the time looked at, so there is nothing to weigh by yet. Producers visit every repository in turn.', as_of: '' }));
+  assert.deepEqual(v.lines.map(l => l.share), ['', ''], 'no share, never an equal one made up');
+  assert.ok(v.lines.every(l => !l.share.includes('%')));
+  assert.match(v.lead, /Nothing was merged/);
+});
+
+test('no answer says so, and nothing is listed', () => {
+  assert.equal(panel.reposView(null).lead, 'The hive has not said where producers work yet.');
+  assert.deepEqual(panel.reposView(null).lines, []);
+  assert.equal(panel.reposView(undefined).lead, 'Reading where producers work\u2026');
+});
+
+test('every figure says where it is from: measure, window, samples, record, when', () => {
+  const hive = panel.reposView(weightsAnswer()).lines[2].source;
+  assert.match(hive, /median time a merged change spent in checks: 34 minutes over the last 24 hours, 57 samples\. From Buzzsaw, worked out at /);
+  assert.match(hive, /median time the open changes were opened: at .+, 61 samples\. From the hive.s board/);
+  // A figure the endpoint gives no source for says so; none is made up.
+  assert.equal(panel.figureWords({ key: 'checks_minutes', value: 40, unit: 'minutes', measure: 'median time a merged change spent in checks' }),
+    'median time a merged change spent in checks: source not given');
+});
+
+test('a line with a reason never lacks source text', () => {
+  const answers = [weightsAnswer(), weightsAnswer([
+    { repo: 'x', reason: 'Nothing to weigh by yet.', inputs: [] },
+    { repo: 'y', reason: 'Nothing to weigh by yet.', inputs: [] },
+  ])];
+  answers.forEach(a => panel.reposView(a).lines.forEach(l => assert.ok(l.source.length, l.repo)));
+  // A reason with no inputs at all says so, not nothing.
+  assert.equal(panel.reposView(weightsAnswer()).lines[1].source, 'source not given');
+});
+
+test('when what was really opened differs from the aim, the line says both', () => {
+  const v = panel.reposView(weightsAnswer([
+    { repo: 'hivecommons/docs', share: 0.45, reason: 'Has room: 3 items in flight.', issues_opened_share: 0.45, inputs: [] },
+    { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
+  ]));
+  assert.equal(v.lines[0].share, '45%', 'the aim alone when they agree');
+  assert.equal(v.lines[1].share, 'aims for 0%, 30% of the last hour\u2019s issues');
+  // With weighting off nothing aims, so the share stands alone.
+  const off = panel.reposView(weightsAnswer([
+    { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
+  ], { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
+  assert.equal(off.lines[0].share, '0%');
+});
+
 // The card narrowed (hivecommons/hive#28911).
 const narrowed = over => ({ generated_at: '2026-12-31T15:20:00Z', view: Object.assign({
   say: { about: 'filtered', line: 'CI holds the most: 4 of 6 items in work.', source: 'Rows the hive can move now, from the activity monitor: CI 4, Review 2.' },
