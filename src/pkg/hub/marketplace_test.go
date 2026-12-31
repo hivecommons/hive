@@ -34,9 +34,9 @@ func marketplaceTestHub(t *testing.T, fetch marketplaceTreeFetcher) *HubServer {
 	old := hubMarketplaceDir
 	hubMarketplaceDir = filepath.Join(t.TempDir(), "marketplace")
 	t.Cleanup(func() { hubMarketplaceDir = old })
-	oldPause := marketplaceRepoPause
-	marketplaceRepoPause = 0
-	t.Cleanup(func() { marketplaceRepoPause = oldPause })
+	oldPause := marketplaceRepoPause.Load()
+	marketplaceRepoPause.Store(0)
+	t.Cleanup(func() { marketplaceRepoPause.Store(oldPause) })
 	t.Setenv(hubMarketplaceDisableEnv, "")
 	t.Setenv(hubMarketplaceExtraReposEnv, "")
 
@@ -612,7 +612,10 @@ func TestMarketplaceRefreshRoutesAndStatus(t *testing.T) {
 	if rec = mktDo(s, admin("/api/marketplace/refresh")); rec.Code != 202 {
 		t.Fatalf("full: %d %s", rec.Code, rec.Body.String())
 	}
-	testutil.Eventually(t, 5*time.Second, func() bool {
+	// A full refresh walks the whole embedded corpus with disk writes per
+	// repo; a loaded CI runner can exceed a few seconds (waitRefresh below
+	// already allows 30s for the same crawl).
+	testutil.Eventually(t, 30*time.Second, func() bool {
 		rf.mu.Lock()
 		defer rf.mu.Unlock()
 		return !rf.running && rf.last != nil && rf.last != previous && strings.HasPrefix(rf.last.Trigger, "on-demand:")
