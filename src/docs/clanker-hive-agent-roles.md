@@ -2655,10 +2655,13 @@ RECOMMEND-CLOSE or HAND-OFF. A ClankeR holding the `adjudicator` role has its
 own lane for that work, `adjudication_queue`. It does not read the review queue
 and does not run review turns, although the agent's `role` is `reviewer`.
 
-**What is in the lane.** The same rows the hive's own adjudicator is handed on a
-kick: pull requests that are escalated, authored by the hive, and carry none of
-`reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
-first. `GET /api/contribute/role-work?role=adjudicator` lists them.
+**What is in the lane.** The escalated half of the hive's own adjudicator's
+work: the pull requests its kick hands it — escalated, authored by the hive,
+and carrying none of `reviewer-passed`, `reviewer-recommend-close` or
+`reviewer-handoff`, oldest first. Its kick also hands it the items that ask a
+person ([Adjudicator recommendations](adjudicator-recommendations.md)), which
+this lane does not carry: a farm worker takes those by naming the source
+`your_turn`. `GET /api/contribute/role-work?role=adjudicator` lists them.
 `offerable_total` is the lane's whole demand: every
 pull request waiting for a farm adjudicator, including the ones another
 adjudicator holds a claim on at that moment (each still needs the worker that
@@ -2687,8 +2690,9 @@ a higher hive, and one held below level 6 is adjudicated without close
 authority — the in-pod work list carries the `close: operator-only` note on
 its rows, and a farm outcome never closes a pull request at any level.
 
-**The per-kick cap.** The in-pod adjudicator takes at most three rows per kick.
-That cap bounds one agent's turn and is not applied to a farm: a farm worker
+**The per-kick cap.** The in-pod adjudicator takes at most three escalated rows
+and three items that ask a person per kick, six in all. Each half's cap bounds
+one agent's turn and is not applied to a farm: a farm worker
 holds one claim and delivers one verdict per turn, and the pool is bounded by
 `max_runners` on the grant. One pass per pull request is unchanged, because a
 delivered verdict adds its label and the row leaves the lane for everyone.
