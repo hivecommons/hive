@@ -411,11 +411,13 @@ func (mc *MetricsCollector) perRepoRunEntry(ctx context.Context, raw *gogithub.C
 		if job == nil || job.GetConclusion() != "success" {
 			continue
 		}
+		// Count the attempt, not the successful read: a run whose log
+		// fetches keep failing must not walk an unbounded job list.
+		scanned++
 		logText, ok := mc.perRepoJobLog(ctx, raw, owner, repo, job.GetID())
 		if !ok {
 			continue
 		}
-		scanned++
 		if !haveTotal {
 			if pct, detail := coverageTotalFromLog(logText); pct != nil {
 				totalPct, totalDetail, haveTotal = *pct, detail, true
