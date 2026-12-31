@@ -793,7 +793,16 @@ func TestCIQueueOffersHeldAdoptedPersonPR(t *testing.T) {
 	now := time.Now()
 	adopted := ciQueueRedPR(29099, now.Add(-time.Hour))
 	adopted.Author = "carol"
-	stagelabels.Shared().MarkAdoptedInPlace(stagelabels.Key("myorg/repo1", adopted.Number), adopted.HeadSHA, "test", now)
+	// The adoption mark only lands on a record the store has already
+	// observed — the stage engine observes a PR before the contributor
+	// lane adopts it, and MarkAdoptedInPlace is a no-op on an unseen key —
+	// so observe the PR first, and drop the record afterwards so the
+	// process-wide shared store stays as this test found it.
+	key := stagelabels.Key("myorg/repo1", adopted.Number)
+	store := stagelabels.Shared()
+	store.ObserveHead(key, adopted.HeadSHA, stagelabels.AdoptedByHive, "test")
+	store.MarkAdoptedInPlace(key, adopted.HeadSHA, "test", now)
+	t.Cleanup(func() { store.Observe(key, stagelabels.None, "test") })
 	s := ciQueueTestServer(t, adopted)
 	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
 		PRs: ghpkg.PRResult{Held: []ghpkg.PullRequest{adopted}},
