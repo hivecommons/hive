@@ -477,7 +477,7 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 		v.withheldReason, v.detail = withheldReasonInFlight, simpleHeldTakeover
 		if v.takeover == takeoverCovered && !it.loneAsk {
 			rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
-			v.detail = prWaitForCovered + strconv.Itoa(rec.CopyOutcome.CoveredBy)
+			v.detail = prWaitForCovered + strconv.Itoa(rec.CopyOutcomeOf(it.Head).CoveredBy)
 		}
 	}
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush

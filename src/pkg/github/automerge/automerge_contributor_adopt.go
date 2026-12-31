@@ -1359,6 +1359,14 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		return 0, nil
 	}
 	if reason == AdoptReasonUnwritable {
+		if why := c.unwritableCopyRefused(obs, rec, policy); why != "" {
+			// Withdrawn, not kept for later: the dashboard asks again when its
+			// own guards allow it.
+			store.ClearAdoptionForced(key)
+			store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedTakeoverGuarded, now)
+			c.info("stage labels: takeover of a branch no worker may push to refused; a guard came in after it was asked for", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "why", why)
+			return 0, nil
+		}
 		landed, err := c.coveringCopyLanded(ctx, obs, rec)
 		if err != nil {
 			c.warn("stage labels: the pull request that carried a branch no worker may push to could not be read; asked again next pass", "repo", obs.Display, "pr", obs.Number, "covered_by", rec.CopyOutcome.CoveredBy, "error", err)
@@ -1369,7 +1377,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, CoveredBy: rec.CopyOutcome.CoveredBy, Refused: landed})
 			return 0, nil
 		}
-		if other, covered := c.copyAlreadyOpen(ctx, obs, policy); covered {
+		if other, covered := c.copyAlreadyOpen(ctx, obs, rec, policy); covered {
 			// Somebody already carries the change on. The attempt is recorded
 			// so the mark is spent, with its outcome, so the dashboard does not
 			// take it for a failed one. Nothing is closed.

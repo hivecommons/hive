@@ -1,10 +1,13 @@
 package automerge
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -119,5 +122,70 @@ func TestCommitsThatCannotBeReplayedAreRecorded(t *testing.T) {
 	h.observe(adoptPR(7, "c1", "stage/072-returned-to-contributor", "role/contributor", "author/clanker"), "check-failing:unit")
 	if rec, _ := store.Get(key); len(h.adopt.pulls) != 0 || rec.CopyOutcomeOf("c1").Refused == "" {
 		t.Fatalf("pulls = %v, outcome = %+v; want none and the reason", h.adopt.pulls, rec.CopyOutcome)
+	}
+}
+
+// The hive asked for the copy, and then a guard came in: the engine reads them
+// again, copies nothing and drops the request.
+func TestUnwritableCopyReadsTheGuardsAgain(t *testing.T) {
+	for name, edit := range map[string]func(*adoptHarness, *StageLabelPolicy, *[]string){
+		"nothing changed":      func(*adoptHarness, *StageLabelPolicy, *[]string) {},
+		"a security flag":      func(_ *adoptHarness, _ *StageLabelPolicy, l *[]string) { *l = append(*l, "sentinel-alert") },
+		"a hold for this hive": func(_ *adoptHarness, _ *StageLabelPolicy, l *[]string) { *l = append(*l, "on-hold") },
+		"the policy asks first": func(_ *adoptHarness, p *StageLabelPolicy, _ *[]string) {
+			p.AdoptionMaintainerPolicy = config.AdoptionMaintainerPolicyAsk
+		},
+		"a new head": func(h *adoptHarness, _ *StageLabelPolicy, _ *[]string) {
+			h.e.stageStoreOrShared().NoteWorkerTakeover(stageKey("acme", "widget", 7), "older", time.Time{}, h.clock.now())
+		},
+		"an author nobody trusts": func(h *adoptHarness, _ *StageLabelPolicy, l *[]string) { *l = append(*l, "newcomer") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			policy, labels := adoptPolicy(), []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker", "adoption/supersede"}
+			h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, policy)
+			defer done()
+			h.e.sentinelLabel = func() string { return "sentinel-alert" }
+			h.api.commits = map[int][]string{7: {"fix: a thing"}}
+			h.observe(adoptPR(7, "c0"), "check-failing:unit")
+			key, store := stageKey("acme", "widget", 7), h.e.stageStoreOrShared()
+			store.NoteAdoptionForced(key, stagelabels.AdoptForcedByUnwritable, h.clock.now())
+			edit(h, &policy, &labels)
+			rec, _ := store.Get(key)
+			obs := stageObservation{Display: "acme/widget", Owner: "acme", Repo: "widget", HeadRepo: "acme/widget", Number: 7, HeadSHA: "c0", Author: "mallory", BaseRef: "v5", Labels: labels, AuthorKind: authorkind.Clanker}
+			obs.Detail.Role = stagelabels.RoleTrusted
+			if slices.Contains(labels, "newcomer") {
+				obs.Detail.Role = stagelabels.RoleNewcomer
+			}
+			policy.Adoption = true
+			_, err := h.e.adoptContributorPR(t.Context(), store, key, obs, policy, ContributorPresence{}, false, h.clock.now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "nothing changed" {
+				if len(h.adopt.pulls) != 1 {
+					t.Fatalf("control: pulls = %v, want the copy", h.adopt.pulls)
+				}
+				return
+			}
+			after, _ := store.Get(key)
+			if _, forced := after.AdoptionForced(); len(h.adopt.pulls) != 0 || len(h.adopt.refs) != 0 || forced || !after.AdoptionRequestConsumed("c0") {
+				t.Fatalf("pulls = %v, refs = %v, record before = %+v, after = %+v; want nothing opened and the request dropped", h.adopt.pulls, h.adopt.refs, rec, after)
+			}
+		})
+	}
+}
+
+// The pull request of the worker the hive handed the branch to counts as its copy.
+func TestTheHandedWorkersPullRequestCoversTheBranch(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.adopt.openPRs = []map[string]any{openPR(50, "bee2", "NONE", "Supersedes #7.")}
+	obs := stageObservation{Display: "acme/widget", Owner: "acme", Repo: "widget", Number: 7, HeadSHA: "c0"}
+	if n, covered := h.e.copyAlreadyOpen(t.Context(), obs, stagelabels.Record{}, adoptPolicy()); covered {
+		t.Fatalf("covered by #%d, a stranger's", n)
+	}
+	rec := stagelabels.Record{FixAttempts: []stagelabels.FixAttempt{{By: "bee2", Head: "c0"}}}
+	if n, covered := h.e.copyAlreadyOpen(t.Context(), obs, rec, adoptPolicy()); !covered || n != 50 {
+		t.Fatalf("covered = %v by #%d, want #50", covered, n)
 	}
 }

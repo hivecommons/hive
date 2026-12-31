@@ -182,7 +182,7 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		}
 		how, at := s.simpleTakeoverComing(it, claims)
 		if rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)); how == takeoverNone && rec.CopyOutcomeOf(it.Head).Refused != "" {
-			finding += " The hive opens no copy of it: " + rec.CopyOutcome.Refused + "."
+			finding += " The hive opens no copy of it: " + rec.CopyOutcomeOf(it.Head).Refused + "."
 		}
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix, takeover: how, retryAt: at}
 	}

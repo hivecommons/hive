@@ -685,6 +685,8 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 		return "PR is self-authored"
 	case stagelabels.AdoptBlockedSupersedeConflict:
 		return "supersede conflicts with base"
+	case stagelabels.AdoptBlockedTakeoverGuarded:
+		return "the hive did not take it over: a security flag, a hold, a new commit or the adoption policy came in between"
 	}
 	if blockedBy != "" {
 		return "adoption blocked: " + blockedBy

@@ -1586,7 +1586,7 @@ This PR closes as superseded when #M merges."
 The tracker sets `superseded_by: M` on the original (omitted for an in-place adoption, cleared when the copy is closed / closed-twice / copy-failed so the original counts again) and `adopted_from.state` / `lineage.from_state` on the copy (`"open"` or `"closed"`).
 A closed original is listed in this muted form only while #M is open and listed;
 it leaves the tracker once #M merges or closes.
-Agent-authored originals close in the adopting pass by policy (`governor.labels.stage.adoption.close_superseded`, default `on_adopt`);
+Agent-authored originals close in the adopting pass by policy (`governor.labels.stage.adoption.close_superseded`, default `on_adopt`), except one whose fix no worker may push, which [stays open until the copy merges](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on);
 a person's PR closes then only with the write-back opt-in label, else when the copy merges — see [hive-merge.md](../hive-merge.md).
 
 A copy that then fails (closed unmerged, or red at two heads) reopens the original: `adopted_by_state: "copy-failed"` renders "Adopted → #N (copy failed) · reopened, needs a person" at 085 with the caption "The hive's copy #N failed;
