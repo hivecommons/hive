@@ -1,0 +1,1 @@
+- An issue that a worker reported as blocked on its own parent no longer waits for the parent to close, which could only happen after the issue itself was done. The block now ends when the next pull request that belongs to the parent ("Refs #N", "Part of #N") merges, and the hive's note names that pull request ([#29166](https://github.com/hivecommons/hive/issues/29166)).

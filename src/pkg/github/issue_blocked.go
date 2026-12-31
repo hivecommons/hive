@@ -1445,6 +1445,9 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 // mistyped reference never lifts it. A transferred issue is not closed
 // either: GitHub redirects the old URL and the client follows it, so the
 // block follows the issue's state in its new repository.
+// The issue's own parent is the exception: it stays open until this issue is
+// done, so the block ends with the parent's next merged part
+// (liftBlockedOnParentPart).
 //
 // A closed blocker is first followed to its successor
 // (blockedSuccessorRetargetIssue): closed as a duplicate of an open issue,
@@ -1461,7 +1464,9 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 		return
 	}
 	if !closed {
-		stripBlockedHelpWanted(ctx, c, t, res, logger)
+		if !liftBlockedOnParentPart(ctx, c, t, repo, number, res, logger) {
+			stripBlockedHelpWanted(ctx, c, t, res, logger)
+		}
 		return
 	}
 	if blockedSuccessorRetargetIssue(ctx, c, t, repo, number, scanned, res, logger) {
@@ -1548,7 +1553,8 @@ func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b 
 			return b, false, "", err
 		}
 		if !closed {
-			return b, true, "", nil
+			_, partMerged, err := c.blockedOnParentPart(ctx, t, b.repo, b.number)
+			return b, !partMerged, "", err
 		}
 		key := blockedSuccessorLookupKey(t.repo, t.number, b.ref())
 		succ, ok, err := c.blockedIssueSuccessorOf(ctx, t, b.repo, b.number)

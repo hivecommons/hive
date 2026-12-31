@@ -104,7 +104,7 @@ const (
 
 // RecordVerdictBlocker records blocker as what repo#number is blocked on. It
 // reads the blocker once: an open issue is linked natively (unless the link
-// exists), an open PR gets the blocked-on marker comment (unless it is
+// exists), an open PR or the issue's own parent gets the blocked-on marker comment (unless it is
 // already there), and a closed one records nothing. A read failure is
 // returned and nothing is written.
 func (c *Client) RecordVerdictBlocker(ctx context.Context, repo string, number int, blocker VerdictBlocker) (VerdictBlockerOutcome, error) {
@@ -153,6 +153,24 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 			return VerdictBlockerOwnFix, nil
 		}
 		posted, err := c.postBlockedOnPRMarker(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number, verdictBlockerMarkerComment(bOwner+"/"+bRepo, blocker.Number))
+		if err != nil {
+			return "", err
+		}
+		if !posted {
+			return VerdictBlockerAlreadyMarked, nil
+		}
+		return VerdictBlockerMarked, nil
+	}
+	// A native link to the issue's own parent could never close first, so the
+	// wait is a marker, which the blocked sweep ends with the parent's next
+	// merged part (liftBlockedOnParentPart).
+	isParent, err := c.issueParentIs(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number)
+	if err != nil {
+		return "", err
+	}
+	if isParent {
+		// pr= also covers an issue: the sweep reads it as one.
+		posted, err := c.postBlockedOnPRMarker(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number, verdictBlockerParentComment(bOwner+"/"+bRepo, blocker.Number))
 		if err != nil {
 			return "", err
 		}
@@ -254,6 +272,13 @@ const verdictBlockerCommentLead = "Hive: a contributor's agent reported this iss
 func verdictBlockerMarkerComment(prRepo string, pr int) string {
 	return BlockedOnMarker(prRepo, pr) + "\n" +
 		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, an open pull request. The `%s` label is lifted when it merges or closes.", prRepo, pr, BlockedLabel)
+}
+
+// verdictBlockerParentComment is the comment for a verdict that named the
+// issue's own parent.
+func verdictBlockerParentComment(parentRepo string, parent int) string {
+	return BlockedOnMarker(parentRepo, parent) + "\n" +
+		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, its parent. The `%s` label is lifted when the next pull request that belongs to the parent merges.", parentRepo, parent, BlockedLabel)
 }
 
 // postBlockedOnPRMarker posts comment, which must carry BlockedOnMarker(prRepo,
