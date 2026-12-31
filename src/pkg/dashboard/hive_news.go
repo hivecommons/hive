@@ -131,6 +131,7 @@ func hiveNewsSettingsHandler(s *Server) http.HandlerFunc {
 				jsonError(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			config.MarkDashboardSave()
 			cfg.Dashboard.News = next
 			if status, err := s.saveConfigStrict(); err != nil {
 				cfg.Dashboard.News = previous

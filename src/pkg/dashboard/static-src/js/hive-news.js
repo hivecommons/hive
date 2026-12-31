@@ -263,7 +263,7 @@
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {
         const host = document.getElementById('hive-news');
-        if (host && !_hiveNews.shown) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
+        if (host && !_hiveNews.edition) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
         return;
       }
       hiveNewsSetEnabled(body.enabled !== false);

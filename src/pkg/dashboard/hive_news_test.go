@@ -239,6 +239,15 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   await hiveNewsOpen('../x');
   assert.equal(draws, 3);
 
+  // A failed poll leaves an on-demand edition on the page (it has no date).
+  const served = global.fetch;
+  hiveNewsShow(Object.assign(edition('2026-12-31'), { on_demand: true }));
+  const onDemand = host.innerHTML;
+  global.fetch = async () => { throw new Error('down'); };
+  await hiveNewsLoad();
+  assert.equal(host.innerHTML, onDemand, 'a failed poll keeps the edition on the page');
+  global.fetch = served;
+
   hiveNewsShow(null);
   const before = draws;
   hiveNewsShow(null);
@@ -287,10 +296,15 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 		t.Fatal("a rejected save changed the live config")
 	}
 
+	// A save is marked, so a reload parked behind a governor cycle keeps it.
+	seq := config.DashboardSaveSeq()
 	code, raw := callNews(t, s, http.MethodPut, hiveNewsConfigPath,
 		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false}`, true)
 	if code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", code, raw)
+	}
+	if config.DashboardSaveSeq() == seq {
+		t.Error("the save did not mark the dashboard section as saved")
 	}
 	cfg := s.deps.Config
 	if set := hiveNewsSettings(s); set.Enabled || set.PublishAt != 8*time.Hour+30*time.Minute || set.Window != 7*24*time.Hour {
