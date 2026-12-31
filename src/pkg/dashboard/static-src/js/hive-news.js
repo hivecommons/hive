@@ -11,6 +11,7 @@
     const HIVE_NEWS_WINDOWS = Object.freeze([[6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']]);
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
     const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
+    const HIVE_NEWS_MODEL = '<span class="news-model" title="The words of this story were written by an AI model from the items behind it.">written by an AI model</span>';
     // shown is the date on the page; follow is true while it is the newest.
     // edition and record are what is on the page; follow is false while the
     // reader is on a past day or a window of their own.
@@ -130,7 +131,7 @@
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
         + '<div class="news-pic">' + hiveNewsArt('pictures', story.id) + hiveNewsPhoto(story) + '</div>'
         + hiveNewsPhotoCredit(story)
-        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
+        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + (story.written_by === 'model' ? HIVE_NEWS_MODEL : '') + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'

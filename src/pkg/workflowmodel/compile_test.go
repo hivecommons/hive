@@ -249,3 +249,40 @@ func TestCompileGateNotEnforcedSilentBelowTwo(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileEngineContract(t *testing.T) {
+	for _, tc := range []struct {
+		name, engine string
+		warn         bool
+	}{
+		{name: "implicit"},
+		{name: "explicit", engine: "1"},
+		{name: "unknown", engine: "999", warn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := techdocs(t)
+			m.Spec.Engine = tc.engine
+			profile, diags, err := Compile(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if profile.Engine != "1" {
+				t.Fatalf("effective engine = %q, want 1", profile.Engine)
+			}
+			var warned bool
+			for _, diag := range diags {
+				if diag.Code != CodeUnknownEngine {
+					continue
+				}
+				warned = true
+				if diag.Severity != DiagWarning || diag.Subject != "spec.engine" ||
+					!strings.Contains(diag.Detail, tc.engine) {
+					t.Fatalf("unexpected engine diagnostic: %+v", diag)
+				}
+			}
+			if warned != tc.warn {
+				t.Fatalf("engine warning = %t, want %t (diagnostics: %+v)", warned, tc.warn, diags)
+			}
+		})
+	}
+}

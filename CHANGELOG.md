@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.2)
+
+### Fixed
+
+- A pull request whose author repaired an unsigned commit with the DCO app's own remediation commit now merges: `no-dco` comes off and every merge lane accepts it, where the repository's DCO config allows that and the DCO check passed. A refused pull request now names the unsigned commit ([#29175](https://github.com/hivecommons/hive/issues/29175)).
+
+## 2026-12-31 (v6.521.1)
+
+### Fixed
+
+- The automerge sweep's open-PR listing (the one behind the fork-pr automation sweep and every lane sharing it) now retries a transient GitHub transport failure — a timeout awaiting headers, a connection reset mid-read, a 5xx — twice with backoff before the pass gives up on the repo, so one slow API answer no longer fails the fork-pr automation sweep for a whole tick; a quota refusal and a spent deadline are still not retried ([#29269](https://github.com/hivecommons/hive/issues/29269)).
+- hive-lite's queue and the contributor MCP now read the `<!-- contributor-claim: -->` ledger marker with one shared parser in `pkg/issueclaim`, so hive-lite no longer counts a marker with a malformed agent identity as a live claim the contributor MCP would never end, and the wire-contract ratchet now fails CI on any hand-copied claim-marker comment literal ([#29271](https://github.com/hivecommons/hive/issues/29271)).
+
+## 2026-12-31 (v6.521.0)
+
+### Added
+
+- Hive News stories can now be worded by the hive's model, with a daily token budget of their own (`dashboard.news.model_daily_tokens`, default 20000, negative turns it off). A story is kept only when it names exactly its own items, invents no item, number or repository, ties every comparison to a recorded measurement and uses plain words; otherwise, and with no model or no budget left, the plain story is published on time. Stories of private repositories keep their plain words unless the owner turns `dashboard.news.model_writes_private` on, so no title from a private repository is sent to any model by default. The page marks the stories a model wrote, item titles pass the `ioscan` scan before the model reads them, and a published edition is never written again ([#28898](https://github.com/hivecommons/hive/issues/28898)).
+- Live Activity now says when a relay leaves to update itself and when it reconnects after a relay update or a hive upgrade, so contributors can tell a planned restart from a dropped connection ([#29197](https://github.com/hivecommons/hive/issues/29197)).
+
+## 2026-12-31 (v6.520.0)
+
+### Added
+
+- Workflow models can declare `spec.engine: "1"` to name their engine contract. Omitted contracts follow the current engine, and unsupported contracts produce a warning during the transition release ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
+## 2026-12-31 (v6.519.0)
+
+### Added
+
+- The Flow panel's hourly entry now ends with what changed in the hour: every change to a producer's cadence or to a flow target, made by the owner, by the hive (a suggestion or advice the owner applied, or an undo) or by drain mode, is recorded where the setting is saved with what, from what, to what, who and when, and kept with the flow history, so each entry ends with the hour's changes ("Changed: quality from 3h to 4h, by the owner.") or says "Nothing changed." The plans the panel's Apply moved keep their own change log with Undo. ([#28750](https://github.com/hivecommons/hive/issues/28750), refs [#28692](https://github.com/hivecommons/hive/issues/28692)).
+
 ## 2026-12-31 (v6.518.0)
 
 ### Added

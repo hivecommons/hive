@@ -284,8 +284,8 @@ func decisionLaneRule(base string) bool {
 	return false
 }
 
-// hiveSignedCommitsAre opens a sentence about the commits on a PR that carry
-// the hive's sign-off: "Commit 0f3aa21 is", "Commits 0f3aa21 and 9bc1d04
+// hiveSignedCommitsAre opens a sentence about commits on a PR whose sign-off
+// is wrong or missing: "Commit 0f3aa21 is", "Commits 0f3aa21 and 9bc1d04
 // are". Without SHAs (a record from before they were kept) it says "A commit
 // on this PR is".
 func hiveSignedCommitsAre(commits []string) string {

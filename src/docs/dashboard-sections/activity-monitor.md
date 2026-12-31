@@ -652,6 +652,7 @@ A draft's chevron stays *PR in progress* and shows the head's checks as a count 
 
 A pull request on which a worker found nothing to change, and whose checks all passed, is finished work: its caption reads *Nothing to change at this head, a worker reported;
 every check on it passed, so it goes to review and then the merge gate*, the hive is its next mover and the Simple row reads *Review*.
+A head held by a commit without its author's sign-off is the exception (hivecommons/hive#29175): green checks and a worker's "nothing to change" do not sign a commit off, so the caption keeps naming the unsigned commit and what its author does about it.
 Before hivecommons/hive#27329 it read *waiting for a person to re-run or look at its CI* over a green head.
 
 `awaits-operator-without-decision` counts rows whose own signals say the hive waits for an operator (the supersession sweep's record "held;
@@ -1769,7 +1770,7 @@ the Overview counter still counts every issue.
 A note whose PR has merged or closed is about to be lifted or re-triaged by the blocked sweep and stays a row (hivecommons/hive: 16 of 62 open items were such notes).
 
 A `blocked` issue parked on another *issue* — its body or a comment carries `<!-- hive:blocked-on issue=owner/repo#N -->` (a contributor's `blocked` verdict), filtered `blocked on issue owner/repo#N` — names that issue too: the blocker joins `blocked_on` (`owner/repo#N`), the caption reads `Blocked on issue #N — lifts when it closes` (same repo) / `Blocked on issue owner/repo#N — lifts when it closes` instead of `No stage recorded yet`, and the row's actor is the issue.
-There is no `blocked_on_pr` and no state for this form: the blocked sweep lifts the label once the issue closes ([#16852](https://github.com/hivecommons/hive/issues/16852): the row kept a bare pill with nothing to say what it waited on).
+There is no `blocked_on_pr` and no state for this form: the blocked sweep lifts the label once the issue closes, or — when the named issue is the blocked issue's own parent, which closes only after this issue does, a case the caption's short form does not spell out — once a pull request that belongs to the parent ("Refs #N", "Part of #N", a closing keyword) has merged after the block began ([#16852](https://github.com/hivecommons/hive/issues/16852): the row kept a bare pill with nothing to say what it waited on; [#29166](https://github.com/hivecommons/hive/issues/29166)).
 The server reads the marker from the body when it has one, else from the enumeration's reason, as for the PR form.
 
 A `blocked` issue with neither marker (a human-applied label) keeps the bare pill.

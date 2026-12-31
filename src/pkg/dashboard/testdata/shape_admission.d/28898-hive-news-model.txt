@@ -1,0 +1,10 @@
+fields +1
+methods +1
+Hive News's model-written stories (#28898). The hiveNewsModel field holds the
+injected model resolver beside meetingsActions, because the resolver is
+process-wide wiring cmd/hive installs (SetHiveNewsModel) from the hive's
+meetings model — pkg/dashboard never makes the model call itself and must not
+import pkg/meetings/meetllm (the import ratchet, #29092 review). The writing,
+its budget and every check on the model's words live in pkg/hivenews
+(write.go), reached through hiveNewsWriter, so only the injection point sits
+on Server.

@@ -483,6 +483,8 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   process.env.HIVE_RELAY_AUDIT_DIR = path.join(tmpDir, 'relay-audit');
   delete process.env.HIVE_RELAY_AUDIT_LEVEL;
   process.env.HIVE_RELAY_STATUS_FILE = path.join(tmpDir, 'relay-status.json');
+  delete process.env.HIVE_RELAY_IMAGE_UPDATE_RESTART;
+  delete process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC;
   // #22316: the eval daily-cap counter persists beside the relay state; keep
   // it in the per-test scratch dir so a test that forgets to name one cannot
   // write the developer's real ~/.config/hive or leak budget across tests.
@@ -5572,6 +5574,76 @@ function attachHubSinks(relay) {
   hubs[1].ws = { readyState: 1, send: p => sentB.push(JSON.parse(p)) };
   return { hubs, sentA, sentB };
 }
+
+test('#29197 only a confirmed update stop carries the authenticated hive across the restart', () => {
+  for (const [label, changes, signal, updating] of [
+    ['pending drain', { update_restart: false }, 'SIGTERM', false],
+    ['operator drain', { requested_by: '' }, 'SIGTERM', false],
+    ['stale run', { started_at: 'earlier' }, 'SIGTERM', false],
+    ['interrupt', {}, 'SIGINT', false],
+    ['image update', {}, 'SIGTERM', true],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-update-'));
+    const env = { ...MULTI_HUB_ENV, HIVE_RELAY_PID_FILE: path.join(dir, 'relay.pid'),
+      HIVE_RELAY_CONTROL_FILE: path.join(dir, 'relay-control.json') };
+    const relay = loadRelay({ env });
+    let successor;
+    try {
+      const { hubs } = attachHubSinks(relay);
+      const closes = [];
+      hubs[0].ws.close = (...args) => closes.push(args);
+      hubs[0].authenticated = true;
+      hubs[0].connectionId = '0123456789abcdef';
+      fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+        schema: relay.RELAY_CONTROL_SCHEMA, directive: 'drain', pid: process.pid,
+        started_at: relay.relayStartedAt, requested_by: 'launcher-auto-update', update_restart: true, ...changes,
+      }));
+      relay.checkRelayControl();
+      relay.__setExitProcess(() => {});
+      relay.handleShutdownSignal(signal);
+      assert.deepStrictEqual(closes, updating ? [[1000, 'relay restarting for update']] : [], label);
+
+      successor = loadRelay({ env: { ...env, HIVE_RELAY_IMAGE_UPDATE_RESTART: '1' } });
+      successor.consumeUpdateConnections();
+      const next = attachHubSinks(successor);
+      for (const hub of next.hubs) successor.handleMessage(JSON.stringify({ type: 'auth_challenge' }), hub);
+      const auth = next.sentA.find(m => m.type === 'auth_response');
+      assert.strictEqual(auth.reconnect_reason, updating ? 'relay_update' : undefined, label);
+      assert.strictEqual(auth.previous_connection_id, updating ? hubs[0].connectionId : undefined, label);
+      assert.strictEqual(next.sentB.find(m => m.type === 'auth_response').reconnect_reason, undefined, 'first contact with a different hive');
+    } finally {
+      if (successor) teardown(successor);
+      teardown(relay);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('#29197 only the exact upgrade close on an authenticated socket marks its next join', () => {
+  for (const [code, reason, authenticated, expected] of [
+    [1012, 'hub restarting for upgrade', true, 'hive_upgrade'],
+    [1012, 'hub restarting for upgrade', false, undefined],
+    [1012, 'service restart', true, undefined],
+    [1006, 'hub restarting for upgrade', true, undefined],
+  ]) {
+    const relay = loadRelay({ env: MULTI_HUB_ENV });
+    try {
+      const { hub, ws } = refusedHub(relay);
+      hub.authenticated = authenticated;
+      hub.connectionId = '0123456789abcdef';
+      ws.emit('close', code, Buffer.from(reason));
+      relay.connectHub(hub);
+      const challenge = JSON.stringify({ type: 'auth_challenge' });
+      relay.handleMessage(challenge, hub);
+      const auth = relay.__sent.find(m => m.type === 'auth_response');
+      assert.strictEqual(auth.reconnect_reason, expected);
+      assert.strictEqual(auth.previous_connection_id, expected ? '0123456789abcdef' : undefined);
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      relay.handleMessage(challenge, hub);
+      assert.strictEqual(relay.__sent.filter(m => m.type === 'auth_response').pop().reconnect_reason, undefined);
+    } finally { teardown(relay); }
+  }
+});
 
 test('#25022 lent credentials stay bound to the task and issuing hub', () => {
   const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_REWORK_FANOUT: '1' } });

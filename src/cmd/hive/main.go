@@ -4294,6 +4294,7 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 	// The meetings TTS service, for the persona sample and the preset
 	// voice previews in Settings, Meeting attendee (#18710).
 	wireMeetingsTTS(b.cfg, b.dashSrv)
+	b.dashSrv.SetHiveNewsModel(hiveNewsModel) // Hive News story writer (#28898)
 	// Meetings (hivecommons/hive#18289): the Quorum child, only when
 	// meetings.enabled is set. Stopped on shutdown.
 	if sup := wireMeetings(b.ctx, b.cfg, b.logger); sup != nil {
@@ -8982,12 +8983,4 @@ func (b *boot) chatDashboardToken() string {
 		return b.cfg.Dashboard.AuthToken
 	}
 	return strings.TrimSpace(os.Getenv("HIVE_DASHBOARD_TOKEN"))
-}
-
-func knowledgeContext7FromHive(c config.KnowledgeContext7) knowledge.Context7Config {
-	var out knowledge.Context7Config
-	for _, it := range c.AutoImport {
-		out.AutoImport = append(out.AutoImport, knowledge.Context7AutoImport{ID: it.ID, Query: it.Query})
-	}
-	return out
 }

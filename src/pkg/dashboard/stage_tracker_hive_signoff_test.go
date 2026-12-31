@@ -38,6 +38,18 @@ func TestHiveSignoffCaptionNamesTheCommitToTheAuthor(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#29175: the author is told which commit lacks the sign-off.
+func TestMissingSignoffCaptionNamesTheCommit(t *testing.T) {
+	rec := stagelabels.Record{DCOUnsignedHead: "head1", DCOUnsignedCommits: []string{"4baf60521135"}}
+	caption, _ := stageTrackerCaption(stagelabels.ReturnedToContributor, stagelabels.LaneReasonDCOMissing, "j1mc", "pr", false, rec, true, 0, "head1")
+	if want := "Commit " + shortHead("4baf60521135") + " is not signed off; @j1mc adds the Signed-off-by line"; !strings.Contains(caption, want) {
+		t.Fatalf("caption = %q, want %q", caption, want)
+	}
+	if other, _ := stageTrackerCaption(stagelabels.ReturnedToContributor, stagelabels.LaneReasonDCOMissing, "j1mc", "pr", false, rec, true, 0, "head2"); strings.Contains(other, "4baf605") {
+		t.Fatalf("caption for another head names the old head's commit: %q", other)
+	}
+}
+
 func TestTaskPromptsCarryTheAdoptedCommitRule(t *testing.T) {
 	ref := worksource.Ref{Repo: "acme/widgets", Number: 42}
 	for name, prompt := range map[string]string{
