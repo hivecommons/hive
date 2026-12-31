@@ -72,3 +72,22 @@ func TestRerunStalledCheckIgnoresARunningJob(t *testing.T) {
 		t.Fatalf("re-runs = %d, want none", *reruns)
 	}
 }
+
+// The run moved under the recorded observation (somebody re-ran it): nothing
+// is asked and nothing is remembered, so the recorded owner ask stands — the
+// row must not claim a re-run the hive did not make — and an observation that
+// catches up is still served its one re-run.
+func TestRerunStalledCheckRunMovedClaimsNothing(t *testing.T) {
+	client, pr, stall, reruns := stalledRerunFixture(t, false)
+	stall.Attempt = 2 // the run serves attempt 1
+	if got := client.RerunStalledCheck(t.Context(), pr, stall); got != CIReportingRecoveryOwner {
+		t.Fatalf("recovery = %q, want the recorded owner ask", got)
+	}
+	if *reruns != 0 {
+		t.Fatalf("re-runs = %d, want none", *reruns)
+	}
+	stall.Attempt = 1
+	if got := client.RerunStalledCheck(t.Context(), pr, stall); got != CIReportingRecoveryHiveRerun || *reruns != 1 {
+		t.Fatalf("recovery = %q after %d re-runs, want the hive's one re-run", got, *reruns)
+	}
+}

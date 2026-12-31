@@ -55,7 +55,7 @@ func prCIReportingStalledOwnership(pr github.PullRequest, verdict *github.MergeV
 	}
 	stall := *verdict.CIReportingStall
 	head := strings.TrimSpace(pr.HeadSHA)
-	if stall.State != "stalled" || stall.Recovery != "owner-action-required" || head == "" || !strings.EqualFold(strings.TrimSpace(stall.HeadSHA), head) ||
+	if stall.State != "stalled" || stall.Recovery != github.CIReportingRecoveryOwner || head == "" || !strings.EqualFold(strings.TrimSpace(stall.HeadSHA), head) ||
 		(stall.PRNumber > 0 && stall.PRNumber != pr.Number) || strings.TrimSpace(stall.Check) == "" || stall.RunID <= 0 || stall.Attempt <= 0 {
 		return Ownership{}, false
 	}

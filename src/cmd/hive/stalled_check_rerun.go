@@ -20,7 +20,9 @@ type stalledCheckRerunner interface {
 // (hivecommons/hive#29015), and writes what happens next into the verdict, so
 // the dashboard asks a person only when the hive cannot. Only App-authored
 // PRs: the hive that opened one is its single executor. Held, draft,
-// conflicting, needs-human and returned-for-changes PRs are left alone.
+// conflicting, needs-human, escalated and returned-for-changes PRs are left
+// alone, and so is a repo the CI-pressure gate parks for the cycle: nothing
+// is asked there, and the verdict keeps the ask the observation recorded.
 func rerunStalledChecks(ctx context.Context, cfg *config.Config, rerunner stalledCheckRerunner, actionable *github.ActionableResult,
 	verdicts map[string]github.MergeVerdict, escalatedPRs map[string]bool, logger *slog.Logger) {
 	if cfg == nil || rerunner == nil || actionable == nil {
@@ -36,16 +38,19 @@ func rerunStalledChecks(ctx context.Context, cfg *config.Config, rerunner stalle
 		verdict, ok := verdicts[key]
 		if !ok || verdict.CIReportingStall == nil || !pr.AppAuthored || pr.Draft || verdict.ReviewChangesRequested ||
 			conflictMergeState(pr) || held[escalation.Key(fullRepoName(pr.Repo, cfg.Project.Org), pr.Number)] ||
-			escalatedPRs[escalation.Key(pr.Repo, pr.Number)] || escalation.HasNeedsHumanLabel(pr.Labels) ||
+			escalatedPRs[escalation.Key(fullRepoName(pr.Repo, cfg.Project.Org), pr.Number)] || escalation.HasNeedsHumanLabel(pr.Labels) ||
 			automergeBlockLabelReason(pr.Labels, true) != "" {
 			continue
 		}
 		stall := *verdict.CIReportingStall
 		if gate.parked(pr.Repo) {
-			stall.Recovery = github.CIReportingRecoveryHiveRerun
-		} else {
-			stall.Recovery = rerunner.RerunStalledCheck(ctx, pr, stall)
+			// CI pressure parks the repo for the cycle: the re-run waits for
+			// the first cycle after the level drops, and nothing was asked,
+			// so the recorded ask (a person's) stands — the row must not
+			// claim a re-run the hive did not make.
+			continue
 		}
+		stall.Recovery = rerunner.RerunStalledCheck(ctx, pr, stall)
 		verdict.CIReportingStall = &stall
 		verdicts[key] = verdict
 	}

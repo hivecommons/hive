@@ -22,7 +22,8 @@ const (
 	// CIReportingRecoveryOwner: a person re-runs the job.
 	CIReportingRecoveryOwner = "owner-action-required"
 	// CIReportingRecoveryHiveRerun: the hive's one re-run of the job is
-	// requested, or deferred to a later pass.
+	// requested, or its ask is still being pursued on a later pass (a failed
+	// ask inside the cap, a saturated runner queue, a retrying request).
 	CIReportingRecoveryHiveRerun = "hive-rerun"
 )
 
@@ -123,7 +124,10 @@ func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CI
 	}
 	if run.GetHeadSHA() != pr.HeadSHA || run.GetStatus() != "completed" || run.GetRunAttempt() != stall.Attempt {
 		// Somebody else moved the run; the next observation says what it is.
-		return CIReportingRecoveryHiveRerun
+		// Nothing was asked, and nothing is remembered, so the recorded ask
+		// (a person's) stands: the row must not claim a re-run the hive did
+		// not make.
+		return CIReportingRecoveryOwner
 	}
 	if run.GetRunAttempt() > ciRerunRequestMaxPerRun {
 		return giveUp("run already re-run as often as allowed", nil)

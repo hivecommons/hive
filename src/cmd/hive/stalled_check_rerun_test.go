@@ -38,3 +38,58 @@ func TestRerunStalledChecksOnlyOwnUnheldPRs(t *testing.T) {
 		t.Fatalf("another author's recovery = %q", got)
 	}
 }
+
+// The escalated and held guards key the PR by its org-qualified name, the
+// spelling runEscalationSweep writes (escalationObservation qualifies a bare
+// repo with project.org), so a standard bare-repo-plus-org config must keep
+// an escalated or held PR out of the re-run.
+func TestRerunStalledChecksLeavesEscalatedAndHeldAlone(t *testing.T) {
+	cfg := escalationTestConfig() // org acme, PRs on the bare name "widget"
+	plain := github.PullRequest{Repo: "widget", Number: 4, HeadSHA: "cafe", AppAuthored: true}
+	escalated := github.PullRequest{Repo: "widget", Number: 5, HeadSHA: "cafe", AppAuthored: true}
+	held := github.PullRequest{Repo: "widget", Number: 6, HeadSHA: "cafe", AppAuthored: true}
+	actionable := &github.ActionableResult{
+		PRs:  github.PRResult{Items: []github.PullRequest{plain, escalated, held}},
+		Hold: github.HoldResult{Items: []github.HoldItem{{Repo: "widget", Number: 6}}},
+	}
+	verdicts := map[string]github.MergeVerdict{}
+	for _, pr := range actionable.PRs.Items {
+		verdicts[github.MergeVerdictKey(pr)] = github.MergeVerdict{CIReportingStall: &github.CIReportingObservation{
+			State: "stalled", Recovery: github.CIReportingRecoveryOwner}}
+	}
+	fake := &fakeStalledRerunner{}
+	escalatedPRs := map[string]bool{"acme/widget#5": true}
+	rerunStalledChecks(t.Context(), cfg, fake, actionable, verdicts, escalatedPRs, discardLogger())
+
+	if len(fake.asked) != 1 || fake.asked[0] != 4 {
+		t.Fatalf("asked for %v, want only #4", fake.asked)
+	}
+	for _, pr := range []github.PullRequest{escalated, held} {
+		if got := verdicts[github.MergeVerdictKey(pr)].CIReportingStall.Recovery; got != github.CIReportingRecoveryOwner {
+			t.Fatalf("PR #%d recovery = %q, want the recorded owner ask", pr.Number, got)
+		}
+	}
+}
+
+// A repo the CI-pressure gate parks for the cycle is left alone: nothing is
+// asked, and the verdict keeps the ask the observation recorded, so the row
+// does not claim a re-run the hive did not make.
+func TestRerunStalledChecksParkedKeepsTheRecordedAsk(t *testing.T) {
+	cfg := escalationTestConfig()
+	cfg.Governor.CIPressureSetting.Mode = config.CIPressureModeEnforce
+	github.SetCIPressure(map[string]github.CIPressureStatus{"widget": {Level: github.CIPressureLevelBusy}})
+	t.Cleanup(func() { github.SetCIPressure(nil) })
+	own := github.PullRequest{Repo: "widget", Number: 7, HeadSHA: "cafe", AppAuthored: true}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{own}}}
+	verdicts := map[string]github.MergeVerdict{github.MergeVerdictKey(own): {CIReportingStall: &github.CIReportingObservation{
+		State: "stalled", Recovery: github.CIReportingRecoveryOwner}}}
+	fake := &fakeStalledRerunner{}
+	rerunStalledChecks(t.Context(), cfg, fake, actionable, verdicts, nil, discardLogger())
+
+	if len(fake.asked) != 0 {
+		t.Fatalf("asked for %v, want none while the repo is parked", fake.asked)
+	}
+	if got := verdicts[github.MergeVerdictKey(own)].CIReportingStall.Recovery; got != github.CIReportingRecoveryOwner {
+		t.Fatalf("recovery = %q, want the recorded owner ask while parked", got)
+	}
+}
