@@ -24079,6 +24079,19 @@ function claudeLimitLineFor(aheadMs) {
   return { at: at.getTime(), line: `You've hit your weekly limit · resets ${month} ${at.getUTCDate()}, ${clock} (UTC)` };
 }
 
+test('a headless failure names the error, not only the advice printed below it', () => {
+  const advice = 'If other sessions work and this one keeps failing, start a new session.';
+  const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+  const line = relay.headlessErrorLine;
+  assert.strictEqual(line(['Reading the issue', 'API Error: 400 image input is not supported', '', advice]),
+    `API Error: 400 image input is not supported (${advice})`);
+  assert.strictEqual(line(['The model returned nothing', advice]), `The model returned nothing (${advice})`);
+  assert.strictEqual(line(['some output', 'Not logged in · Please run /login']), 'Not logged in · Please run /login',
+    'a last line that names the error is kept as it is');
+  assert.strictEqual(line([advice]), '');
+  assert.strictEqual(line([]), '');
+});
+
 test('a headless Claude limit refusal fails that one task as environment and parks the relay', () => {
   const DAY = 24 * 60 * 60 * 1000;
   const dated = claudeLimitLineFor(2 * DAY);

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,8 +33,8 @@ const reportedPRUnrelatedReason = "PR predates the assignment and does not refer
 // (the tracker's `regressed`), with no `blocked` label.
 //
 // A PR is treated as unrelated only when both hold: GitHub created it before
-// the task was assigned (minus reportedPRAssignmentSkew), and neither its
-// title, body nor head branch names the issue. A PR opened during the task, or
+// the task was assigned (minus reportedPRAssignmentSkew), and it does not say
+// it is work on the issue (prTextReferencesIssue). A PR opened during the task, or
 // an older PR that already says it is for this issue (a re-dispatch that
 // pushes to the contributor's existing PR), keeps its verification. With no
 // assignment time (an adopted task) or no creation time there is nothing to
@@ -80,39 +81,49 @@ func blockedBesideDraft(task *WSTaskAssign, pr ghpkg.PRVerification, reported st
 	return reported == completionVerdictBlocked && pr.Verified && pr.NeverMerges && !pr.Merged && task != nil && task.Kind == "issue"
 }
 
-// prIssueRefRE matches `#N`, `owner/repo#N` and `.../owner/repo/issues/N`
-// references, capturing the optional owner/repo and the number.
-var prIssueRefRE = regexp.MustCompile(`(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|(?:^|[^A-Za-z0-9_./-])#|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/)([0-9]+)`)
+// prIssueRefRE matches a `#N` or `owner/repo#N` reference anywhere in a text.
+var prIssueRefRE = regexp.MustCompile(`(?:^|[^\w./-])((?:[\w.-]+/[\w.-]+)?#[0-9]+)`)
 
 // prBranchNumberRE matches whole numbers in a head branch name.
 var prBranchNumberRE = regexp.MustCompile(`[0-9]+`)
 
-// prTextReferencesIssue reports whether the PR's title or body names issue n
-// of repo as `#n`, `repo#n` or a `repo/issues/n` URL, or its head branch
-// carries n as a whole number (`scanner/fix-19985`). A reference that names
-// another repository does not count.
+// prIssueURLRE is an issue address, read as `owner/repo#N`.
+var prIssueURLRE = regexp.MustCompile(`https?://[^\s/]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)[^\s)\]]*`)
+
+// prStandsAloneRE is a description line that is only an issue reference, with at
+// most a word such as "See" or "Issue:" in front of it.
+var prStandsAloneRE = regexp.MustCompile(`(?im)^[\s>*+(\[#-]*?(?:(?:see|for|issues?|task|ticket)\s*:?\s+)?((?:[\w.-]+/[\w.-]+)?#[0-9]+)[\s)\].,;:!]*$`)
+
+// prImplementsRE is "implements #N", which the claim parser does not read.
+var prImplementsRE = regexp.MustCompile(`(?i)\b(?:implement(?:s|ed|ing)?|work(?:s|ing)? on)\b[^.\n#]{0,40}?((?:[\w.-]+/[\w.-]+)?#[0-9]+)`)
+
+// prTextReferencesIssue reports whether the PR says it is work on issue n of
+// repo: its title names the issue, its head branch carries n as a whole number
+// (`scanner/fix-19985`), or its description closes the issue, refers to it the
+// way a PR does (`Refs #n`, `Part of #n`, "implements #n"), or gives it a line
+// of its own. A number inside a sentence about something else is not that:
+// projectbluefin/testsuite#1783 said its remaining work "needs the workflow
+// wiring (#1760)", was taken for #1760's fix, and closed it on merge
+// (hivecommons/hive#29204). A reference that names another repository does not
+// count.
 func prTextReferencesIssue(pr ghpkg.PRVerification, repo string, n int) bool {
 	num := strconv.Itoa(n)
-	for _, text := range []string{pr.Title, pr.Body} {
-		for _, m := range prIssueRefRE.FindAllStringSubmatch(text, -1) {
-			if m[3] != num {
-				continue
-			}
-			named := m[1]
-			if named == "" {
-				named = m[2]
-			}
-			if named == "" || repo == "" || strings.EqualFold(named, repo) {
-				return true
-			}
-		}
+	names := func(re *regexp.Regexp, text string) bool {
+		return slices.ContainsFunc(re.FindAllStringSubmatch(text, -1), func(m []string) bool {
+			named, number, _ := strings.Cut(m[1], "#")
+			return number == num && (named == "" || repo == "" || strings.EqualFold(named, repo))
+		})
 	}
-	for _, m := range prBranchNumberRE.FindAllString(pr.HeadRef, -1) {
-		if m == num {
-			return true
-		}
+	if names(prIssueRefRE, prIssueURLRE.ReplaceAllString(pr.Title, "$1#$2")) || slices.Contains(prBranchNumberRE.FindAllString(pr.HeadRef, -1), num) {
+		return true
 	}
-	return false
+	body := prIssueURLRE.ReplaceAllString(pr.Body, "$1#$2")
+	if _, closes := ghpkg.FindClosingKeywordReference(body, repo, repo, n); closes {
+		return true
+	}
+	return slices.ContainsFunc(ghpkg.ParseReferencedIssues(body, repo), func(ref ghpkg.ClaimedRef) bool {
+		return ref.Issue == n && strings.EqualFold(ref.Repo, repo)
+	}) || names(prImplementsRE, body) || names(prStandsAloneRE, body)
 }
 
 // dropUnrelatedReportedPR downgrades a verified completion PR that

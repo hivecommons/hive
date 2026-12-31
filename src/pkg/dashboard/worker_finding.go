@@ -497,8 +497,9 @@ func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now t
 	return rec, standing
 }
 
-// simpleIssueUnmovedFinding says how many workers could not finish an issue,
-// with the last one's own words when the hive has them. Since a claim
+// simpleIssueUnmovedFinding says how many different workers could not finish an
+// issue (hivecommons/hive#29157), with the last one's own words, or why its run
+// failed, when the hive has them. Since a claim
 // released on disconnect no longer counts (hivecommons/hive#28632), every
 // turn the sentence counts is a worker that had the issue and did not finish
 // it, so the question names that reason.
@@ -506,7 +507,23 @@ func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 	h.completedMu.Lock()
 	last := workerFindingText(h.idleCompletions[itemKey].Reason)
 	h.completedMu.Unlock()
-	text := fmt.Sprintf("%d workers in a row could not finish this.", config.SimpleWorkflowMaxIssueTurns)
+	turns := h.simpleTurns.since(itemKey, h.simpleDecidedAtKey(itemKey))
+	workers := map[string]bool{}
+	for _, t := range turns {
+		workers[t.worker] = true
+	}
+	const n = config.SimpleWorkflowMaxIssueTurns
+	text := fmt.Sprintf("%d turns in a row did not finish this.", n)
+	switch {
+	case len(turns) < n: // before a restart, or on a lane that names no worker
+	case len(workers) == 1:
+		text = fmt.Sprintf("One worker tried this %d times in a row and could not finish it. No other worker was free to try.", n)
+	case len(workers) == n:
+		text = fmt.Sprintf("%d workers in a row could not finish this.", n)
+	}
+	if len(turns) > 0 && turns[len(turns)-1].why != "" {
+		last = turns[len(turns)-1].why // it failed after any report on record
+	}
 	if last != "" {
 		text += " The last one said: " + last + "."
 	}

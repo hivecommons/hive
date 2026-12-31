@@ -3,8 +3,10 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -317,6 +319,136 @@ func (h *ContributeWSHub) simpleBookIssueTurn(itemKey string, now time.Time) tim
 		return time.Time{}
 	}
 	return now
+}
+
+// simpleTurnLedger remembers who had the last turns on an issue and why the last
+// one failed (hivecommons/hive#29157). It decides no count and starts no wait:
+// the turns are counted by the stage record, and a worker is passed over only
+// while another one is free (simplePassedOver). In memory only; after a restart
+// the owner's question does not claim how many workers there were.
+type simpleTurnLedger struct {
+	mu    sync.Mutex
+	turns map[string][]simpleTurn
+	// unserved is when each worker last asked for work and got none.
+	unserved map[string]time.Time
+}
+
+type simpleTurn struct {
+	worker, why string
+	at          time.Time
+}
+
+// note records a turn worker ended on itemKey without a pull request.
+func (l *simpleTurnLedger) note(itemKey, worker string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.turns == nil {
+		l.turns = map[string][]simpleTurn{}
+	}
+	for key, turns := range l.turns {
+		if at.Sub(turns[len(turns)-1].at) >= noPRStreakResetAfter {
+			delete(l.turns, key)
+		}
+	}
+	turns := append(l.turns[itemKey], simpleTurn{worker: worker, at: at})
+	l.turns[itemKey] = turns[max(0, len(turns)-config.SimpleWorkflowMaxIssueTurns):]
+}
+
+// sayWhy keeps the reason of the turn just noted.
+func (l *simpleTurnLedger) sayWhy(itemKey, why string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if turns := l.turns[itemKey]; len(turns) > 0 {
+		turns[len(turns)-1].why = why
+	}
+}
+
+// since is the turns on itemKey that ended after the owner's last decision.
+func (l *simpleTurnLedger) since(itemKey string, decided time.Time) []simpleTurn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(l.turns[itemKey]), func(t simpleTurn) bool { return t.at.Before(decided) })
+}
+
+// failureText is a failed run's reason, safe to show: tokens removed, bounded,
+// one line, no mention.
+func failureText(reason string) string { return workerFindingText(redactTokens(reason)) }
+
+// bookFailedTurn is bookReclaimCooldown for a run that failed: in the simple
+// workflow the owner's question, and the comment that asks it, carry its reason.
+func (h *ContributeWSHub) bookFailedTurn(identity, itemKey, reason string) {
+	h.bookReclaimCooldown(identity, itemKey)
+	if h.simpleWorkflow() {
+		h.simpleTurns.sayWhy(itemKey, failureText(reason))
+	}
+}
+
+// bookRefusedHandout keeps identity off an item the hive refused to give it (a
+// person holds it, or its draft is on a branch this relay cannot push to). No
+// worker had it, so in the simple workflow it is no turn (hivecommons/hive#29157):
+// the refusal is read again on the next hand-out.
+func (h *ContributeWSHub) bookRefusedHandout(identity, itemKey string) {
+	if !h.simpleWorkflow() {
+		h.bookReclaimCooldown(identity, itemKey)
+	}
+}
+
+// simpleAnswered records, for simplePassedOver, that c asked for work and was
+// given none.
+func (h *ContributeWSHub) simpleAnswered(c *ContributorConnection, answer *WSMessage) *WSMessage {
+	if c == nil || !h.simpleWorkflow() || answer == nil || answer.Type != "task_unavailable" {
+		return answer
+	}
+	h.simpleTurns.mu.Lock()
+	defer h.simpleTurns.mu.Unlock()
+	if h.simpleTurns.unserved == nil {
+		h.simpleTurns.unserved = map[string]time.Time{}
+	}
+	h.simpleTurns.unserved[identityOf(c)] = time.Now()
+	return answer
+}
+
+// simplePassedOver reports that c had a turn on the issue and did not finish it
+// while another worker is free to take it. Free is: connected, idle, asking for
+// work, no turn on this issue, and not asked since the turn ended. The next
+// time that worker asks it is given the issue, or it cannot take it and is no
+// longer in the way. With nobody free, c gets the issue at once.
+func (h *ContributeWSHub) simplePassedOver(c *ContributorConnection, itemKey string, now time.Time) bool {
+	if c == nil || !h.simpleWorkflow() {
+		return false
+	}
+	had := map[string]time.Time{}
+	var last time.Time
+	for _, t := range h.simpleTurns.since(itemKey, time.Time{}) {
+		had[t.worker], last = t.at, t.at
+	}
+	if _, mine := had[identityOf(c)]; !mine {
+		return false
+	}
+	h.simpleTurns.mu.Lock()
+	asked := maps.Clone(h.simpleTurns.unserved)
+	h.simpleTurns.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	window := h.presenceWindow()
+	for _, other := range h.connections {
+		if other == c {
+			continue
+		}
+		who := identityOf(other)
+		at, asks := asked[who]
+		if _, tried := had[who]; tried || !asks || !at.Before(last) || now.Sub(at) > window {
+			continue
+		}
+		other.mu.Lock()
+		free := other.currentTask == nil && len(other.fixTasks) == 0 && !other.quotaHeld && !other.loginHeld && !other.busyElsewhere &&
+			!other.lastPong.IsZero() && now.Sub(other.lastPong) <= window
+		other.mu.Unlock()
+		if free {
+			return true
+		}
+	}
+	return false
 }
 
 // simpleTurnIsOnAnIssue reports whether repo#number is an issue workers take:

@@ -176,6 +176,30 @@ func TestPRTextReferencesIssue_OtherRepoDoesNotCount(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#29204: projectbluefin/testsuite#1783 was opened for #1756 and
+// named #1760 as work somebody still had to do. It was linked as #1760's fix.
+func TestPRTextReferencesIssue_PassingMentionDoesNotCount(t *testing.T) {
+	const incident = "Refs #1756 (partial): remains to run both scripts on a real AppArmor guest, which needs the workflow wiring (#1760) or a manual run."
+	assigned := time.Date(2026, 12, 30, 22, 25, 38, 0, time.UTC)
+	pr := ghpkg.PRVerification{Verified: true, Title: "test: AppArmor scripts", Body: incident, HeadRef: "test/apparmor", CreatedAt: assigned.Add(-4 * time.Hour)}
+	if !unrelatedReportedPR(pr, &WSTaskAssign{Kind: "issue", Repo: "projectbluefin/testsuite", Number: 1760}, assigned) {
+		t.Error("a pull request that only mentions the issue was taken as its fix")
+	}
+	if unrelatedReportedPR(pr, &WSTaskAssign{Kind: "issue", Repo: "projectbluefin/testsuite", Number: 1756}, assigned) {
+		t.Error("the issue the same pull request refers to must still count")
+	}
+	for _, body := range []string{"Blocked by #42.", "Needs #42", "Unlike #42, this one is small.", "This does work that https://github.com/o/r/issues/42 depends on.", "- depends on #42"} {
+		if prTextReferencesIssue(ghpkg.PRVerification{Body: body}, "o/r", 42) {
+			t.Errorf("%q is not work on o/r#42", body)
+		}
+	}
+	for _, body := range []string{"Part of #42", "Addresses a finding from #42", "This implements #42 with a table.", "Refs #41, #42", "Closes https://github.com/o/r/issues/42", "Intro\n\n- #42\n", "Issue: o/r#42"} {
+		if !prTextReferencesIssue(ghpkg.PRVerification{Body: body}, "o/r", 42) {
+			t.Errorf("%q is work on o/r#42", body)
+		}
+	}
+}
+
 // The issue time survives a re-record of the same task and a persist/load
 // round trip, so a resumed task still gets the relevance check.
 func TestTaskLease_IssuedAtSurvivesRerecordAndReload(t *testing.T) {

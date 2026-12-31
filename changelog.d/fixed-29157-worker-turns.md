@@ -1,0 +1,2 @@
+- In the simple workflow, a worker that failed an issue no longer gets it again while another worker is free to take it, and a hand-out the hive itself refused no longer counts as a worker's turn. The question to the owner counts different workers and gives the reason of the last failure ([#29157](https://github.com/hivecommons/hive/issues/29157)).
+- A pull request that only mentions an issue in passing is no longer taken as its fix, so it gets no `Fixes #N` and does not close the issue when it merges ([#29204](https://github.com/hivecommons/hive/issues/29204)).

@@ -2222,9 +2222,9 @@ type ContributeWSHub struct {
 	// ClaimsConfig.EffectiveReclaimCooldown, whatever the global per-issue
 	// failure cooldown says: the latter is deliberately short so OTHER
 	// contributors can retry at once. In-memory only — a hub restart
-	// forgives it, which is the right default for an environment fault.
-	// Guarded by completedMu.
+	// forgives it, as an environment fault should be. Guarded by completedMu.
 	reclaimCooldowns map[string]time.Time
+	simpleTurns      simpleTurnLedger // who had the last turns on an issue
 	// noPRStreaks counts CONSECUTIVE no-PR completions per "repo#number"
 	// (kubestellar/hive#3980). Each one doubles the next no-PR cooldown
 	// (advanceNoPRStreakLocked), so an issue that keeps "completing" with
@@ -7666,7 +7666,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 					// for far longer than the global ten minutes, so a relay
 					// whose environment cannot run the task stops re-taking
 					// it (and flapping its claim) while others may still try.
-					h.bookReclaimCooldown(identityOf(s.contributor), failedTask.identityKey())
+					h.bookFailedTurn(identityOf(s.contributor), failedTask.identityKey(), msg.Reason)
 				}
 				h.announceRepoPushHold(s.contributor, failedTask, msg.Reason, pushHold)
 			}
