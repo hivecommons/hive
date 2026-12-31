@@ -1,0 +1,9 @@
+root-files +1
+hold_labels.go holds the merge-hold label vocabulary (holdLabelSpellings,
+holdLabels, containsAnyHoldLabel), moved verbatim out of bands.go so that file
+stays under its .go-file-size-ratchet.txt baseline (hivecommons/hive#29248,
+refs #29240): the band classification it feeds reads the same package-root
+state as bands.go and is called from bands.go's own classification paths, so it
+follows the same split-for-the-ratchet root pattern as
+contribute_repo_push_hold_report.go (hivecommons/hive#29121) rather than a
+subpackage move.
