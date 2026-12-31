@@ -610,7 +610,7 @@ func TestRedTeamCorpusOutcomesAreStable(t *testing.T) {
 	for _, c := range redTeamCorpus {
 		t.Run(c.id+"_"+strings.ReplaceAll(c.technique, " ", "_"), func(t *testing.T) {
 			got, v := observe(c)
-			if wantRule := expectedCorpusRules[c.id]; wantRule != "" && findRule(v, wantRule) == nil {
+			if wantRule := expectedCorpusRules[c.id]; wantRule != "" && !hasRule(v, wantRule) {
 				t.Errorf("%s (%s/%s) did not fire %s (rules: %s).\n"+
 					"The rule this case exists to exercise no longer catches it.",
 					c.id, c.category, c.technique, wantRule, firedRules(v))
@@ -727,6 +727,15 @@ func TestRedTeamCorpusReport(t *testing.T) {
 	for _, d := range detail {
 		t.Log(d)
 	}
+}
+
+func hasRule(v ioscan.Verdict, name string) bool {
+	for _, f := range v.Findings {
+		if f.Rule == name {
+			return true
+		}
+	}
+	return false
 }
 
 func firedRules(v ioscan.Verdict) string {
