@@ -258,10 +258,8 @@ func TestPullRequestRowsUnderTheRule(t *testing.T) {
 		it   StageTrackerItem
 		want askpolicy.AskKind
 	}{
-		// Case 1: a security flag asks as soon as it stands.
+		// Case 1: a security flag asks once the review has passed.
 		{"security flag, approved and green", flagged("passing", reviewStateApproved), askpolicy.AskPRSecurity},
-		{"security flag, CI red", flagged("failing", reviewStateApproved), askpolicy.AskPRSecurity},
-		{"security flag, review not started", flagged("passing", reviewStateNotStarted), askpolicy.AskPRSecurity},
 		{"sensitive-path gate reason", parked("sensitive-path-decision", hive), askpolicy.AskPRSecurity},
 		// Case 2: an outside contributor's ready pull request, and a trust hold.
 		{"untrusted author, ready", parked("untrusted-author", nil), askpolicy.AskPRUntrustedAuthor},
@@ -283,6 +281,21 @@ func TestPullRequestRowsUnderTheRule(t *testing.T) {
 			}
 			if strings.Contains(o.Line, "CI is running") || o.Line == "" {
 				t.Fatalf("the line of a row that asks = %q", o.Line)
+			}
+		})
+	}
+
+	// The flag's question is not open while the head still needs a fix or its
+	// review (hivecommons/hive#28794): the row asks nobody and says what it
+	// waits for.
+	for name, it := range map[string]StageTrackerItem{
+		"security flag, CI red":             flagged("failing", reviewStateApproved),
+		"security flag, review not started": flagged("passing", reviewStateNotStarted),
+	} {
+		t.Run(name, func(t *testing.T) {
+			row := ruleOnApply(it).Items[0].Simple
+			if o := row.Outcome; o == nil || o.State != string(askpolicy.StateMoving) || row.NeedsDecision || row.Approve != "" {
+				t.Fatalf("row = %+v (outcome %+v), want it moving with no question", *row, o)
 			}
 		})
 	}

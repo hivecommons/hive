@@ -58,19 +58,23 @@ lane_claims_instance() {
   printf '%s-worker-%s' "$host" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-"$max")"
 }
 
-# lane_claims_post <url> <body> — POST body with the token in a curl config
-# on stdin. The response body lands in LANE_CLAIMS_BODY and the HTTP status
-# in LANE_CLAIMS_HTTP_CODE, both plain globals: this function is always
-# called OUTSIDE command substitution, because an assignment made inside a
-# $(...) subshell never reaches the caller. A transport failure sets 000 and
-# returns 1. The HTTP status is classified by the caller, not curl: the
-# claim endpoint answers 409 with a reasoned body the worker must read.
+# lane_claims_post <url> <body> [max-time] — POST body with the token in a
+# curl config on stdin. The response body lands in LANE_CLAIMS_BODY and the
+# HTTP status in LANE_CLAIMS_HTTP_CODE, both plain globals: this function is
+# always called OUTSIDE command substitution, because an assignment made
+# inside a $(...) subshell never reaches the caller. A transport failure sets
+# 000 and returns 1. The HTTP status is classified by the caller, not curl:
+# the claim endpoint answers 409 with a reasoned body the worker must read.
+# The optional max-time (seconds, default 15) is raised by a caller whose
+# hive may keep working past that budget: the recommendation route can spend
+# 30 seconds on the forge reads behind one check, and a worker that hangs up
+# earlier abandons an answer the hive records anyway.
 lane_claims_post() {
-  local url="$1" body="$2" out
+  local url="$1" body="$2" max_time="${3:-15}" out
   LANE_CLAIMS_BODY=""
   LANE_CLAIMS_HTTP_CODE="000"
   if ! out="$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "${LANE_CLAIMS_TOKEN:-${TOKEN:-}}" |
-    curl -sS --connect-timeout 5 --max-time 15 --config - -X POST \
+    curl -sS --connect-timeout 5 --max-time "$max_time" --config - -X POST \
       --write-out '\n%{http_code}' --data-binary "$body" "$url" 2>/dev/null)"; then
     return 1
   fi

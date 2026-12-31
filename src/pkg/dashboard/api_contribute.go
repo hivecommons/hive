@@ -549,6 +549,11 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.workerRoute(s.handleClankerRoleWorkClaim))
 	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.workerRoute(s.handleClankerRoleWorkRenew))
 	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.workerRoute(s.handleClankerRoleWorkRelease))
+	// The adjudicator's recommendation on an item that asks a person
+	// (clanker_adjudication_recommendation.go, hivecommons/hive#28737).
+	s.mux.HandleFunc("POST /api/contribute/role-work/recommendation", s.workerRoute(s.handleAdjudicationRecommendation))
+	s.mux.HandleFunc("GET /api/contribute/role-work/facts", s.workerRoute(s.handleAdjudicatorFacts))
+	s.mux.HandleFunc("GET /api/adjudicator/track-record", s.handleAdjudicatorTrackRecord)
 	s.registerExternalAgentJoinRoutes()
 	// Drain mode's question for a one-shot producer turn
 	// (hivecommons/hive#26131). Tail-registered for the same file:line
