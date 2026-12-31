@@ -91,7 +91,7 @@ Nobody's branch is rewritten, and nothing is pushed to the author's branch.
 
 `hub.pr_copy_after: off` goes back to offering the branch to workers in rounds. `hub.pr_stuck_after: off` removes the time limit on an offer.
 
-The newest 20 attempts are kept: who took it, with which model, when, and how it ended. The row's history and *Who has been on this* list them. Between rounds the row reads *stuck* and its hover says how often it failed, over how long, and when it is offered again. A pull request failing for longer than the longest pause is counted in the health line (*3 PRs failing for over 6 h*).
+The newest 20 attempts are kept: who took it, with which model, when, and how it ended. The row's history lists them — at most 10 entries, so it can be shorter than the 20 kept — and the item's provenance card lists them under their own *Attempts to fix it* heading, in the same card as *Who has been on this*. Between rounds the row reads *stuck* and its hover says how often it failed, over how long, and when it is offered again. A pull request failing for longer than the longest pause is counted in the health line (*3 PRs failing for over 6 h*).
 
 Nobody is asked about any of this. Where *Let hive decide* would be the only button on a row, the hive takes that step itself, unless it would approve, merge, close or lift a label. You are still asked about a security flag, an outside contributor's pull request, a hold or an instruction of your own, a worker's note that asks something, a `superseded` or `blocked` report, a workflow file no connected worker can push, and a fork no connected worker can carry on. `hub.pr_takeover_limit: -1` switches the retries off and asks at once.
 

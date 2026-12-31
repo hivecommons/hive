@@ -13,10 +13,18 @@ const AdoptForcedByAbandoned = "hive:abandoned"
 // commit messages, while its author did not act (hivecommons/hive#28951).
 const AdoptForcedByUnwritable = "hive:unwritable"
 
+// AdoptForcedByGraceElapsed is the Record.AdoptForcedBy the dashboard records
+// when the delegate's adopt-now rule ran unattended because the adoption
+// grace had already elapsed: the hive opens its own pull request on the pass
+// now running, whatever branch the work sits on — not only a fork no worker
+// may push to, which takes AdoptForcedByAbandoned. A GitHub login never
+// contains ':', so it cannot name a person.
+const AdoptForcedByGraceElapsed = "hive:grace-elapsed"
+
 // AdoptForcedByTakeover reports whether by is one of the marks the hive's own
 // takeovers record, not an operator's or the person timer's.
 func AdoptForcedByTakeover(by string) bool {
-	return by == AdoptForcedByAbandoned || by == AdoptForcedByUnwritable
+	return by == AdoptForcedByAbandoned || by == AdoptForcedByUnwritable || by == AdoptForcedByGraceElapsed
 }
 
 // WorkerTakeover is what the hive did by itself with Head after the workers on
