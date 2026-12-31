@@ -165,7 +165,10 @@ func sharedCIRerunStamped(texts []string, incident int) bool {
 // (hivecommons/hive#27772): every check failing on its head must be covered
 // by a remembered tracker (rememberSharedCITrackers, rebuilt each sweep
 // pass) whose body lists the PR, and the PR must not close one of them —
-// the fix itself stays in the repair lists while it is red. When several
+// the fix itself stays in the repair lists while it is red. A check that
+// fails on a credit line in the PR's own commit messages never counts as
+// covered: only a rewrite of them, by whoever owns the branch, clears it,
+// so the PR stays with its author (hivecommons/hive#29016). When several
 // trackers cover the head's checks the lowest issue number is named. 0 when
 // no tracker covers every failing check, when the PR has no failing checks
 // to judge, or when nothing is remembered yet (a restart leaves the memory
@@ -206,6 +209,13 @@ func (c *Client) sharedCIOwnedTrackerForPR(pr *PullRequest) int {
 		check = strings.TrimSpace(check)
 		if check == "" {
 			continue
+		}
+		// A credit line is this PR's own commit messages: only a rewrite of
+		// them clears it, by whoever owns the branch, so no tracker may hold
+		// the PR for a repair that cannot come (hivecommons/hive#29016). The
+		// PR stays with its author and its row names that person.
+		if pr.FailsOnAICreditLine(check) {
+			return 0
 		}
 		covered := 0
 		for _, t := range trackers {
