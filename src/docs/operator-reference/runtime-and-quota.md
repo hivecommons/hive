@@ -628,11 +628,18 @@ Deliveries for repositories the hive does not manage are ignored.
    with the original signature and `X-GitHub-Delivery`, to the spoke whose
    reported dashboard URL manages the repository. For a hosted hive it also
    adds `X-Hive-Relay-Timestamp` and `X-Hive-Relay-Signature-256`
-   (`sha256=` HMAC-SHA256 over `timestamp.delivery-id.body`) keyed with that
-   hive's own relay key, which the hub mints at provisioning and delivers over
-   the heartbeat (persisted on the spoke as `/data/webhook-relay.key`). The
-   spoke rejects a relay whose signature does not verify, whose timestamp is
-   more than 5 minutes off, or whose delivery ID it already accepted.
+   (`sha256=` HMAC-SHA256 over `event:<X-GitHub-Event>.timestamp.delivery-id.body`)
+   keyed with that hive's own relay key, which the hub mints at provisioning
+   and delivers over the heartbeat (persisted on the spoke as
+   `/data/webhook-relay.key`). The event name is in the MAC so a captured
+   relay cannot be re-dispatched under another event
+   ([#29067](https://github.com/hivecommons/hive/issues/29067)); the hub
+   binds it only for a spoke whose heartbeat reports
+   `webhook_relay_event_bound`, and signs `timestamp.delivery-id.body` (the
+   shape hive-mx mail relays also use) for an older spoke. The spoke accepts
+   either shape and rejects a relay whose signature does not verify, whose
+   timestamp is more than 5 minutes off, or whose delivery ID it already
+   accepted.
    Nothing to configure.
 4. **Pacing (optional).** `governor.eval_interval_webhook_s` (default `900`)
    is the base tick while webhooks are healthy; `governor.webhook_wake_debounce_s`

@@ -412,7 +412,9 @@ func relayMailOnce(ctx context.Context, target, key, delivery, contentType strin
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set(github.WebhookRelayDeliveryHeader, delivery)
-	signWebhookRelayHeaders(req.Header, key, time.Now(), delivery, body)
+	// No event name: mail is not dispatched on X-GitHub-Event, and the
+	// unbound shape is what every spoke verifies (#29067).
+	signWebhookRelayHeaders(req.Header, key, time.Now(), delivery, "", body)
 	resp, err := mailRelayClient.Do(req)
 	if err != nil {
 		return 0, nil, err

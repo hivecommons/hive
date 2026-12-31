@@ -247,6 +247,9 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"GitHubAppKeyFingerprint":    mirrorFieldDropped,
 	"WebhookRelayKeyFingerprint": mirrorFieldDropped,
 	"GitHubAppKeysHeld":          mirrorFieldDropped,
+	// Relay signing capability (#29067): only the hub that relays webhooks
+	// to this spoke acts on it; a report-only hub relays nothing.
+	"WebhookRelayEventBound": mirrorFieldDropped,
 	// Dropped: the text of authentication errors.
 	"InferenceAuthError":  mirrorFieldDropped,
 	"GitHubAppTokenError": mirrorFieldDropped,
