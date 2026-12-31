@@ -191,8 +191,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// ChangeFactsReader seam the route reads a change request's checks,
 	// commits and changed paths through (so the dashboard never reads a
 	// forge itself), and the shared AI-attribution rule that names a commit
-	// crediting an AI tool.
-	const maxDashboardInternalImports = 112
+	// crediting an AI tool, plus pkg/repoweight, the leaf (it imports no
+	// other hive package) whose one rule weighs how much new work each
+	// repository gets, served by GET /api/producers/repo-weights and the
+	// producer-allowed turn answer so the panel and the focus order cannot
+	// drift (hivecommons/hive#28991).
+	const maxDashboardInternalImports = 113
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

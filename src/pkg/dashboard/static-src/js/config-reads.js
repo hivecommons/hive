@@ -22,7 +22,7 @@
       'Features': ['/api/linear/agent/status', '/api/config/advisor', '/api/upstream-watch', '/api/config/triggers',
         '/api/config/review-feedback/rules', '/api/config/review-feedback/retry', '/api/config/chat/config-assist',
         '/api/writeback/suppressed?limit=100'],
-      'Extensions': ['/api/contribute/fleet'],
+      'Extensions': ['/api/contribute/relay-peers'],
       'Skills': ['/api/config/skills'],
       'Knowledge': ['/api/config/knowledge/connectors', '/api/config/knowledge/connectors/status', '/api/config/knowledge/pipeline'],
       'Inbox': ['/api/inbox/settings'],
