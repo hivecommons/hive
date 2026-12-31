@@ -59,6 +59,12 @@ func TestOfferableRules(t *testing.T) {
 		pooled(18, "threshold-tuning"),
 		pooled(19, "hive/hosted-available-oke-11-placeHOLDer-r05x"),
 		pooled(20, "On-Hold"),
+		// The stage/090 park under both its spellings: the current
+		// ready-for-human-merge label and the retired needs-human one the
+		// stage reconciler renames in place (the drift hivecommons/hive#28716
+		// fixed — the current spelling used to fall through to stage-advanced).
+		pooled(21, "stage/090-ready-for-human-merge"),
+		pooled(22, "stage/090-needs-human"),
 	}, now)
 
 	var got []int
@@ -75,7 +81,7 @@ func TestOfferableRules(t *testing.T) {
 	}
 	wantReason := map[int]string{
 		2: ExcludeHold, 3: ExcludeHold, 16: ExcludeHold, 20: ExcludeHold,
-		4: ExcludeNeedsHuman, 5: ExcludeNeedsHuman,
+		4: ExcludeNeedsHuman, 5: ExcludeNeedsHuman, 21: ExcludeNeedsHuman, 22: ExcludeNeedsHuman,
 		6: ExcludeClaimedLabel, 7: ExcludeClaimedLabel,
 		8: ExcludeStage, 9: ExcludeClaimed, 10: ExcludeClaimed, 12: ExcludeClaimed, 17: ExcludeClaimed,
 		14: ExcludeNotPooled,

@@ -20,6 +20,19 @@ import (
 const (
 	defaultProxyHost = "127.0.0.1"
 	eventLogMode     = 0o600
+	// serverHeaderTimeout cuts a connection whose request headers never
+	// finish arriving. The header read completes before the client-auth gate
+	// in ServeHTTP (pkg/apiproxy/proxy.go) ever runs, so without this bound a
+	// caller that dribbles headers byte-by-byte holds each connection
+	// indefinitely pre-auth; in the documented --host 0.0.0.0 mode that lets
+	// an unauthenticated remote exhaust the process's file descriptors. 30s
+	// matches the crux inference translator's httpReadTimeout
+	// (crux/proxy/github_proxy_connect.go).
+	serverHeaderTimeout = 30 * time.Second
+	// serverIdleTimeout closes keep-alive connections that sit idle between
+	// requests, so merely opening connections pins no file descriptors. It
+	// never touches an in-flight request, so SSE streams are unaffected.
+	serverIdleTimeout = 2 * time.Minute
 	// shutdownGrace bounds the HTTP drain once SIGINT/SIGTERM arrives: the
 	// proxy's SSE streams are long-lived, so an unbounded Shutdown would wait
 	// on them forever. The telemetry flush bounds itself the same way
@@ -66,6 +79,24 @@ func clientAuthTokenFromEnv(getenv func(string) string) (string, error) {
 // outbound request when the caller has no upstream credential of its own.
 func upstreamAPIKeyFromEnv(getenv func(string) string) string {
 	return getenv("ANTHROPIC_API_KEY")
+}
+
+// newHTTPServer builds the inbound server with the timeouts this SSE-serving
+// surface needs. ReadHeaderTimeout cuts a connection whose request headers
+// never finish — the header read completes before the client-auth gate in
+// ServeHTTP runs, so it is the only bound on a pre-auth slowloris — and
+// IdleTimeout reaps keep-alive connections idle between requests. Neither
+// touches an in-flight request. ReadTimeout/WriteTimeout stay deliberately
+// unset: either would cut the proxy's long-lived SSE response streams
+// mid-body, the same shape as the substrate broker's server
+// (cmd/hive/substrate_broker_boot.go).
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: serverHeaderTimeout,
+		IdleTimeout:       serverIdleTimeout,
+	}
 }
 
 func main() {
@@ -163,7 +194,7 @@ func main() {
 	// SIGINT/SIGTERM cancels ctx: in-flight requests drain (bounded by
 	// shutdownGrace), then ListenAndServe returns and the deferred flush
 	// exports what the process recorded.
-	srv := &http.Server{Addr: addr, Handler: mux}
+	srv := newHTTPServer(addr, mux)
 	go func() {
 		<-ctx.Done()
 		drainCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)

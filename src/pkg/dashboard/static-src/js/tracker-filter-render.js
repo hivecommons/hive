@@ -232,7 +232,37 @@
       }
     }
 
+    // The page the reader chose, while the list is too short to have it. One
+    // short answer (a hive that is starting, a poll that read half) used to
+    // put them on page 1 for good. It comes back with the rows, unless the
+    // reader scrolled or paged since, or it has been gone for a while.
+    const STAGE_TRACKER_PAGE_KEEP_MS = 120000;
+    let _stageTrackerPageGone = { page: 0 };
+    // The list the page belongs to: every filter, the order and the grouping.
+    function stageTrackerPageList(f) { return stageTrackerViewSignature(Object.assign({}, f, { page: 0 }), _stageTrackerGroup); }
+    function stageTrackerPageKeep(f, nowMs) {
+      if (!f) { _stageTrackerPageGone = { page: 0 }; return; }
+      if (_stageTrackerPageGone.page !== f.page) _stageTrackerPageGone = { page: f.page, list: stageTrackerPageList(f), at: nowMs, shown: typeof performance !== 'undefined' ? performance.now() : 0 };
+    }
+    // The page to ask for now.
+    function stageTrackerPageKept(f, nowMs) {
+      const gone = _stageTrackerPageGone, page = f.page;
+      if (!gone.page || nowMs - gone.at > STAGE_TRACKER_PAGE_KEEP_MS || gone.list !== stageTrackerPageList(f)) return page;
+      if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > gone.shown) return page;
+      return Math.max(page, gone.page);
+    }
+
     function renderStageTracker(data, countRefresh = false) {
+      if (typeof hamUpdateWaits === 'function') {
+        const readers = _stageTrackerViewSig !== stageTrackerViewSignature(stageTrackerNormalizeFilter(_stageTrackerFilter), _stageTrackerGroup);
+        if (hamUpdateWaits(data, countRefresh, readers)) return;
+        data = hamUpdateTake(data, readers);
+      }
+      const updateMark = typeof hamUpdateBegin === 'function' ? hamUpdateBegin() : null;
+      // The 095 caption ships without its countdown so the payload (and its
+      // ETag) stays byte-stable while a soak runs (#28840); the page adds
+      // the words back here, before anything reads the captions.
+      if (data && typeof data === 'object' && typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);
       if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       // Row-action feedback rides the payload: a result toast leaves and a
@@ -269,6 +299,8 @@
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
+      const pageWas = f.page;
+      if (typeof stageTrackerPageKept === 'function') f.page = stageTrackerPageKept(f, nowMs);
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];
       const repos = Array.from(new Set(d.items.map(it => it.repo).filter(Boolean))).sort();
@@ -339,12 +371,18 @@
       // like the repo grouping, one header per person.
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
+      const holding = !tv && typeof hamPageBegin === 'function', pageList = holding ? stageTrackerPageList(f) : '';
+      if (holding) hamPageBegin(pageList, f.page);
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
           ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }), f, weightOf)
           : stageTrackerPage(ordered, f, weightOf);
-      if (!tv && page.page !== f.page) f.page = page.page;
+      const clamped = !tv && page.page !== f.page;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(clamped ? f : null, nowMs);
+      if (clamped) f.page = page.page;
+      const pagedByData = f.page !== pageWas;
+      if (holding) hamPageDrawn(pageList, page.page, page.page === page.pages, page.rows.map(e => grouping ? e.item : e).filter(Boolean).map(stageTrackerItemKey));
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
       // hive-default names over cncf-techdocs chevrons). Ungrouped, the
@@ -352,7 +390,7 @@
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
-      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx, pinStars && _hamStars.size ? stageTrackerStarredRows(ordered, d, f.kind, stages, _hamStars) : null) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
       ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
@@ -414,7 +452,7 @@
       // it swaps are not arrivals and departures, so the first paint and every
       // view change suppress the row flash (the reconcile still runs).
       const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
-      const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
+      const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig && !pagedByData;
       _stageTrackerViewSig = viewSig;
       // A view change is the viewer's own: the pin holds rows across data
       // refreshes only, and must not chase a row to wherever a new sort or
@@ -463,6 +501,7 @@
       const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
       const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
+      if (updateMark) hamUpdateEnd(updateMark);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.

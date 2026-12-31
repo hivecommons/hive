@@ -313,9 +313,16 @@ func TestCompileRejectsControlCharacters(t *testing.T) {
 }
 
 func TestCompileRejectsRegexpCompileError(t *testing.T) {
-	// This is hard to trigger directly since globToRegexp produces valid regex
-	// but we test the error handling exists by checking the error path is covered
-	// via the control character test above which hits the compileOne error return
+	// globToRegexp passes a closed character class through verbatim, so a
+	// reversed range survives every earlier guard in compileOne and must be
+	// rejected by regexp.Compile, wrapped as an "invalid pattern" error.
+	_, err := Compile([]string{"[z-a]"})
+	if err == nil {
+		t.Fatal("Compile([z-a]) succeeded, want an invalid-pattern error")
+	}
+	if !strings.Contains(err.Error(), "invalid pattern") {
+		t.Errorf("Compile([z-a]) error = %q, want it to mention %q", err, "invalid pattern")
+	}
 }
 
 func TestGlobToRegexpUnclosedClass(t *testing.T) {

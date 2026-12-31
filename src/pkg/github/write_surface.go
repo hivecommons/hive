@@ -411,3 +411,24 @@ func ReviewLabelGateRefusedAuditRecord(agent, repo string, number int, event str
 		"event", event,
 		"require_labels", strings.Join(requireLabels, ","))
 }
+
+// SetIssueRepoGate installs the per-repository gate the issue relay applies
+// after the agent authorizer. nil removes it.
+func (c *Client) SetIssueRepoGate(fn func(agent, repo, kind string) error) {
+	if c == nil {
+		return
+	}
+	c.issueRepoGateMu.Lock()
+	defer c.issueRepoGateMu.Unlock()
+	c.issueRepoGate = fn
+}
+
+func (c *Client) issueRepoRefusal(agent, repo, kind string) error {
+	c.issueRepoGateMu.Lock()
+	fn := c.issueRepoGate
+	c.issueRepoGateMu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(agent, repo, kind)
+}

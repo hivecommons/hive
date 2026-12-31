@@ -129,6 +129,15 @@ A param may set `display_name`, at most 63 characters, to label its input in the
 `name`. It changes only that label: `{{params.<name>}}`, the API and trigger
 tokens keep using `name`.
 
+A param may also set `group`, at most 63 characters, to file its input under a
+named section of the **Run now** form, so a multi-stage workflow can ask for
+its inputs stage by stage, for example
+`{ name: old_namespace, group: Install old image }`. Sections appear in the
+order their params are declared, each under its heading; params without a
+`group` share one unsectioned block. Grouping is presentation only: every param
+is one input with one value, however many steps' prompts substitute
+`{{params.<name>}}`, so a value shared across stages is entered once.
+
 Deploy has at most three total attempts, with a two-minute wait before attempt
 2 and a four-minute wait before attempt 3. Its 30-minute timeout is per
 attempt; the six-hour timeout applies to the whole run. Test generation waits

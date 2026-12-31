@@ -28,9 +28,20 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		// 1. Security flag.
 		{"sentinel flag on a ready hive pull request", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag = true }), AskPRSecurity},
 		{"security review wants a person", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson, f.ReviewFinished = true, false }), AskPRSecurity},
-		{"sentinel flag while CI is red: asks at once", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.CI = true, CIRed }), AskPRSecurity},
-		{"sentinel flag while it conflicts: asks at once", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.Conflicting = true, true }), AskPRSecurity},
-		{"sentinel flag before the review started", Facts{Kind: KindPR, Author: TrustHive, CI: CIPending, SentinelFlag: true}, AskPRSecurity},
+		{"sentinel flag while CI is red: fix first", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.CI = true, CIRed }), ""},
+		{"sentinel flag while it conflicts: fix first", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.Conflicting = true, true }), ""},
+		{"sentinel flag before the review started: review first", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ReviewFinished = true, false }), ""},
+		{"sentinel flag where no review is coming", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ReviewFinished, f.NoReviewComing = true, false, true }), AskPRSecurity},
+		{"sentinel flag on a head behind its base", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.BehindBase = true, true }), AskPRSecurity},
+		// Changes are owed: nobody is asked, whatever else stands on it
+		// (hivecommons/hive#28794).
+		{"sentinel flag, changes requested", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ChangesRequested = true, true }), ""},
+		{"security review wants a person, changes requested", with(readyPR(TrustUntrusted), func(f *Facts) { f.SecurityReviewRequiresPerson, f.ChangesRequested = true, true }), ""},
+		{"the review asks the owner a question, changes requested", with(readyPR(TrustHive), func(f *Facts) { f.ReviewOwnerQuestion, f.ChangesRequested = "Which one?", true }), ""},
+		{"security review wants a person, a person requested changes", with(readyPR(TrustUntrusted), func(f *Facts) { f.SecurityReviewRequiresPerson, f.PersonChangeRequest = true, true }), ""},
+		{"security review wants a person on the head pushed since", with(readyPR(TrustUntrusted), func(f *Facts) {
+			f.SecurityReviewRequiresPerson, f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true, true
+		}), AskPRSecurity},
 		{"sentinel flag on a superseded pull request", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.Superseded = true, true }), ""},
 		{"security review wants a person, CI red: fix first", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson, f.CI = true, CIRed }), ""},
 		{"a trust hold on the person behind the work asks at once", Facts{Kind: KindPR, Author: TrustHive, CI: CIPending, AuthorHold: true}, AskPRUntrustedAuthor},
@@ -72,6 +83,9 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		{"human-merge kind, CI red: not yet", with(readyPR(TrustHive), func(f *Facts) { f.MergeKind, f.CI = MergeKindHumanMergePath, CIRed }), ""},
 		{"a merge kind outside the fixed list", with(readyPR(TrustHive), func(f *Facts) { f.MergeKind = MergeKind("because-i-said-so") }), ""},
 		{"trusted author pushed after a maintainer's change request (temporary)", with(readyPR(TrustTrusted), func(f *Facts) { f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true }), AskPRHiveMayNotMerge},
+		{"a repository the hive does not merge on", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges = true }), AskPRHiveMayNotMerge},
+		{"a repository the hive does not merge on, a lane kind names it better", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges, f.MergeKind = true, MergeKindWorkflowFiles }), AskPRHiveMayNotMerge},
+		{"an outside contributor on a repository the hive does not merge on", with(readyPR(TrustUntrusted), func(f *Facts) { f.PersonMerges = true }), AskPRUntrustedAuthor},
 
 		// Never an ask.
 		{"ready hive pull request", readyPR(TrustHive), ""},
@@ -93,6 +107,8 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		{"superseded draft", with(readyPR(TrustUntrusted), func(f *Facts) { f.Superseded = true }), ""},
 		{"worker failure report on an issue", Facts{Kind: KindIssue, WorkerFailed: true}, ""},
 		{"finished branch with no pull request", Facts{Kind: KindIssue, BranchPushedNoPR: true, WorkerFailed: true}, ""},
+		{"a repository the hive does not merge on, CI red: not yet", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges, f.CI = true, CIRed }), ""},
+		{"a repository the hive does not merge on, the owner already approved", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges, f.OwnerApproved = true, true }), ""},
 
 		// A person's hold and a finished item ask nothing.
 		{"held, with a sentinel flag", with(readyPR(TrustUntrusted), func(f *Facts) { f.Held, f.SentinelFlag = true, true }), ""},
@@ -113,6 +129,30 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 				t.Fatalf("ask %q has no reason", got.Kind)
 			}
 		})
+	}
+}
+
+// TestAPersonMergesItBelowTheMergeLevel: a ready pull request on a repository
+// the hive may not merge on asks for its merge by name instead of joining a
+// merge queue no lane would ever take (hivecommons/hive#28678).
+func TestAPersonMergesItBelowTheMergeLevel(t *testing.T) {
+	f := with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges = true })
+	ask := Decide(f)
+	if ask == nil || ask.Kind != AskPRHiveMayNotMerge || ask.MergeKind != MergeKindAutoMergeOff {
+		t.Fatalf("ask = %+v, want %q with kind %q", ask, AskPRHiveMayNotMerge, MergeKindAutoMergeOff)
+	}
+	if !strings.Contains(ask.Reason, "a person merges it") || !strings.Contains(ask.Reason, "ACMM L6") {
+		t.Fatalf("the ask must say a person merges it and why: %q", ask.Reason)
+	}
+	if o := Resolve(f, nil); o.State != StateAsks {
+		t.Fatalf("state = %q (%s), want asks", o.State, o.Line())
+	}
+	if step := DefaultSettings().NextStep(f, nil); step.Kind != StepNone {
+		t.Fatalf("step = %q, want none: no merge lane is coming for it", step.Kind)
+	}
+	// The same pull request where the hive may merge waits its turn instead.
+	if o := Resolve(readyPR(TrustHive), nil); o.State != StateMoving || o.Step == nil || o.Step.Kind != StepMerge {
+		t.Fatalf("without the fact: state = %q (%s), want the merge queue", o.State, o.Line())
 	}
 }
 
@@ -317,16 +357,18 @@ func TestResolveIsExactlyOneThing(t *testing.T) {
 }
 
 func TestHealthLineCountsEveryState(t *testing.T) {
-	h := Summarise([]Outcome{
-		Resolve(readyPR(TrustHive), nil),
-		Resolve(readyPR(TrustUntrusted), nil),
-		Resolve(Facts{Kind: KindIssue, TriagePending: true}, nil),
-		Resolve(Facts{Kind: KindIssue, OwnerOnlyStep: "set the secret"}, nil),
-		Resolve(Facts{Kind: KindIssue, BlockedOn: "#3"}, nil),
-		Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit}),
-		Resolve(Facts{Kind: KindPR, Held: true}, nil),
-	})
-	if h.Moving != 1 || h.WaitingForYou != 3 || h.WaitingOutside != 1 || h.Stuck != 1 || h.Held != 1 {
+	outsider, triage := Resolve(readyPR(TrustUntrusted), nil), Resolve(Facts{Kind: KindIssue, TriagePending: true}, nil)
+	h := Summarise([]Row{
+		{Outcome: Resolve(readyPR(TrustHive), nil)},
+		{Checking: true},
+		{Outcome: outsider, YourTurn: true},
+		{Outcome: triage, YourTurn: true},
+		{Outcome: Resolve(Facts{Kind: KindIssue, OwnerOnlyStep: "set the secret"}, nil)},
+		{Outcome: Resolve(Facts{Kind: KindIssue, BlockedOn: "#3"}, nil)},
+		{Outcome: Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit})},
+		{Outcome: Resolve(Facts{Kind: KindPR, Held: true}, nil)},
+	}, []Outcome{outsider, triage})
+	if h.Moving != 2 || h.Checking != 1 || h.YourTurn != 2 || h.WaitingOutside != 2 || h.Stuck != 1 || h.Held != 1 {
 		t.Fatalf("health = %+v", h)
 	}
 	if h.Decisions[AskPRUntrustedAuthor] != 1 || h.Decisions[AskIssueTriage] != 1 || h.OwnerWaits[WaitOwnerOnlyStep] != 1 {
@@ -335,7 +377,7 @@ func TestHealthLineCountsEveryState(t *testing.T) {
 	if len(h.Decisions) != len(AskKinds) {
 		t.Fatalf("every decision kind must be present, got %v", h.Decisions)
 	}
-	const want = "Moving 1 · Waiting for you 3 (outside contributor 1, triage 1, only you can do 1) · Waiting on something else 1 · Stuck 1"
+	const want = "Moving 2 · Your turn 2 · Waiting on something else 2 · Stuck 1"
 	if h.Line != want {
 		t.Fatalf("line = %q\nwant   %q", h.Line, want)
 	}

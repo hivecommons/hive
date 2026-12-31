@@ -166,6 +166,136 @@ func TestRestoreLeavesNoStagingDirectory(t *testing.T) {
 	})
 }
 
+// TestRestoreSweepsStaleStaging: a killed restore leaves its decrypted staging
+// tree behind; the next restore (even a refused one) must remove it.
+func TestRestoreSweepsStaleStaging(t *testing.T) {
+	sealed, _ := sealedBackupOf(t, "hive-abc123")
+	dest := t.TempDir()
+	stale := filepath.Join(dest, restoreStagingPrefix+"stranded")
+	mustWrite(t, filepath.Join(stale, "spoke", "gh-app-key.pem"), "SECRET")
+	mustWrite(t, filepath.Join(dest, hiveIDFile), "hive-someone-else")
+
+	if _, err := Restore(testKey(), sealed, RestoreOptions{DataDir: dest}, testLogger()); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	assertNoStaging(t, dest)
+	if got := mustRead(t, filepath.Join(dest, hiveIDFile)); got != "hive-someone-else" {
+		t.Errorf("hive-id = %q, want it untouched", got)
+	}
+}
+
+// TestRestoreRefusesWhileAnotherRestoreHoldsDestination: two overlapping
+// restores into one data directory (#28575). The second must refuse and leave
+// the first one's live staging directory alone; once the first finishes, a
+// restore proceeds and sweeps what is left.
+func TestRestoreRefusesWhileAnotherRestoreHoldsDestination(t *testing.T) {
+	sealed, _ := sealedBackupOf(t, "hive-abc123")
+	dest := t.TempDir()
+	live := filepath.Join(dest, restoreStagingPrefix+"live")
+	mustWrite(t, filepath.Join(live, "spoke", "gh-app-key.pem"), "SECRET")
+
+	unlock, err := lockRestoreDir(dest) // the first, still-running restore
+	if err != nil {
+		t.Fatalf("first lock: %v", err)
+	}
+
+	for _, dry := range []bool{false, true} {
+		_, err := Restore(testKey(), sealed, RestoreOptions{DataDir: dest, DryRun: dry}, testLogger())
+		if err == nil || !strings.Contains(err.Error(), "already running") {
+			t.Fatalf("dry=%v: err = %v, want an 'already running' refusal", dry, err)
+		}
+		if got := mustRead(t, filepath.Join(live, "spoke", "gh-app-key.pem")); got != "SECRET" {
+			t.Fatalf("dry=%v: live staging directory was touched: %q", dry, got)
+		}
+	}
+
+	unlock()
+	restoreInto(t, sealed, dest, RestoreOptions{})
+	assertNoStaging(t, dest)
+}
+
+// TestRestoreDryRunSkipsStaleStagingSweep pins the DryRun contract: a dry run
+// writes nothing, so a stranded staging directory survives it untouched — the
+// next real restore is what sweeps it.
+func TestRestoreDryRunSkipsStaleStagingSweep(t *testing.T) {
+	sealed, _ := sealedBackupOf(t, "hive-abc123")
+	dest := t.TempDir()
+	stale := filepath.Join(dest, restoreStagingPrefix+"stranded")
+	mustWrite(t, filepath.Join(stale, "spoke", "gh-app-key.pem"), "SECRET")
+
+	res := restoreInto(t, sealed, dest, RestoreOptions{DryRun: true})
+
+	if !res.DryRun {
+		t.Fatal("DryRun = false, want the option echoed back")
+	}
+	if got := mustRead(t, filepath.Join(stale, "spoke", "gh-app-key.pem")); got != "SECRET" {
+		t.Errorf("dry run touched the stranded staging tree: %q", got)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatalf("dry run removed a stranded staging directory: %v", err)
+	}
+}
+
+// TestSweepStaleStagingSkipsNonDirectories pins the sweep's doc comment: an
+// entry under the staging prefix that is not a real directory — a stray file,
+// or a symlink standing in for one — is neither followed nor removed.
+func TestSweepStaleStagingSkipsNonDirectories(t *testing.T) {
+	dest := t.TempDir()
+	strayFile := filepath.Join(dest, restoreStagingPrefix+"not-a-dir")
+	mustWrite(t, strayFile, "not a staging directory")
+	dangling := filepath.Join(dest, restoreStagingPrefix+"link")
+	if err := os.Symlink(filepath.Join(dest, "nowhere"), dangling); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepStaleStaging(dest, testLogger())
+
+	if got := mustRead(t, strayFile); got != "not a staging directory" {
+		t.Errorf("sweep removed or rewrote a non-directory entry: %q", got)
+	}
+	if _, err := os.Lstat(dangling); err != nil {
+		t.Errorf("sweep followed or removed a symlink entry: %v", err)
+	}
+}
+
+// TestSweepStaleStagingReportsScanFailure: a data dir that cannot be read is
+// logged and skipped, never fatal — restore goes on to create its own staging
+// directory and report failures through its own path.
+func TestSweepStaleStagingReportsScanFailure(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "data-file")
+	mustWrite(t, notADir, "not a directory")
+
+	sweepStaleStaging(notADir, testLogger())
+
+	if got := mustRead(t, notADir); got != "not a directory" {
+		t.Errorf("scan failure path touched the entry: %q", got)
+	}
+}
+
+// TestSweepStaleStagingReportsRemovalFailure: a stale staging directory that
+// cannot be removed is logged and skipped; the sweep neither aborts nor
+// silently reports success for it.
+func TestSweepStaleStagingReportsRemovalFailure(t *testing.T) {
+	dest := t.TempDir()
+	stale := filepath.Join(dest, restoreStagingPrefix+"guarded")
+	secret := filepath.Join(stale, "locked", "gh-app-key.pem")
+	mustWrite(t, secret, "SECRET")
+	locked := filepath.Join(stale, "locked")
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Skipf("cannot make the nested directory unwritable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if err := os.Remove(secret); err == nil {
+		t.Skip("nested directory remained writable despite chmod; cannot exercise removal failure")
+	}
+
+	sweepStaleStaging(dest, testLogger())
+
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatalf("sweep removed the staging directory despite the removal failure: %v", err)
+	}
+}
+
 func assertNoStaging(t *testing.T, dest string) {
 	t.Helper()
 	entries, err := os.ReadDir(dest)

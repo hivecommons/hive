@@ -1,0 +1,1 @@
+- Releasing a pull request to the fix queue through the admin MCP's `repository.item_decision` with no `type` now confirms as it previewed, instead of failing on confirm with "is an issue"; `release-queue` on an issue is still refused ([#28705](https://github.com/hivecommons/hive/issues/28705)).

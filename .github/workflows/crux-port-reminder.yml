@@ -57,7 +57,7 @@ jobs:
   remind:
     name: crux port reminder
     if: github.event.pull_request.draft == false
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',pr-reminders,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',pr-reminders,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Check whether this PR touches src/crux
@@ -83,8 +83,8 @@ jobs:
           # The two sandbox admission policies live outside src/crux but must
           # stay byte-identical to crux's kubejob/testdata copies (#27734;
           # v7 checks it in TestSandboxAdmissionPoliciesMatchCruxTestdata,
-          # #27746). No src/crux port carries them, so a v6 change to either
-          # file fails the next forward merge until crux is updated (#27855).
+          # #27746). The v7 sync ports them with src/crux (#27855), but a v6
+          # change to either file fails the forward merge until crux has it.
           if printf '%s\n' "$files" | grep -qE '^src/deploy/k8s/sandbox-job(-copy)?-admission\.yaml$'; then
             policy=true
           fi

@@ -854,6 +854,7 @@ run_producer() {
     HIVE_PRODUCER_SECRETS_DIR="$psecrets" HIVE_PRODUCER_PROMPTS_DIR="$pprompts" \
     HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="myorg/repo1" \
     HIVE_PRODUCER_TURN_TIMEOUT_S=30 HIVE_URL="http://127.0.0.1:$pport" \
+    HIVE_PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-}" \
     bash "$ENTRY" 2>&1)" || prc=$?
 }
 
@@ -906,6 +907,47 @@ if [[ "$prc" == "2" && ! -e "$tmp/producer-turn-ran" ]] && grep -q 'status=refus
 printf '404' >"$panswer.code"
 run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'has no producer-allowed check' <<<"$pout"; then ok "older hive: a 404 on the check runs the turn and says Drain mode cannot be honoured"; else bad "older hive: exit $prc: $pout"; fi
+rm -f "$panswer.code"
+
+# -- Hive issue cap (hivecommons/hive#28748) -----------------------------------
+# The producer-allowed answer carries the hive's producer_max_issues for the
+# role. The LOWER of it and the job's own HIVE_PRODUCER_MAX_ISSUES is the cap
+# (default 2), so whoever runs the machine keeps the final say. A hive that
+# states no number, or an older hive whose answer has no field, changes
+# nothing. The starting-turn log line names the cap that took effect.
+
+# No field on the answer: the job's own default (2) stays the cap.
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: an answer with no number keeps the job's own cap of 2"; else bad "issue cap: no-field answer: exit $prc: $pout"; fi
+if grep -q 'hive producer_max_issues' <<<"$pout"; then bad "issue cap: a no-field answer must not log a hive number: $pout"; else ok "issue cap: a no-field answer logs no hive number"; fi
+
+# The hive's number is LOWER than the job's own: it caps the turn.
+printf '{"role":"quality","allowed":true,"producer_max_issues":1}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=1 ' <<<"$pout"; then ok "issue cap: a lower hive number (1 below the job's 2) caps the turn"; else bad "issue cap: lower hive number: exit $prc: $pout"; fi
+if grep -q '^\[producer\] hive producer_max_issues=1 caps this turn below the job'"'"'s HIVE_PRODUCER_MAX_ISSUES=2$' <<<"$pout"; then ok "issue cap: the log says the hive's number capped the turn"; else bad "issue cap: no capped-below log line: $pout"; fi
+
+# The hive's number is HIGHER than the job's own: the job's stays (the lower wins).
+printf '{"role":"quality","allowed":true,"producer_max_issues":5}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: a higher hive number (5 over the job's 2) leaves the job's cap in force"; else bad "issue cap: higher hive number: exit $prc: $pout"; fi
+if grep -q '^\[producer\] hive producer_max_issues=5; the job'"'"'s own cap 2 stays (the lower wins)$' <<<"$pout"; then ok "issue cap: the log says the job's own cap stays"; else bad "issue cap: no own-cap-stays log line: $pout"; fi
+
+# The job's own number is raised (3): a hive number below it caps, above it does not.
+printf '{"role":"quality","allowed":true,"producer_max_issues":2}\n' >"$panswer"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: a hive 2 below the job's 3 caps the turn"; else bad "issue cap: hive 2 vs job 3: exit $prc: $pout"; fi
+printf '{"role":"quality","allowed":true,"producer_max_issues":5}\n' >"$panswer"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=3 ' <<<"$pout"; then ok "issue cap: a hive 5 over the job's 3 leaves the job's cap in force"; else bad "issue cap: hive 5 vs job 3: exit $prc: $pout"; fi
+unset HIVE_PRODUCER_MAX_ISSUES
+
+# An older hive (404 on the check) keeps its own number: no field to read.
+printf '404' >"$panswer.code"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=3 ' <<<"$pout"; then ok "issue cap: an older hive runs with the job's own cap untouched"; else bad "issue cap: older hive: exit $prc: $pout"; fi
+unset HIVE_PRODUCER_MAX_ISSUES
 rm -f "$panswer.code"
 
 # -- Governor cadence (hivecommons/hive#26195) ---------------------------------
@@ -1021,6 +1063,35 @@ if [[ "$prc" == "0" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<
 printf '{"role":"quality","allowed":true}\n' >"$panswer"
 run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" && ! -e "$pturns" ]] && ! grep -q 'governor:' <<<"$pout"; then ok "older hive: no turn_id, so the turn runs as before and nothing is reported"; else bad "older hive (no turn_id): exit $prc reports: $(cat "$pturns" 2>/dev/null): $pout"; fi
+
+# Worker launcher auth (hivecommons/hive#28668): the turn's plain `gh` works
+# with no token handling in the prompt. The stub launcher runs bare `gh`; a
+# stub "real" gh on PATH records the token it was handed and whether the
+# credential-scrub variables reached it.
+ghstub="$tmp/gh-stub-bin"
+mkdir -p "$ghstub"
+cat >"$ghstub/gh" <<'STUB'
+#!/bin/bash
+echo "gh args=$* token=${GH_TOKEN:-unset} bash_env=${BASH_ENV:-unset}" >> "$GH_STUB_LOG"
+STUB
+chmod +x "$ghstub/gh"
+cp "$pwork/hive/bin/agent-launch.sh" "$tmp/agent-launch.keep"
+cat >"$pwork/hive/bin/agent-launch.sh" <<'STUB'
+#!/bin/bash
+gh issue view 1 --repo myorg/repo1
+echo "FILED: none"
+STUB
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+rm -f "$tmp/gh-stub.log"
+rm -rf "$phome/.config"
+grc=0
+gout="$(env -i PATH="$ghstub:$PATH" HOME="$phome" BASH_ENV=/nonexistent GH_STUB_LOG="$tmp/gh-stub.log" \
+  HIVE_PRODUCER_ROLE=quality HIVE_PRODUCER_SECRETS_DIR="$psecrets" HIVE_PRODUCER_PROMPTS_DIR="$pprompts" \
+  HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="myorg/repo1" HIVE_PRODUCER_TURN_TIMEOUT_S=30 \
+  HIVE_URL="http://127.0.0.1:$pport" bash "$ENTRY" 2>&1)" || grc=$?
+if [[ "$grc" == "0" ]] && grep -q '^gh args=issue view 1 --repo myorg/repo1 token=not-a-real-token bash_env=unset$' "$tmp/gh-stub.log"; then ok "launcher: the turn's bare gh reaches the real gh with the scoped token and no scrub hook"; else bad "launcher gh shim: exit $grc log: $(cat "$tmp/gh-stub.log" 2>/dev/null): $gout"; fi
+if ! grep -q 'not-a-real-token' <<<"$gout"; then ok "launcher: the token is not printed in the run output"; else bad "launcher: the run output carries the token"; fi
+mv "$tmp/agent-launch.keep" "$pwork/hive/bin/agent-launch.sh"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

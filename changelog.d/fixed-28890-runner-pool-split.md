@@ -1,0 +1,1 @@
+- The checked-in runner limit for the second CI pool is now 100 instead of 600, because its nodes are a fixed set shared with other services. The fakehub image build and the dashboard mobile screenshots now follow `HIVE_RUNNER_OKE_SHARE` like the other heavy CI jobs ([#28890](https://github.com/hivecommons/hive/issues/28890)).

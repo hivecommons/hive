@@ -36,6 +36,15 @@ func TestInvalidHeadReason(t *testing.T) {
 	if r := invalidHeadReason("HEAD"); !strings.Contains(r, "detached-HEAD") {
 		t.Errorf("detached-HEAD reason must say so, got %q", r)
 	}
+	// A train-branch head would borrow the train's exemptions, so the PR
+	// relay refuses it however it is spelled (hivecommons/hive#28351). The
+	// engine's own train pull request bypasses this check
+	// (OpenTrainPullRequest), so nothing legitimate is refused.
+	for _, head := range []string{TrainPRBranchName("main", 10), "refs/heads/" + TrainPRBranchName("main", 10)} {
+		if r := invalidHeadReason(head); r == "" || !strings.Contains(r, "merge train's own branch") {
+			t.Errorf("head %q must be refused as a train branch, got %q", head, r)
+		}
+	}
 	for _, head := range []string{"hive/sec-check/20261117-220300", "scanner/fix-1", "refs/heads/docs/x", "feature/HEAD-fix", "v5"} {
 		if r := invalidHeadReason(head); r != "" {
 			t.Errorf("head %q must pass, got %q", head, r)

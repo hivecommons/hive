@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/hub/clusterconfig"
 )
@@ -140,7 +141,8 @@ type Options struct {
 	ValidateFleetRegistry func([]byte) error
 }
 
-// Run performs a full backup: build, encrypt, upload, verify, prune.
+// Run performs a full backup: build, encrypt, sweep stranded staging objects,
+// upload, verify, prune.
 func Run(opts Options, logger *slog.Logger) (*Manifest, string, error) {
 	key, err := LoadKey()
 	if err != nil {
@@ -210,6 +212,11 @@ func Run(opts Options, logger *slog.Logger) (*Manifest, string, error) {
 	store, err := NewObjectStore(os.Getenv(EnvBucket))
 	if err != nil {
 		return nil, "", err
+	}
+	// Sweep before publishing, not after: if every run dies mid-publish, a
+	// sweep at the end would never execute and the debris would keep growing.
+	if err := store.sweepStaged(time.Now(), logger); err != nil {
+		logger.Warn("backup: sweep of stranded staging objects failed", "err", err)
 	}
 	if err := store.publishArchive(name, sealed, logger); err != nil {
 		return nil, "", err

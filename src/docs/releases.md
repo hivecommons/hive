@@ -277,13 +277,17 @@ Concretely, per release:
 1. `derive-release-version.sh` decides `release=true` and a version.
 2. Refuse if `v<version>` already exists as a git tag (idempotency guard —
    should never trigger in the normal path; see below).
-3. `docker buildx imagetools create` retags `hive`, `hive-contributor`, and
-   `hive-hub` at `:<7-hex-sha>` as `:v<version>`.
+3. `docker buildx imagetools create` retags `hive`, `hive-contributor`,
+   `hive-hub`, and `hive-fakehub` at `:<7-hex-sha>` as `:v<version>`.
    `hive-mx` (the mail receiver, `src/Dockerfile.mx`) is built and published
    by `docker.yml` on every release-line push like the others (`:<7-hex-sha>`,
    `:<branch>-latest`, `:latest`, `:candidate`), but is not yet retagged as
-   `:v<version>`, promoted to `:stable` or pruned: deploy it pinned by tag
-   and digest.
+   `:v<version>` or promoted to `:stable`: deploy it pinned by digest (see
+   [release-rollback.md](release-rollback.md#auxiliary-images-hive-mx-and-hive-fakehub)).
+   The prune workflows (`prune-ghcr.yml`, `prune-ghcr-hivecommons.yml`) list
+   only `hive`, `hive-hub` and `hive-contributor`, so neither `hive-mx` nor
+   `hive-fakehub` is pruned today; whether to bound them is an open
+   retention decision, not an oversight to rely on.
 4. `changelog.d/` fragments are compiled into `## Unreleased`
    (`src/scripts/compile-changelog.sh` — the same compile the decide job ran
    working-tree-only, now on the release job's fresh checkout), then the
@@ -291,7 +295,7 @@ Concretely, per release:
    (the file's own documented convention — see its "How we maintain this
    file"), a new empty `## Unreleased` is left above it, and the consumed
    fragment files are deleted.
-4a. Syft generates an SPDX JSON SBOM for each of the three retagged images
+4a. Syft generates an SPDX JSON SBOM for each of the three core images (`hive`, `hive-contributor`, `hive-hub`)
    (see "Software bill of materials (SBOM)" below) — this happens before the
    changelog commit, using the version tag written in step 3.
 5. That change is committed (`git commit -s`, signed off by the release bot).

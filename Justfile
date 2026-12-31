@@ -2975,6 +2975,8 @@ contribute-hive backend="" mode="docker": check-version
         # For a server that takes a bearer token only (vLLM --api-key). Not for
         # claude: there it would replace the contributor's own sign-in.
         if [[ "$BACKEND" == "litellm" ]]; then add_provider_env ANTHROPIC_AUTH_TOKEN; fi
+        # The Copilot sign-in a review sandbox keeps (#28687); copilot only.
+        if [[ "$BACKEND" == "copilot" ]]; then add_provider_env COPILOT_GITHUB_TOKEN; fi
       fi
       # contributor.env has already been sourced with export enabled, so
       # projected reserves take precedence and absent keys keep shell values.
@@ -4107,7 +4109,7 @@ clanker-worker-k8s role namespace="hive-clankers":
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
 #        just contribute-k8s my-namespace              (custom namespace)
 #        just contribute-k8s my-namespace out.yaml     (write to file instead of stdout)
-#        just contribute-k8s my-namespace "" v4        (pin a specific image tag, #2549)
+#        just contribute-k8s my-namespace "" v6.480.4  (pin a specific image tag, #2549; default: candidate)
 #        HIVE_K8S_ISOLATION=hardened just contribute-k8s   (opt-in locked-down pod and
 #                                                       default-deny NetworkPolicy;
 #                                                       src/docs/clanker-isolation.md)
@@ -4123,7 +4125,7 @@ clanker-worker-k8s role namespace="hive-clankers":
 # into). Applying the output results in a running contributor, not three inert
 # config objects. Like before, it PRINTS YAML (or writes a file) and prints an
 # apply instruction — it never invokes kubectl itself.
-contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
+contribute-k8s namespace="hive-contributor" outfile="" image_tag="candidate":
     #!/usr/bin/env bash
     set -euo pipefail
 

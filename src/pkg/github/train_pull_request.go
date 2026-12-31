@@ -41,6 +41,47 @@ func TrainPRBranchName(base string, front int) string {
 	return TrainPRBranchPrefix + strings.ReplaceAll(base, "/", "+") + "/" + fmt.Sprintf("%d", front)
 }
 
+// IsTrainPRBranch reports whether branch, with or without refs/heads/, is one
+// a train pull request is built on. Any commit pushed there voids the train,
+// so only the merge engine writes it (hivecommons/hive#28351).
+func IsTrainPRBranch(branch string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/"), TrainPRBranchPrefix)
+}
+
+// TrainPRBranchPushRefusal is what a lane that pushes to a train branch is
+// told. crux/proxy refuses the same branch with the same words
+// (trainBranchRefusalText in push_person_pr.go); the two must stay in step —
+// that module cannot import this one. Each module's test pins the exact
+// text, so a change on one side shows as a diff against the other's.
+func TrainPRBranchPushRefusal(branch string) string {
+	return fmt.Sprintf("branch %q is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure", branch)
+}
+
+// TrainBranchMergeRefusal is what a lane that asks for the merge of a pull
+// request based on a train branch is told, beside the stacked person's-PR
+// refusal (person_pr_head.go): the merge engine lands or splits the train
+// itself, and a merge onto its branch closes it. The egress proxy refuses
+// the same merge in a pod (laneStackedMergeRefusal); the two must stay in
+// step — that module cannot import this one.
+func TrainBranchMergeRefusal(number int, base string) string {
+	return fmt.Sprintf("#%d is based on %s, a merge train's own branch and only the merge engine writes it: a merge there closes the train. The fix belongs on the branch of the pull request that causes the failure", number, base)
+}
+
+// IsTrainBranchPR reports whether pr is a merge train the hive opened: the
+// hive authored it and its head is a train branch of the repository itself
+// (a fork that borrows the name is not). hiveAuthored is the caller's test
+// that pr's author is one of the hive's own identities (isHiveAgentAuthor
+// here, IsHiveAuthorLogin in the webhook): a person's pull request on a
+// borrowed train branch name is an ordinary one, so it stays in the lanes
+// and reaches a person, the same authorship the webhook's Train flag
+// requires (hivecommons/hive#28351). The engine splits or lands a train; no
+// lane repairs it. The name says what it tests — the branch and the author
+// — unlike (c *Client).IsTrainPullRequest (train_members.go), which answers
+// from engine memory and reads false after a restart.
+func (pr PullRequest) IsTrainBranchPR(hiveAuthored bool) bool {
+	return hiveAuthored && !pr.FromFork && IsTrainPRBranch(pr.HeadRef)
+}
+
 // ErrTrainBranchConflict reports that a member's head does not merge
 // cleanly into the train branch (HTTP 409 from the merge endpoint): the
 // member needs a rebase against the combined tree, not a retry.

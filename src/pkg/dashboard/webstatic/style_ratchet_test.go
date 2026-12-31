@@ -30,11 +30,16 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 	// operator page holds eleven more inline styles from v5 markup the top-up
 	// merged (raw colors 133→135, raw padding 206→207).
 	"operator static/index.html": {
-		inlineStyles:   1422,
-		rawColors:      135,
-		rawFontSizes:   588,
-		rawPadding:     207,
-		rawBorderRadii: 174,
+		// Lowered with the dialog element recipes (#28842): field labels,
+		// inputs, tables, badges and help notes moved to shared recipes in
+		// components.css, and the repeated inline help/callout styles in the
+		// Settings tab templates became classes (muted-xs, eyebrow,
+		// config-callout).
+		inlineStyles:   1315,
+		rawColors:      127,
+		rawFontSizes:   463,
+		rawPadding:     193,
+		rawBorderRadii: 170,
 	},
 	"contributor landing": {
 		inlineStyles:   86,
@@ -198,12 +203,36 @@ type styleRatchetSurface struct {
 var rawMaxWidthMediaRE = regexp.MustCompile(`(?s)@media[^{]*max-width[^{]*`)
 
 // rawMaxWidthMediaBaseline is the count of raw max-width @media rules across
-// static-src/css/ when the form-factor wave landed (RFC #22969 S-22),
-// including the look layer's skins.css rules that merged alongside it
-// (#23085). A ratchet, not a target: the count may go DOWN freely — lower
-// the constant in the same PR that removes raw breakpoints — but never up.
-// New per-device styling belongs in css/form-factors.css keyed on data-ff.
-const rawMaxWidthMediaBaseline = 77
+// static-src/css/ after the dashboard shell moved its cutoffs to the agreed
+// breakpoints (#28376, ruling in #21298 Q2: phone below 640px, tablet below
+// 1024px, desktop above), which also merged the topbar's two identical
+// tablet-band rules into one. Earlier history: the form-factor wave (RFC
+// #22969 S-22) and the skins.css rules that merged alongside it (#23085).
+// A ratchet, not a target: the count may go DOWN freely — lower the constant
+// in the same PR that removes raw breakpoints — but never up. New per-device
+// styling belongs in css/form-factors.css keyed on data-ff.
+const rawMaxWidthMediaBaseline = 76
+
+// rawMaxWidthValueRE extracts each raw max-width cutoff literal from an
+// @media prelude, so the ratchet below can track WHICH widths are in play:
+// swapping one odd width for another keeps the rule count but not this set.
+var rawMaxWidthValueRE = regexp.MustCompile(`(?i)max-width:\s*([0-9.]+)\s*(px|rem|em)?`)
+
+// rawMaxWidthValuesAllowed is the set of raw max-width cutoffs allowed in
+// static-src/css @media preludes after the shell moved to the agreed
+// breakpoints (#28376): phone below 640px, tablet below 1024px, desktop
+// above (#21298 Q2). Values not on this list are new breakpoint debt and
+// fail the ratchet; the agreed cutoffs (640px, 1024px) and the documented
+// very-narrow-phone refinements in the shell sheets (360px, 480px, and the
+// coarse-pointer 820px phone-tier edge from js/form-factors.js) are the
+// widths new rules should use. A ratchet, not a target: a value may come
+// OFF this list freely — remove it in the same PR that retires it — but the
+// list may never gain an entry.
+var rawMaxWidthValuesAllowed = []string{
+	"360px", "480px", "500px", "600px", "620px", "640px", "720px", "760px", "768px",
+	"48rem", "800px", "820px", "899px", "900px", "1000px", "1024px", "1100px",
+	"1399px", "1400px", "1799px",
+}
 
 // TestStyleRatchetRawBreakpoints fails when a new raw max-width breakpoint
 // appears outside the form-factor system. The count is per @media rule
@@ -232,6 +261,60 @@ func TestStyleRatchetRawBreakpoints(t *testing.T) {
 		t.Logf("static-src/css has %d raw @media max-width rules, below the baseline of %d — lower rawMaxWidthMediaBaseline to %d so the ratchet keeps biting",
 			total, rawMaxWidthMediaBaseline, total)
 	}
+}
+
+// TestStyleRatchetRawBreakpointValues fails when a raw max-width cutoff
+// appears that is not on the allowed list. The rule-count ratchet above
+// cannot catch a new odd width replacing an old one; this one can. Like the
+// count ratchet it reads every static-src/css/*.css file with comments
+// stripped, and it collects the value of every max-width token in each raw
+// @media prelude (a comma-joined media list contributes one token per arm).
+func TestStyleRatchetRawBreakpointValues(t *testing.T) {
+	files, err := filepath.Glob("../static-src/css/*.css")
+	if err != nil {
+		t.Fatalf("globbing static-src/css: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no css sources found under static-src/css")
+	}
+	allowed := map[string]bool{}
+	for _, value := range rawMaxWidthValuesAllowed {
+		allowed[value] = true
+	}
+	seen := map[string]bool{}
+	for _, path := range files {
+		css := cssCommentRE.ReplaceAllString(readStyleRatchetFile(t, path), "")
+		for _, prelude := range rawMaxWidthMediaRE.FindAllString(css, -1) {
+			for _, match := range rawMaxWidthValueRE.FindAllStringSubmatch(prelude, -1) {
+				seen[match[1]+match[2]] = true
+			}
+		}
+	}
+	var unexpected []string
+	for value := range seen {
+		if !allowed[value] {
+			unexpected = append(unexpected, value)
+		}
+	}
+	sort.Strings(unexpected)
+	if len(unexpected) > 0 {
+		t.Errorf("static-src/css uses raw max-width value(s) %s, which are not on the allowed list.\n"+
+			"Breakpoint debt may only go down: use the agreed breakpoints (phone below 640px, tablet below 1024px, desktop above, #21298 Q2) or key the rule on <html data-ff=\"…\"> in css/form-factors.css (written by js/form-factors.js) instead of a width cutoff. "+
+			"Retiring a raw width for good? Remove it from rawMaxWidthValuesAllowed in pkg/dashboard/webstatic/style_ratchet_test.go in the same PR.",
+			strings.Join(unexpected, ", "))
+	}
+	var stale []string
+	for value := range allowed {
+		if !seen[value] {
+			stale = append(stale, value)
+		}
+	}
+	sort.Strings(stale)
+	if len(stale) > 0 {
+		t.Logf("allowed raw max-width value(s) %s are no longer used — remove them from rawMaxWidthValuesAllowed so the ratchet keeps biting",
+			strings.Join(stale, ", "))
+	}
+	t.Logf("static-src/css uses %d different raw max-width values (allowed list: %d)", len(seen), len(rawMaxWidthValuesAllowed))
 }
 
 func loadStyleRatchetSurfaces(t *testing.T) []styleRatchetSurface {

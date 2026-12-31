@@ -16,6 +16,10 @@
 # Generated with shellcheck 0.9.0 at warning severity (-x --severity=warning).
 # The src/scripts/ entries were seeded in hivecommons/hive#28039, when that
 # tree joined the ratchet, from the shellcheck run of this lane itself.
+# #28543 inverted the scope to every .sh in the repo; the src/deploy, .github/scripts,
+# examples, and src/crux entries below were seeded then (SC3013 was fixed with a
+# documented disable; the approve.sh SC2148 is pinned, see its entry).
+.github/scripts/test-refresh-only-head.sh SC2154 8
 bin/agent-env-scrub.sh SC2148 1
 bin/agent-healthcheck.sh SC1090 2
 bin/agent-launch.sh SC1090 1
@@ -74,7 +78,26 @@ dashboard/api-collector.sh SC2155 1
 dashboard/health-check.sh SC2034 1
 dashboard/health-check.sh SC2155 1
 dashboard/token-collector.sh SC2034 1
+examples/kubestellar/agents/setup.sh SC2034 1
+examples/kubestellar/worker.sh SC2155 1
 scripts/bob-guard-validate.sh SC2034 1
+src/deploy/test_contributor_console_launcher_capture.sh SC2034 1
+src/deploy/test_contributor_container_resources.sh SC2120 1
+src/deploy/test_entrypoint_data_ownership.sh SC2034 1
+src/deploy/test_entrypoint_perm_guard.sh SC2034 1
+src/deploy/test_entrypoint_perm_guard.sh SC2221 1
+src/deploy/test_entrypoint_perm_guard.sh SC2222 1
+src/deploy/test_entrypoint_reserved_agent_names.sh SC2034 2
+src/deploy/test_entrypoint_runtime_config.sh SC2069 1
+src/deploy/test_entrypoint_symlinks.sh SC2088 2
+src/deploy/test_skip_discipline.sh SC2034 2
+src/deploy/test_ttyd_attach_hangup.sh SC2034 1
+# src/pkg/oktotest/approve.sh is a fragment embedded verbatim into the
+# hive-ok-to-test workflow run blocks (src/pkg/oktotest renders both copies),
+# never executed as a file, so a shebang — the SC2148 fix — would desync the
+# generated src/docs/templates/hive-ok-to-test.yml and
+# .github/workflows/hive-ok-to-test.yml. Pinned like bin/agent-env-scrub.sh.
+src/pkg/oktotest/approve.sh SC2148 1
 src/scripts/check-squash-signoff-attribution.sh SC2221 1
 src/scripts/check-squash-signoff-attribution.sh SC2222 1
 src/scripts/derive-release-version.sh SC2209 1

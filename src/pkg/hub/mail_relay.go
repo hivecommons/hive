@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/mailin/wire"
 )
 
@@ -40,9 +41,6 @@ import (
 const (
 	// envHubMailToken is the bearer token hive-mx authenticates with.
 	envHubMailToken = "HIVE_HUB_MAIL_TOKEN"
-	// mailRelayDeliveryHeader carries a non-GitHub relay's delivery id; the
-	// spoke binds the relay signature to it (pkg/dashboard/webhook_relay.go).
-	mailRelayDeliveryHeader = "X-Hive-Relay-Delivery"
 	// mailInboundMaxBody bounds a delivery without routing headers (an
 	// older hive-mx, JSON only).
 	mailInboundMaxBody = 8 << 20
@@ -413,7 +411,7 @@ func relayMailOnce(ctx context.Context, target, key, delivery, contentType strin
 		req.Header[k] = v
 	}
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set(mailRelayDeliveryHeader, delivery)
+	req.Header.Set(github.WebhookRelayDeliveryHeader, delivery)
 	signWebhookRelayHeaders(req.Header, key, time.Now(), delivery, body)
 	resp, err := mailRelayClient.Do(req)
 	if err != nil {

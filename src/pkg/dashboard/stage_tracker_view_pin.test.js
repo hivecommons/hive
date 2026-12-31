@@ -187,18 +187,19 @@ test('the viewer scrolling is never fought: targets move with the window', () =>
   assert.deepStrictEqual(q.scrolls, [64]);
 });
 
-test('the row under the pointer, the focus or an open row menu is the one preferred', () => {
+test('a pressed row or an open row menu is the one preferred, not the row the pointer was left on', () => {
   const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
   p.hoverKey = 'o/r/issue#15';
-  assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#15');
+  const head = p.api.capture().cands[0].key;
+  assert.notStrictEqual(head, 'o/r/issue#15');
   p.api.setMenu({ items: [{ key: 'o/r/issue#14' }] });
-  assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#14', 'the menu row wins over the pointer');
-  // a row the viewer pressed outranks the pointer for a while (the confirm dialog moved the pointer away)
+  assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#14', 'the menu row');
+  // a row the viewer pressed leads for a while (the confirm dialog moved the pointer away)
   p.api.setMenu(null);
   p.api.touch('o/r/issue#16', p.now);
   assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#16');
   p.now += 60000;
-  assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#15', 'and then the pointer row leads again');
+  assert.strictEqual(p.api.capture().cands[0].key, head, 'and then the head of the screen leads again');
   p.api.setMenu({ items: [{ key: 'o/r/issue#14' }] });
   p.api.capture();
   const before = p.topOf('o/r/issue#14');
@@ -526,6 +527,18 @@ test('recorded: an update that deals the rows on screen anew leaves the list whe
   assert.strictEqual(hit.delta, 0);
 });
 
+// Recorded at the end of a live list: one of the six rows on screen went to the
+// top and rows arrived among the others. Three of the six moved together, one
+// of them cut by the header, and are held; without counting that one the list
+// was left 116px off (hivecommons/hive#28759).
+test('recorded: when the rows on screen are dealt anew, the largest group that is at least half of them is held', () => {
+  const p = makePage(keys(1)), view = { top: 392, bottom: 900 };
+  const rec = [['issue#28664', 526, 643], ['issue#28692', 620, -1124], ['issue#554', 696, 737], ['issue#28716', 774, 815], ['issue#28625', 432, 548], ['issue#227', 356, 472]];
+  const now = {}; rec.forEach(r => { now[r[0]] = r[2]; });
+  const hit = p.api.delta(rec.map(r => ({ key: r[0], top: r[1], held: false, shown: true })), key => now[key], 0, view);
+  assert.ok(Math.abs(hit.delta - 116) <= 1, String(hit.delta));
+});
+
 test('at the end of a long list no kind of update scrolls it', () => {
   const rows = keys(120), end = 5000 + 120 * 80 - VIEW_H;
   const kinds = {
@@ -697,4 +710,13 @@ test('while a tracker row is pinned the browser\'s own scroll anchoring is off f
   assert.strictEqual(p.api.capture(), null);
   assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned', '-ham-view-pinned']);
   assert.ok(/html\.ham-view-pinned \{ overflow-anchor: none; \}/.test(html), 'the class no longer turns scroll anchoring off');
+});
+
+// hivecommons/hive#28425: starring a row re-sorts it, and the rows left in order
+// can all have been outside the view when the pin was taken.
+test('a re-sort that leaves no row from the screen in place does not throw', () => {
+  const { delta } = makePage([{ key: 'a' }]).api;
+  const now = { a: 900, b: 100, c: 1200 };
+  const cands = [{ key: 'a', top: 100 }, { key: 'b', top: 200 }, { key: 'c', top: 1000 }];
+  assert.doesNotThrow(() => delta(cands, key => now[key], 0, { top: 300, bottom: 400 }));
 });

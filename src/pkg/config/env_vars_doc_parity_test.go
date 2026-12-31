@@ -210,7 +210,10 @@ func documentedEnvVars(t *testing.T) (all []string, proposed map[string]string) 
 // "this variable is real": it is intentionally permissive, because a false
 // "real" only weakens the guard for one name, while a false "fictional" would
 // fail a PR over a lookup this scanner could not follow. Markdown is excluded
-// so documentation cannot vouch for itself.
+// so documentation cannot vouch for itself, and so are `examples/` trees and
+// `*.env.example` files: they are shipped documentation of what an operator
+// may set, not code that reads anything (#28362 found AGENT_READY_MARKER
+// surviving this guard purely on its own mention in agent.env.example).
 func envVarNameCorpus(t *testing.T) map[string]bool {
 	t.Helper()
 
@@ -227,12 +230,16 @@ func envVarNameCorpus(t *testing.T) map[string]bool {
 				return err
 			}
 			if info.IsDir() {
-				if info.Name() == ".git" || info.Name() == "node_modules" {
+				switch info.Name() {
+				case ".git", "node_modules", "examples":
 					return filepath.SkipDir
 				}
 				return nil
 			}
 			if strings.EqualFold(filepath.Ext(path), ".md") {
+				return nil
+			}
+			if strings.HasSuffix(path, ".env.example") {
 				return nil
 			}
 			if info.Size() > maxEnvCorpusFileBytes {

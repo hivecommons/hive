@@ -307,17 +307,23 @@ func (s *Server) fetchHubSkinBundle(ctx context.Context, base, owner, slug, vers
 	}
 	return body, skinBundleMeta{
 		Signature: resp.Header.Get(skinsig.SkinSigHeader),
-		Channel:   resp.Header.Get("X-Hive-Skin-Channel"),
-		Tier:      resp.Header.Get("X-Hive-Skin-Tier"),
+		Channel:   resp.Header.Get(skinsig.SkinChannelHeader),
+		Tier:      resp.Header.Get(skinsig.SkinTierHeader),
 	}, http.StatusOK, nil
 }
 
 // reportSkinInstalls posts one batched install/active/apply report to the
 // hub. Best-effort: a failure is logged, never surfaced as an install error.
 // Reports also ride every heartbeat (HeartbeatSkinReport), so a lost post
-// here is eventually counted anyway.
+// here is eventually counted anyway. A skins policy with report_usage off
+// opts the hive out entirely (the same gate HeartbeatSkinReport applies):
+// no install or apply report is posted, so the direct path cannot record
+// skin ids and versions on the hub for an opted-out hive.
 func (s *Server) reportSkinInstalls(base string, active []spoke.HeartbeatSkinReport, applies []spoke.HeartbeatSkinApply) {
 	if base == "" || (len(active) == 0 && len(applies) == 0) {
+		return
+	}
+	if s.deps != nil && s.deps.Config != nil && !s.deps.Config.Dashboard.Skins.ReportUsageEnabled() {
 		return
 	}
 	installs := make([]skinInstallShim, 0, len(active))

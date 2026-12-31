@@ -3,13 +3,21 @@
 #
 # Base image is pinned by digest (multi-arch index, covers amd64+arm64) for
 # supply-chain safety (issue #3746) so a compromised/republished bookworm-slim
-# tag cannot silently change what CI builds. To refresh after a legitimate
+# tag cannot silently change what CI builds. Dependabot's docker updater
+# cannot resolve the ${BASE_REGISTRY} ARG prefix on the FROM line below (it
+# stopped proposing digest bumps when #13229 added the prefix on 2026-10-20,
+# which is how the previous pin accrued 27 fixable HIGH CVEs, #28732), so this
+# digest is refreshed by hand. To refresh after a legitimate
 # Debian security update, resolve the current index digest with:
 #   TOK=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull" | jq -r .token)
 #   curl -sI -H "Authorization: Bearer $TOK" \
 #     -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json" \
 #     https://registry-1.docker.io/v2/library/debian/manifests/bookworm-slim | grep -i docker-content-digest
-# and swap it in below, keeping the tag for readability.
+# and swap it in below, keeping the tag for readability. The same digest is
+# pinned in two more places that must move in lockstep: the bookworm-slim
+# FROM in src/deploy/stream/Dockerfile and the PROBE_IMAGES list in
+# .github/actions/docker-base-registry/action.yml, which probes the mirror
+# for exactly these digests.
 
 # Base images are pulled from mirror.gcr.io (Google's quota-free Docker Hub
 # pull-through cache of Docker Official Images) instead of Docker Hub or ECR
@@ -51,7 +59,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /hive-doctor-file ./cmd/hive-doctor-file && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux github.com/hivecommons/crux/cmd/crux
 
-FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 ARG NODE_MAJOR=24
 
@@ -359,9 +367,19 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
        echo "WARN: Bob CLI download failed — skipping (backend: bob will be unavailable)"; \
      fi
 
-# Install gh CLI
+# Install gh CLI. The APT signing key is SHA-256-verified BEFORE apt trusts it
+# (issue #28540), same pattern as NODESOURCE_KEY_SHA256 above: a compromised
+# cli.github.com or a DNS/build-network MITM must not be able to swap in a key.
+# GH_APT_KEY_SHA256 is the digest of the binary keyring published at the URL
+# below; refresh with
+#   curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sha256sum
+# after checking the key against GitHub's documented fingerprint.
+ARG GH_APT_KEY_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
 RUN curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-    -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    -o /tmp/githubcli-archive-keyring.gpg \
+  && echo "${GH_APT_KEY_SHA256}  /tmp/githubcli-archive-keyring.gpg" | sha256sum -c - \
+  && install -m 0644 /tmp/githubcli-archive-keyring.gpg /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && rm -f /tmp/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update && apt-get install -y gh && rm -rf /var/lib/apt/lists/*
@@ -645,9 +663,9 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit \
 # No credential is baked in: omp reads the selected model's provider
 # credential from its documented environment variables (ANTHROPIC_API_KEY,
 # OPENAI_API_KEY, …), which the Justfile's container arm already forwards.
-ARG OMP_VERSION=19.8.14
-ARG OMP_SHA256_AMD64=91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
-ARG OMP_SHA256_ARM64=443d295404a20375635343310c8d74aa1edb95f807e10b70ff26416da48a2432
+ARG OMP_VERSION=19.9.0
+ARG OMP_SHA256_AMD64=567e8faef49761125e8ac6e0e6c02b299c2ca38d9d696f151d130da4d577d142
+ARG OMP_SHA256_ARM64=7fddf0afd244832e5320b4007c00464dd5648f1b217579058163006ec5548524
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64) OMP_ASSET=omp-linux-x64; OMP_SHA256="$OMP_SHA256_AMD64" ;; \

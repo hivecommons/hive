@@ -214,7 +214,6 @@ func readEvalRuns(path string, window time.Duration) ([]EvalRunRecord, error) {
 	return out, nil
 }
 
-
 // evalDayStart returns the start of the current UTC day - the eval budget's
 // window boundary. UTC (not local) so a relay and a hub in different
 // timezones agree on when the counter resets.

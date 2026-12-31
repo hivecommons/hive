@@ -267,7 +267,7 @@ func (c *Engine) filedForHelpTargetHold(ctx context.Context, target string) (str
 func (c *Engine) linkedIssueBlock(labels []string) (string, string) {
 	for _, label := range labels {
 		lower := strings.ToLower(strings.TrimSpace(label))
-		if lower == "blocked" || lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || c.isHeld([]string{label}) {
+		if lower == "blocked" || hgithub.IsDoNotMergeLabel(lower) || c.isHeld([]string{label}) {
 			return linkedIssueReasonHoldPrefix, strings.TrimSpace(label)
 		}
 	}

@@ -68,6 +68,9 @@ func (c *Client) modelOwnsStageLabel(issue Issue, label string) bool {
 	if p == nil || p.Name == hiveDefaultWorkflowName {
 		return false
 	}
+	if p.Stopped() != "" {
+		return true // nothing says whose label it is until the workflow is fixed
+	}
 	f := issueFactsFrom(issueStageInputFrom(issue), func(string, int) stagelabels.Stage { return stagelabels.None })
 	f.Ref.Owner, f.Ref.Repo = owner, name
 	d := stageengine.DeriveFromModel(p, stagelabels.IssueItem).Derive(f)

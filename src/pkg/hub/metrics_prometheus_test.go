@@ -2,6 +2,8 @@ package hub
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,5 +87,36 @@ func TestHubMetricsExposeRequests(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics lacks %q:\n%s", want, body)
 		}
+	}
+}
+
+// TestHubMetricsExposeTunnelFailures: a tunnel request the hub refused or
+// could not deliver shows up on /metrics (#28530), so a Prometheus scraper
+// sees tunnels break on the documented monitoring path, with no collector
+// configured.
+func TestHubMetricsExposeTunnelFailures(t *testing.T) {
+	t.Setenv("HIVE_METRICS_ENABLED", "1")
+	t.Setenv("HIVE_METRICS_TOKEN", "s3cret")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	shutdown, err := tracing.Init(context.Background(), tracing.Config{Prometheus: true, HiveID: "hub-1"})
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	m := newHubRequestMetrics(otel.GetMeterProvider().Meter(hubInstrumentationScope))
+	prev := testHubRequestMetrics.Swap(&m)
+	t.Cleanup(func() {
+		testHubRequestMetrics.Store(prev)
+		_ = shutdown(context.Background())
+		otel.SetMeterProvider(metricnoop.NewMeterProvider())
+	})
+
+	s := &HubServer{mux: http.NewServeMux(), logger: slog.Default()}
+	s.registerMetricsRoute()
+	s.noteTunnelFailure(context.Background(), "hive-9", "tunnel_offline", errors.New("no tunnel"))
+
+	body := getHubMetrics(s.mux, "s3cret").Body.String()
+	want := `hive_hub_tunnel_failures_total{hive_id="hub-1",reason="tunnel_offline"} 1` + "\n"
+	if !strings.Contains(body, want) {
+		t.Errorf("/metrics lacks %q:\n%s", want, body)
 	}
 }

@@ -1,0 +1,83 @@
+name: vexa image scan alert
+
+# Daily: did the weekly container image scan in hivecommons/vexa fail (#28567)?
+# Issues are disabled on vexa, so its scan (`quorum-image-cve-scan.yml`, Mondays
+# 06:43 UTC) had nowhere to report and failed four weeks running unnoticed.
+#
+# .github/scripts/vexa-image-scan-alert.py reads the result of the newest
+# scheduled scan and keeps ONE issue in this repository (found by its exact
+# title): opened when the scan failed, edited in place while it stays red,
+# closed when it passes. A later scan dispatched by hand on vexa's main also
+# closes it when it passes. A failed lookup, or a scan still running, changes
+# nothing.
+#
+# The check runs here, not as a job in vexa's workflow: vexa's own GITHUB_TOKEN
+# cannot write issues in this repository, while this one can, and vexa's run
+# results are public. No repository secrets are used.
+#
+# On a pull_request touching this machinery the selftest job runs the hermetic
+# tests and a dry run against the live results; it has read-only permissions
+# and opens nothing.
+
+on:
+  schedule:
+    # After Monday's scan; the other days pick up a late, re-run or dispatched one.
+    - cron: '37 9 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the verdict and the issue text only; do not open, edit or close the issue'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/vexa-image-scan-alert.yml'
+      - '.github/scripts/vexa-image-scan-alert.py'
+      - '.github/scripts/test-vexa-image-scan-alert.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vexa-image-scan-alert-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'check' }}
+  cancel-in-progress: false
+
+jobs:
+  selftest:
+    name: hermetic tests and dry run
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hermetic tests (no network)
+        run: python3 .github/scripts/test-vexa-image-scan-alert.py
+      - name: Dry run against the live scan results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/vexa-image-scan-alert.py --dry-run
+
+  check:
+    name: report the weekly vexa image scan
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '' }}
+        run: |
+          set -euo pipefail
+          args=()
+          [ "$DRY_RUN" = "1" ] && args=(--dry-run)
+          python3 -I .github/scripts/vexa-image-scan-alert.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -15,6 +15,7 @@ package hivedefault
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -164,7 +165,7 @@ func Generate() *workflowmodel.Model {
 		if d.PR {
 			kinds = append(kinds, workflowmodel.KindPR)
 		}
-		st := workflowmodel.State{ID: id, Label: label(d), Owner: owner(d), Origin: workflowmodel.OriginHiveDefault, Lifecycle: workflowmodel.StateLifecycle{Column: col, Number: d.Number, Kinds: kinds, Replies: replies[d.Number]}}
+		st := workflowmodel.State{ID: id, Label: label(d), Owner: owner(d), Origin: workflowmodel.OriginHiveDefault, Lifecycle: workflowmodel.StateLifecycle{Column: col, Number: d.Number, Kinds: kinds, Replies: slices.Clone(replies[d.Number])}}
 		if d.Dwell > 0 {
 			st.Lifecycle.Waiting = []string{"stalled after " + d.Dwell.String()}
 		}
@@ -204,11 +205,9 @@ func Generate() *workflowmodel.Model {
 		{ID: "parked", Label: "Park label applied", Fact: workflowmodel.Predicate{Fact: "park", Op: workflowmodel.OpTrue}},
 		{ID: EventStageChange, Label: "Stage re-derived", Fact: workflowmodel.Predicate{Fact: "labels", Op: workflowmodel.OpHas, Value: stagelabels.Prefix + "*"}},
 	}
-	m.Spec.Agents = []workflowmodel.AgentGrant{
-		{Profile: "scanner", States: []string{StateID(stagelabels.Actionable), StateID(stagelabels.TriageNeeded), StateID(stagelabels.OpenForDiscussion)}, Produces: []string{"claim"}},
-		{Profile: "worker", States: []string{StateID(stagelabels.Claimed), StateID(stagelabels.PRInProgress), StateID(stagelabels.Fixing), StateID(stagelabels.AdoptedByHive)}, Produces: []string{"pull-request", "push"}},
-		{Profile: "review-swarm", States: []string{StateID(stagelabels.ReviewPending)}, Produces: []string{"review"}},
-	}
+	// The fleet that runs this lifecycle; descriptive here and wherever a
+	// model copies these grants unchanged (workflowmodel.HiveDefaultAgents).
+	m.Spec.Agents = workflowmodel.HiveDefaultAgents()
 
 	// Transitions from the expected-edge table; gates on the edges a human
 	// releases.

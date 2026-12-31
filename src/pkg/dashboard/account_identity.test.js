@@ -122,10 +122,13 @@ const walk = (el, out = []) => { out.push(el); (el.children || []).forEach(c => 
 
 test('mini gauge: the account appears only inside the tooltip, never on the face', () => {
   const I = loadIdentity();
-  const host = { hidden: true, kids: [], style: { setProperty() {}, removeProperty() {} }, classList: { add() {}, toggle() {} },
+  // The gauges are drawn into #usage-mini-gauges, the only part a refresh
+  // rebuilds; the host carries them and the drag/collapse controls (#28602).
+  const gauges = { kids: [], contains: () => false, replaceChildren(...k) { this.kids = k; } };
+  const host = { hidden: true, kids: [gauges], addEventListener() {}, style: { setProperty() {}, removeProperty() {} }, classList: { add() {}, toggle() {} },
     contains: () => false, replaceChildren(...k) { this.kids = k; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, bottom: 0 }) };
   const ctx = vm.createContext({
-    document: { activeElement: null, getElementById: id => (id === 'usage-mini' ? host : null), querySelector: () => null,
+    document: { activeElement: null, getElementById: id => (id === 'usage-mini' ? host : id === 'usage-mini-gauges' ? gauges : null), querySelector: () => null,
       createElement: fakeEl, createElementNS: (ns, tag) => fakeEl(tag), createTextNode: t => ({ textContent: t }) },
     window: { innerHeight: 900, addEventListener() {}, matchMedia: () => ({ matches: true }) },
     subscriptionGaugeOwner: () => true,
@@ -135,8 +138,8 @@ test('mini gauge: the account appears only inside the tooltip, never on the face
       dials: [{ id: 'weekly_all', shortName: '', label: 'Weekly', pctLeft: 12, resetsAt: '' }] }] }),
     accountIdentityText: I.text,
   });
-  vm.runInContext(read('usage-mini.js') + '\nrenderUsageMini();', ctx);
-  const btn = host.kids[0];
+  vm.runInContext(read('usage-mini-place.js') + '\n' + read('usage-mini.js') + '\nrenderUsageMini();', ctx);
+  const btn = gauges.kids[0];
   const tip = btn.children.find(c => c.className === 'usage-mini__tip');
   const inTip = new Set(walk(tip));
   const face = walk(btn).filter(n => !inTip.has(n)).map(n => n.textContent || '').join('');
@@ -152,10 +155,11 @@ test('mini gauge: the account appears only inside the tooltip, never on the face
 function miniTooltip(headroom) {
   const I = loadIdentity();
   const model = gaugeModel();
-  const host = { hidden: true, kids: [], style: { setProperty() {}, removeProperty() {} }, classList: { add() {}, toggle() {} },
+  const gauges = { kids: [], contains: () => false, replaceChildren(...k) { this.kids = k; } };
+  const host = { hidden: true, kids: [gauges], addEventListener() {}, style: { setProperty() {}, removeProperty() {} }, classList: { add() {}, toggle() {} },
     contains: () => false, replaceChildren(...k) { this.kids = k; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, bottom: 0 }) };
   const ctx = vm.createContext({
-    document: { activeElement: null, getElementById: id => (id === 'usage-mini' ? host : null), querySelector: () => null,
+    document: { activeElement: null, getElementById: id => (id === 'usage-mini' ? host : id === 'usage-mini-gauges' ? gauges : null), querySelector: () => null,
       createElement: fakeEl, createElementNS: (ns, tag) => fakeEl(tag), createTextNode: t => ({ textContent: t }) },
     window: { innerHeight: 900, addEventListener() {}, matchMedia: () => ({ matches: true }) },
     subscriptionGaugeOwner: () => true,
@@ -164,8 +168,8 @@ function miniTooltip(headroom) {
     formatDashboardDateTime: iso => 'at ' + iso.slice(0, 10),
     accountIdentityText: I.text,
   });
-  vm.runInContext(read('usage-mini.js') + '\nrenderUsageMini();', ctx);
-  const tip = host.kids[0].children.find(c => c.className === 'usage-mini__tip');
+  vm.runInContext(read('usage-mini-place.js') + '\n' + read('usage-mini.js') + '\nrenderUsageMini();', ctx);
+  const tip = gauges.kids[0].children.find(c => c.className === 'usage-mini__tip');
   const lineText = (n) => walk(n).filter(x => !(x.children && x.children.length)).map(x => x.textContent || '').join('');
   return tip.children.map(lineText);
 }

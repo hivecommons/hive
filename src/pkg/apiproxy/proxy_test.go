@@ -72,6 +72,30 @@ func TestNewAcceptsCustomUpstream(t *testing.T) {
 	}
 }
 
+// The outbound transport must bound its waits so a degraded upstream — one
+// that accepts the connection but never returns headers — cannot pin the
+// serving goroutine forever (#28507). Every bound here is time-to-headers,
+// handshake or idle-pool; none of them bounds the streamed SSE body.
+func TestNewTransportBoundsUpstreamWaits(t *testing.T) {
+	p, err := New("", nil, "", testGateToken)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	tr, ok := p.reverseProxy.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("reverseProxy.Transport = %T, want *http.Transport", p.reverseProxy.Transport)
+	}
+	if tr.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("ResponseHeaderTimeout = %v, want a bound on the wait for upstream headers", tr.ResponseHeaderTimeout)
+	}
+	if tr.TLSHandshakeTimeout <= 0 {
+		t.Fatalf("TLSHandshakeTimeout = %v, want a bound on the upstream TLS handshake", tr.TLSHandshakeTimeout)
+	}
+	if tr.IdleConnTimeout <= 0 {
+		t.Fatalf("IdleConnTimeout = %v, want idle pooled connections reaped", tr.IdleConnTimeout)
+	}
+}
+
 // ---- isValidAuth ----
 
 // The proxy injects its own key ONLY when the caller has not supplied real

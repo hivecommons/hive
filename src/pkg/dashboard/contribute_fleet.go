@@ -245,6 +245,11 @@ type FleetClanker struct {
 	// CurrentTask or InFlight; the page shows the relay as reviewing.
 	ReviewRound          bool   `json:"review_round,omitempty"`
 	ReviewRoundStartedAt string `json:"review_round_started_at,omitempty"`
+	// HiveReview: the hive handed this relay one pull request to review
+	// (clanker_review_assign, hivecommons/hive#28572). Like ReviewRound it is
+	// no issue-queue task, so it is never in CurrentTask or InFlight; the
+	// page shows the relay as reviewing, on this pull request.
+	HiveReview *FleetHiveReview `json:"hive_review,omitempty"`
 
 	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253);
 	// omitted unless the relay reported both.
@@ -410,6 +415,17 @@ type FleetSnapshot struct {
 	Work     []FleetWorkItem `json:"work"`
 }
 
+// FleetHiveReview is the one pull request the hive handed this relay to review
+// (hivecommons/hive#28572): the offer the hub booked in clankerReviewOffers,
+// read-only. TaskID rides along for the work-row identity but is not serialized.
+type FleetHiveReview struct {
+	Repo      string `json:"repo"`
+	Number    int    `json:"number"`
+	URL       string `json:"url,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	TaskID    string `json:"-"`
+}
+
 // FleetSnapshot returns the current connected-clanker fleet and its in-flight
 // work, read-only, from the hub's live connection registry. A connection whose
 // last pong is older than wsHeartbeatTimeout is reported with Stale=true and its
@@ -417,6 +433,9 @@ type FleetSnapshot struct {
 func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	openPRs := h.openPRIndex()
 	h.warmReworkPRStates(openPRs)
+	// The hive-assigned reviews, by connection, gathered before the hub lock:
+	// a relay holding one is reviewing, not idle (hivecommons/hive#28572).
+	hiveReviews := h.clankerReviewsByConn()
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	snap := FleetSnapshot{
@@ -557,10 +576,21 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			fc.ReviewRound = true
 			fc.ReviewRoundStartedAt = c.reviewRoundAt.UTC().Format(time.RFC3339)
 		}
+		// The hive's own review offer on this connection: the relay is
+		// reviewing that pull request (hivecommons/hive#28572).
+		if offer, ok := hiveReviews[c.connID]; ok && !fc.Stale {
+			fc.HiveReview = &FleetHiveReview{
+				Repo:      offer.Repo,
+				Number:    offer.Number,
+				URL:       fmt.Sprintf("https://github.com/%s/pull/%d", offer.Repo, offer.Number),
+				StartedAt: offer.OfferedAt.UTC().Format(time.RFC3339),
+				TaskID:    offer.TaskID,
+			}
+		}
 		// #2546: when the clanker is NOT actively working, expose why it is idle so
 		// the operator sees "idle: no_matching_work" etc. Suppressed while a task is
 		// in flight (the reason, if any, is stale then).
-		if task == nil && !fc.ReviewRound {
+		if task == nil && !fc.ReviewRound && fc.HiveReview == nil {
 			fc.IdleReason = c.lastIdleReason
 		}
 		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, heldFix)
@@ -596,6 +626,29 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			if key := fleetWorkKey(fc.ContributorID+"/"+fc.GitHubUsername, item.Repo, item.Number, item.TaskID); !seenWork[key] {
 				seenWork[key] = true
 				snap.Work = append(snap.Work, item)
+			}
+		}
+		// The hive-assigned review is work in flight too, with its own row,
+		// so the work list and the relay's card agree that it is reviewing
+		// (hivecommons/hive#28572).
+		if fc.HiveReview != nil {
+			key := fleetWorkKey(fc.ContributorID+"/"+fc.GitHubUsername, fc.HiveReview.Repo, fc.HiveReview.Number, fc.HiveReview.TaskID)
+			if !seenWork[key] {
+				seenWork[key] = true
+				snap.Work = append(snap.Work, FleetWorkItem{
+					TaskID:         fc.HiveReview.TaskID,
+					Kind:           "clanker-review",
+					Repo:           fc.HiveReview.Repo,
+					Number:         fc.HiveReview.Number,
+					ContributorID:  fc.ContributorID,
+					GitHubUsername: fc.GitHubUsername,
+					CLIBackend:     fc.CLIBackend,
+					Status:         "in-progress",
+					Who:            FleetWhoContributor,
+					Role:           fc.Role,
+					URL:            fc.HiveReview.URL,
+					StartedAt:      fc.HiveReview.StartedAt,
+				})
 			}
 		}
 		// hivecommons/hive#22588: a spawned (or preempting) fix-pr repair is
@@ -765,6 +818,9 @@ func (h *ContributeWSHub) WorkingByContributor() map[string]int {
 	if h == nil {
 		return nil
 	}
+	// A hive-assigned review is work in hand too, counted the same way
+	// (hivecommons/hive#28572).
+	hiveReviews := h.clankerReviewsByConn()
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := make(map[string]int)
@@ -780,6 +836,9 @@ func (h *ContributeWSHub) WorkingByContributor() map[string]int {
 		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
 		working := len(c.fixTasks)
 		if c.currentTask != nil {
+			working++
+		}
+		if _, reviewing := hiveReviews[c.connID]; reviewing {
 			working++
 		}
 		c.mu.Unlock()

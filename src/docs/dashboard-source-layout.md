@@ -55,6 +55,10 @@ and actual-viewport `*-activity-density-viewport.png`, with
 PR head, checkout SHA and generated-asset SHA256 provenance. Activity probe
 violations fail capture after saving the results/screenshots for every viewport;
 the existing reporting-only workflow policy and permissions are unchanged.
+The same job runs `scripts/dashboard-refresh-scroll.mjs` in a Chrome of its own:
+the served page with invented data that changes on every refresh, read at the top,
+middle and end of the activity monitor and at the end of its page 2. A refresh
+that moves the reader fails the capture and is listed in `refresh-scroll.json`.
 In addition to the DOM-handler probes, real CDP mouse movement and
 ArrowDown/Enter/Space key dispatch check tooltip takeover and entry into an
 already-open decision dialog. `*-activity-decision-pointer.png` and
@@ -224,7 +228,7 @@ JS (`js/`): `boot`, `core`, `feedback`, `sections`, `layout`, `agent-detail`,
 `tracker-row-title`,
 `tracker-row-render`, `tracker-motion`, `tracker-filter`,
 `tracker-filter-state`, `tracker-pr-group`, `nav-count-delta`, `tracker-preparation`,
-`tracker-sort-progress`, `tracker-sort-starred`, `tracker-native-queue`, `tracker-filter-render`,
+`tracker-sort-progress`, `tracker-sort-starred`, `tracker-star-show`, `tracker-native-queue`, `tracker-filter-render`,
 `tracker-filter-fetch`, `tracker-actions`, `tracker-merged`, `tracker-queue`,
 `tracker-sound`, `tracker-waiting`, `tracker-popout`, `agent-cards`, `banners`,
 `governor-view`, `repos`, `overview`, `label-filter`, `pinned-filters`,

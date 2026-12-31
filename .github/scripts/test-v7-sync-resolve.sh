@@ -13,8 +13,10 @@
 # Stale-pin coverage: a delta already landed on crux main by hand is
 # detected by shape and not re-ported, and a partly ported window is ported
 # commit by commit, naming only the commits that do not apply (#27573).
-# Repeated partial ports update one branch and one PR, and a port branch
-# with someone else's commits is never overwritten.
+# Repeated ports, partial or complete, use one branch and one PR (#28873), and
+# a port branch with someone else's commits is never overwritten.
+# Missing-port coverage (#27855): a crux package only v6 has is the stale-pin
+# class, and --missing ports what crux main lacks when v7 builds.
 # Pin coverage (#27380): the build pins crux main's tip by commit, never by
 # branch name.
 set -euo pipefail
@@ -141,6 +143,7 @@ jobs:
       - run: echo "./..."
 EOF
   printf 'name: crux sync\non:\n  push:\n    branches: [v6]\n' > .github/workflows/crux-sync.yml
+  printf 'name: crux size\non: push\n' > .github/workflows/crux-file-size-ratchet.yml
   printf 'name: retired\non: push\n' > .github/workflows/old.yml
   cat > .github/release-lines.yml <<'EOF'
 release_lines: [v6, v7]
@@ -184,7 +187,7 @@ new_repo() {
   git add -A && git commit -qm base
 
   git checkout -qb v7
-  git rm -q -r src/crux .github/workflows/crux-sync.yml
+  git rm -q -r src/crux .github/workflows/crux-sync.yml .github/workflows/crux-file-size-ratchet.yml
   sed -i.bak 's#github.com/hivecommons/hive/crux#github.com/hivecommons/crux#g' \
     src/pkg/app/app.go src/internal/testutil/dashboard_import_allowlist.txt
   rm -f src/pkg/app/app.go.bak src/internal/testutil/dashboard_import_allowlist.txt.bak
@@ -215,6 +218,20 @@ jobs:
       - run: echo "./... (crux external)"
 EOF
   drop_crux_entry .github/release-lines.yml
+  cat > .github/workflows/dupl.yml <<'EOF'
+name: dupl
+on: push
+jobs:
+  dupl:
+    runs-on: ubuntu-latest
+    steps:
+      - run: dupl ./... # external crux
+  v7-only:
+    runs-on: v7-only-pool
+    steps:
+      - run: echo v7
+EOF
+  printf '# Home (cmd/hive).\n/data/home\n' > src/internal/testutil/wire_contract_allowlist.txt
   echo "# go-module-crux-dependency" > src/docs/knowledge/go-module-crux-dependency.md
   echo "Consumes github.com/hivecommons/crux." >> src/docs/knowledge/go-module-crux-dependency.md
   pin_governance
@@ -222,6 +239,11 @@ EOF
 
   git checkout -q base
   git checkout -qb v6
+  # A ratchet entry for a script only v6 has, beside one both lines have.
+  printf 'src/crux/agent/record.sh SC2010 1\nbin/tool.sh SC2086 2\n' > .shellcheck-ratchet.txt
+  # The wire-contract list as v6 has it; its comments name Crux.
+  printf '# Home (cmd/hive, crux/agent, pkg/new).\n/data/home\n/data/new\n' \
+    > src/internal/testutil/wire_contract_allowlist.txt
   # New in-tree file v7 never had: the merge has nothing to conflict with.
   cat > src/crux/agent/new.go <<'EOF'
 package agent
@@ -261,9 +283,31 @@ jobs:
     steps:
       - run: echo "agent shard developed on v6"
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.POOL_SPLIT || '["ubuntu-latest"]') }}
     steps:
       - run: echo "./..."
+EOF
+  # v6 still edits a workflow that went with src/crux on v7.
+  printf 'name: crux size\non: push\n# v6 moved its runner\n' > .github/workflows/crux-file-size-ratchet.yml
+  # A second v7-owned workflow, as v6 has it.
+  cat > .github/workflows/dupl.yml <<'EOF'
+name: dupl
+on: push
+jobs:
+  dupl: # report only
+    runs-on: ${{ vars.LIGHT }}
+    steps:
+      - run: dupl ./... ./crux/...
+EOF
+  # v6 adds an allowlist entry inside the Crux block while v7 rewrote the
+  # block's module paths: the file must conflict, and the resolver must take
+  # v6's side so the sed converts the new entry too — keeping v7's hunks
+  # dropped it and TestDashboardImportRatchet failed on the merged tree
+  # (#28450's metricscache, #28430).
+  cat > src/internal/testutil/dashboard_import_allowlist.txt <<'EOF'
+github.com/hivecommons/hive/crux
+# metricscache: v6 added this inside the Crux block (#28450).
+github.com/hivecommons/hive/crux/metricscache
 EOF
   echo "# Changelog" > CHANGELOG.md
   echo "- v6 entry" >> CHANGELOG.md
@@ -280,6 +324,7 @@ case_resolves() {
 
   [ ! -e src/crux ] || { echo "src/crux survived"; return 1; }
   [ ! -e .github/workflows/crux-sync.yml ] || { echo "crux-sync.yml survived"; return 1; }
+  [ ! -e .github/workflows/crux-file-size-ratchet.yml ] || { echo "the crux size ratchet survived"; return 1; }
   grep -q 'github.com/hivecommons/crux/agent' src/pkg/app/app.go || { echo "app.go not rewritten"; return 1; }
   grep -q 'fmt.Sprint' src/pkg/app/app.go || { echo "app.go lost v6's edit"; return 1; }
   ! grep -q 'hivecommons/hive/crux' src/pkg/app/extra.go || { echo "extra.go not rewritten"; return 1; }
@@ -288,10 +333,22 @@ case_resolves() {
   grep -q 'github.com/hivecommons/crux v' src/go.mod || { echo "go.mod lacks external require"; return 1; }
   ! grep -q 'hivecommons/hive/crux' src/internal/testutil/dashboard_import_allowlist.txt \
     || { echo "allowlist not rewritten"; return 1; }
+  grep -q 'github.com/hivecommons/crux/metricscache' src/internal/testutil/dashboard_import_allowlist.txt \
+    || { echo "v6's allowlist entry added inside the Crux block was dropped"; return 1; }
   ! grep -q 'crux-sync' .github/release-lines.yml || { echo "crux-sync entry survived"; return 1; }
+  git diff --cached --quiet v6 -- src/internal/testutil/wire_contract_allowlist.txt \
+    || { echo "the wire-contract allowlist is not v6's"; return 1; }
+  [ "$(cat .shellcheck-ratchet.txt)" = 'bin/tool.sh SC2086 2' ] \
+    || { echo "the shellcheck ratchet kept a src/crux entry or lost another"; return 1; }
   ! grep -q 'test-agent' .github/workflows/v2-tests.yml || { echo "agent shard survived"; return 1; }
   grep -q 'v6-only comment' .github/workflows/v2-tests.yml || { echo "lost v6's other change"; return 1; }
   grep -q 'crux external' .github/workflows/v2-tests.yml || { echo "lost v7's hunk"; return 1; }
+  # Each kept workflow still gets v6's runner line for every job it has.
+  [ "$(grep 'runs-on' .github/workflows/v2-tests.yml)" = "    runs-on: \${{ fromJSON(vars.POOL_SPLIT || '[\"ubuntu-latest\"]') }}" ] \
+    || { echo "v2-tests.yml lost v6's runner line"; return 1; }
+  [ "$(grep 'runs-on' .github/workflows/dupl.yml)" = "    runs-on: \${{ vars.LIGHT }}
+    runs-on: v7-only-pool" ] || { echo "dupl.yml lost v6's runner line, or a v7-only job's"; return 1; }
+  grep -q 'dupl ./... # external crux' .github/workflows/dupl.yml || { echo "dupl.yml lost v7's step"; return 1; }
   [ -f src/docs/knowledge/go-module-crux-dependency.md ] || { echo "v7-only crux doc dropped"; return 1; }
   ! grep -rqE '^(<<<<<<<|=======|>>>>>>>)' src .github CHANGELOG.md || { echo "markers remain"; return 1; }
   # `:src/scripts` cannot name a directory (it is index-entry syntax), so
@@ -739,6 +796,131 @@ EOF
   ! bash "$DIAG" "$WORK/nopin-build.log"
 }
 
+# v6 added a whole package, so `go mod tidy` fails before `go build` runs and
+# the log holds only its message (#27926). That is the stale-pin class too, but
+# the same message about another module is not. The workflow must send the
+# output of all three commands to the log the diagnostic reads.
+case_stale_pin_new_package() {
+  new_repo "$WORK/newpkg" && cd "$WORK/newpkg"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  cat > "$WORK/newpkg.log" <<'EOF'
+go: upgraded github.com/hivecommons/crux v0.6.1-0.20261229133545-40b30bfe5769 => v0.6.1-0.20261230021720-9eb1eb8571b3
+go: finding module for package github.com/hivecommons/crux/cmdguard
+go: github.com/hivecommons/hive/cmd/hive-bob-guard imports
+	github.com/hivecommons/crux/cmdguard: module github.com/hivecommons/crux@latest found (v0.6.0), but does not contain package github.com/hivecommons/crux/cmdguard
+EOF
+  CRUX_PINNED_SUBJECT=base bash "$DIAG" "$WORK/newpkg.log" > "$WORK/newpkg-report.md" \
+    || { echo "a missing crux package was not taken for the stale-pin class"; return 1; }
+  grep -qF 'github.com/hivecommons/crux/cmdguard: package not in' "$WORK/newpkg-report.md" \
+    || { echo "the missing package is not named in the report"; return 1; }
+  sed 's#hivecommons/crux#example/other#g' "$WORK/newpkg.log" > "$WORK/otherpkg.log"
+  if bash "$DIAG" "$WORK/otherpkg.log" >/dev/null; then
+    echo "a package missing from another module was taken for the stale-pin class"; return 1
+  fi
+  awk '/v7-sync-pin-crux.sh/ { on = 1 } on && /^ *\) >"\$\{build_log\}" 2>&1; then/ { ok = 1 } END { exit !ok }' \
+    "$SYNC_WORKFLOW" || { echo "v7-sync.yml does not log the pin, tidy and build output"; return 1; }
+}
+
+# --missing: the tree builds, but crux main lacks v6 commits (#27855).
+missing_run() {
+  local d="$1" want="$2" rc=0
+  CRUX_PORTED_THROUGH="$(git rev-parse 'v6~3')" CRUX_REMOTE="$d.crux" STUB_GH_LOG="$d.gh.log" \
+    GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+    bash "$DIAG" --missing > "$d.missing.md" 2> "$d.missing.err" || rc=$?
+  [ "$rc" -eq "$want" ] || { echo "want rc $want, got $rc"; cat "$d.missing.err"; return 1; }
+}
+
+case_missing_ported_without_build_failure() {
+  local d="$WORK/missing" pin tip first
+  stale_pin_fixture "$d" add_v6_window || return 1
+  cd "$d"
+  pin="$(git hash-object src/go.mod)"
+  first="$(git rev-parse 'v6~2')"
+  missing_run "$d" 0 || return 1
+  [ "$(git --git-dir="$d.crux" rev-list --count main..v6-port-missing)" -eq 3 ] \
+    || { echo "want all three missing commits on v6-port-missing"; return 1; }
+  grep -qF 'https://github.com/hivecommons/crux/pull/1' "$d.missing.md" \
+    || { echo "the port PR is not named"; return 1; }
+  [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "--missing changed the v7 pin"; return 1; }
+
+  # Same commits on the same crux main: neither the branch nor the PR changes.
+  tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
+  : > "$d.gh.log"
+  missing_run "$d" 0 || return 1
+  [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
+    || { echo "an up-to-date port branch was pushed again"; return 1; }
+  ! grep -qxE 'edit|create' "$d.gh.log" || { echo "an up-to-date port PR was touched"; return 1; }
+
+  # crux main moved: the branch is rebuilt on its new tip, in the same PR.
+  git clone -q "$d.crux" "$d.other"
+  echo unrelated > "$d.other/unrelated.txt"
+  git -C "$d.other" add -A
+  git -C "$d.other" -c user.name=test -c user.email=test@example.com commit -qm "crux moves on"
+  git -C "$d.other" push -q origin HEAD:main
+  missing_run "$d" 0 || return 1
+  git --git-dir="$d.crux" merge-base --is-ancestor main v6-port-missing \
+    && [ "$(git --git-dir="$d.crux" rev-list --count main..v6-port-missing)" -eq 3 ] \
+    || { echo "the port branch was not rebuilt on crux main"; return 1; }
+  [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "the rebuild opened a second PR"; return 1; }
+
+  # Merged as a squash that keeps the Hive-Commit lines: nothing is missing.
+  git -C "$d.other" fetch -q origin
+  git -C "$d.other" -c user.name=test -c user.email=test@example.com merge -q --squash origin/v6-port-missing >/dev/null
+  git -C "$d.other" -c user.name=test -c user.email=test@example.com commit -qm "port" \
+    -m "$(git --git-dir="$d.crux" log --format=%B main..v6-port-missing)"
+  git -C "$d.other" push -q origin HEAD:main
+  git -C "$d.other" log -1 --format=%B | grep -qx "Hive-Commit: ${first}" || { echo "bad fixture"; return 1; }
+  : > "$d.gh.log"
+  # With v7 level the checkout can be a line that has no crux pin to read.
+  rm src/go.mod
+  missing_run "$d" 0 || return 1
+  grep -qF 'main has every v6' "$d.missing.md" || { echo "a finished port is still reported"; cat "$d.missing.md"; return 1; }
+  ! grep -qxE 'edit|create' "$d.gh.log" || { echo "a PR was opened with nothing missing"; return 1; }
+}
+
+# The two sandbox admission policies live outside src/crux, but crux keeps
+# byte-identical copies in kubejob/testdata, so a port carries them too.
+add_v6_policy_change() {
+  mkdir -p src/deploy/k8s
+  echo 'policy: job' > src/deploy/k8s/sandbox-job-admission.yaml
+  echo 'policy: copy' > src/deploy/k8s/sandbox-job-copy-admission.yaml
+  echo 'policy: other' > src/deploy/k8s/other-admission.yaml
+  git add -A && git commit -qm "v6 changes the admission policies"
+}
+
+case_missing_ports_admission_policies() {
+  local d="$WORK/missing-policy" name copy
+  stale_pin_fixture "$d" add_v6_policy_change || return 1
+  cd "$d"
+  CRUX_PORTED_THROUGH="$(git rev-parse 'v6^')" CRUX_REMOTE="$d.crux" \
+    GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+    bash "$DIAG" --missing > "$d.md" 2> "$d.err" || { cat "$d.err"; return 1; }
+  copy="$(git --git-dir="$d.crux" ls-tree -r --name-only v6-port-missing -- kubejob src)"
+  [ "$copy" = "$(printf 'kubejob/testdata/%s\n' sandbox-job-admission.yaml sandbox-job-copy-admission.yaml)" ] \
+    || { echo "want only the two policies, in kubejob/testdata; got: $copy"; return 1; }
+  for name in sandbox-job-admission.yaml sandbox-job-copy-admission.yaml; do
+    diff "src/deploy/k8s/$name" <(git --git-dir="$d.crux" show "v6-port-missing:kubejob/testdata/$name") \
+      || { echo "$name is not byte-identical in crux"; return 1; }
+  done
+}
+
+# A commit that does not apply stays named on every run, also after the ones
+# that did apply have merged and become crux main's tip.
+case_missing_names_failed_commits() {
+  local d="$WORK/missing-failed" second run
+  stale_pin_fixture "$d" add_v6_window || return 1
+  cd "$d"
+  second="$(git rev-parse 'v6^')"
+  hand_port_on_main "$d" ''
+  for run in before-merge after-merge; do
+    missing_run "$d" 4 || return 1
+    grep -qF "\`${second}\` v6 adds Second" "$d.missing.md" \
+      || { echo "$run: the commit that does not apply is not named"; return 1; }
+    git --git-dir="$d.crux" update-ref refs/heads/main refs/heads/v6-port-missing
+  done
+}
+
 # The pinned crux commit cannot be mapped to a v6 src/crux commit (the
 # subject lookup fails): the report falls back to every v6 src/crux commit
 # since the last sync and says so.
@@ -889,9 +1071,8 @@ case_stale_pin_applied() {
     bash "$DIAG" "$d-build.log" --apply > "$WORK/applied-report.md" 2> "$WORK/applied.err" || rc=$?
   [ "$rc" -eq 3 ] || { echo "want rc 3 (applied), got $rc"; cat "$WORK/applied.err"; return 1; }
 
-  local v6sha branch sha
-  v6sha="$(git rev-parse v6)"
-  branch="v6-port-${v6sha:0:12}"
+  local branch sha
+  branch=v6-port-missing
   git --git-dir="$d.crux" rev-parse --verify -q "refs/heads/${branch}" >/dev/null \
     || { echo "port branch ${branch} not pushed to the crux remote"; return 1; }
   sha="$(git --git-dir="$d.crux" rev-parse "refs/heads/${branch}")"
@@ -997,9 +1178,8 @@ EOF
   git -C "$d.crux-work" -c user.name=test -c user.email=test@example.com \
     commit -qm "port the v6 delta by hand"
   git -C "$d.crux-work" push -q origin HEAD:main
-  local main_tip v6sha rc
+  local main_tip rc
   main_tip="$(git --git-dir="$d.crux" rev-parse refs/heads/main)"
-  v6sha="$(git rev-parse v6)"
   rc=0
   CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
@@ -1007,7 +1187,7 @@ EOF
     > "$WORK/ported-report.md" 2> "$WORK/ported.err" || rc=$?
   [ "$rc" -eq 3 ] || { echo "want rc 3 (applied), got $rc"; cat "$WORK/ported.err"; return 1; }
   # No port branch, no port PR: the delta was already there.
-  git --git-dir="$d.crux" rev-parse --verify -q "refs/heads/v6-port-${v6sha:0:12}" >/dev/null 2>&1 \
+  git --git-dir="$d.crux" rev-parse --verify -q "refs/heads/v6-port-missing" >/dev/null 2>&1 \
     && { echo "a port branch was pushed although the delta was already ported"; return 1; }
   grep -q "github.com/hivecommons/crux v0.5.0-0.20261215000000-${main_tip:0:12}" src/go.mod \
     || { echo "v7 pin was not bumped to crux main's tip"; return 1; }
@@ -1065,11 +1245,10 @@ case_stale_pin_partly_ported() {
   local d="$WORK/partly"
   stale_pin_fixture "$d" add_v6_window || return 1
   cd "$d"
-  local second third v6sha branch rc=0
+  local second third branch rc=0
   second="$(git rev-parse 'v6^')"
   third="$(git rev-parse v6)"
-  v6sha="$third"
-  branch="v6-port-${v6sha:0:12}"
+  branch=v6-port-missing
   hand_port_on_main "$d" "Hive-Commit: ${second}"
   CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
@@ -1103,7 +1282,7 @@ case_stale_pin_names_failed_commits() {
   first="$(git rev-parse 'v6~2')"
   second="$(git rev-parse 'v6^')"
   third="$(git rev-parse v6)"
-  branch=v6-port-partial
+  branch=v6-port-missing
   hand_port_on_main "$d" ''
   CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$WORK/named-gh.log" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
@@ -1120,8 +1299,8 @@ case_stale_pin_names_failed_commits() {
   fi
   grep -qF 'https://github.com/hivecommons/crux/pull/1' "$WORK/named-report.md" \
     || { echo "the report does not link the partial port PR"; return 1; }
-  grep -qF 'may never name these commits again' "$WORK/named-report.md" \
-    && grep -qF 'may never name these commits again' "$WORK/named-gh.log" \
+  grep -qF 'Every sync run names them again' "$WORK/named-report.md" \
+    && grep -qF 'Every sync run names them again' "$WORK/named-gh.log" \
     || { echo "the report or the partial port PR does not warn before merging"; return 1; }
   git --git-dir="$d.crux" show "refs/heads/${branch}:agent/third.go" | grep -q 'func Third' \
     || { echo "the commit that applies was not pushed as a partial port"; return 1; }
@@ -1217,19 +1396,19 @@ case_stale_pin_partial_rerun() {
       || { echo "$1: the failing commit is not named"; cat "$WORK/rerun.err"; return 1; }
     grep -qF "$url" "$WORK/rerun-report.md" \
       || { echo "$1: the report does not link the open partial PR"; return 1; }
-    [ "$(git --git-dir="$d.crux" for-each-ref --format='%(refname:short)' 'refs/heads/v6-port-*')" = v6-port-partial ] \
-      || { echo "$1: want v6-port-partial as the only port branch"; return 1; }
+    [ "$(git --git-dir="$d.crux" for-each-ref --format='%(refname:short)' 'refs/heads/v6-port-*')" = v6-port-missing ] \
+      || { echo "$1: want v6-port-missing as the only port branch"; return 1; }
     [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] \
       || { echo "$1: want exactly one partial port PR"; return 1; }
   }
 
   partial_run first || return 1
-  tip="$(git --git-dir="$d.crux" rev-parse v6-port-partial)"
+  tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
 
   # A second later at the same v6 commit: the same port is the same commit.
   sleep 1
   partial_run same-tip || return 1
-  [ "$(git --git-dir="$d.crux" rev-parse v6-port-partial)" = "$tip" ] \
+  [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
     || { echo "an unchanged partial port rewrote the branch"; return 1; }
 
   # v6 moves on: the open PR gets the new commit and a new description.
@@ -1240,15 +1419,15 @@ case_stale_pin_partial_rerun() {
   next="$(git rev-parse v6)"
   echo "$next" > .git/MERGE_HEAD
   partial_run new-tip || return 1
-  git --git-dir="$d.crux" cat-file -e v6-port-partial:agent/fourth.go \
+  git --git-dir="$d.crux" cat-file -e v6-port-missing:agent/fourth.go \
     || { echo "the open partial port was not updated"; return 1; }
   grep -qx edit "$WORK/rerun-gh.log" && grep -qF "$next" "$WORK/rerun-gh.log" \
     || { echo "the open partial PR's description was not updated"; return 1; }
 
-  push_by_hand "$d" v6-port-partial
-  tip="$(git --git-dir="$d.crux" rev-parse v6-port-partial)"
+  push_by_hand "$d" v6-port-missing
+  tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
   partial_run hand-port || return 1
-  [ "$(git --git-dir="$d.crux" rev-parse v6-port-partial)" = "$tip" ] \
+  [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
     || { echo "the run overwrote a hand port on the partial branch"; return 1; }
   grep -qF 'commits the sync did not write' "$WORK/rerun.err" \
     && grep -qF 'commits the sync did not write' "$WORK/rerun-report.md" \
@@ -1263,7 +1442,7 @@ case_stale_pin_port_branch_not_overwritten() {
     d="$WORK/foreign-$when"
     stale_pin_fixture "$d" || return 1
     cd "$d"
-    branch="v6-port-$(git rev-parse --short=12 v6)"
+    branch=v6-port-missing
     if [ "$when" = before ]; then
       push_by_hand "$d" "$branch"
       ln -s "$(command -v git)" "$d.tools/bin/git-push"
@@ -1285,6 +1464,104 @@ case_stale_pin_port_branch_not_overwritten() {
     [ "$(git --git-dir="$d.crux" rev-parse "$branch")" = "$tip" ] \
       || { echo "$when: the run overwrote someone else's commit"; return 1; }
   done
+}
+
+# The open port PR is reused on the next sync run (#28873), at a newer v6 head
+# too: no second branch or PR, nothing pushed or edited, and the v7 pin names
+# the PR's tip. Once a person pushed to the branch, it is neither touched nor
+# pinned, and the summary says so. A commit pushed under the sync's own email
+# is never pinned either: with a different change the run rebuilds its own
+# branch over it and exits 3.
+case_stale_pin_open_port_reused() {
+  local d run rc tip want pin email
+  for email in person@example.com hive-release@hive.kubestellar.io; do
+    d="$WORK/reused-${email%%@*}"
+    stale_pin_fixture "$d" || return 1
+    cd "$d"
+    for run in first second foreign; do
+      want=3
+      case "$run" in
+        second) git commit-tree "v6^{tree}" -p v6 -m "v6 moves on" > .git/MERGE_HEAD ;;
+        foreign)
+          git clone -q -b v6-port-missing "$d.crux" "$d.by-hand"
+          printf 'package agent\n\nfunc ByHand() {}\n' > "$d.by-hand/agent/by_hand.go"
+          git -C "$d.by-hand" add -A
+          git -C "$d.by-hand" -c user.name=person -c user.email="$email" commit -qm "pushed by hand"
+          git -C "$d.by-hand" push -q origin HEAD
+          [ "$email" != person@example.com ] || want=4 ;;
+      esac
+      tip="$(git --git-dir="$d.crux" rev-parse -q --verify v6-port-missing || true)"
+      pin="$(git hash-object src/go.mod)"
+      : > "$d.gh.log"
+      rc=0
+      CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$d.gh.log" \
+        GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+        bash "$DIAG" "$d-build.log" --apply \
+        > "$d.report.md" 2> "$d.err" || rc=$?
+      [ "$rc" -eq "$want" ] || { echo "$email $run: want rc $want, got $rc"; cat "$d.err"; return 1; }
+      [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "$email $run: want one port PR"; return 1; }
+      [ "$(git --git-dir="$d.crux" for-each-ref 'refs/heads/v6-port-*' | wc -l)" -eq 1 ] \
+        || { echo "$email $run: want one port branch"; return 1; }
+      if [ "$run" = second ]; then
+        [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
+          && ! grep -qxE 'edit|create' "$d.gh.log" \
+          || { echo "$email $run: the open port PR was touched"; return 1; }
+        grep -q "v0.5.0-0.20261215000000-${tip:0:12}" src/go.mod \
+          || { echo "$email $run: the v7 pin is not the open port's tip"; return 1; }
+        grep -qF 'already open, reused' "$d.report.md" || { echo "$email $run: the report does not say so"; return 1; }
+      fi
+    done
+    if [ "$email" = person@example.com ]; then
+      [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
+        || { echo "$email: the run overwrote a person's commit"; return 1; }
+      [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "$email: v7 was pinned to a person's commit"; return 1; }
+      grep -qF 'did not pin v7 to it' "$d.report.md" || { echo "$email: the summary does not say why"; return 1; }
+    else
+      ! grep -q "${tip:0:12}" src/go.mod || { echo "$email: v7 was pinned to a forged commit"; return 1; }
+    fi
+  done
+}
+
+# crux main moved while the port PR was open. The sync rebuilds its own branch
+# on the new tip and pins that; when the push is refused, v7 keeps its pin and
+# the summary says why.
+case_stale_pin_lagging_port_rebuilt() {
+  local d="$WORK/lagging" run rc want main tip pin push=git
+  stale_pin_fixture "$d" || return 1
+  cd "$d"
+  git clone -q "$d.crux" "$d.other"
+  for run in open rebuilt refused; do
+    want=3
+    if [ "$run" != open ]; then
+      echo "$run" > "$d.other/$run.txt"
+      git -C "$d.other" add -A
+      git -C "$d.other" -c user.name=test -c user.email=test@example.com commit -qm "crux gains $run"
+      git -C "$d.other" push -q origin HEAD:main
+    fi
+    if [ "$run" = refused ]; then
+      want=4
+      push="$d.tools/bin/git-push"
+      printf '#!/usr/bin/env bash\necho "stub: push refused" >&2\nexit 1\n' > "$push"
+      chmod +x "$push"
+    fi
+    pin="$(git hash-object src/go.mod)"
+    rc=0
+    CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" GIT_BIN="$push" \
+      GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+      bash "$DIAG" "$d-build.log" --apply > "$d.report.md" 2> "$d.err" || rc=$?
+    [ "$rc" -eq "$want" ] || { echo "$run: want rc $want, got $rc"; cat "$d.err"; return 1; }
+    [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "$run: want one port PR"; return 1; }
+    [ "$run" = refused ] && break
+    main="$(git --git-dir="$d.crux" rev-parse main)"
+    tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
+    [ "$(git --git-dir="$d.crux" merge-base main v6-port-missing)" = "$main" ] \
+      || { echo "$run: the port branch is not based on crux main's tip"; return 1; }
+    grep -q "v0.5.0-0.20261215000000-${tip:0:12}" src/go.mod \
+      || { echo "$run: the v7 pin is not the port's tip"; return 1; }
+  done
+  [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "v7 was pinned although the rebuild was refused"; return 1; }
+  grep -q 'Stopped at port: cannot push' "$d.report.md" && grep -qF 'v7 keeps the Crux commit' "$d.report.md" \
+    || { echo "the summary does not say why"; cat "$d.report.md"; return 1; }
 }
 
 # run_already_on_main NAME DIR: --apply must find the whole window on crux
@@ -1362,7 +1639,7 @@ case_stale_pin_later_deletion_ported() {
   local d="$WORK/deletion" rc=0 branch
   stale_pin_fixture "$d" add_then_delete_window || return 1
   cd "$d"
-  branch="v6-port-$(git rev-parse --short=12 v6)"
+  branch=v6-port-missing
   CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
     bash "$DIAG" "$d-build.log" --apply \
@@ -1419,6 +1696,10 @@ expect superseded-stopgap-takes-v6 ok case_superseded_stopgap_takes_v6
 expect sync-scripts-take-v6 ok case_sync_scripts_take_v6
 expect stale-pin-diagnosed ok case_stale_pin_diagnosed
 expect stale-pin-other-failure-refused ok case_stale_pin_other_failure_refused
+expect stale-pin-new-package ok case_stale_pin_new_package
+expect missing-ported-without-build-failure ok case_missing_ported_without_build_failure
+expect missing-ports-admission-policies ok case_missing_ports_admission_policies
+expect missing-names-failed-commits ok case_missing_names_failed_commits
 expect stale-pin-unmapped-fallback ok case_stale_pin_unmapped_fallback
 expect stale-pin-applied ok case_stale_pin_applied
 expect stale-pin-push-auth ok case_stale_pin_push_auth
@@ -1427,6 +1708,8 @@ expect stale-pin-already-ported ok case_stale_pin_already_ported
 expect stale-pin-partly-ported ok case_stale_pin_partly_ported
 expect stale-pin-names-failed-commits ok case_stale_pin_names_failed_commits
 expect stale-pin-partial-rerun ok case_stale_pin_partial_rerun
+expect stale-pin-lagging-port-rebuilt ok case_stale_pin_lagging_port_rebuilt
+expect stale-pin-open-port-reused ok case_stale_pin_open_port_reused
 expect stale-pin-port-branch-not-overwritten ok case_stale_pin_port_branch_not_overwritten
 expect stale-pin-dependent-commits-present ok case_stale_pin_dependent_commits_present
 expect stale-pin-empty-three-way ok case_stale_pin_empty_three_way

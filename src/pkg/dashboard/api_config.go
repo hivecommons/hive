@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/appkey"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -340,7 +341,7 @@ func (s *Server) applyGitHubConfigUpdate(r *http.Request, body githubConfigUpdat
 	if body.PrivateKey != "" {
 		keyPath := body.KeyFile
 		if keyPath == "" {
-			keyPath = "/data/gh-app-key.pem"
+			keyPath = appkey.DefaultDataKeyPath
 		}
 		if err := os.MkdirAll(filepath.Dir(keyPath), 0o755); err != nil {
 			s.logger.Warn("could not create key directory", "path", keyPath, "error", err)

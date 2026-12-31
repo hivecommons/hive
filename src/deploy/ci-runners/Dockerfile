@@ -38,6 +38,15 @@
 # `Current runner version: '2.339.1'` on a noble (Ubuntu 24.04) userspace,
 # which is also what `apt-mirror-configmap.yaml` pins its suites to.
 #
+# The tag alone is not enough: it is mutable, so the registry can serve a
+# different image under it than the one this pin was verified against
+# (#28477). The `@sha256:` suffix pins the multi-arch index digest, the same
+# way src/Dockerfile pins its golang and node bases. When bumping the runner
+# version, resolve the NEW tag's digest (`docker buildx imagetools inspect
+# <tag> --format '{{.Manifest.Digest}}'` prints it; plain
+# `docker manifest inspect` does not) and update the tag and the digest
+# together — the old digest never matches the new tag.
+#
 # Override if the deployment has moved on:
 #   docker build --build-arg RUNNER_BASE_IMAGE=... -f src/deploy/ci-runners/Dockerfile .
 #
@@ -50,7 +59,7 @@
 # no self-hosted job starts" runbook has the upgrade steps. Moving far enough
 # that the Ubuntu RELEASE changes would also invalidate the `noble` suites
 # written below, exactly as the README's #6648 caveat warns.
-ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04
+ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:2b6ab63cff4696415001c80be0aebf0f380bef07d1e04467f797eb2ea3789d51
 FROM ${RUNNER_BASE_IMAGE}
 
 ARG GITHUB_CLI_VERSION=2.108.0

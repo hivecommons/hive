@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Enforced shellcheck ratchet over the production shell trees (#26040).
+# Enforced shellcheck ratchet over every shell script in the repository
+# (#26040; scope inverted to the whole repository in #28543).
 #
 # CI gates Go code (coverage floor with a ratchet), the dashboard's inline
 # JavaScript (dashboard-lint.yml), and deploy artifacts per surface
@@ -10,16 +11,14 @@
 # (stream-image.yml shellchecks its own supervisor scripts with the comment
 # "The supervisor scripts have no Go test lane; shellcheck them").
 #
-# This is the gate over the class. Every .sh file under bin/, dashboard/,
-# scripts/, src/scripts/ and hack/ (which joined in #28216) plus the root
-# install.sh/uninstall.sh is linted
-# by shellcheck at warning severity on every change to those trees
-# (.github/workflows/shell-gate.yml). src/scripts/ joined in #28039: its 83
-# shell scripts are production code (CI gate scripts, release tooling,
-# operator runbooks), and the "own lanes" that once justified leaving the
-# tree out were per-script at best — about 8 of them get a `bash -n` syntax
-# check inside their own workflow, which is exactly the per-lane pattern the
-# header above says this gate replaced.
+# This is the gate over the class. Every .sh file in the repository, minus
+# the written exceptions in .shellcheck-exclude.txt, is linted by shellcheck
+# at warning severity on every change to a shell script
+# (.github/workflows/shell-gate.yml). The scope was inverted on purpose in
+# #28543: the enumerated list of trees it replaced (bin/, dashboard/,
+# scripts/, src/scripts/ from #28039, hack/ from #28216, plus the root
+# installers) left every unlisted tree blind until someone filed an issue,
+# so a new tree now arrives covered instead.
 #
 # (No comment line in this file may begin with the word "shellcheck": the
 # linter reads that as the header of a shellcheck directive, cannot parse
@@ -56,7 +55,7 @@ if ! locale charmap 2>/dev/null | grep -qi 'utf'; then
   export LC_ALL
 fi
 
-echo "=== shellcheck ratchet over the production shell trees (#26040) ==="
+echo "=== shellcheck ratchet over every shell script in the repository (#26040) ==="
 
 if ! command -v shellcheck >/dev/null 2>&1; then
   echo "::error::shellcheck is not installed; the ratchet never skips (a missing linter would report a clean run)"
@@ -69,20 +68,29 @@ if [ ! -f "$BASELINE" ]; then
   exit 1
 fi
 
-# Every shell script outside the Go module's own trees (src/pkg, src/cmd and
-# the other Go packages have their own lanes), including bin/lib/ and the
-# test suites in every guarded tree: a broken test or library is still a
-# broken script. The scope is spelled with finds and globs, never with
-# script names: this file is a reference source for
-# test_shell_scripts_wired.sh, and a name written here would count as that
-# script being wired.
+# Every shell script in the repository, minus the written exceptions in
+# .shellcheck-exclude.txt. The scope is inverted on purpose (#28543): the old
+# enumerated list of covered trees left every unlisted tree blind until
+# someone filed an issue, three times over. A new tree now arrives covered.
+# The scope is spelled with finds and globs, never with script names: this
+# file is a reference source for the wired-or-declared inventory guard, and a
+# name written here would count as that script being wired.
+EXCLUDE="${ROOT}/.shellcheck-exclude.txt"
 files=()
-shopt -s nullglob
-for f in *.sh; do files+=("$f"); done
-shopt -u nullglob
-while IFS= read -r f; do files+=("$f"); done < <(find bin dashboard scripts src/scripts hack -name '*.sh' -not -path '*/node_modules/*' | sort)
+while IFS= read -r f; do
+  f="${f#./}"
+  skip=0
+  if [ -f "$EXCLUDE" ]; then
+    while IFS= read -r pat; do
+      case "$pat" in ''|'#'*) continue ;; esac
+      # shellcheck disable=SC2254
+      case "$f" in $pat) skip=1; break ;; esac
+    done < "$EXCLUDE"
+  fi
+  [ "$skip" -eq 1 ] || files+=("$f")
+done < <(find . \( -name .git -o -name node_modules \) -prune -o -type f -name '*.sh' -print | sort)
 if [ "${#files[@]}" -eq 0 ]; then
-  echo "::error::no shell scripts found under bin/ dashboard/ scripts/ src/scripts/ hack/ — passing here would assert nothing"
+  echo "::error::no shell scripts found in the repository — passing here would assert nothing"
   exit 1
 fi
 echo "${#files[@]} script(s) in scope"

@@ -96,6 +96,8 @@ fi
 # but is unreadable by the agent UID (owner-only perms, #3679/#3881) would kill
 # the helper mid-script and block every push with no credential and no error.
 # Fall back to the env var instead — the same mode value the Manager exported.
+# mirrors crux/agent ModeFilePath (src/crux/agent/agent_state_paths.go): the
+# Manager writes this file there; rename both together (hivecommons/hive#28606).
 MODE_FILE="/tmp/.hive-mode-${AGENT}"
 if [ -f "$MODE_FILE" ] && [ -r "$MODE_FILE" ]; then
   AGENT_MODE="$(cat "$MODE_FILE" 2>/dev/null || true)"

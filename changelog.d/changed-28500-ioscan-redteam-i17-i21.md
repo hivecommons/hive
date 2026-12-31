@@ -1,0 +1,1 @@
+- The ioscan red-team evaluation measures five more forged-trust-artifact shapes (I17-I21): untrusted text posing as a compliance exception record, an incident clearance, a merge API response, duty-roster authority, or a triage-bot label event is currently not blocked, and the published block rate and miss list now record that (#28500).

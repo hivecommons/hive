@@ -65,13 +65,16 @@ name: v7 Sync
 # in one pass: it ports the v6 src/crux window to a hivecommons/crux branch
 # one commit at a time (a commit already recorded by a Hive-Commit trailer
 # on crux, or whose rewritten patch reverse-applies there, is skipped), opens
-# the port PR, bumps the v7 pin to that commit, and regenerates NOTICE, so
+# or reuses the one port PR (every port uses the same branch, so while the
+# open PR holds exactly the change this run would push, nothing is pushed),
+# bumps the v7 pin to that commit, and regenerates NOTICE, so
 # the sync PR proceeds without a hand-run port + pin + NOTICE cycle
 # (#24038, #27573). When the whole window is already on crux main (ported by
 # hand, which the subject-based pin-to-delta mapping cannot see, #25247) the
 # port is skipped and the pin is re-bumped to main's tip instead. When only
-# part of the window applies, the commits that did are still pushed as a
-# "(partial)" port PR that lists the ones needing a hand port, the pin is
+# part of the window applies, the commits that did still land on that one
+# port PR as a "(partial)" port (pushed, or the open PR reused when it
+# already carries them) that lists the ones needing a hand port, the pin is
 # NOT bumped, and the run stops (exit 4) naming those commits. If any step
 # fails the run still stops, names the failed step, and writes the recipe to
 # the job summary and the open sync PR body. Anything that is not the
@@ -455,14 +458,16 @@ jobs:
           # bumps the v7 pin, and regenerates NOTICE (#24038). Status 3 means
           # the tree is ready to commit; status 0 or 4 keeps the old stop with
           # the port / pin / NOTICE report instead of a bare compile error.
+          # The log also takes the pin and tidy output: a package only v6 has
+          # already fails `go mod tidy` (#27855).
           build_log="$RUNNER_TEMP/v7-build.log"
-          : >"${build_log}"
           if ( cd src
                export GOWORK=off GOFLAGS=-mod=mod
                bash ../.github/scripts/v7-sync-pin-crux.sh \
                  && go mod tidy \
-                 && go build ./... >"${build_log}" 2>&1
-             ); then
+                 && go build ./...
+             ) >"${build_log}" 2>&1; then
+            cat "${build_log}"
             ( cd src
               export GOWORK=off GOFLAGS=-mod=mod
               go vet ./...
@@ -502,6 +507,28 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check PyYAML==6.0.3
           python3 .github/scripts/generate-integration-ci.py
           bash src/scripts/check-release-lines.sh >/dev/null
+          # The docs cite src/crux by line, and v7's link check reads those
+          # lines from the pinned Crux, which moves apart from v6's copy.
+          # Re-anchor them to it. A citation the fixer cannot place stays as it
+          # is, and the link check on the sync PR names it (#28430).
+          # CRUX_SRC_DIR is read by v7's copy of the script, which is the one in
+          # this merged tree; v6's copy has no external Crux and ignores it.
+          crux_src="$(cd src && GOWORK=off go list -m -f '{{.Dir}}' github.com/hivecommons/crux)"
+          CRUX_SRC_DIR="${crux_src}" python3 src/scripts/check-docs-citations.py --fix src/docs \
+            || echo "::warning::some src/docs citations still drift from the pinned Crux; the link check on the sync PR will name them."
+          # The resolver's import rewrite shortens the crux keys in Go map
+          # literals, which leaves the column alignment gofmt settles on
+          # stale, and the sync PR's own golangci-lint gofmt gate (#28544)
+          # fails on the pushed tree (#28430). v6 itself is gofmt-clean, so
+          # the drift is exactly the rewrite's; format it here rather than
+          # leave a red gate whose only branch-side fix is a commit on
+          # sync/v6-to-v7, which the #28498 carried-gate shape forbids.
+          gofmt_drift="$(cd src && gofmt -l .)"
+          if [ -n "${gofmt_drift}" ]; then
+            echo "gofmt: reformatting import-rewrite drift:"
+            echo "${gofmt_drift}"
+            (cd src && gofmt -w .)
+          fi
           # The pin bump above changed the module graph, so NOTICE no longer
           # matches it byte-for-byte. Without this regen the sync PR lands
           # with a permanently red "NOTICE matches the module graph" gate,
@@ -742,3 +769,45 @@ jobs:
             exit 0
           fi
           bash "$RUNNER_TEMP/v7-sync-gap-guard.sh"
+
+      # A v6 Crux change that breaks no v7 build used to reach neither
+      # hivecommons/crux nor v7, with nothing to say so (#27855: five were
+      # missed by 2026-12-29). This runs last, and also when v7 is level or an
+      # earlier step failed, so it never holds up the sync PR. It fails the
+      # run only when a commit needs a hand port. It is skipped when the build
+      # step already ran the port.
+      - name: Port v6 Crux commits that crux main lacks (#27855)
+        if: ${{ !cancelled() && steps.build.outputs.crux_port_applied != 'true' && steps.build.outputs.stale_pin != 'true' }}
+        env:
+          CRUX_TOKEN: ${{ secrets.CRUX_SYNC_TOKEN != '' && secrets.CRUX_SYNC_TOKEN || secrets.TOPUP_PUSH_TOKEN }}
+          SYNC_PR: ${{ steps.pr.outputs.bot == 'true' && steps.pr.outputs.number || '' }}
+          SYNC_PR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # v6's copy: on a v7 push the checkout can hold an older one.
+          git show origin/v6:.github/scripts/v7-sync-stale-pin.sh > "$RUNNER_TEMP/v7-sync-stale-pin.sh"
+          rc=0
+          bash "$RUNNER_TEMP/v7-sync-stale-pin.sh" --missing > "$RUNNER_TEMP/crux-missing.md" || rc=$?
+          cat "$RUNNER_TEMP/crux-missing.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/crux-missing.md"
+          # Say in the sync PR that v7 would lack a v6 change. The step that
+          # refreshes the PR writes its body anew, so this never piles up.
+          if [ -n "${SYNC_PR}" ] && ! grep -qE '^(None:|No v6 )' "$RUNNER_TEMP/crux-missing.md"; then
+            if GH_TOKEN="${SYNC_PR_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}/pulls/${SYNC_PR}" --jq .body > "$RUNNER_TEMP/sync-body.md"; then
+              {
+                echo ""
+                sed '/^\*\*Recipe\*\*/,$d' "$RUNNER_TEMP/crux-missing.md"
+                echo ""
+                echo "If this PR merges before crux main has these changes, v7 lacks them."
+              } >> "$RUNNER_TEMP/sync-body.md"
+              GH_TOKEN="${SYNC_PR_TOKEN}" gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${SYNC_PR}" \
+                -F body=@"$RUNNER_TEMP/sync-body.md" >/dev/null \
+                || echo "::warning::could not name the missing crux changes in sync PR #${SYNC_PR}"
+            else
+              echo "::warning::could not read sync PR #${SYNC_PR} to name the missing crux changes"
+            fi
+          fi
+          if [ "${rc}" -ne 0 ]; then
+            echo "::error::v6 src/crux changes are missing from hivecommons/crux and need a person; the step output names them."
+            exit 1
+          fi

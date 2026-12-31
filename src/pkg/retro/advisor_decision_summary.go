@@ -29,9 +29,14 @@ type AdvisorDecisionSummary struct {
 	LastDecision  string
 	// RankModeStart is the earliest decision made in rank mode, empty when none.
 	RankModeStart string
-	ByMode        map[string]int
-	ByArm         map[string]int
-	ByOutcome     map[string]int
+	// FirstRateLimited is the earliest decision whose model call the endpoint
+	// answered 429 (RFC 3339), empty when there is none. With zero token
+	// samples it dates a deliver arm the endpoint has been starving
+	// (hivecommons/hive#28619).
+	FirstRateLimited string
+	ByMode           map[string]int
+	ByArm            map[string]int
+	ByOutcome        map[string]int
 	// LatencySamples counts the decisions that recorded a model-call latency;
 	// MeanLatencyMS is their mean.
 	LatencySamples int
@@ -67,7 +72,7 @@ func (s *AdvisorDecisionStore) Summarize(since time.Time) AdvisorDecisionSummary
 	defer s.mu.Unlock()
 	var latSum int64
 	var promptSum, completionSum int
-	var first, last, rank time.Time
+	var first, last, rank, firstRL time.Time
 	reasons := map[AdvisorErrorReason]int{}
 	for _, rec := range s.ring {
 		ts, err := time.Parse(time.RFC3339, rec.Timestamp)
@@ -113,6 +118,9 @@ func (s *AdvisorDecisionStore) Summarize(since time.Time) AdvisorDecisionSummary
 		if rec.Mode == "rank" && (rank.IsZero() || ts.Before(rank)) {
 			rank = ts
 		}
+		if rec.Verdict == AdvisorVerdictRateLimited && (firstRL.IsZero() || ts.Before(firstRL)) {
+			firstRL = ts
+		}
 	}
 	if out.LatencySamples > 0 {
 		out.MeanLatencyMS = float64(latSum) / float64(out.LatencySamples)
@@ -125,6 +133,7 @@ func (s *AdvisorDecisionStore) Summarize(since time.Time) AdvisorDecisionSummary
 	out.FirstDecision = formatAdvisorTime(first)
 	out.LastDecision = formatAdvisorTime(last)
 	out.RankModeStart = formatAdvisorTime(rank)
+	out.FirstRateLimited = formatAdvisorTime(firstRL)
 	return out
 }
 

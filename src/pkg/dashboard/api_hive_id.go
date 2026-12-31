@@ -3,15 +3,18 @@ package dashboard
 import (
 	"fmt"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 
+	"github.com/hivecommons/hive/internal/wirecontract"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
-// hiveIDFilePath is the persistent file where the Hive ID is stored.
-const hiveIDFilePath = "/data/hive-id"
+// hiveIDFilePath is the persistent file where the Hive ID is stored: the
+// shared wire contract constant (internal/wirecontract), the same one the
+// hive process writes at boot and the OpenBao keystore reads.
+const hiveIDFilePath = wirecontract.HiveIDFile
 
 // hiveIDPattern constrains a Hive ID to a DNS-label-safe token.
 //
@@ -116,11 +119,8 @@ func (s *Server) handleHiveIDSet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persist the new ID to disk so it survives restarts
-	tmpHiveID := hiveIDFilePath + ".tmp"
-	if err := os.WriteFile(tmpHiveID, []byte(body.ID+"\n"), 0o644); err != nil {
+	if err := atomicfile.WriteFile(hiveIDFilePath, []byte(body.ID+"\n"), 0o644); err != nil {
 		s.logger.Warn("failed to persist hive ID", "error", err)
-	} else if err := os.Rename(tmpHiveID, hiveIDFilePath); err != nil {
-		s.logger.Warn("failed to rename hive ID file", "error", err)
 	}
 
 	s.auditFromRequest(r, "set_hive_id", auditDetail("id", body.ID), "")

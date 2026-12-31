@@ -422,6 +422,7 @@ model version named `runs`.
 | `POST /api/task-workflows/{name}/runs` (start) | owner, audited; a merger may start one with no params (defaults only) |
 | `POST /api/task-workflows/{name}/runs/{run}/cancel` | merger or owner, audited |
 | `POST /api/task-workflows/{name}/runs/{run}/rerun` (same params, new run) | merger or owner, audited |
+| `POST /api/task-workflows/{name}/runs/{run}/resume` (linked run that reuses succeeded steps; optional `{"params": {...}}` retries with corrected inputs — succeeded steps that read a changed param run again) | merger or owner, audited; params owner-only |
 | `POST /api/task-workflows/{name}/runs/{run}/steps/{step}/approve` | owner, audited |
 | `GET/POST/DELETE /api/task-workflows/{name}/tokens[/{id}]` | owner, audited |
 | `POST /api/task-workflows/hooks/{name}/runs`, `GET /api/task-workflows/hooks/{name}/runs/{run}` | run-trigger token only |

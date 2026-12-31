@@ -169,7 +169,7 @@ func hasLabel(labels []string, want string) bool {
 func holdLabel(labels []string) string {
 	for _, l := range labels {
 		low := strings.ToLower(l)
-		if strings.Contains(low, "hold") || strings.HasPrefix(low, "do-not-merge") || strings.HasPrefix(low, HoldLabelPrefix) {
+		if strings.Contains(low, "hold") || strings.HasPrefix(low, stagelabels.DoNotMergeLabel) || strings.HasPrefix(low, HoldLabelPrefix) {
 			return l
 		}
 	}

@@ -961,17 +961,22 @@ knowledge:
 
 ## Limitless Pendant lifelogs (`type: limitless`)
 
-The [Limitless](https://www.limitless.ai) Pendant records conversations and
-Limitless turns them into transcribed **lifelogs**. The connector reads them
-through the [Limitless Developer API](https://www.limitless.ai/developers)
-with an API key: one fact per lifelog with title, start time, duration, the
-speakers, the topic headings as summary and the spoken lines as transcript.
-Items land in the **📥 Inbox** as text.
+The Limitless Pendant records conversations and Limitless turns them into
+transcribed **lifelogs**. The connector reads them through the Limitless
+Developer API with an API key: one fact per lifelog with title, start time,
+duration, the speakers, the topic headings as summary and the spoken lines
+as transcript. Items land in the **📥 Inbox** as text.
 
 The Developer API is in beta and covers Pendant data only. Limitless was
 acquired by Meta in December 2025 and has said it keeps serving existing
 Pendant owners for at least a year; service has already ended in some
-regions (EU, UK), where the API answers *not connected*.
+regions (EU, UK), where the API answers *not connected*. As of a December
+2026 link check the `limitless.ai` domain no longer resolves at all — the
+website, the developer documentation and the `api.limitless.ai` endpoint
+the connector reads — so a new API key cannot be created and the connector
+cannot reach the API. The setup steps below no longer work; they are kept
+only as the record of how the connector was configured while the service
+was reachable (#28706).
 
 ```yaml
 knowledge:

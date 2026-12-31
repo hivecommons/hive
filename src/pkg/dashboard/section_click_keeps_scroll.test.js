@@ -475,13 +475,14 @@ for (const [what, change, held] of [
   });
 }
 
-test('the row under the pointer is the one held while the pointer is over the list', () => {
+test('the pointer resting on a row does not make a change above it move the rows at the head of the list', () => {
+  // After a wheel turn the pointer is always on some row (hivecommons/hive#28759).
   const p = monitor();
+  const lead = p.api.hamViewPinCapture().cands[0].key, before = p.off(lead);
   p.hover = 'o/r/issue#16';
   p.api.hamViewPinTurn(true);
-  const before = p.off(p.hover);
   p.update(() => { p.rows[12].h = 140; });
-  assert.strictEqual(p.off(p.hover), before);
+  assert.strictEqual(p.off(lead), before);
 });
 
 test('a reader scrolling right after a correction is not scrolled back by the next update', () => {
@@ -657,7 +658,7 @@ test('no script moves the focus or the scroll in a way that can carry the reader
   const bad = [];
   // Where scrolling to the top is the point: the left menu, and the pin that keeps the list there.
   // One section at a time: an agent the reader opened, and a section they have not scrolled yet.
-  const TOP_OK = { 'one-section.js': ['oneSectionShow', 'oneSectionPlaceRestore'], 'section-size.js': ['sectionToTop'], 'tracker-view-pin.js': ['hamViewPinToTop', 'hamViewPinApply'] };
+  const TOP_OK = { 'one-section.js': ['oneSectionShow', 'oneSectionPlaceRestore'], 'section-size.js': ['sectionToTop'], 'tracker-view-pin.js': ['hamViewPinToTop', 'hamViewPinHoldTop', 'hamViewPinApply'] };
   const strip = s => s.replace(/^\s*\/\/.*$/gm, '');
   const markup = fs.readdirSync(path.join(__dirname, 'static-src/html')).map(f => ['html/' + f, fs.readFileSync(path.join(__dirname, 'static-src/html', f), 'utf8')]);
   for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.js'))) {

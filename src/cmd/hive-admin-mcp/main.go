@@ -581,6 +581,18 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 		// Pure validation with no hive state, so the binary runs it locally.
 		return adminmcp.SkinsValidateDocument(args)
 	}
+	if tool == adminmcp.ToolFeedbackReportPrepare {
+		// A POST that stores nothing, so it needs no write confirmation.
+		body, err := adminmcp.FeedbackPrepareBody(args)
+		if err != nil {
+			return nil, err
+		}
+		client, _, err := p.roster.activeClient()
+		if err != nil {
+			return nil, err
+		}
+		return client.Do(ctx, http.MethodPost, adminmcp.FeedbackPreparePath, nil, body)
+	}
 	if tool == adminmcp.ToolSettingsRead {
 		// An unknown section or a missing agent is refused with its reason.
 		if _, err := adminmcp.SettingsReadPath(args); err != nil {

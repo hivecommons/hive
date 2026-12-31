@@ -57,7 +57,13 @@ permissions:
   # contents: write lets the autofix step push a generated fragment to
   # same-repo PR branches; pull-requests: write posts the sticky guidance
   # comment. Both are read-only on fork PRs and those steps are skipped there.
-  # No PR code is executed in this workflow — only git, grep and echo run.
+  # PR-tree code does run in this workflow: the guard steps below execute
+  # shell, python3 and node scripts from the PR's own tree (the changelog
+  # and api-reference shell checks, #28638's workflow-boundary python, the
+  # comments .cjs) with this job's token. The mitigations: the checkout sets
+  # persist-credentials: false so nothing lands in .git/config, fork PRs get
+  # a read-only token, and no step exports a secret into a PR-tree script's
+  # environment.
   # No actions: write: the autofix no longer dispatches the retired PR verifier after
   # a github.token push. The hive posts `verify PR contents` itself and its
   # backstop sweep covers such heads (#19040).
@@ -103,9 +109,13 @@ jobs:
     # re-attributes every src/ change and every release-time CHANGELOG.md
     # compilation edit to the sync PR, so it can never satisfy the guard —
     # each carried change already passed it on its own PR (#7783).
-    # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
-    # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    # Required on v5. Routed through vars.HIVE_LIGHT_RUNNER_LABELS (#28932):
+    # unset, it runs on ubuntu-latest, so a GitHub-hosted runner outage can
+    # now block merges this gate would otherwise clear — the trade-off for
+    # light gates no longer queueing behind the heavy pool. Set the variable
+    # to the pool's labels to ride out a hosted outage on the self-hosted
+    # pool, as this gate did before.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Detect forward-merge sync branch
@@ -174,6 +184,20 @@ jobs:
             echo "::error::This PR edited a server.go or static pages and src/docs/api-reference.md / api-reference/*.md citations drifted. Run 'bash src/scripts/check-api-reference-citations.sh --fix' and commit the result. If static pages under src/pkg/dashboard/ also changed, lower the matching baseline in src/pkg/dashboard/webstatic/style_ratchet_test.go (styleRatchetBaselines) in the same PR."
             exit 1
           fi
+
+      # Every workflow runs on one engine (#28638). A PR that changes one
+      # workflow's files must not reach the engine or another workflow, or
+      # move a workflow's pinned behaviour, without naming the workflow in a
+      # `Workflow-Change:` commit trailer. It sits in this job because this
+      # context is required. Pure git and python3.
+      - name: A change to one workflow stays in that workflow, or names the others
+        if: ${{ steps.sync_branch.outputs.skip != 'true' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test-workflow-boundary.py
+          python3 .github/scripts/workflow-boundary.py "origin/${BASE_REF}"
 
       # docs/README.md must link every top-level docs/*.md page. The Go test
       # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)

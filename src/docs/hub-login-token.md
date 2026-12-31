@@ -8,9 +8,9 @@ unchanged.
 
 ## Flow
 
-1. `startProviderLogin` (`src/pkg/hub/oauth.go:564`) redirects to GitHub with
+1. `startProviderLogin` (`src/pkg/hub/oauth.go:577`) redirects to GitHub with
    an empty `scope=`, the exact `redirect_uri`, a `state` nonce and an S256
-   PKCE `code_challenge` (`src/pkg/hub/oauth.go:627`). The state nonce and the
+   PKCE `code_challenge` (`src/pkg/hub/oauth.go:651`). The state nonce and the
    PKCE `code_verifier` each go in their own short-lived HttpOnly, Secure,
    SameSite=Lax cookie (`hive_oauth_state` and `hive_oauth_pkce`). The state
    cookie also carries the issued `code_challenge` (`nonce.challenge`), binding
@@ -30,7 +30,7 @@ unchanged.
    (`src/pkg/hub/oauth.go:975`). `client_id`, `client_secret`, `code`,
    `redirect_uri` and `code_verifier` travel in a form-encoded POST body,
    never in the URL (`src/pkg/hub/oauth.go:981`). `redirect_uri` is
-   `oauthRedirectURI()` (`src/pkg/hub/saas_auth.go:371`), the same value as
+   `oauthRedirectURI()` (`src/pkg/hub/saas_auth.go:452`), the same value as
    the authorize request.
 4. The token is encrypted with `encryptToken` (`src/pkg/hub/saas_crypto.go:34`)
    and stored on the user record (`src/pkg/hub/oauth.go:887`).

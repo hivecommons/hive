@@ -484,6 +484,22 @@ env:
   # maintainer disposition in #28285: the maintainer merging the PR that adds
   # this entry IS that disposition. Reversible: remove the entry.
 
+  # 98c4b02295d16fdf6ee2cfd824e751ba7723564f — the squash of #28397 (forge
+  # lanes run on pull requests to v6), on v6, reported by the monitor in
+  # #28428. The 01bd2469 shape: TWO PEOPLE, not one person's two addresses.
+  # @clubanderson opened #28397 to supersede #28391 and carried over
+  # @hanthor's single commit (d8708250), authored AND signed off as hanthor
+  # <hanthor@users.noreply.github.com>. GitHub's squash then wrote the PR
+  # author, Andy Anderson <andy@clubanderson.com>, over it, keeping hanthor's
+  # sign-off and adding a Co-authored-by for hanthor. The person who wrote the
+  # change did sign it off; the author of record did not. The pre-merge gate
+  # did not regress: since #24944 it accepts, on purpose, a sign-off from any
+  # human whose commit is in the PR, and this monitor is stricter than that.
+  # Protected v6 history cannot be re-signed in place and no sign-off is added
+  # on anyone's behalf, so the correct instrument is this per-commit waiver.
+  # Accepted by maintainer disposition in #28428: the maintainer merging the
+  # PR that adds this entry IS that disposition. Reversible: remove the entry.
+
   # KNOWN FAILING COMMITS THAT ARE DELIBERATELY *NOT* WAIVED
   #
   # Deep history carries further genuine mismatches — 8b536911 and, on v5
@@ -495,7 +511,7 @@ env:
   # regression. They are intentionally left unwaived: pre-approving them would
   # grow this list for commits that are not actually being reported, which is
   # the exact failure mode #6770 was filed about.
-  DCO_WAIVED_COMMITS: 'b798382a4d98ada28b0cb813644a595db0c58b08 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01 d8f376e8e95f7b0c7d48d2b05b3a2a07ac9ee69b 4b9261183378a1a02a921cd0cc9df31e6f37993b 01bd2469e7a4022fff3fc04c42226c4d90c2f410 e29343efbb6e0721ca665ed8bd587d08997325e2 a8104b0cbeee1c4ac41034ac3f9951e6b5ac1200 692d068ffa198895ab91bd7ad663971f2b8ad358 b893b01c90e6ffff951523d20b19e9dfbfa80184 a0de3f920ded7e0cfc287bb5009d542e5a14f014 c6c78c3a26c33c6d1530996df20ead0a6b699dda a9200f3d278fcdbf6291f37f921845113814686e fb153585e6dab7b6f6808cb328e706d691f9be79 00070300002c88fda6850278edaea2498e8ca941 511027d8174be02b1dd77c25e9f8d5265f7fb7d4 687c3cb006d7559135f5f2fb0db13476d1af2a43 003144299b952e53290088e7637ac12f6d5d20e9 8eb7267d3302bb3f68e718f4caf57826efb88ae3 3fedd0f3cbf5703a306157411a7136ecff738f5c 76b20ebe56639360ff27e15ed3751afc96c04785 64f4815a9220ce8d7278db256b4b6fd7428cd01c a2bbc805a2369b50778f632be0dc6f00d1ee1785 ddc543d7de9045a491cb4952b8e1630607450419 50df3121a1b6beade562a23af4bbabaa9e248c51 3d98b8fe1bde54bf43c81d19b04001a34b2a6c67 909d44062f1e864af95442f789ae1a51f3f42f47 4695c4547d4954bbd6af80ffacc07914070e451b d469da708e83c976a2ea03bd3d490bcbc064b334'
+  DCO_WAIVED_COMMITS: 'b798382a4d98ada28b0cb813644a595db0c58b08 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01 d8f376e8e95f7b0c7d48d2b05b3a2a07ac9ee69b 4b9261183378a1a02a921cd0cc9df31e6f37993b 01bd2469e7a4022fff3fc04c42226c4d90c2f410 e29343efbb6e0721ca665ed8bd587d08997325e2 a8104b0cbeee1c4ac41034ac3f9951e6b5ac1200 692d068ffa198895ab91bd7ad663971f2b8ad358 b893b01c90e6ffff951523d20b19e9dfbfa80184 a0de3f920ded7e0cfc287bb5009d542e5a14f014 c6c78c3a26c33c6d1530996df20ead0a6b699dda a9200f3d278fcdbf6291f37f921845113814686e fb153585e6dab7b6f6808cb328e706d691f9be79 00070300002c88fda6850278edaea2498e8ca941 511027d8174be02b1dd77c25e9f8d5265f7fb7d4 687c3cb006d7559135f5f2fb0db13476d1af2a43 003144299b952e53290088e7637ac12f6d5d20e9 8eb7267d3302bb3f68e718f4caf57826efb88ae3 3fedd0f3cbf5703a306157411a7136ecff738f5c 76b20ebe56639360ff27e15ed3751afc96c04785 64f4815a9220ce8d7278db256b4b6fd7428cd01c a2bbc805a2369b50778f632be0dc6f00d1ee1785 ddc543d7de9045a491cb4952b8e1630607450419 50df3121a1b6beade562a23af4bbabaa9e248c51 3d98b8fe1bde54bf43c81d19b04001a34b2a6c67 909d44062f1e864af95442f789ae1a51f3f42f47 4695c4547d4954bbd6af80ffacc07914070e451b d469da708e83c976a2ea03bd3d490bcbc064b334 98c4b02295d16fdf6ee2cfd824e751ba7723564f'
   # Tide/tagged-release failures discussed in #6276 came from human squash
   # commits and release metadata, not bot-authored commits. Skip bots here so
   # release automation is not paged for bracketed bot-address edge cases that
@@ -514,7 +530,7 @@ jobs:
   # runs on every PR that touches the checker, its tests, or this workflow.
   checker-selftest:
     name: Self-test the DCO checker
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     # Checkout only; the self-tests run against a throwaway local repository.
     permissions:
@@ -551,7 +567,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [v4, v5, v6]
+        branch: [v5, v6, v7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', matrix.branch)

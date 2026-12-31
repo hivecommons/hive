@@ -1,8 +1,11 @@
 # Digest-verifiable rollback
 
 This is the operator runbook for pinning a hive back to a prior, immutable
-build and **proving** that the pin landed. It covers all three published
-images and every deployment shape Hive ships. It assembles material that
+build and **proving** that the pin landed. It covers the three core
+images (`hive`, `hive-hub`, `hive-contributor`) and every deployment shape
+Hive ships for them; the two auxiliary images, `hive-mx` and `hive-fakehub`,
+differ in their rollback targets and are covered in
+[Auxiliary images](#auxiliary-images-hive-mx-and-hive-fakehub). It assembles material that
 already lives in [release channels](release-channels.md) (how tags are
 published, digest resolution, the retention window), [tagged
 releases](releases.md) (which tags are immutable), and the Podman
@@ -35,7 +38,7 @@ immutable vs. moving" in [releases.md](releases.md)):
 | `ghcr.io/hivecommons/<image>:v<X.Y.Z>` | `tagged-release.yml`, only when a release is cut | A retag of the short-SHA digest, byte-identical to it, not subject to the 90-day prune. `v5.x.y` and `v6.x.y` (and `v4.x.y` under the freeze); see the [per-line semver policy](releases.md#release-lines-and-the-per-line-semver-policy). |
 | `ghcr.io/hivecommons/<image>@sha256:<digest>` | You, in the deployment manifest | The digest form is what this runbook actually writes. A tag is how you *find* the digest; the digest is what you *pin*. |
 
-The three images are **separate build jobs** tagged with the same short SHA,
+The three core images are **separate build jobs** tagged with the same short SHA,
 so one can succeed while another fails for the same commit (this is why the
 hub verifies `hive-hub:<sha>` rather than `hive:<sha>` before targeting its
 own upgrade). Resolve all three before you change anything, and treat a
@@ -51,7 +54,8 @@ promotion when its digest, green release evidence, `release-blocker`, or
 maintained-hive smoke gates fail, and the next hourly run re-evaluates from the
 current `stable` generation.
 
-Which image runs where:
+Which image runs where (core images; `hive-mx` and `hive-fakehub` are
+[below](#auxiliary-images-hive-mx-and-hive-fakehub)):
 
 | Image | Runs as | Hosted (hub-managed) location | Self-managed location |
 |---|---|---|---|
@@ -71,7 +75,7 @@ not from a local image cache:
 
 ```bash
 SHA=<7-hex-sha>
-for img in hive hive-contributor hive-hub; do
+for img in hive hive-contributor hive-hub; do   # add hive-mx if you run it (see Auxiliary images)
   printf '%s ' "$img"
   docker buildx imagetools inspect "ghcr.io/hivecommons/$img:$SHA" \
     --format '{{.Manifest.Digest}}'
@@ -94,6 +98,42 @@ stopped updating on 2026-12-01 and are not a source of truth.
 A `404 manifest unknown` on any of the three means the tag was never
 published for that image, or has aged past the retention window. Choose a
 different commit; do not fall back to a tag.
+
+## Auxiliary images: `hive-mx` and `hive-fakehub`
+
+The pipeline publishes six images to `ghcr.io/hivecommons`: the three core
+images, `hive-relays` and the two below. `hive-mx` and `hive-fakehub` are not
+part of the hub/spoke/relay rollback above and have different rollback
+targets:
+
+| Image | What it is | `:<7-hex-sha>` | `:v<X.Y.Z>` | Rollback target |
+|---|---|---|---|---|
+| `hive-mx` | the receive-only mail receiver (`src/Dockerfile.mx`), deployed by the hub's operator ([env-vars.md](env-vars.md#mail-receiver-hive-mx), [meetings.md](meetings.md)) | yes, from `docker.yml` | **never**, `tagged-release.yml` does not retag it ([releases.md](releases.md)) | a short-SHA tag **resolved to a digest**; there is no version tag to fall back on |
+| `hive-fakehub` | the published fake-hub test fixture ([fakehub-fixture.md](fakehub-fixture.md)) | yes | yes, retagged at every release | `:v<X.Y.Z>` or a digest |
+
+For `hive-mx`, resolve a digest while the short-SHA tag still exists, using the
+same command as step 1 (`ghcr.io/hivecommons/hive-mx:$SHA`), and record it
+**now**: the prune workflows do not list `hive-mx` (or `hive-fakehub`) in their
+image names, so its short-SHA tags are currently not deleted, but nothing
+guarantees that stays true and no version tag backs them up. Pin by digest
+(`image: ghcr.io/hivecommons/hive-mx@sha256:<mx-digest>`, or `kubectl set
+image deployment/<your hive-mx deployment> "*=ghcr.io/hivecommons/hive-mx@sha256:<mx-digest>"`
+in the namespace you deployed it to), then verify with the step 4 `imageID`
+check. `hive-mx` is operator-deployed, so the hub's digest pin and upgrade pause
+(steps 2 and 3) do not manage it: change it in your own manifest or GitOps
+source. Roll the hub and `hive-mx` back to the same era, since `hive-mx` talks
+to the hub's `/api/mail/*` endpoints.
+
+`hive-relays` (the small sandbox relay image, `src/Dockerfile.relays`,
+[sandbox-isolation.md](sandbox-isolation.md)) needs no pin of its own. It is
+published with the same short-SHA tags and, like `hive-mx`, is never retagged
+`:v<X.Y.Z>` and is not in the prune workflows, but its digest is baked into the
+`hive` image as `HIVE_RELAY_IMAGE`, so pinning `hive` by digest carries the
+matching relay image with it.
+
+`hive-fakehub` is a test fixture for clients; it carries no production
+state. To pin a client's tests to a prior fixture, reference
+`ghcr.io/hivecommons/hive-fakehub:v<X.Y.Z>` (immutable) or its digest.
 
 ## Step 2: understand what would undo the pin, and what holds it
 

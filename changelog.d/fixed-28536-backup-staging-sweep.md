@@ -1,0 +1,1 @@
+- A hub backup killed mid-publish no longer strands its `hive-hub-staging-*` object in the bucket forever: each run now deletes staging objects more than 12 hours old before it uploads, and `hive-backup list` shows any that remain, marked as staging ([#28536](https://github.com/hivecommons/hive/issues/28536)).

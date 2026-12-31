@@ -1,0 +1,1 @@
+- The docs citation check now verifies a backticked symbol that introduces a citation (`Foo` (`pkg/x.go:10-20`)) appears in the cited range, so symbol-before-cite drift no longer passes range-only. Qualified names match on the bare identifier, and the docs citations the rule exposed as drifted are re-anchored (#28471).

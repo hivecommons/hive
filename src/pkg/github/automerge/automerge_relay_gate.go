@@ -53,15 +53,16 @@ const relayQueueRejectedDetail = " (the merge queue rejected this head again on 
 // displayRepo#number at expectSHA under the lane policy the auto-merge
 // sweeps apply. It returns "" when the merge may proceed, a refusal naming
 // the gate otherwise, and an error when the evidence could not be read (the
-// relay fails closed on it through its bounded retry path).
+// relay fails closed on it through its bounded retry path). An error that is a
+// *hgithub.TrainHoldError is a wait: the merge would void the open train.
 //
 // A head the merge queue rejected repeatedly is refused whoever wrote it, as
 // every lane holds it until the slow retry, a new head or an approval.
 //
 // When the PR author is the App itself, an operator-listed trusted bot, or
 // holds the trusted-author role in the dashboard allowlist, the merge may
-// proceed once no linked issue holds it and no decision is owed on the head
-// (relayPersonGateRefusal) and the head satisfies
+// proceed once no linked issue holds it, no decision is owed on the head and
+// an owner approved any workflow-file edit on it (relayPersonGateRefusal) and the head satisfies
 // auto_merge.require_current_base (relayCurrentBaseRefusal); the relay's own
 // checks cover the rest.
 // Any other author is a contributor, and the request is allowed only when
@@ -79,6 +80,30 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	if err != nil {
 		return "", fmt.Errorf("%s#%d could not be fetched to check the lane policy (fail closed): %w", displayRepo, number, err)
 	}
+	refusal, err := c.relayLaneRefusal(ctx, displayRepo, owner, repo, number, expectSHA, pr)
+	if err != nil || refusal != "" {
+		return refusal, err
+	}
+	return "", c.relayTrainHold(ctx, owner, repo, pr)
+}
+
+// relayTrainHold holds a relayed merge that would void the train open on its
+// base, by the rule the lanes apply (trainPRLandsBeside). The lanes waited
+// while the relay merged such pull requests, and the train was thrown away
+// (hivecommons/hive#28780). It is a wait and not a refusal: the caller gets a
+// *hgithub.TrainHoldError and keeps the request queued.
+func (c *Engine) relayTrainHold(ctx context.Context, owner, repo string, pr *gh.PullRequest) error {
+	base := pr.GetBase().GetRef()
+	s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, base))
+	if s == nil || !c.trainPRServesBase(owner, repo, base) || c.trainPRLandsBeside(ctx, nil, owner, repo, s, pr) {
+		return nil
+	}
+	return &hgithub.TrainHoldError{Train: s.Number, Number: pr.GetNumber(), Outside: c.trainPRHoldReason(owner, repo, pr.GetNumber(), "") == ""}
+}
+
+// relayLaneRefusal is RelayMergeRefusal's lane policy on the pull request it
+// read.
+func (c *Engine) relayLaneRefusal(ctx context.Context, displayRepo, owner, repo string, number int, expectSHA string, pr *gh.PullRequest) (string, error) {
 	if c.integrationExecution != nil {
 		decision, routeErr := c.integrationExecution(ctx, owner+"/"+repo, pr, nil)
 		if routeErr != nil {
@@ -148,12 +173,12 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	return relayMergeRefusal(author, eval.claim.ObservedTier, policy, reason, eval.soakRemaining, eval.soakNote), nil
 }
 
-// relayPersonGateRefusal runs the linked-issue gate and the decision gate on
-// a relayed merge of the hive's own, a trusted bot's or a trusted author's
+// relayPersonGateRefusal runs the linked-issue gate, the decision gate and
+// the workflow-file fence on a relayed merge of the hive's own, a trusted bot's or a trusted author's
 // pull request, as the sweeps do before they merge one. The relay used to
 // rely on the stage/085-needs-decision label these gates lead to, so a pull
 // request not yet labelled could land (hivecommons/hive#27803). It returns
-// "" when both gates pass, and an error when either could not be read.
+// "" when every gate passes, and an error when one could not be read.
 func (c *Engine) relayPersonGateRefusal(ctx context.Context, displayRepo, owner, repo, author string, pr *gh.PullRequest) (string, error) {
 	number := pr.GetNumber()
 	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
@@ -172,6 +197,14 @@ func (c *Engine) relayPersonGateRefusal(ctx context.Context, displayRepo, owner,
 	if reason != "" {
 		return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + reason +
 			" (" + decisionGateConfigKey + ": a trusted merger must decide on this exact head)", nil
+	}
+	reason, err = c.workflowFenceGate(ctx, displayRepo, owner, repo, pr, pr.GetHead().GetSHA())
+	if err != nil {
+		return "", fmt.Errorf("%s#%d workflow-file fence could not be read (%s; fail closed): %w", displayRepo, number, reason, err)
+	}
+	if reason != "" {
+		return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + reason +
+			" (" + workflowFenceConfigKey + ": the PR edits CI workflow / action files; an owner must approve this exact head)", nil
 	}
 	return "", nil
 }
