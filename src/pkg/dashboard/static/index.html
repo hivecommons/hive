@@ -11742,10 +11742,8 @@ function sectionSizeMigrateLegacy() {
       data-keydown-action="submitGitHubInstallationID" data-prevent="1" data-keys="Enter"
       title="After installing the app, paste the numeric installation_id from the install URL (github.com/settings/installations/&lt;ID&gt;)"
       style="width:120px;padding:var(--sp-3) var(--sp-4);margin-right:var(--sp-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text);font-size:0.8rem" />
-    <!-- Where-do-I-find-this hint. Content is injected by
-         renderGitHubAppInstallIdHint() because the GitHub host and org are only
-         known at runtime (a GHE hive must not be told to look at github.com).
-         The button is click/keyboard operable, not hover-only. -->
+    <!-- Where-do-I-find-this hint, injected by renderGitHubAppInstallIdHint():
+         the GitHub host and org are only known at runtime. -->
     <span class="gh-idhint" id="gh-app-install-id-hint">
       <button type="button" class="gh-idhint-btn" id="gh-app-install-id-hint-btn"
         aria-expanded="false" aria-controls="gh-app-install-id-hint-pop"
@@ -12158,9 +12156,8 @@ function sectionSizeMigrateLegacy() {
     </div>
   </nav>
 
-  <!-- Dim layer behind the mobile drawer. display:none on desktop; the ≤1024px
-       block turns it on. Its id is registered in OVERLAY_SELECTOR so the
-       existing installModalScrollLock() observer body-locks scroll for free. -->
+  <!-- Dim layer behind the mobile drawer (≤1024px only). Its id is in
+       OVERLAY_SELECTOR so installModalScrollLock() body-locks scroll. -->
   <div id="oc-drawer-backdrop"></div>
 
   <!-- Phone bottom bar (RFC #22969 S-19): four destinations plus More (the
@@ -12184,10 +12181,8 @@ function sectionSizeMigrateLegacy() {
       </span>
     </div>
     <div class="oc-topbar-center">
-      <!-- Fleet breaker status chip. Centered with the upcoming-agent cards so
-           the active run state stays visually anchored between balanced sides.
-           State + owner-gating are rendered by _renderFleetBreaker; read-only
-           viewers see the disabled status chip while owners can toggle it. -->
+      <!-- Fleet breaker status chip. State and owner-gating are rendered by
+           _renderFleetBreaker; read-only viewers see the disabled chip. -->
       <span id="fleet-breaker-wrap" style="display:none">
         <button type="button" id="fleet-breaker-btn2" class="nav-chip nav-chip--status nav-chip--ok fleet-breaker-chip"
                 data-action="toggleFleetBreaker" data-status="ok" aria-pressed="false"
@@ -12221,10 +12216,8 @@ function sectionSizeMigrateLegacy() {
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <!-- View level: a role="radio" button per level in a three-cell grid. A
-               long label ellipsizes in its own cell and its title has it in full.
-               #oc-xp-tier stays hidden until a status frame resolves a layer;
-               experience.js renders the state and the "Full console" label. -->
+          <!-- View level: a role="radio" button per level. #oc-xp-tier stays
+               hidden until a status frame resolves a layer (experience.js). -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
               <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
@@ -12284,10 +12277,8 @@ function sectionSizeMigrateLegacy() {
           </div>
           <div class="avatar-menu-hive-meta"><span id="oc-ts"></span><span class="status-stale" id="oc-status-stale" hidden></span></div>
           <div class="avatar-menu-divider"></div>
-          <!-- This nav avatar is NOT a profile link: its click already opens
-               this menu, a different destination, so it keeps that job. The
-               profile gets a menu entry instead, populated by showGHAuthState()
-               once the signed-in login is known. -->
+          <!-- The nav avatar is not a profile link: its click opens this menu.
+               The profile is this entry, populated by showGHAuthState(). -->
           <a href="#" id="oc-gh-menu-profile" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>GitHub profile ↗</a>
           <!-- Back to the hub's My Hives list (#9696). Hidden until /api/config
                reports a my_hives_url (renderMyHivesMenuItem). -->
@@ -12295,10 +12286,8 @@ function sectionSizeMigrateLegacy() {
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
-          <!-- Activity shortcuts that used to be standalone nav chips: Code
-               activity (opens the reader tab) and the GitHub API budget
-               indicator. Both keep their ids and start hidden, driven by the
-               same status payloads as before. -->
+          <!-- Activity shortcuts: Code activity (reader tab) and the GitHub API
+               budget indicator. Both start hidden, driven by status payloads. -->
           <div id="oc-gh-menu-activity">
             <div class="avatar-menu-divider"></div>
             <div class="avatar-menu-label">Activity</div>
@@ -12471,9 +12460,8 @@ function sectionSizeMigrateLegacy() {
         <div id="hf-terms" class="hf-row hf-text"></div>
       </div>
       <!-- Read-only view of project.issue_filter: which issues agents may
-           initiate work on, by label. Hidden unless a filter is configured;
-           populated from /api/config at boot. Enforcement lives server-side
-           at enumeration — this note only surfaces the active policy. -->
+           work on, by label. Hidden unless configured; filled from /api/config.
+           Enforcement is server-side. -->
       <div id="repos-issue-filter" style="display:none;font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-4)"></div>
       <div id="repos-inbox" class="yt-inbox" role="region" aria-labelledby="yt-inbox-head"></div>
       <!-- Cross-repo filtered view (#12172): opened from a pinned sidebar
@@ -12502,10 +12490,9 @@ function sectionSizeMigrateLegacy() {
           <span class="muted">Repo:</span>
           <button data-action="gh2" id="acmm-repo-btn-all" class="hv-btn repo-chip-btn btn-secondary">All (aggregate)</button>
         </div>
-        <!-- #5822: the aggregate is a UNION across repos, and the panel used to
-             say so nowhere — only the Codebase Readiness dialog mentioned it, in
-             passing. An operator reading L3 reasonably assumes every watched repo
-             is at L3. -->
+        <!-- #5822: the aggregate is a UNION across repos, and the panel says
+             so here so an operator reading L3 does not assume every watched
+             repo is at L3. -->
         <div id="acmm-scope-note" style="display:none;margin-top:var(--sp-4);font-size:0.7rem;color:var(--muted)"></div>
         <div id="acmm-repo-table" style="display:none;margin-top:10px"></div>
         <div class="mt-5" id="acmm-level-bars"></div>
@@ -12779,10 +12766,9 @@ function sectionSizeMigrateLegacy() {
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
       <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
-        <!-- Phone-only compact filter bar (#17159): the toolbar above is
-             hidden under the .modal-sheet tier and these chips take over;
-             ⋯ Filters moves the toolbar and label chips into a sheet
-             (openStageTrackerFilterSheet). Desktop never shows this. -->
+        <!-- Phone-only compact filter bar (#17159): these chips take over
+             under the .modal-sheet tier; ⋯ Filters opens
+             openStageTrackerFilterSheet(). -->
         <div class="ham-compact" id="activity-monitor-compact" role="toolbar" aria-label="Quick filters">
           <span class="ham-compact-scroll">
             <span class="ham-chips" role="group" aria-label="Item kind">
@@ -12816,11 +12802,9 @@ function sectionSizeMigrateLegacy() {
     </div>
   </div>
 
-  <!-- FAQ — intentionally NOT ACMM-gated (no entry in applyACMMVisibility's
-       sidebarItems list and no display:none default), because the audience for
-       it is a confused L1/L2 user. Static content plus a client-side filter
-       (faqFilter); no fetch. Every answer links to its source doc — the panel
-       is a map, not a second source of truth. Guarded by faq_ui_test.go. -->
+  <!-- FAQ — intentionally not ACMM-gated: its audience is a confused L1/L2
+       user. Static content plus a client-side filter (faqFilter); every answer
+       links to its source doc. Guarded by faq_ui_test.go. -->
   <div id="hive-news-section" data-dashboard-section="hive-news-section">
     <h2 class="section-label section-header-toggle mb-4" data-ux-tier="beginner" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
     <div class="section-body">

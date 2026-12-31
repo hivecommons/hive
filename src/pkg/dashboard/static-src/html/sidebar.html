@@ -203,9 +203,8 @@
     </div>
   </nav>
 
-  <!-- Dim layer behind the mobile drawer. display:none on desktop; the ≤1024px
-       block turns it on. Its id is registered in OVERLAY_SELECTOR so the
-       existing installModalScrollLock() observer body-locks scroll for free. -->
+  <!-- Dim layer behind the mobile drawer (≤1024px only). Its id is in
+       OVERLAY_SELECTOR so installModalScrollLock() body-locks scroll. -->
   <div id="oc-drawer-backdrop"></div>
 
   <!-- Phone bottom bar (RFC #22969 S-19): four destinations plus More (the

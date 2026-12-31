@@ -19,9 +19,8 @@
         <div id="hf-terms" class="hf-row hf-text"></div>
       </div>
       <!-- Read-only view of project.issue_filter: which issues agents may
-           initiate work on, by label. Hidden unless a filter is configured;
-           populated from /api/config at boot. Enforcement lives server-side
-           at enumeration — this note only surfaces the active policy. -->
+           work on, by label. Hidden unless configured; filled from /api/config.
+           Enforcement is server-side. -->
       <div id="repos-issue-filter" style="display:none;font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-4)"></div>
       <div id="repos-inbox" class="yt-inbox" role="region" aria-labelledby="yt-inbox-head"></div>
       <!-- Cross-repo filtered view (#12172): opened from a pinned sidebar
