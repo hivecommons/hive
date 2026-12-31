@@ -516,12 +516,44 @@ test('Working opens into the hive\u2019s stages: count, time, usual and oldest (
     ['CI', 32, 'about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours', '\u25CE slowest'],
     ['Review', 1, 'under 1 minute each \u00b7 usual is 15 minutes \u00b7 oldest at least 3 hours', '\u25A0 one is old'],
   ]);
-  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
+  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\..*Median time here now: 30 minutes for 32 items\. Not enough history yet/);
   assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
   const wait = stagesAnswer();
   wait.stages.stages[1].runner_wait = { repo: 'acme/console', minutes: 12, jobs: 840, window_hours: 168, record: 'Buzzsaw' };
   assert.match(panel.stagesView(wait).lines[1].source, /A job in acme\/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw\./);
   assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
+});
+
+test('Open and Working share the age of work, with its own usual and source (#28911)', () => {
+  const at = '2026-12-31T15:20:00Z', worked = '2026-12-31T15:00:00Z';
+  const age = { item: 'change 7', count: 62, opened: '2026-12-25T15:20:00Z', half_opened: '2026-12-31T03:20:00Z',
+    usual: often(600, { hours: 82 }) };
+  const stages = { age, excluded: 80 };
+  const words = panel.ageWords(stages, at, worked);
+  assert.match(words, /Age of the 62 in work, without 80 outside Working.*on hold, blocked, stuck or waiting/);
+  assert.match(words, /oldest, change 7, is open 6 days.*activity monitor/);
+  assert.match(words, /Median age since opening: 12 hours for 62 items, ▲ 20% above usual\. Usual: 600 min, average of 82 hourly medians for .+ to .+ over the last 30 days, 28 days of data, from the hive's flow record\. Worked out .+\. Read /);
+  age.usual = { value: null, from: '2027-01-07T10:00:00Z' };
+  const early = panel.ageWords(stages, at, worked);
+  assert.match(early, /Not enough history yet for this median\. It is known from /);
+  assert.doesNotMatch(early, /above usual|below usual|about usual/);
+  assert.equal(panel.ageWords({}, at, worked), '');
+});
+
+test('a stop compares time here and age since opening separately from completed stays (#28911)', () => {
+  const answer = stagesAnswer();
+  answer.usual = { at: '2026-12-31T15:00:00Z' };
+  const ci = answer.stages.stages[1];
+  ci.standing_count = 30;
+  ci.usual_standing = often(60, { hours: 60 });
+  ci.age = { item: 'issue 9', count: 31, opened: '2026-12-27T15:20:00Z', half_opened: '2026-12-31T14:20:00Z', usual: often(60, { hours: 61 }) };
+  const source = panel.stagesView(answer).lines[1].source;
+  assert.match(source, /Time there: 40 minutes, the median of 36 stays/);
+  assert.match(source, /Median time here now: 30 minutes for 30 items, ▼ 50% below usual.*60 hourly medians.*Worked out /);
+  assert.match(source, /Oldest since opening: issue 9, open 4 days/);
+  assert.match(source, /Median age since opening: 1 hour for 31 items, ▬ about usual.*61 hourly medians.*Worked out /);
+  ci.usual_standing = often(3, { hours: 60 });
+  assert.match(panel.stagesView(answer).lines[1].source, /▲ 27 minutes more than usual/);
 });
 
 test('the stages say what is missing, and every comparison has its source (#28911)', () => {

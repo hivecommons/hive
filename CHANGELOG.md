@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.512.1)
+
+### Fixed
+
+- The Activity Monitor no longer asks for a decision on a pull request whose review asked a person once the accepted approver's GitHub Approve on that head answered it, the security perspective's question included — and a pull request no Hive lane merges still asks for the hand merge instead of waiting on a merge that will not happen — and a row at the pre-merge soak says "Soaking" even when the hive does not know the time left; the soak clock is now kept when the approval's stage reason replaces the lane's soaking reason, and the "Why you" line is drawn in the skin's warning yellow ([#28611](https://github.com/hivecommons/hive/issues/28611)).
+- A maintainer's `/hive note <instruction>` on a pull request the hive is not asking about is now accepted as work to hand out: the direction is recorded against the live head and routed by the normal rework and takeover rules (the hive's own fixer on its PRs, the contributor's hive on a clanker PR, and the leave-a-changes-requested-review lever on anyone else's), instead of being answered "nothing was recorded" and dropped while the PR waited for hours. An approval on such a PR keeps its one-line reply, since there is no question for it to answer. A review whose every requested change is a low or info finding on a PR the hive did not author now also says plainly that the request does not block the merge, so a maintainer need not hand the hive the change as a note instead of approving ([#29138](https://github.com/hivecommons/hive/issues/29138)).
+
+## 2026-12-31 (v6.512.0)
+
+### Added
+
+- When the Flow card's sentence says the base branch is failing its checks, it now names the likely cause ("Probably #123.", read from the forge's record of the commit the failing run settled at and left out where the forge reports nothing), Details says which checks fail on the base, since when and what fix is under way, and an owner-only **Start a fix** button beside the sentence files or reuses the shared `[shared-ci]` tracking issue for those checks and kicks the ci-maintainer agent — it never reverts or merges anything, and a second click reuses the tracker rather than filing another ([#28743](https://github.com/hivecommons/hive/issues/28743)).
+- Hive News stories now show a real picture from the work, such as a screenshot in a pull request, in place of the drawn one: the hive copies it from the code host's own attachments when the edition is made (never from other sites, only real picture types, SVG refused), serves only its copy to people who may read the edition, and falls back to the drawn picture when the copy is missing or broken; `dashboard.news.images_per_edition`, `image_max_mb` and `images_total_mb` set the limits ([#28915](https://github.com/hivecommons/hive/issues/28915)).
+
+### Changed
+
+- Rewrote the Getting started checklist copy in plain, short sentences and explained `cadence`, `kick`, and `lane` on first use (Refs #28843).
+
+### Security
+
+- The proxy destination guard (`plainForwardDenyReasonAddr`) now refuses RFC 2544 benchmark (`198.18.0.0/15`), reserved (`240.0.0.0/4`, `192.0.0.0/24`), limited broadcast (`255.255.255.255`), "this network" (`0.0.0.0/8`), and documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`) ranges across plain-HTTP forward, CONNECT, transparent-TLS, and chained egress paths ([#29160](https://github.com/hivecommons/hive/issues/29160)). The transparent-TLS leg now builds its dial address with `net.JoinHostPort`, so a bare IPv6 SNI literal is refused by the guard instead of dying as an unparseable dial address.
+
 ## 2026-12-31 (v6.511.0)
 
 ### Added

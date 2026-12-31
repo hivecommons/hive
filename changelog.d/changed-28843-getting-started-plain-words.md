@@ -1,1 +1,0 @@
-- Rewrote the Getting started checklist copy in plain, short sentences and explained `cadence`, `kick`, and `lane` on first use (Refs #28843).

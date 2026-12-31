@@ -1,0 +1,2 @@
+root-files +2
+Both files hold code the file-size ratchet forced out of pkg/github's oversized root files: pr_unpark_decision_not_asked.go is the not-asked branch of the PR decision path split off pr_unpark_decision.go and issue_unpark_command.go, and review_nonblocking_note.go is the non-blocking change-request note. Both are methods on Client and package-internal helpers of the existing root package, so a subpackage cannot host them without exporting Client internals.

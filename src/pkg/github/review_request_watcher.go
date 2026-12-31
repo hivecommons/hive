@@ -799,6 +799,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		if c.confidenceScoreOn() && sameHeadNote == "" {
 			b = appendConfidenceLine(b, req.Report, c.perspectives, c.reviewBlockAt())
 		}
+		// A review whose every requested change is low or info on a PR the
+		// hive did not author says so plainly (hivecommons/hive#29138).
+		b = c.appendNonBlockingChangeRequestNote(ctx, req, b, apiEvent)
 		if c.attributionTrailerOn() {
 			b = AppendTrailer(b, meta)
 		}
@@ -1396,23 +1399,6 @@ func reviewNoFindingsSection(req ReviewRequest) string {
 		b.WriteString(NeutralizeSlashCommands(body))
 		b.WriteString("\n\n</details>")
 	}
-	return b.String()
-}
-
-// sameHeadFindingsSection renders, for the status comment, the accepted
-// perspectives' findings of a review the watcher did not post because a
-// stricter verdict on the head stands (sameHeadAcceptedFindingsBody).
-func sameHeadFindingsSection(agent, body string) string {
-	return fmt.Sprintf("**Review findings** from `%s` (folded here because a stricter verdict on this head stands):\n\n%s", strings.TrimSpace(agent), strings.TrimSpace(body))
-}
-
-// reviewFindingsSection renders a perspective's findings for the status
-// comment: who found them, then the body as written.
-func reviewFindingsSection(req ReviewRequest) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "**Review findings** from `%s`", strings.TrimSpace(req.Agent))
-	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
-	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
 	return b.String()
 }
 

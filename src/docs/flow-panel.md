@@ -129,13 +129,29 @@ Above usual is not bad by itself, so it has no colour.
 - It follows the card's choices, and is worked out once an hour.
 
 The dotted line in the small charts is the usual for each hour. Open has none, because its chart shows what came in and what left.
-How old the items in work are, the oldest and half of them, is in the hover of the Working number and in Details.
+The hovers of **Open** and **Working** and the card's Details show the oldest item in work and the median age since opening.
+Open counts every item, but both ages cover only the items in work.
+The hover says how many it leaves out, including items on hold, blocked, stuck or waiting for a person.
+A change linked to an issue counts from the issue's opening.
+
+Each stop's hover and **How we know** show two ages for the items there now.
+One counts from opening and the other from reaching the stop, leaving out time on hold.
+Only known dates count towards a median.
+An item already there when the hive first saw it can still be the oldest, with an “at least” time.
+
+For each age, the hive takes the median of the matching items at the first reading of each hour.
+It compares today's median with the average of those hourly medians at the same time of day, using the same 30-day window and minimum days as the figures.
+Empty hours, missing dates and older readings with counts alone give no age sample.
+The source gives the usual age in minutes, the hours and days that went into it, and when the hive worked it out.
+Until enough days have been recorded the card says “Not enough history yet”.
+
 Merging can be compared at once where the record of merges goes back far enough. The rest starts with the record below.
 
 ### The record behind it
 
 The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
+The hourly readings include the ages in seconds of the items in work, grouped with their counts and without item identifiers.
 It also keeps when each issue was opened, which the 48 hours of `flow-history.json` forget.
 A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.

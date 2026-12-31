@@ -429,11 +429,21 @@ function derivePerHiveTerminalKey(master, hiveID) {
 }
 
 // TERMINAL_SIGNING_KEY resolves the symmetric key the proxy verifies terminal
-// assertions with, mirroring Go hub.TerminalSigningKey's order EXACTLY.
-// EVERY lane is PER-HIVE:
+// assertions with. It computes the same two env-derived lanes as the Go
+// resolver (pkg/terminalassert.SigningKey, which hub.TerminalSigningKey
+// delegates to — #29168). EVERY lane is PER-HIVE:
 //   1. HIVE_TERMINAL_KEY — the hub-injected per-hive sub-key. Present on every
 //      spoke in the fleet today, so this is the lane in force in production.
 //   2. Self-derived per-hive key from HIVE_HUB_SECRET + HIVE_ID.
+//
+// It does NOT mirror the Go resolver's lane 3 (the persisted per-instance
+// fallback key, #6489): this value is computed ONCE at module load, before the
+// Go side has necessarily written that file. On a standalone spoke the two
+// sides converge only because src/deploy/entrypoint.sh eagerly resolves or
+// creates the lane-3 key and exports it as HIVE_TERMINAL_KEY before either
+// process starts — that entrypoint, not this comment, is the actual
+// convergence point, and any change to the resolution order must be carried
+// there too.
 //
 // !! AUDIT N3 MUST NOT REGRESS: no lane may resolve to a FLEET-UNIFORM value. !!
 //

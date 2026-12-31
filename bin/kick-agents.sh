@@ -791,9 +791,15 @@ _ESCALATED_INLINE=""
 _DEFERRED_INLINE=""
 if [ -f "$_FAILING_FILE" ]; then
   _FAILING_INLINE=$(python3 -c "
-import json
+import json, re
 d = json.load(open('$_FAILING_FILE'))
+# Forward-merge sync/top-up heads (same shape as github.IsForwardMergeHead) are
+# never a repair target: squash-merging or rewriting one erases the source
+# line's ancestry (hivecommons/hive#29094).
+_FM = re.compile(r'sync/?-?v[0-9]+([.][0-9]+)*-to-v[0-9]+([.][0-9]+)*|^topup/')
 for p in d.get('ci_failing', []):
+    if _FM.search(p.get('head_ref') or ''):
+        continue
     # held: a held red PR is its author's to repair via the Go scheduler's
     # FIX-BEFORE-NEW block (hivecommons/hive#7438); this shared list must not
     # offer it to anyone else.
