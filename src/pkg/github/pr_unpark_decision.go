@@ -170,7 +170,7 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		result.Replies++
 		return true, nil
 	}
-	if asked.head != "" && isPRSendBackNote(candidate.GetBody(), command) && !review.SameHeadSHA(asked.head, head) {
+	if asked.head != "" && command.isPRSendBackNote() && !review.SameHeadSHA(asked.head, head) {
 		// A note needs no question, so one asked on an older head does not
 		// stop it: it binds to the live head as on a PR admitted by its label.
 		asked = prDecisionQuestion{}
@@ -192,7 +192,7 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	// The author's own hive takes the direction, as with "Send back with a note".
 	clanker := !selfAuthored && !adopted && c.prOpenedByClanker(issueLabelNames(pr.Labels), safeGetLogin(pr.GetUser()))
 	// A note goes back to its author whoever opened the PR, as a review does.
-	sendBack := clanker || (!selfAuthored && !adopted && isPRSendBackNote(candidate.GetBody(), command))
+	sendBack := clanker || (!selfAuthored && !adopted && command.isPRSendBackNote())
 	recordsDecision := command.Kind == unparkCommandDecision && head != "" && (selfAuthored || adopted || sendBack || prDecisionModeFor(command) == prDecisionApprove)
 	if recordsDecision {
 		// since is when the live head is known to have been the PR's head
@@ -740,7 +740,7 @@ func (c *Client) reconcileAnsweredPRDecision(ctx context.Context, displayRepo, o
 	// with the ToContributor semantics (no self-authorship, no adoption in
 	// the stage fact), so the instruction reaches the contributor's hive.
 	clanker := !selfAuthored && !adopted && c.prOpenedByClanker(issueLabelNames(pr.Labels), safeGetLogin(pr.GetUser()))
-	if !selfAuthored && !adopted && !clanker && !isPRSendBackNote(decision.GetBody(), cmd) {
+	if !selfAuthored && !adopted && !clanker && !cmd.isPRSendBackNote() {
 		return false, nil
 	}
 	actor := safeGetLogin(decision.GetUser())

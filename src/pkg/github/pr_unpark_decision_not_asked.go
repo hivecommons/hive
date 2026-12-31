@@ -15,13 +15,13 @@ import (
 // takePRNoteOrReplyNotAsked handles a PR the hive is asking nothing on. It
 // reports whether a trusted maintainer's `/hive note` waits there for
 // tryUnparkPullRequest to record (hivecommons/hive#29138); any other
-// `/hive decision` gets the reply of replyPRDecisionNotAsked. Comments are
+// `/hive decision` gets the reply of replyOrTakePRNote. Comments are
 // read only for a PR updated since cutoff.
 func (c *Client) takePRNoteOrReplyNotAsked(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) bool {
 	if issue.GetComments() == 0 || issue.GetUpdatedAt().Time.Before(cutoff) {
 		return false
 	}
-	replied, note, err := c.replyPRDecisionNotAsked(ctx, owner, repo, issue, cutoff, opts)
+	replied, note, err := c.replyOrTakePRNote(ctx, owner, repo, issue, cutoff, opts)
 	if replied || err != nil {
 		c.forgetUnparkRead(ctx, owner, repo, issue.GetNumber())
 	}
@@ -38,13 +38,11 @@ func (c *Client) takePRNoteOrReplyNotAsked(ctx context.Context, displayRepo, own
 	return note
 }
 
-// isPRSendBackNote reports whether body, parsed as cmd, is a `/hive note`
-// that asks for a change. A note that reads as an approval is not one: an
-// approval answers a question, so it is taken only where one is open.
-func isPRSendBackNote(body string, cmd unparkCommand) bool {
-	fields := strings.Fields(firstNonEmptyLine(body))
-	return cmd.Kind == unparkCommandDecision && len(fields) > 1 && strings.EqualFold(fields[1], string(unparkCommandNote)) &&
-		prDecisionModeFor(cmd) == prDecisionChangesRequested
+// isPRSendBackNote reports whether c is a `/hive note` that asks for a
+// change. A note that reads as an approval is not one: an approval answers a
+// question, so it is taken only where one is open.
+func (c unparkCommand) isPRSendBackNote() bool {
+	return c.Kind == unparkCommandDecision && c.note && prDecisionModeFor(c) == prDecisionChangesRequested
 }
 
 // renderPRNoteToAuthorReply is the reply for a `/hive note` recorded on a PR
@@ -58,7 +56,7 @@ func renderPRNoteToAuthorReply(actor, head, author, note string) string {
 		prDecisionHeadMarkerLine(head, prDecisionChangesRequested), actor, prHeadRef(head), who, strings.ReplaceAll(strings.TrimSpace(note), "\n", "\n> "))
 }
 
-// replyPRDecisionNotAsked answers a `/hive decision` on a PR the sweep reads
+// replyOrTakePRNote answers a `/hive decision` on a PR the sweep reads
 // none on: not at 085 or 070, and no review verdict asks a person about its
 // head (prOpenDecisionQuestion). A `/hive note` that asks for a change needs
 // no question: note is then true and tryUnparkPullRequest records it. For the
@@ -70,7 +68,7 @@ func renderPRNoteToAuthorReply(actor, head, author, note string) string {
 // (opts.TrustedMerger). Anyone else, a bot, an edited or older comment, or
 // a command an answered one supersedes gets no reply, as before. Only
 // `/hive decision` comments cost a permission lookup.
-func (c *Client) replyPRDecisionNotAsked(ctx context.Context, owner, repo string, issue *gh.Issue, cutoff time.Time, opts IssueUnparkSweepOptions) (replied, note bool, err error) {
+func (c *Client) replyOrTakePRNote(ctx context.Context, owner, repo string, issue *gh.Issue, cutoff time.Time, opts IssueUnparkSweepOptions) (replied, note bool, err error) {
 	if opts.TrustedMerger == nil {
 		return false, false, nil
 	}
@@ -117,7 +115,7 @@ func (c *Client) replyPRDecisionNotAsked(ctx context.Context, owner, repo string
 		if !allowed {
 			continue
 		}
-		if opts.HumanChangeRequests != nil && isPRSendBackNote(cm.GetBody(), cmd) {
+		if opts.HumanChangeRequests != nil && cmd.isPRSendBackNote() {
 			return false, true, nil
 		}
 		labels := issueLabelNames(issue.Labels)
@@ -152,7 +150,7 @@ func prDecisionCommentRecorded(store review.HumanChangeRequestStore, repo string
 	return found
 }
 
-// renderPRDecisionNotAskedReply is replyPRDecisionNotAsked's reply: nothing
+// renderPRDecisionNotAskedReply is replyOrTakePRNote's reply: nothing
 // was recorded, when `/hive decision` is read, and the levers that work on
 // the PR as it stands, in the help reply's words (renderPRHelpReplyFor).
 // stage is the PR's stage label, "" when it has none. verdictAsks is

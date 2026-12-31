@@ -184,6 +184,9 @@ type unparkCommand struct {
 	// park that named no recommendation and was handled as `/hive decision`
 	// (hivecommons/hive#23246).
 	treatedAsDecision bool
+	// note is true when the command was spelled `/hive note <text>`, which
+	// parses as the decision it names (hivecommons/hive#29138).
+	note bool
 }
 
 // decisionApprovalWordPunct is the trailing punctuation an approving word
@@ -1942,7 +1945,7 @@ func parseUnparkCommand(body string) (unparkCommand, bool) {
 		if decision == "" {
 			return unparkCommand{}, false
 		}
-		return unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decisionText(body, decision)}, true
+		return unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decisionText(body, decision), note: true}, true
 	case string(unparkCommandClose):
 		// `/hive close [note]` closes the item (hivecommons/hive#27697);
 		// the note, when present, is carried to the close reply.

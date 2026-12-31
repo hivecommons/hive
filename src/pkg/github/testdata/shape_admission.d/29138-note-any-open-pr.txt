@@ -1,7 +1,7 @@
 root-files +1
 pr_unpark_decision_not_asked.go is the not-asked half of the `/hive note`
 handling (hivecommons/hive#29138): takePRNoteOrReplyNotAsked and
-replyPRDecisionNotAsked are Client methods over the unexported unpark-sweep
+replyOrTakePRNote are Client methods over the unexported unpark-sweep
 state (unparkComments, answeredUnparkCommentIDs, commenterMayUnpark,
 postUnparkReply), so a subpackage could only hold them behind an interface
 around Client. The split also keeps pr_unpark_decision.go under the

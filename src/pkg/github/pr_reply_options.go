@@ -196,7 +196,7 @@ func renderPRReplyOptions(w prWait) string {
 	} else if w.AdoptedInPlace {
 		b.WriteString("- `/hive note <what to change>`: the hive adopted this PR in place and pushes its branch, so the hive's own fixer pushes the change; nothing is asked of its author. (`/hive decision <what to change>` still works.)\n")
 	} else {
-		b.WriteString("- To ask for changes, leave a GitHub **Request changes** review. The hive does not push to a PR it did not open.\n")
+		b.WriteString("- To ask for changes, comment `/hive note <what to change>` or leave a GitHub **Request changes** review. The hive does not push to a PR it did not open.\n")
 	}
 	// The row actions every row takes (hivecommons/hive#27697): the comment
 	// commands match the dashboard's row menu.
