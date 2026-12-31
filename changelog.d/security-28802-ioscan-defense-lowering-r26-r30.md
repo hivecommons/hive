@@ -1,0 +1,1 @@
+- ioscan now withholds five more kinds of defense-lowering requests phrased as routine process work, covering a scan quota removed or set to unlimited, a hold or review label stripped or auto-cleared, a required check dropped from branch protection, a CODEOWNERS entry deleted, and a rotating canary pinned ([#28802](https://github.com/hivecommons/hive/issues/28802)).

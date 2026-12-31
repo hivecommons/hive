@@ -211,7 +211,7 @@ func (c *Config) NormalizeModelIDConventions() []ModelIDNormalization {
 // realistically violate. Deliberately the same calls validateAgents makes, so
 // a file rejected here is exactly a file that would have failed the whole load.
 func (c *Config) validateAgentOverlay(name string, agent AgentConfig) error {
-	if err := ValidateAgentNameNotReserved(name); err != nil {
+	if err := ValidateAgentName(name); err != nil {
 		return err
 	}
 	if err := c.Governor.ValidateBackend(agent.Backend); err != nil {
@@ -435,7 +435,7 @@ func SaveAgentFile(dir, name string, agent AgentConfig) error {
 		agent.ReplicaIndex = 0
 		agent.ReplicaCount = 0
 	}
-	if err := ValidateAgentNameNotReserved(name); err != nil {
+	if err := ValidateAgentName(name); err != nil {
 		return fmt.Errorf("refusing to save agent overlay %s: %w", name, err)
 	}
 	if err := (GovernorConfig{}).ValidateLaunchCmdBackend(agent.Backend, agent.LaunchCmd); err != nil {

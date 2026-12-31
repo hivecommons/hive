@@ -346,7 +346,7 @@ const acmmOrgMergeQueueGolden = "**Summary:** Add one of the paths listed below 
 	"### Do not change\n" +
 	"\n" +
 	"- **Existing files.** This issue adds new files only: do not edit, rename or delete any file already in the repository.\n" +
-	"- **Anything under `.github/workflows/`.** Agents cannot push workflow changes, and a workflow change alters what CI runs.\n" +
+	"- **Anything under `.github/workflows/`.** Agents may not be able to push workflow changes on this hive, so do not add or change a workflow; where an accepted path is a workflow, that path is not available here. A workflow change also alters what CI runs.\n" +
 	"- **Other files from the ACMM pattern list.** Add only one of them.\n" +
 	"\n" +
 	"### Check\n" +

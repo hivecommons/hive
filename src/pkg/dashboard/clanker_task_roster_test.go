@@ -256,6 +256,9 @@ func TestClankerRosterBothReadsRoleAndTaskRowsInOnePass(t *testing.T) {
 func TestClankerRosterFeedsTheScaleHistory(t *testing.T) {
 	s := rosterTestServer(t)
 	s.flow.agentScale.Path = filepath.Join(t.TempDir(), "scale.json")
+	// The roster read saves in the background; the cleanup runs before the
+	// temp folder is removed (cleanups are LIFO), so the save cannot race it.
+	t.Cleanup(func() { s.flow.agentScale.SaveAndWait() })
 	now := time.Now()
 	taskRelay(s, "conn-a", "alice", "c-alice", now, now)
 	rosterRelay(s, "conn-scanner", "scanner", now)

@@ -856,6 +856,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// How producers are spread over the repositories (hivecommons/hive#28991).
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
+	// Hive News (#28901). Registered last so the api-reference citations stay put.
+	registerHiveNewsRoutes(s)
+	s.mux.HandleFunc("PUT /api/config/governor/producer-repo-weighting", s.handleProducerRepoWeightingPut)
 }
 
 var (

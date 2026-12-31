@@ -68,6 +68,9 @@ type PullRequestApprovalEvent struct {
 	// request store as the head-scoped answer the merge lanes and the stage
 	// engine honour (PullRequestApprovalOptions.HumanChangeRequests).
 	Recorded bool
+	// LandsWithTrain is true when the approval put the pull request in line
+	// for a merge train.
+	LandsWithTrain bool
 	// NeedsHumanLifted is true when the PR's `needs-human` label was taken
 	// off by this approval.
 	NeedsHumanLifted bool
@@ -697,6 +700,11 @@ func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, n
 	if event.Recorded {
 		event.Stage = c.applyPRDecisionStage(ctx, owner, name, number, head, actor, prDecisionApprove, selfAuthored, false)
 		c.logPRDecision(full, number, head, actor, prDecisionApprove, event.Stage, false)
+	}
+	// Before the commands and the labels, which another merger acts on
+	// (hivecommons/hive#28920).
+	if event.Recorded {
+		event.LandsWithTrain = c.AdmitToTrain(ctx, full, number)
 	}
 	prowRejected, err := c.prowRejectedHiveCommands(ctx, owner, name, number)
 	if err != nil {

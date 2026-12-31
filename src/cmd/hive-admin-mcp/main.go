@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultTimeout  = 15 * time.Second
-	acmmTimeout     = 55 * time.Second // evaluation and batch filing can make multiple tracker calls
+	acmmTimeout     = 55 * time.Second // evaluation can make multiple tracker calls
 	skewTimeout     = 3 * time.Second
 	envHives        = "HIVE_ADMIN_MCP_HIVES"
 	envActiveHive   = "HIVE_ADMIN_MCP_ACTIVE"
@@ -123,6 +123,8 @@ type roster struct {
 	// own transport, so building one per call would discard the connection pool.
 	clients     map[string]*hivectl.Client
 	acmmClients map[string]*hivectl.Client
+	// acmmFilingClients wait for a whole batch of ACMM issues.
+	acmmFilingClients map[string]*hivectl.Client
 	// notice is the skew notice for the active hive, refreshed at startup and
 	// on select_hive; empty when builds match or either SHA is unknown.
 	notice string
@@ -348,7 +350,7 @@ func (p readProvider) ExecuteWrite(ctx context.Context, req adminmcp.WriteReques
 	if err := adminmcp.CheckRequestPath(req.Path); err != nil {
 		return nil, err
 	}
-	client, err := p.clientForCall(req.Path == adminmcp.ACMMIssuesPath)
+	client, err := p.clientForWrite(req.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -701,23 +703,39 @@ func (p readProvider) selectHive(ctx context.Context, req *mcp.CallToolRequest) 
 	return textResult(adminmcp.DataEnvelope{Data: map[string]any{"selected": true, "active_hive": selected.Name, "address": selected.Address}}, false)
 }
 
+// clientForWrite is the client for one confirmed write. Filing ACMM issues gets
+// the time the hive may need for the whole batch.
+func (p readProvider) clientForWrite(path string) (*hivectl.Client, error) {
+	if path != adminmcp.ACMMIssuesPath {
+		return p.clientForCall(false)
+	}
+	return p.clientWith(func(r *roster, h hiveConfig) (*hivectl.Client, error) {
+		return rosterClient(h, &r.acmmFilingClients, adminmcp.ACMMFilingTimeout)
+	})
+}
+
 func (p readProvider) clientForCall(acmm bool) (*hivectl.Client, error) {
+	return p.clientWith(func(r *roster, h hiveConfig) (*hivectl.Client, error) {
+		if acmm {
+			return rosterClient(h, &r.acmmClients, acmmTimeout)
+		}
+		return r.clientLocked(h)
+	})
+}
+
+// clientWith calls pick, with the roster locked, for the hive a write is bound
+// to or the active one.
+func (p readProvider) clientWith(pick func(*roster, hiveConfig) (*hivectl.Client, error)) (*hivectl.Client, error) {
 	r := p.roster
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var h hiveConfig
 	if p.writeHive != nil {
-		h = *p.writeHive
-	} else {
-		if len(r.hives) == 0 || r.active < 0 || r.active >= len(r.hives) {
-			return nil, errors.New("no active hive selected")
-		}
-		h = r.hives[r.active]
+		return pick(r, *p.writeHive)
 	}
-	if acmm {
-		return rosterClient(h, &r.acmmClients, acmmTimeout)
+	if len(r.hives) == 0 || r.active < 0 || r.active >= len(r.hives) {
+		return nil, errors.New("no active hive selected")
 	}
-	return r.clientLocked(h)
+	return pick(r, r.hives[r.active])
 }
 
 func (r *roster) activeClient() (*hivectl.Client, hiveConfig, error) {
