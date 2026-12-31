@@ -340,8 +340,8 @@
        lane's clock for the head: it must sit unchanged for window_s before
        the hive merges it. One clock serves 095 (admitted, soaking) and a
        trust-blocked head at 060/080 that sits through the same window.
-       Older payloads fall back to merge_gate.soak_until /
-       soak_remaining_seconds. Static text only — no spinner. */
+       Older payloads fall back to merge_gate.soak_until. Static text only —
+       no spinner. */
     // Pure: the clock for a row, or null when it is not soaking.
     //   until / started / windowS / head — from the payload
     //   restarted — the clock's head is not the row's head: a push
@@ -355,8 +355,7 @@
       if (soak && soak.until) {
         until = Date.parse(soak.until); windowS = Number(soak.window_s) || 0; head = String(soak.head_sha || ''); started = soak.started_at ? Date.parse(soak.started_at) : 0; fromSoak = true;
       } else {
-        const soakSec = Number(mg.soak_remaining_seconds) || Number(src && src.soak_remaining_seconds) || Number(item && item.soak_remaining_seconds) || 0;
-        until = mg.soak_until ? Date.parse(mg.soak_until) : (soakSec > 0 ? nowMs + soakSec * 1000 : 0);
+        until = mg.soak_until ? Date.parse(mg.soak_until) : 0;
       }
       if (!(until > 0)) return null;
       const rowHead = String((src && src.head) || (item && item.head) || '');

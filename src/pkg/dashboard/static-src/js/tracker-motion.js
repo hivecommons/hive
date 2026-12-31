@@ -398,6 +398,10 @@
         if (n.textContent !== t) n.textContent = t;
       }
       if (typeof stageTrackerGateCountdownSync === 'function') stageTrackerGateCountdownSync(el, nowMs);
+      // The 095 captions' page-computed countdown rides the same tick: a
+      // 304 answers no body, so nothing else moves those words between
+      // payloads (hivecommons/hive#28840).
+      if (typeof stageTrackerSoakCaptionSync === 'function') stageTrackerSoakCaptionSync(el, nowMs);
       if (typeof stageTrackerNoteSync === 'function') stageTrackerNoteSync(el, nowMs);
     }
     let _stageTrackerCueTimer = null;

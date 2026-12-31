@@ -126,12 +126,19 @@ func (m *Manager) sendKick(name, message, trigger string) error {
 	return m.SendKickWithSource(name, message, trigger)
 }
 
-func (m *Manager) SendKickWithSource(name string, message string, source string) (err error) {
+func (m *Manager) SendKickWithSource(name string, message string, source string) error {
+	return m.SendKickWithContext(context.Background(), name, message, source)
+}
+
+// SendKickWithContext is SendKickWithSource with the caller's context, so the
+// agent.send_kick span is a child of the caller's span (for the governor,
+// governor.kick) instead of an anonymous root (#28931). The context only
+// carries trace identity; it does not cancel the delivery.
+func (m *Manager) SendKickWithContext(ctx context.Context, name string, message string, source string) (err error) {
 	// Agent-kick span. No-op with zero export cost when tracing is disabled
-	// (the default). SendKick has no context parameter, so this span roots at
-	// Background; it still captures the kick leg of the governor→agent
-	// lifecycle. Ended before delivery bookkeeping via defer.
-	_, span := m.startSpan(context.Background(), "agent.send_kick")
+	// (the default). Callers without a context get a root span via
+	// SendKickWithSource. Ended before delivery bookkeeping via defer.
+	_, span := m.startSpan(ctx, "agent.send_kick")
 	defer span.End()
 
 	// Kick duration/outcome metrics; role stays kickRoleUnknown until the

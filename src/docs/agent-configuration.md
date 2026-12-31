@@ -1457,7 +1457,16 @@ A configured list replaces the default, and `clanker_cadence_classes: []` turns 
 
 **Turns are recorded durably.** The hive keeps each role's last turn (started, finished, status, issues filed, who ran it) in `role-turns.json` in the contributors data directory, next to the other Clanker ledgers, so the answer is the same after a restart. An unreadable ledger starts empty: the cost is one early turn per role, never a refused one.
 
-**Issues per turn.** The governor has no per-mode cap on issues per turn. It paces how often a turn runs; `HIVE_PRODUCER_MAX_ISSUES` on the job stays the cap on how much one turn files.
+**Issues per turn.** The governor has no per-mode cap on issues per turn. It paces how often a turn runs. For a scheduled one-shot turn (`bin/producer-entrypoint.sh`), the cap on how much one turn files is the LOWER of the hive's `governor.producer_max_issues` (with its per-role override `governor.producer_max_issues_by_role`) and the job's own `HIVE_PRODUCER_MAX_ISSUES`, so whoever runs the machine keeps the final say ([#28748](https://github.com/hivecommons/hive/issues/28748)). The hive's number travels on the `producer-allowed` answer every scheduled turn already asks, as `producer_max_issues`; the worker uses its own number alone when the hive states none (the field is absent), which is also what a hive older than the field answers. The hive's own producer agents get the same number in their kick. A produce turn run on the cadence lane instead (a lane-worker Deployment, [the cadence lane](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)) does not ask `producer-allowed`: that turn is capped by the worker's own `HIVE_PRODUCER_MAX_ISSUES` alone, and the hive's number does not reach it — set the Deployment's own variable to cap lane turns. While the hive states a number, the worker autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone and says so in its log, so two controllers never steer the same knob. Unset means today's behaviour; an explicit `0` is refused at load, because unset already means "the hive states no number":
+
+```yaml
+governor:
+  producer_max_issues: 3
+  producer_max_issues_by_role:
+    scanner: 1
+```
+
+A role with no per-role entry reads the global number. A per-role entry replaces the global for that role — it may raise the cap above the global as well as lower it — and with no global set, a role without an entry has no hive-stated cap at all. Role names in the per-role map are matched case-insensitively (`Quality` and `quality` name the same role), so two spellings of one role are refused at load.
 
 **In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m (busy mode) · next 15:30`), `paused by governor (surge mode)`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. While a scheduled turn runs it has a row of its own (`producing for 2m`, or `producing on hive for 2m` when its worker names the repository it focuses on), named after its worker once that reports the start, and the role line counts it (`1 producing · 1 idle`); a turn that never reports its end is dropped after 50 minutes, one the worker never confirmed after 10. Under it, `last turn 18:45: filed 1 issue, opened 1 pull request` says what the role's last finished turn came to; the hover names those items and the opened row links them, when the worker named them. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `kicked_at`, `last_turn`, `last_finished_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
 
@@ -1482,7 +1491,7 @@ governor:
     interval_s: 14400  # minimum spacing between suggestions (4h)
 ```
 
-With a merge, open-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
+With a merge, in-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
 
 Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
 
