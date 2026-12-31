@@ -345,6 +345,13 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case it.noChangeWait == noChangeWaitRunning || it.noChangeWait == noChangeWaitRerun:
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, it.noChangeWait
 		out.Deadline, out.Then = recheckAt(), "the hive looks at it again"
+	case author != "" && stageTrackerTakeoverRefused(it) != "":
+		// The engine refuses this fork's takeover on every pass while the
+		// guard stands, so the row names the guard and promises nothing
+		// (hivecommons/hive#29176).
+		out.State, out.Owner = prWaitStuck, prWaitOwnerPerson
+		out.For = stageTrackerTakeoverRefused(it).Words()
+		out.Then = "nothing: the hive does not take it over while that stands"
 	case author != "" && it.AuthorKind != authorKindHive && it.Adoption != nil && it.Adoption.BlockedBy != "" && !it.takeoverDue:
 		// The engine holds the adoption on this head, and the lane offers
 		// the row to no worker (an offered row never reaches this case):

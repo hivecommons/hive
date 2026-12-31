@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -48,10 +49,15 @@ type claudeRawEntry struct {
 	AgentID          string `json:"agentId,omitempty"`
 	SessionID        string `json:"sessionId,omitempty"`
 	AttributionAgent string `json:"attributionAgent,omitempty"`
+
+	// RequestID is the API request that produced the record; with the message
+	// id it names one API message (see claudeSeenMessages).
+	RequestID string `json:"requestId,omitempty"`
 }
 
 // claudeMessagePayload is the nested message structure in Claude Code's JSONL.
 type claudeMessagePayload struct {
+	ID    string             `json:"id,omitempty"`
 	Model string             `json:"model,omitempty"`
 	Usage claudeUsagePayload `json:"usage,omitempty"`
 	Text  string             `json:"text,omitempty"`
@@ -64,6 +70,38 @@ type claudeUsagePayload struct {
 	OutputTokens             int64 `json:"output_tokens"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+}
+
+// claudeSeenMessages holds, per API message of one transcript, the usage
+// already counted for it. Claude Code writes one API message as several
+// records, one per content block, and repeats the message's usage on each, so
+// summing records counts the message several times (hivecommons/hive#26111).
+type claudeSeenMessages map[string]claudeUsagePayload
+
+// uncounted returns the part of u not yet counted for the message, and whether
+// the message was seen before. A repeat normally adds nothing; one that reports
+// more than an earlier record adds the difference, so the message ends at its
+// largest usage. A record without a message id cannot be matched and always
+// counts whole.
+func (seen claudeSeenMessages) uncounted(messageID, requestID string, u claudeUsagePayload) (claudeUsagePayload, bool) {
+	if messageID == "" {
+		return u, false
+	}
+	key := messageID + "\x00" + requestID
+	old, repeat := seen[key]
+	largest := claudeUsagePayload{
+		InputTokens:              max(old.InputTokens, u.InputTokens),
+		OutputTokens:             max(old.OutputTokens, u.OutputTokens),
+		CacheReadInputTokens:     max(old.CacheReadInputTokens, u.CacheReadInputTokens),
+		CacheCreationInputTokens: max(old.CacheCreationInputTokens, u.CacheCreationInputTokens),
+	}
+	seen[key] = largest
+	return claudeUsagePayload{
+		InputTokens:              largest.InputTokens - old.InputTokens,
+		OutputTokens:             largest.OutputTokens - old.OutputTokens,
+		CacheReadInputTokens:     largest.CacheReadInputTokens - old.CacheReadInputTokens,
+		CacheCreationInputTokens: largest.CacheCreationInputTokens - old.CacheCreationInputTokens,
+	}, repeat
 }
 
 const (
@@ -106,6 +144,7 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 	// otherwise sum away. It is additive — the summed fields are still the
 	// authoritative totals — and bounded by coalescing, not truncation.
 	var timeline usageTimeline
+	seen := claudeSeenMessages{}
 
 	// Subagent attribution state (subagent_attribution.go). Subagent records
 	// are still summed into the same totals as before; this only retains the
@@ -166,25 +205,28 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 			// Parse nested message payload for model and usage
 			entryTS := parseTimestampToUnixMilli(raw.Timestamp)
 			var msg claudeMessagePayload
+			repeat := false
 			if len(raw.Message) > 0 {
 				if err := json.Unmarshal(raw.Message, &msg); err == nil {
 					if msg.Model != "" && summary.Model == "" {
 						summary.Model = msg.Model
 					}
-					summary.InputTokens += msg.Usage.InputTokens
-					summary.OutputTokens += msg.Usage.OutputTokens
-					summary.CacheRead += msg.Usage.CacheReadInputTokens
-					summary.CacheCreate += msg.Usage.CacheCreationInputTokens
+					var usage claudeUsagePayload
+					usage, repeat = seen.uncounted(msg.ID, raw.RequestID, msg.Usage)
+					summary.InputTokens += usage.InputTokens
+					summary.OutputTokens += usage.OutputTokens
+					summary.CacheRead += usage.CacheReadInputTokens
+					summary.CacheCreate += usage.CacheCreationInputTokens
 					// Retain the same numbers at their own timestamp. This is
 					// the ONLY place the per-message time distribution exists;
 					// everything downstream is summed.
 					ev := UsageEvent{
 						TimestampMs: entryTS,
 						Model:       msg.Model,
-						Input:       msg.Usage.InputTokens,
-						Output:      msg.Usage.OutputTokens,
-						CacheRead:   msg.Usage.CacheReadInputTokens,
-						CacheCreate: msg.Usage.CacheCreationInputTokens,
+						Input:       usage.InputTokens,
+						Output:      usage.OutputTokens,
+						CacheRead:   usage.CacheReadInputTokens,
+						CacheCreate: usage.CacheCreationInputTokens,
 					}
 					timeline.add(ev)
 					if !noteSubagent(raw, ev) {
@@ -192,7 +234,9 @@ func parseClaudeSessionReader(r io.Reader, path string, agentDetector func(strin
 					}
 				}
 			}
-			summary.Messages++
+			if !repeat {
+				summary.Messages++
+			}
 			lastTimestamp = entryTS
 			if firstTimestamp == 0 {
 				firstTimestamp = lastTimestamp
@@ -370,6 +414,14 @@ func MergeAggregates(dst, src *AggregateSummary) {
 	dst.SessionCount = len(dst.Sessions)
 }
 
+// agentProjectDirPrefix is how Claude Code encodes /data/agents/ in a project
+// directory's name.
+const agentProjectDirPrefix = "-data-agents-"
+
+// claudeProjectDirRE matches the characters Claude Code replaces with "-" when
+// it names a project directory after a path.
+var claudeProjectDirRE = regexp.MustCompile(`[^a-z0-9-]`)
+
 // AgentFromTmuxEnv attempts to detect the agent name by checking if the session
 // file's parent directory path contains a known agent work directory pattern.
 // Agent work dirs follow the pattern /data/agents/<name>/, and Claude creates
@@ -383,10 +435,9 @@ func AgentFromTmuxEnv(filePath string) string {
 	baseLower := strings.ToLower(base)
 
 	// Check for -data-agents-<name> pattern in the project directory name
-	const agentDirPrefix = "-data-agents-"
-	idx := strings.Index(baseLower, agentDirPrefix)
+	idx := strings.Index(baseLower, agentProjectDirPrefix)
 	if idx >= 0 {
-		remainder := baseLower[idx+len(agentDirPrefix):]
+		remainder := baseLower[idx+len(agentProjectDirPrefix):]
 		// The agent name is the next path segment (until the next -)
 		parts := strings.SplitN(remainder, "-", 2)
 		if len(parts) > 0 && parts[0] != "" {
@@ -395,6 +446,28 @@ func AgentFromTmuxEnv(filePath string) string {
 	}
 
 	return ""
+}
+
+// agentFromProjectDir is AgentFromTmuxEnv for a caller that knows agent names.
+// The encoded directory name does not say where an agent's name ends ("/" and
+// "-" both become "-"), so AgentFromTmuxEnv stops at the first dash and reads
+// "scanner-2" as "scanner" and "ci-maintainer" as "ci" (hivecommons/hive#26111).
+// The longest known name the directory starts with wins; with none, the
+// first-dash reading stands.
+func agentFromProjectDir(filePath string, known ...string) string {
+	first := AgentFromTmuxEnv(filePath)
+	if first == "" {
+		return ""
+	}
+	_, rest, _ := strings.Cut(strings.ToLower(filepath.Base(filepath.Dir(filePath))), agentProjectDirPrefix)
+	best, bestLen := first, 0
+	for _, name := range known {
+		encoded := claudeProjectDirRE.ReplaceAllString(strings.ToLower(name), "-")
+		if len(encoded) > bestLen && (rest == encoded || strings.HasPrefix(rest, encoded+"-")) {
+			best, bestLen = name, len(encoded)
+		}
+	}
+	return best
 }
 
 // HiveAgentDetector creates an agent detector that first checks the file path
@@ -416,7 +489,7 @@ func HiveAgentDetector(filePath string) func(string) string {
 // session started from another agent's work dir is attributed there).
 func treeAgentDetector(filePath, defaultAgent string) func(string) string {
 	return func(string) string {
-		if agent := AgentFromTmuxEnv(filePath); agent != "" {
+		if agent := agentFromProjectDir(filePath, defaultAgent); agent != "" {
 			return agent
 		}
 		return defaultAgent

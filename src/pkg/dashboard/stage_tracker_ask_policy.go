@@ -34,17 +34,14 @@ const (
 	// seen; the row is left as it is.
 	conflictRuleRuleAsksUndrawn = "rule-asks-but-nothing-to-press"
 	// conflictRulePassedWithoutGreenCI: the row read "Review · passed", or
-	// offered an approval, without positive knowledge that the checks on its
-	// current head are green: they are running, red, missing, stale or
-	// another head's. Under enforce the row reads CI, red or checking and
-	// offers no approval (hivecommons/hive#27736). Expected to be zero.
+	// offered an approval, while the checks on its current head are not known
+	// to be green (hivecommons/hive#27736). Expected to be zero.
 	conflictRulePassedWithoutGreenCI = "passed-without-green-ci"
 )
 
 // simpleFactChecking is the fact of a pull request whose checks on the
-// current head are not known: not passed, not red, not running. It is also
-// the one word a not-current row's chevron carries after its stage name
-// (stage_tracker_freshness.go, hivecommons/hive#27710): "CI · checking".
+// current head are not known, and the word a not-current row's chevron carries
+// after its stage name (hivecommons/hive#27710): "CI · checking".
 const simpleFactChecking = "checking"
 
 // simpleFactStuckHive is the fact of a row in the stuck state: the hive's
@@ -80,6 +77,8 @@ type StageTrackerOutcome struct {
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the request for a re-review while a person’s review stands.
 	Temporary bool `json:"temporary,omitempty"`
+	// Listed marks a plain "Waiting for you" that is on the waiting list.
+	Listed bool `json:"listed,omitempty"`
 	// ownerWait is the kind of a plain "Waiting for you".
 	ownerWait askpolicy.OwnerWaitKind
 }
@@ -90,7 +89,7 @@ func stageTrackerOutcomeOf(o askpolicy.Outcome) *StageTrackerOutcome {
 		out.Ask, out.RunApproval, out.Temporary = string(o.Ask.Kind), o.Ask.RunApproval, o.Ask.Temporary
 	}
 	if o.Wait != nil {
-		out.ownerWait = o.Wait.Kind
+		out.ownerWait, out.Listed = o.Wait.Kind, o.Wait.Listed
 	}
 	if o.Step != nil {
 		out.Step = string(o.Step.Kind)
@@ -532,7 +531,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			f.ReviewOwnerQuestion = stageTrackerOwnerQuestion(review.Blocker)
 		}
 	}
-	f.OwnerApproved = stageTrackerOwnerApproved(it)
+	f.OwnerApproved, f.MergeHeld = stageTrackerOwnerApproved(it), stageTrackerTakeoverStep(it)
 	f.Superseded = stageTrackerSupersededAsks(it)
 	if reason := strings.TrimSpace(it.HumanMergeReason); reason != "" {
 		f = askpolicy.ApplyReason(f, reason)
@@ -665,8 +664,7 @@ func stageTrackerSharedCIIncident(it StageTrackerItem) int {
 // failure a row waits on (hivecommons/hive#27772): the [shared-ci] tracker
 // the head is deferred to, and, when the tracker's own row carries an open
 // pull request covering it, that fix pull request too — "#12, fix in #15".
-// "" when the row is not deferred to a tracker; a tracker with no row here,
-// or no open pull request, is named by its number alone.
+// "" when the row is not deferred to a tracker.
 func stageTrackerSharedCIFixRef(it StageTrackerItem, items []StageTrackerItem) string {
 	incident := stageTrackerSharedCIIncident(it)
 	if incident <= 0 {

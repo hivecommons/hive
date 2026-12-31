@@ -41,9 +41,9 @@ import (
 //   - any non-zero exit, oversize output or parse failure fails the whole
 //     source: no partial success.
 //
-// Attribution: ccusage's projectPath is fed through AgentFromTmuxEnv, the same
-// path-based Hive detector the Claude scanner uses, so per-agent accounting
-// survives the parser swap. Costs are validated as part of the JSON shape but
+// Attribution: ccusage's projectPath is mapped to an agent by
+// ccusageAttribution, which knows the hive's agent names and the owner of the
+// tree being read, so per-agent accounting survives the parser swap. Costs are validated as part of the JSON shape but
 // not carried: Hive's pricing layer keeps native-versus-estimated labeling
 // until cutover decides how ccusage prices are labeled.
 type ccusageSource struct {
@@ -183,7 +183,7 @@ func (s *ccusageSource) Scan() (*AggregateSummary, error) {
 	if err := s.checkVersion(ctx, env); err != nil {
 		return nil, err
 	}
-	return s.report(ctx, env, s.exec)
+	return s.report(ctx, env, ccusageAttribution{}, s.exec)
 }
 
 // runner is the function that executes a program: runCCUsage outside tests.
@@ -216,7 +216,7 @@ func (s *ccusageSource) checkVersion(ctx context.Context, env []string) error {
 }
 
 // report runs one session report through invoke and parses it.
-func (s *ccusageSource) report(ctx context.Context, env []string, invoke func(ctx context.Context, args, env []string, limit int) ([]byte, error)) (*AggregateSummary, error) {
+func (s *ccusageSource) report(ctx context.Context, env []string, who ccusageAttribution, invoke func(ctx context.Context, args, env []string, limit int) ([]byte, error)) (*AggregateSummary, error) {
 	now := s.now
 	if now == nil {
 		now = time.Now
@@ -230,7 +230,7 @@ func (s *ccusageSource) report(ctx context.Context, env []string, invoke func(ct
 	if err != nil {
 		return nil, fmt.Errorf("ccusage %s: %w: %w", s.backend, errCCUsageUnparseable, err)
 	}
-	return ccusageAggregate(sessions, s.backend), nil
+	return ccusageAggregate(sessions, s.backend, who), nil
 }
 
 var (
@@ -515,18 +515,32 @@ func ccusageTime(v string) (int64, error) {
 	return t.UnixMilli(), nil
 }
 
-// ccusageProjectAgent maps a ccusage projectPath to a Hive agent through the
-// path-based detector the Claude scanner uses. ccusage reports Claude project
-// paths in Claude's encoded form ("-data-agents-scanner"); a plain path
-// ("/data/agents/scanner") is encoded the same way first. Unattributed usage
-// is "unknown", as in DefaultAgentDetector.
-func ccusageProjectAgent(projectPath string) string {
-	if projectPath == "" {
-		return "unknown"
-	}
-	encoded := strings.ReplaceAll(filepath.ToSlash(projectPath), "/", "-")
-	if agent := AgentFromTmuxEnv(filepath.Join(encoded, "session.jsonl")); agent != "" {
+// ccusageAttribution is what a run knows about whose usage it reads.
+type ccusageAttribution struct {
+	// owner is the agent whose tree is read, "" for a shared one.
+	owner string
+	// known are the agent names the hive has session trees for.
+	known []string
+}
+
+// agent maps a ccusage projectPath to a Hive agent the way the Claude scanner
+// attributes a transcript. ccusage reports Claude project paths in Claude's
+// encoded form ("-data-agents-scanner-2"), read against the known names; a
+// plain path ("/data/agents/scanner-2") names the agent exactly. A path naming
+// no agent is the tree owner's; without an owner it is "unknown", as in
+// DefaultAgentDetector.
+func (a ccusageAttribution) agent(projectPath string) string {
+	if agent := detectAgentFromCwd(filepath.ToSlash(projectPath)); agent != "" {
 		return agent
+	}
+	if projectPath != "" {
+		known := append([]string{a.owner}, a.known...)
+		if agent := agentFromProjectDir(filepath.Join(projectPath, "session.jsonl"), known...); agent != "" {
+			return agent
+		}
+	}
+	if a.owner != "" {
+		return a.owner
 	}
 	return "unknown"
 }
@@ -536,7 +550,7 @@ func ccusageProjectAgent(projectPath string) string {
 // totals stay exact; its ID is suffixed with the model so MergeAggregates
 // keeps every part. TotalTokens is the sum of the four counts, matching the
 // Hive scanners, so a parallel-run diff compares like with like.
-func ccusageAggregate(sessions []ccusageSession, backend string) *AggregateSummary {
+func ccusageAggregate(sessions []ccusageSession, backend string, who ccusageAttribution) *AggregateSummary {
 	agg := &AggregateSummary{
 		ByAgent:       make(map[string]int64),
 		ByModel:       make(map[string]int64),
@@ -545,7 +559,7 @@ func ccusageAggregate(sessions []ccusageSession, backend string) *AggregateSumma
 	}
 	var rows []SessionSummary
 	for _, sess := range sessions {
-		agent := ccusageProjectAgent(sess.ProjectPath)
+		agent := who.agent(sess.ProjectPath)
 		for _, m := range sess.Models {
 			id := sess.SessionID
 			if len(sess.Models) > 1 {

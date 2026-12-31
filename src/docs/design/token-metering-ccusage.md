@@ -23,7 +23,7 @@ narrower than backend selection. `CLIBackends` lists thirteen CLI backends on `v
 session scans for Claude, Copilot, and Bob only
 (`src/pkg/tokens/collector.go:319`, `src/pkg/tokens/collector.go:329`,
 `src/pkg/tokens/collector.go:339`). Those scanners are
-`ScanClaudeSessionsWithPathDetection` (`src/pkg/tokens/claude_scanner.go:431`),
+`ScanClaudeSessionsWithPathDetection` (`src/pkg/tokens/claude_scanner.go:504`),
 `ScanCopilotSessions` (`src/pkg/tokens/copilot_scanner.go:131`), and
 `ScanBobSessions` / `ScanBobSessionsWithLogger`
 (`src/pkg/tokens/bob_scanner.go:101`, `src/pkg/tokens/bob_scanner.go:101`).
