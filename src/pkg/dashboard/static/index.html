@@ -11687,6 +11687,11 @@ function sectionSizeMigrateLegacy() {
       <a href="#settings/project.description">Describe this hive for contributors</a>
       <span>Add one line to help people decide whether to contribute to your hive.</span>
     </p>
+    <p id="experiment-lab-off" class="hive-description-prompt" role="status" hidden>
+      <button type="button" data-ux-tier="beginner" class="hv-btn btn-icon btn-sm" data-action="experimentLabOffDismiss" aria-label="Dismiss" title="Dismiss">✕</button>
+      <span>The Experiment Lab section is switched off.</span>
+      <a href="#settings/dashboard.experiment_lab">Turn it on in Settings</a>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -19531,7 +19536,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
-      if (dashboardFeatureSectionHidden(section)) return;
+      if (dashboardFeatureSectionHidden(section)) {
+        if (section === 'nous-section' && window._lastStatus) experimentLabOffLine(true);
+        return;
+      }
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
       // A skin (basic-view's only-view) or the experience layer may hide this
       // destination. The sidebar entry is still shown, so a click is an explicit
@@ -19568,8 +19576,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof hfOnNavigate === 'function') hfOnNavigate(section);
     }
 
+    // A link to the Experiment Lab while its switch (dashboard.experiment_lab)
+    // is off gets a line that says so (hivecommons/hive#28946). The address is
+    // read here, before the layout rewrites it and before the status that
+    // carries the switch has come.
+    function experimentLabInAddress() { return /^#(section-)?nous-section(\?|$)/.test(location.hash); }
+    let _experimentLabAsked = experimentLabInAddress();
+    function experimentLabOffLine(show) {
+      const line = document.getElementById('experiment-lab-off');
+      if (line) line.hidden = !show;
+    }
+    function experimentLabOffDismiss() { experimentLabOffLine(false); }
+
     function applyDashboardFeatureVisibility() {
       const experimentOn = experimentLabEnabled();
+      if (experimentOn) experimentLabOffLine(false);
+      else if (_experimentLabAsked || experimentLabInAddress()) experimentLabOffLine(true);
+      _experimentLabAsked = false;
       document.querySelectorAll('[data-feature="experiment_lab"]').forEach(el => {
         if (experimentOn) {
           el.hidden = false;
@@ -19585,7 +19608,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const panel = document.getElementById('nous-panel');
         if (panel) panel.innerHTML = '';
         _nousCache = null;
-        if (location.hash === '#nous-section' || location.hash === '#section-nous-section') {
+        if (experimentLabInAddress()) {
           history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
         }
       } else {
@@ -87282,6 +87305,7 @@ function burnAreaChart() {
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
@@ -98206,7 +98230,7 @@ function burnAreaChart() {
     const SETTINGS_SEARCH_STATIC_HITS = [
       { tab: 'General', section: 'Governor', label: 'Maturity Level', key: 'acmm_level', text: 'ACMM maturity level agent packs advisory fully autonomous' },
       { tab: 'General', section: 'Governor', label: 'Description', key: 'project.description', text: 'hive description summary one line hub listing what this hive works on project.description' },
-      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab (nous)', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab nous dashboard feature experimental planner sidebar section' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Show Experiment Lab in the left menu', key: 'dashboard.experiment_lab', text: 'experiment_lab hide show left menu Experiment Lab nous dashboard feature experimental planner sidebar section' },
       { tab: 'Features', section: 'Experimental', label: 'Nous / Experiment Lab', key: 'nous.dispatcher', text: 'nous experiment lab experimenter dispatcher inline sdk gate poll fetch allowlist artifact repository branch path sync interval nous.dispatcher nous.gate_poll_seconds nous.fetch_allowlist nous.artifact_repo.repo nous.artifact_repo.branch nous.artifact_repo.path nous.artifact_repo.sync_interval_seconds observations budget nous.observations.enabled nous.observations.max_per_week' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
       { tab: 'Logging', section: 'Logging', label: 'Read scan bound (MB)', key: 'governor.logging.read_scan_max_mb', text: 'log read scan bound megabytes admin mcp log_read cursor' },
@@ -100903,7 +100927,7 @@ function burnAreaChart() {
           '<div class="config-field"><label>Port ' + yamlHint('dashboard.port') + '</label><input type="number" min="1" max="65535" value="' + esc(String(dash.port || 3001)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="port" data-arg-types="s,s,N"><div class="config-help">Requires restart.</div></div>' +
           '<div class="config-field"><label>Agent poll interval (seconds) ' + yamlHint('dashboard.agent_poll_interval_s') + '</label><input type="number" min="1" value="' + esc(String(dash.agent_poll_interval_s || 0)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="agent_poll_interval_s" data-arg-types="s,s,N"></div>' +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Show Experiment Lab in the left menu ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the Experiment Lab (nous) section and its menu entry within a few seconds, without a reload. Off by default. Switching it off hides both and keeps the data.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
         renderGovDashboardForagerLaunch(dash) +

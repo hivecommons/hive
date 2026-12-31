@@ -2029,6 +2029,38 @@ func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+// #28949: the App installation's suspension fails the open-PR guard's listing
+// under the guard's own message, which open_pr_guard_listing_failed keyword-
+// owns, so the feed's credential gate used to skip the suspended-installation
+// check and the transport-drop grouping filed the suspension as
+// github_fetch_transient. It must land under the one local-only credentials
+// condition every call site shares (#27498); a plain transport drop on the
+// same message stays a transient fetch.
+func TestOpenPRGuardSuspendedInstallationReportsAsCredentialsRejected(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const suspended = `listing open PRs linking cc-deck/cc-deck#13: listing open PRs for supersession sweep in cc-deck/cc-deck: Get "https://api.github.com/repos/cc-deck/cc-deck/pulls?per_page=100&state=open": getting app token: creating installation token: POST https://api.github.com/app/installations/155109481/access_tokens: 403 This installation has been suspended []`
+	logger.Warn("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+		"repo", "cc-deck/cc-deck", "issue", 13, "reason", "open-pr-listing-failed", "error", errors.New(suspended))
+	if len(*seen) != 1 {
+		t.Fatalf("observed = %+v, want one", *seen)
+	}
+	if got := (*seen)[0]; got.class != fleetreport.ClassGitHubCredentialsRejected ||
+		got.key != fleetreport.LogFedKeyPrefix+githubInstallationSuspendedKey {
+		t.Fatalf("observed = %+v, want class %q key %q", got,
+			fleetreport.ClassGitHubCredentialsRejected, githubInstallationSuspendedKey)
+	}
+	if !strings.Contains(out.String(), "could not list open PRs") {
+		t.Fatalf("local log lost warning: %s", out.String())
+	}
+	logger.Warn("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+		"repo", "cc-deck/cc-deck", "issue", 13, "reason", "open-pr-listing-failed",
+		"error", `Get "https://api.github.com/repos/cc-deck/cc-deck/pulls?state=open": dial tcp: read: network is unreachable`)
+	if len(*seen) != 2 || (*seen)[1].class != fleetreport.ClassGitHubFetchTransient ||
+		(*seen)[1].key != fleetreport.LogFedKeyPrefix+"open pr guard transport drop" {
+		t.Fatalf("transport drop = %+v, want a transient fetch", *seen)
+	}
+}
+
 func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const detail = `website: list PRs: listing open PRs for supersession sweep in projectbluefin/website: Get "https://api.github.com/repos/projectbluefin/website/pulls?per_page=100&state=open": github pacing: slot would miss request deadline: context deadline exceeded`
