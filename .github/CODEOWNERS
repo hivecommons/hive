@@ -20,9 +20,13 @@ src/scripts/check-suid-contract.sh   @clubanderson @hanthor @Danathar
 # gosec HIGH gate: since #28988 the baseline, the script and the wiring test
 # are extracted from the base branch's pinned commit, so a PR can no longer
 # exempt itself — but an edit that lands through review then judges every
-# later PR, which is exactly when an owner must see it
+# later PR, which is exactly when an owner must see it. Since #29013 the
+# scope selection runs from the pinned commit too: it decides what the scan
+# visits.
 .github/gosec-high-baseline.json                         @clubanderson @hanthor @Danathar
 .github/scripts/gosec-high-gate.py                       @clubanderson @hanthor @Danathar
+.github/scripts/gosec-scope.sh                           @clubanderson @hanthor @Danathar
+.github/scripts/affected-go-packages.sh                  @clubanderson @hanthor @Danathar
 .github/scripts/test-gosec-high-gate.py                  @clubanderson @hanthor @Danathar
 .github/scripts/test-gosec-high-gate-trusted-tree.py     @clubanderson @hanthor @Danathar
 

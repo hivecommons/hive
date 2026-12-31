@@ -507,8 +507,13 @@ governor's own snapshot every ~15 minutes:
   every fork PR by design. It also skips a check whose failure annotation says
   the red is that PR's own: `PR state, not a CI failure` (held, draft, head or
   base moved) or `not a shared CI incident` (a provider verdict), the two
-  phrases `hive-baseline-check.sh` excuses. The dashboard's shared-CI wait
-  skips the same checks.
+  phrases `hive-baseline-check.sh` excuses. A credit line in the PR's own
+  commit messages is skipped the same way and needs no annotation
+  (hivecommons/hive#29016): the AI credit check fails only for that, and a
+  squash sign-off check failing on it is read from the branch's commits
+  during CI enrichment (`ai_credit_line_checks`), so however many PRs fail
+  it, no `[shared-ci]` issue is opened or joined for it. The dashboard's
+  shared-CI wait skips the same checks.
 - For each check, the largest group must reach `min_prs` (default 3, the same
   threshold the baseline helper uses). The signature is the check's first
   failure message in the annotations, lower-cased and with each run of
@@ -522,7 +527,11 @@ governor's own snapshot every ~15 minutes:
   every PR failing that check, whatever error it prints. So does a check
   that is red on the PRs' base branch (`BaseRedChecks`), with one red PR
   enough: the base's own red run proves the failure is shared
-  (hivecommons/hive#27774).
+  (hivecommons/hive#27774). The tracker body says the base branch is red
+  only when a run of the check there was read (the tip rule's
+  `base_red_run_checks`); the signature and derived rules mark a check base
+  red without reading any run, and for those the body says no run was read
+  instead (hivecommons/hive#29016).
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
@@ -553,7 +562,11 @@ governor's own snapshot every ~15 minutes:
   as a marker would hold it, through the same open / awaiting-rerun /
   rerun-stamped rules — so the PRs a tracker lists stay out of the repair
   lists and the tracker stays the one fix task, without waiting for an
-  agent to stamp markers (few ever were). A check the pass folded into an
+  agent to stamp markers (few ever were). A failing check a credit line in
+  the PR's own commit messages causes never counts as covered: only a
+  rewrite of them, by whoever owns the branch, clears it, so the PR stays
+  with its author and its row names that person (hivecommons/hive#29016).
+  A check the pass folded into an
   owned tracker (above) is covered by it too, for the listed PRs that share
   that check's failure. A PR that closes the tracker (the
   fix itself) is never held on it, and an incident an agent or a person
