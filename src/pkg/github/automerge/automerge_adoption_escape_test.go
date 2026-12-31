@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -721,7 +722,7 @@ func TestAdoptedSignoffStallAskAgreesWithWorkflowFence(t *testing.T) {
 					entry = c
 				}
 			}
-			if manual := strings.Contains(entry, "a maintainer must review and merge this PR manually"); entry == "" || manual == release || strings.Contains(entry, "releases the CI workflow-file fence") != release {
+			if manual := strings.Contains(entry, "a maintainer must review and merge this PR manually"); entry == "" || manual == release || strings.Contains(entry, "releases the workflow-path fence (it holds "+prstage.FencedFileList+")") != release {
 				t.Fatalf("085 entry comment disagrees with the stall note (release=%v):\n%s", release, entry)
 			}
 		})
