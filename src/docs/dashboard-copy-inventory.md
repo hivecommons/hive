@@ -1582,6 +1582,21 @@ The *Start a fix* button beside the sentence, while the base branch fails its ch
 - *filing [shared-ci] tracking issues is switched off (shared_ci_issues.enabled: false)* (the endpoint's refusal while the switch is off, shown beside the button)
 - *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
 
+Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
+Each hour can also be sent as the notification *Hive: the last hour* ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Settings → Notifications → *Hourly flow summary* decides when it is sent:
+
+- *Off*
+- *Every hour*
+- *Only an hour under the merge target*
+
+- *15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.*
+- *16:00 to 17:00 UTC: 31 merged, over the target of 30. Average 18.2 per hour.*
+  (an hour over the upper target; *on target* says neither)
+- *The base branch was failing its checks.* (added to an hour's entry when it applies)
+- *The forge request budget was used up.* (same)
+- *The hive restarted.* (same)
+
 Loading and failure messages:
 
 - *Reading the numbers…*
@@ -1592,7 +1607,7 @@ It says *change* for a pull request or a merge request, so it reads the same on 
 New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
 
 ### The Flow card's upgrade words
 

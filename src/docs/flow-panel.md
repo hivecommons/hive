@@ -190,6 +190,22 @@ The card measures against the same target, and with the same published-image rul
 **Request upgrade** waits until the last upgrade that landed is at least six hours old — a fixed window the panel is built with, not a setting — because every restart makes the readings unreliable for about 20 minutes.
 It is the panel's one suggestion: it never shows while the sentence names another problem, and pressing it asks `POST /api/self-upgrade`, the same endpoint the version menu's upgrade uses.
 
+## Hour by hour
+
+Details also has one entry for each of the last 24 hours, newest first ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+The hive writes it from the numbers the panel shows, at the first reading after the hour ends. No model writes it.
+
+> 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.
+
+- "Under the target" is said in those words when the hour merged less than `merges_per_hour_min`, and "over the target" when it merged more than `merges_per_hour_max`. An hour at or between the targets says "on target", and one with no merge target in force says neither.
+- The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written. An hour whose only reading came from a board still stale or restoring says nothing about open work: the count is held rather than written as 0, as the panel holds its numbers for the same states.
+- An hour in which the hive restarted says "The hive restarted." An hour in which the base branch failed its checks, or the forge request budget was used up (the API budget in critical mode), names that too, even if it cleared before the hour ended.
+- Each hour is written once. The entries are kept in `/data/flow-history.json` for as long as the rest of the flow history (48 hours), so a restart neither loses nor repeats one.
+- What changed in the hour, such as a cadence moved by the owner, is not in the entry yet.
+
+The entry can also be sent through the [notification channels](notifications.md#hourly-flow-summary) that are set up.
+That is off by default, and set in **Settings → Notifications**, not on the card.
+
 ## Targets
 
 You do not have to set any. An empty box uses the default it shows. Only the owner can change them.

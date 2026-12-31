@@ -939,6 +939,13 @@ type StatusPayload struct {
 	// sidebar pill and the Hive activity monitor all count (open_items.go).
 	OpenItems        FrontendOpenItems         `json:"openItems"`
 	OverviewCoverage *FrontendOverviewCoverage `json:"overviewCoverage,omitempty"`
+	// PerRepoCoverage is the org-wide quality-coverage map: one row per
+	// watched repo with its measured coverage against the configured floor
+	// (HIVE_PER_REPO_COVERAGE_TARGET, 85% by default), the last-measured
+	// date and its source. Repos with no readable measurement
+	// carry status "unknown" and no coverage figure — the UI renders those
+	// as "no coverage reporting" (per_repo_coverage.go).
+	PerRepoCoverage map[string]FrontendPerRepoCoverage `json:"perRepoCoverage,omitempty"`
 	// LabelPresets are the built-in label-filter presets the Projects cards'
 	// faceted filter offers (hivecommons/hive#12172). Served rather than
 	// hard-coded in the page so the "Needs human" preset is the same
@@ -1202,16 +1209,8 @@ type FrontendInception struct {
 	Answers   map[string]string        `json:"answers,omitempty"`
 }
 
-type FrontendOverviewCoverage struct {
-	Coverage int    `json:"coverage"`
-	Target   int    `json:"target"`
-	Source   string `json:"source"`
-	Repo     string `json:"repo,omitempty"`
-	// Status names the badge's degraded state ("unknown", "stale" or
-	// "unreadable") when the badge could be read but carried no coverage
-	// percentage (#28644). Empty means Coverage holds a real reading.
-	Status string `json:"status,omitempty"`
-}
+// FrontendOverviewCoverage and FrontendPerRepoCoverage — the coverage
+// payload types — live in coverage_payload.go beside their builders.
 
 type FrontendOverviewTotals struct {
 	Issues FrontendOverviewTotal `json:"issues"`

@@ -1238,9 +1238,12 @@ func (b *boot) wireBootClosures() {
 			// The board asks the merge lanes' own rule who is trusted, so it
 			// never calls a trusted author an outsider (hivecommons/hive#28236).
 			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
-			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			// The Flow panel's hourly summary, when the owner asks for it in
+			// Settings → Notifications (hivecommons/hive#28750).
+			FlowSummaryNotify: b.flowSummaryNotify(),
+			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},
@@ -8939,22 +8942,6 @@ func agentReasoningEffort(cfg *config.Config, agentName string) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
-}
-
-func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {
-	return inference.ResolveWatsonxGateway(&cfg.Governor.AgentRuntimeGovernorConfig)
-}
-
-func resolveGatewayAuth(gw *config.GatewayConfig, agentName, backend string, logger *slog.Logger) (string, map[string]string) {
-	return inference.ResolveGatewayAuth(gw, agentName, backend, logger)
-}
-
-func superviseLocalLiteLLM(ctx context.Context, logger *slog.Logger) {
-	inference.SuperviseLocalLiteLLM(ctx, logger)
-}
-
-func litellmLocalProxyURL() string {
-	return inference.LocalLiteLLMProxyURL()
 }
 
 func envOrDefault(key, fallback string) string {
