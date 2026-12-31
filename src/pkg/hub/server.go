@@ -1538,6 +1538,10 @@ type HubServer struct {
 	// spokeProxyAuthMu. See handleSaaSAuthCheck / spokeProxyAuthToken.
 	spokeProxyAuthCache map[string]spokeProxyAuthEntry
 	spokeProxyAuthMu    sync.Mutex
+	// spokeProxyAuthLoads holds each hive's in-flight token read, so
+	// concurrent callers share one kubectl exec (hivecommons/hive#28839).
+	// Guarded by spokeProxyAuthMu; created on first use.
+	spokeProxyAuthLoads map[string]*spokeProxyAuthLoad
 	// spokeProxyAuthUnresolvedLogged throttles the auth-check's "token could
 	// not be resolved" warning to once per hive per spokeProxyAuthCacheTTL.
 	// Guarded by spokeProxyAuthMu.

@@ -51,6 +51,12 @@
 //     Go record's queue_ms (the hive's process) or nowhere the logs can see
 //     (the network between gateway and hive), which is exactly what the
 //     join is for.
+//   - upstream_ms, queue_ms and app_ms (hivecommons/hive#28839), on a request
+//     forwarded to the Go API: upstream_ms from sending it upstream to the
+//     answer's headers coming back, and the Go API's own queue;dur and
+//     app;dur read from that answer's Server-Timing, so one record splits a
+//     slow request between this proxy, the hop to the Go API, the hive's
+//     process and the handler. slow_requests.js keeps the slowest of them.
 //
 // Websocket upgrades bypass Express entirely (Node routes them to the
 // server's 'upgrade' handler), so that handler records them through the same
@@ -117,6 +123,9 @@ export function createRequestLogger(opts = {}) {
   const emit = opts.emit || ((line) => console.log(line));
   const now = opts.now || Date.now;
   const newId = opts.newId || newRequestId;
+  // onRecord sees every finished record (server.js feeds the slow-request
+  // recorder); it must never throw into a request.
+  const onRecord = opts.onRecord || null;
 
   function write(req, status, auth, startMs, id, extra = {}) {
     const end = now();
@@ -136,7 +145,13 @@ export function createRequestLogger(opts = {}) {
     // forwarded, so an old record's shape is unchanged.
     if (Number.isFinite(extra.acceptMs)) rec.accept_ms = extra.acceptMs;
     if (Number.isFinite(extra.forwardMs)) rec.forward_ms = extra.forwardMs;
+    if (Number.isFinite(extra.upstreamMs)) rec.upstream_ms = extra.upstreamMs;
+    if (Number.isFinite(extra.queueMs)) rec.queue_ms = extra.queueMs;
+    if (Number.isFinite(extra.appMs)) rec.app_ms = extra.appMs;
     emit(JSON.stringify(rec));
+    if (onRecord) {
+      try { onRecord(rec); } catch { /* the record is already written */ }
+    }
   }
 
   return {
@@ -168,6 +183,13 @@ export function createRequestLogger(opts = {}) {
           // server.js stamps req.hiveForwardAt when it hands the request to
           // the Go API; measured from this middleware's start.
           forwardMs: Number.isFinite(req.hiveForwardAt) ? req.hiveForwardAt - start : undefined,
+          // server.js stamps req.hiveUpstreamAt and req.hiveUpstreamTiming
+          // when the Go API's answer headers arrive.
+          upstreamMs: Number.isFinite(req.hiveUpstreamAt) && Number.isFinite(req.hiveForwardAt)
+            ? req.hiveUpstreamAt - req.hiveForwardAt
+            : undefined,
+          queueMs: req.hiveUpstreamTiming && req.hiveUpstreamTiming.queueMs,
+          appMs: req.hiveUpstreamTiming && req.hiveUpstreamTiming.appMs,
         });
       };
       res.on('finish', () => record());
