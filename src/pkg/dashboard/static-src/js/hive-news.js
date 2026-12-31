@@ -83,8 +83,11 @@
     // is missing or broken is removed and the drawn picture shows, with
     // nothing moving (hivecommons/hive#28915). The page only ever asks the
     // hive for its own copy.
+    // The file and day patterns mirror hivenews.ImageFileName
+    // (pkg/hivenews/images.go) and hivenews.DateLayout (pkg/hivenews/hivenews.go).
+    // A photo names its own day when it is shown outside its edition.
     function hiveNewsPhoto(story) {
-      const p = story.photo, day = _hiveNews.day;
+      const p = story.photo, day = (p && p.day) || _hiveNews.day;
       if (!p || !/^[0-9a-f]{32}\.(png|jpg|gif|webp)$/.test(p.file || '') || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return '';
       return '<img class="news-photo" src="/api/news/' + day.split('-').join('/') + '/image/' + p.file + '" alt="' + esc(p.alt) + '" loading="lazy" decoding="async">';
     }

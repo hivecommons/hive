@@ -204,7 +204,7 @@ func hiveNewsPickedWindow(q url.Values, now time.Time, loc *time.Location) (star
 
 // hiveNewsOnDemandHandler builds an edition for a window the reader picked.
 // Nothing is stored.
-func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
+func hiveNewsOnDemandHandler(s *Server, store *hivenews.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)
 		if !set.Enabled {
@@ -233,6 +233,9 @@ func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
 		}
 		// The reader picks a window, but the page is the same one, so the
 		// edition carries its pictures like a published one (#28912).
+		if store != nil {
+			store.Borrow(&e)
+		}
 		resp := hiveNewsOnDemandResponse{Edition: *e.Illustrated(), RecordShort: true}
 		// Since lists newest first, so the last entry is the oldest merge.
 		if record := s.mergedLedger().Since(time.Time{}, now); len(record) > 0 {
@@ -269,7 +272,7 @@ func registerHiveNewsRoutes(s *Server) {
 	settings := hiveNewsSettingsHandler(s)
 	s.mux.HandleFunc("GET "+hiveNewsConfigPath, settings)
 	s.mux.HandleFunc("PUT "+hiveNewsConfigPath, settings)
-	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s))
+	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s, store))
 	s.mux.HandleFunc("GET /api/news", func(w http.ResponseWriter, _ *http.Request) {
 		set := hiveNewsSettings(s)
 		var cfg *config.Config
@@ -468,15 +471,8 @@ func hiveNewsImageSource(s *Server) hivenews.ImageSource {
 			}
 			return out, err
 		},
-		Get: hivenews.HTTPGet(func(u *url.URL) bool { return forge.GitHubImageHost(u) || githubImageRedirectHost(u) }),
+		Get: hivenews.HTTPGet(forge.GitHubImageFetchHost),
 	}
-}
-
-// githubImageRedirectHost is where GitHub sends an attachment download: its
-// own storage hosts, reached only by a redirect from a listed address.
-func githubImageRedirectHost(u *url.URL) bool {
-	h := strings.ToLower(u.Hostname())
-	return h == "objects.githubusercontent.com" || h == "private-user-images.githubusercontent.com"
 }
 
 // collectHiveNews reads the window from the hive's own records: merges from

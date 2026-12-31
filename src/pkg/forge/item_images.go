@@ -81,6 +81,9 @@ func ExtractImages(body string, host func(*url.URL) bool) []ImageRef {
 
 // GitHubImageHost accepts the addresses GitHub serves attachments from.
 func GitHubImageHost(u *url.URL) bool {
+	if !httpsPort(u) {
+		return false
+	}
 	h := strings.ToLower(u.Hostname())
 	switch {
 	case h == "github.com":
@@ -89,6 +92,30 @@ func GitHubImageHost(u *url.URL) bool {
 		return true
 	}
 	return false
+}
+
+// GitHubImageDownloadHost accepts the addresses GitHub sends an attachment
+// download to: its own storage hosts, reached by a redirect from a listed
+// address.
+func GitHubImageDownloadHost(u *url.URL) bool {
+	if !httpsPort(u) {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "objects.githubusercontent.com" || h == "private-user-images.githubusercontent.com"
+}
+
+// GitHubImageFetchHost accepts every address a picture may be downloaded
+// from: the listed ones and where they redirect to.
+func GitHubImageFetchHost(u *url.URL) bool {
+	return GitHubImageHost(u) || GitHubImageDownloadHost(u)
+}
+
+// httpsPort reports whether u names no port, or the https one. The host
+// checks use Hostname, which leaves the port out.
+func httpsPort(u *url.URL) bool {
+	p := u.Port()
+	return p == "" || p == "443"
 }
 
 type gitHubItemImages struct{ client *github.Client }

@@ -66882,8 +66882,11 @@ function burnAreaChart() {
     // is missing or broken is removed and the drawn picture shows, with
     // nothing moving (hivecommons/hive#28915). The page only ever asks the
     // hive for its own copy.
+    // The file and day patterns mirror hivenews.ImageFileName
+    // (pkg/hivenews/images.go) and hivenews.DateLayout (pkg/hivenews/hivenews.go).
+    // A photo names its own day when it is shown outside its edition.
     function hiveNewsPhoto(story) {
-      const p = story.photo, day = _hiveNews.day;
+      const p = story.photo, day = (p && p.day) || _hiveNews.day;
       if (!p || !/^[0-9a-f]{32}\.(png|jpg|gif|webp)$/.test(p.file || '') || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return '';
       return '<img class="news-photo" src="/api/news/' + day.split('-').join('/') + '/image/' + p.file + '" alt="' + esc(p.alt) + '" loading="lazy" decoding="async">';
     }
@@ -67356,7 +67359,7 @@ function burnAreaChart() {
       const link = one ? hiveNewsHref(items[0].url) : '';
       const name = one ? 'Open #' + items[0].number + ' in ' + hiveNewsShortRepo(items[0].repo) : '';
       return '<article class="news-story" tabindex="0" aria-posinset="' + place + '" aria-setsize="-1" aria-labelledby="' + id + '" data-news-card="' + esc(card.key) + '">'
-        + (card.picture || '')
+        + '<div class="news-pic">' + (card.picture || '') + hiveNewsPhoto({ photo: card.photo }) + '</div>'
         + '<p class="news-kicker"><span>' + esc(card.theme_title) + '</span><span>' + esc(repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0])) + '</span>'
         + (card.private ? HIVE_NEWS_PRIVATE : '')
         + (one ? '<span>' + esc(HIVE_NEWS_STATES[items[0].state] || items[0].state) + '</span>' : '')

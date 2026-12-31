@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,6 +31,59 @@ type Photo struct {
 	Repo string `json:"repo"`
 	// Number is the item the picture is from.
 	Number int `json:"number"`
+	// Day is the edition whose folder holds the copy. It is empty in a stored
+	// edition, which is its own day, and set where a copy is shown outside
+	// its edition: on a feed card or in an on-demand edition.
+	Day string `json:"day,omitempty"`
+}
+
+// borrowLookback is how many editions an on-demand edition looks through for
+// copies it can show.
+const borrowLookback = 60
+
+// Borrow gives the stories of an edition that is not stored (an on-demand one)
+// the copies already kept for the same items by stored editions. Nothing is
+// fetched, so a reader's request never reaches the code host.
+func (s *Store) Borrow(e *Edition) {
+	if e == nil || len(e.Stories) == 0 {
+		return
+	}
+	archive, err := s.Archive()
+	if err != nil {
+		return
+	}
+	// Items of the window are told in editions of the days around it.
+	from := e.Start.UTC().AddDate(0, 0, -2).Format(DateLayout)
+	if len(archive) > borrowLookback {
+		archive = archive[:borrowLookback]
+	}
+	stories := append([]Story(nil), e.Stories...)
+	for _, line := range archive {
+		if line.Date < from {
+			break
+		}
+		stored, err := s.Get(line.Date)
+		if err != nil {
+			continue
+		}
+		for _, sp := range stored.Stories {
+			if sp.Photo == nil {
+				continue
+			}
+			for i := range stories {
+				if stories[i].Photo == nil && hasItem(stories[i], sp.Photo.Repo, sp.Photo.Number) {
+					p := *sp.Photo
+					p.Day = line.Date
+					stories[i].Photo = &p
+				}
+			}
+		}
+	}
+	e.Stories = stories
+}
+
+func hasItem(s Story, repo string, number int) bool {
+	return slices.ContainsFunc(s.Items, func(it Item) bool { return it.Number == number && strings.EqualFold(it.Repo, repo) })
 }
 
 // ImageLimits are the owner's bounds on the copies. A zero PerEdition turns
