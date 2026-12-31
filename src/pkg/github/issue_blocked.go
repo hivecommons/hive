@@ -19,9 +19,12 @@ package github
 // tracked PR merges or closes. The issue form, `<!-- hive:blocked-on
 // issue=owner/repo#N -->`, names an issue the block waits on instead (a
 // contributor's blocked verdict on another repository's work); the sweep
-// lifts that label once the issue closes and never as marker-less. A blocker
-// issue closed as a duplicate of, or replaced by, an issue that is still
-// open moves the block to that issue instead (blocked_successor.go).
+// lifts that label once the issue closes and never as marker-less — unless
+// the blocker is the issue's own parent, which closes only after the issue
+// itself does: that block ends once a pull request that belongs to the parent
+// has merged after it began (issue_blocked_parent.go, hivecommons/hive#29166).
+// A blocker issue closed as a duplicate of, or replaced by, an issue that is
+// still open moves the block to that issue instead (blocked_successor.go).
 //
 // A blocked issue with no tracked PR may instead carry a deadline,
 // `<!-- hive:recheck-after <RFC3339> -->` (hivecommons/hive#13310): the
@@ -467,119 +470,6 @@ const blockedSweepCommentLookups = 40
 // blockedSweepNow is the sweep's clock for recheck-after deadlines; tests
 // override it.
 var blockedSweepNow = time.Now
-
-// reviewBacklogBaseProbe answers, once per filing pass, whether a finding's
-// evidence file exists on the reviewed PR's base branch. The PR is fetched
-// lazily; a fetch failure disables the probe for the pass (the finding files
-// as it always did) rather than guessing.
-type reviewBacklogBaseProbe struct {
-	c       *Client
-	repo    string
-	pr      int
-	loaded  bool
-	baseRef string
-	// author and headRef come from the same fetch, for
-	// DependencyBotPR.
-	author  string
-	headRef string
-	exists  map[string]bool
-}
-
-func (c *Client) newReviewBacklogBaseProbe(repo string, pr int) *reviewBacklogBaseProbe {
-	return &reviewBacklogBaseProbe{c: c, repo: repo, pr: pr, exists: map[string]bool{}}
-}
-
-// BaseRef returns the PR's base branch, "" when it could not be read.
-func (p *reviewBacklogBaseProbe) BaseRef(ctx context.Context) string {
-	if p == nil || p.c == nil || p.c.client == nil {
-		return ""
-	}
-	p.load(ctx)
-	return p.baseRef
-}
-
-// DependencyBotPR reports whether the PR is a dependency bot's
-// (DependencyBotBranch): the bot rewrites its branch on each run, so the
-// hive never fixes it there. False when the PR could not be read.
-func (p *reviewBacklogBaseProbe) DependencyBotPR(ctx context.Context) bool {
-	if p == nil || p.c == nil || p.c.client == nil {
-		return false
-	}
-	p.load(ctx)
-	return DependencyBotBranch(p.headRef, p.author)
-}
-
-// load fetches the PR once per pass; a failure leaves every field empty.
-func (p *reviewBacklogBaseProbe) load(ctx context.Context) {
-	if p.loaded {
-		return
-	}
-	p.loaded = true
-	owner, name := p.c.splitRepo(p.repo)
-	pr, _, err := p.c.client.PullRequests.Get(ctx, owner, name, p.pr)
-	if err == nil && pr != nil {
-		p.baseRef = strings.TrimSpace(pr.GetBase().GetRef())
-		p.author = strings.TrimSpace(pr.GetUser().GetLogin())
-		p.headRef = strings.TrimSpace(pr.GetHead().GetRef())
-	}
-}
-
-// FileMissingOnBase reports true only when the probe can say for certain the
-// file does not exist on the base branch. That alone does not prove the PR
-// introduces it: the caller must also see the path among the PR's changed
-// files before parking the finding on the PR (hivecommons/hive#21224). Any
-// uncertainty (no base ref, lookup error, empty path) reports false.
-func (p *reviewBacklogBaseProbe) FileMissingOnBase(ctx context.Context, file string) bool {
-	file = strings.TrimSpace(file)
-	if file == "" {
-		return false
-	}
-	base := p.BaseRef(ctx)
-	if base == "" {
-		return false
-	}
-	if exists, ok := p.exists[file]; ok {
-		return !exists
-	}
-	owner, name := p.c.splitRepo(p.repo)
-	exists, err := p.c.PathExistsAtRef(ctx, owner, name, file, base)
-	if err != nil {
-		return false
-	}
-	p.exists[file] = exists
-	return !exists
-}
-
-// blockedBacklogLabels returns the filing labels for a blocked finding: the
-// configured set plus `blocked`, minus `help wanted`.
-func blockedBacklogLabels(labels []string) []string {
-	out := make([]string, 0, len(labels)+1)
-	for _, l := range labels {
-		if strings.EqualFold(strings.TrimSpace(l), helpWantedLabel) {
-			continue
-		}
-		out = append(out, l)
-	}
-	return appendLabelOnce(out, BlockedLabel)
-}
-
-// blockedBacklogNote is the body section that parks a review-backlog finding
-// on the PR that introduces its evidence.
-func blockedBacklogNote(repo string, pr int, file, baseRef string) string {
-	var b strings.Builder
-	b.WriteString(BlockedOnMarker(repo, pr))
-	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** `%s` does not exist on `%s`; this finding tracks code the PR introduces, so there is nothing to ship until it lands. The hive lifts the `blocked` label when the PR merges or closes.\n\n", pr, strings.TrimSpace(file), baseRef)
-	return b.String()
-}
-
-// notInRepoBacklogNote is the body section that explains a finding whose cited
-// path is absent on the base branch and untouched by the reviewed PR: the path
-// is not part of this PR's change, so it cannot be code the PR introduces.
-func notInRepoBacklogNote(file, baseRef string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "\n**Cited path is not in this change.** `%s` does not exist on `%s`, and the PR does not change it, so this finding is not about code the PR adds. It may cite another repository's file or a mistyped path; confirm the evidence before working it. The item is not parked on the PR.\n\n", strings.TrimSpace(file), baseRef)
-	return b.String()
-}
 
 // BlockedIssueResult summarises one ReconcileBlockedIssues pass.
 type BlockedIssueResult struct {
@@ -1437,9 +1327,12 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 // reconcileBlockedOnIssue settles a block whose marker names an issue
 // (`<!-- hive:blocked-on issue=owner/repo#N -->`): once that issue is closed
 // the label comes off with one unblocked note; while it is open the block
-// stays and only `help wanted` is stripped. A contributor's blocked verdict
-// on another repository's work is not a marker-less defect: lifting it sent
-// projectbluefin/utah#10 and #855 back to triage, where contributor after
+// stays and only `help wanted` is stripped — unless the blocker is the issue's
+// own parent, which closes only after this issue does: that block ends once a
+// pull request that belongs to the parent has merged after it began
+// (liftBlockedOnOwnParent, hivecommons/hive#29166). A contributor's blocked
+// verdict on another repository's work is not a marker-less defect: lifting it
+// sent projectbluefin/utah#10 and #855 back to triage, where contributor after
 // contributor re-verified "still blocked" and re-applied it. A lookup error
 // is counted and leaves the block; a missing issue reads as open, so a
 // mistyped reference never lifts it. A transferred issue is not closed
@@ -1461,6 +1354,9 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 		return
 	}
 	if !closed {
+		if c.liftBlockedOnOwnParent(ctx, t, repo, number, res, logger) {
+			return
+		}
 		stripBlockedHelpWanted(ctx, c, t, res, logger)
 		return
 	}

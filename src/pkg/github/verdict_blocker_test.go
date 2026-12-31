@@ -120,7 +120,8 @@ func (f *verdictBlockerFake) server(t *testing.T) *httptest.Server {
 
 func TestRecordVerdictBlocker_OpenIssueLinksOnceByID(t *testing.T) {
 	f := &verdictBlockerFake{blockers: map[string]map[string]any{
-		"ublue-os/server#450": {"id": 987654, "number": 450, "state": "open"},
+		"ublue-os/server#450":          {"id": 987654, "number": 450, "state": "open"},
+		"projectbluefin/testsuite#975": {"id": 9750, "number": 975, "state": "open"},
 	}}
 	c := newTestClient(t, f.server(t), "projectbluefin", []string{"testsuite"})
 	ref := VerdictBlocker{Repo: "ublue-os/server", Number: 450}
@@ -198,6 +199,44 @@ func TestRecordVerdictBlocker_RejectsBadInput(t *testing.T) {
 	c := newTestClient(t, f.server(t), "o", []string{"r"})
 	if _, err := c.RecordVerdictBlocker(context.Background(), "o/r", 1, VerdictBlocker{Repo: "o/r", Number: 0}); err == nil {
 		t.Fatal("a zero blocker number must error")
+	}
+}
+
+// A relay's blocked verdict that names the issue's own parent must not become
+// a native "blocked by" link: the parent closes only after the issue itself
+// does, so nothing could ever lift it. The issue form of the blocked-on
+// marker goes on instead, which the blocked sweep ends once a pull request
+// that belongs to the parent merges (hivecommons/hive#29166).
+func TestRecordVerdictBlocker_OwnParentGetsMarkerNotLink(t *testing.T) {
+	f := &verdictBlockerFake{blockers: map[string]map[string]any{
+		"o/r#2": {"id": 22, "number": 2, "state": "open"},
+		"o/r#5": {"id": 55, "number": 5, "state": "open", "parent_issue_url": "https://api.github.com/repos/o/r/issues/2"},
+	}}
+	c := newTestClient(t, f.server(t), "o", []string{"r"})
+	ref := VerdictBlocker{Repo: "o/r", Number: 2}
+
+	got, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, ref)
+	if err != nil || got != VerdictBlockerMarked {
+		t.Fatalf("want marked, got %q err=%v", got, err)
+	}
+	if len(f.links) != 0 {
+		t.Fatalf("the parent must not be linked natively, links=%v", f.links)
+	}
+	if len(f.posted) != 1 {
+		t.Fatalf("one marker comment must be posted, got %v", f.posted)
+	}
+	if repo, issue, ok := parseBlockedOnIssueMarker(f.posted[0]); !ok || repo != "o/r" || issue != 2 {
+		t.Fatalf("the posted comment must parse as the issue form of the blocked-on marker, got %s#%d ok=%v:\n%s", repo, issue, ok, f.posted[0])
+	}
+
+	// Re-delivery: the marker is already on the issue, so nothing is written
+	// again — least of all a native link.
+	got, err = c.RecordVerdictBlocker(context.Background(), "o/r", 5, ref)
+	if err != nil || got != VerdictBlockerAlreadyMarked {
+		t.Fatalf("want already_marked, got %q err=%v", got, err)
+	}
+	if len(f.links) != 0 || len(f.posted) != 1 {
+		t.Fatalf("re-delivery must write nothing, links=%v posted=%v", f.links, f.posted)
 	}
 }
 
