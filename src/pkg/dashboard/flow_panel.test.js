@@ -370,6 +370,18 @@ test('Your turn says nothing before the hive sent it, and an empty list is a lis
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });
 
+test('the change log is in Details, newest first, and no heading without changes (#28750)', () => {
+  const changes = [
+    { at: '2026-12-30T15:20:00Z', what: 'scanner', from: '15m', to: '1h', by: 'hive', line: 'scanner from 15m to 1h, by the hive' },
+    { at: '2026-12-30T14:20:00Z', what: 'quality', from: '3h', to: '4h', by: 'owner', line: 'quality from 3h to 4h, by the owner' },
+  ];
+  const details = panel.view(answer({ changes })).details;
+  const at = details.indexOf('What changed, newest first:');
+  assert.ok(at >= 0, 'a heading before the changes');
+  assert.deepEqual(details.slice(at + 1), changes.map(c => c.line));
+  assert.ok(!panel.view(answer()).details.includes('What changed, newest first:'), 'no heading without changes');
+});
+
 test('the hourly summaries are in Details, newest first, and the card has no control for sending them (#28750)', () => {
   const hours = [
     { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },

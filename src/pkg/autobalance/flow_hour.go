@@ -40,8 +40,64 @@ type FlowHour struct {
 	Restarted bool `json:"restarted,omitempty"`
 	BaseRed   bool `json:"base_red,omitempty"`
 	BudgetOut bool `json:"budget_out,omitempty"`
+	// Changes are the cadence and flow-target changes saved inside the hour,
+	// oldest first; the entry says each in one line.
+	Changes []FlowChange `json:"changes,omitempty"`
 	// Line is the entry as written.
 	Line string `json:"line"`
+}
+
+// Who changed a cadence or a flow target, as the change log keeps it. The
+// settings are owner-only, so a person's change is the owner's.
+const (
+	FlowChangeByOwner = "owner"
+	FlowChangeByHive  = "hive"
+	FlowChangeByDrain = "drain"
+)
+
+// FlowChange is one change to a producer's cadence or to a flow target, written
+// where the setting is saved (hivecommons/hive#28750): what changed, from what
+// to what, who changed it and when. The hourly entry says it in one line, and
+// the Flow panel lists the changes under Details.
+type FlowChange struct {
+	// At is when the change was saved.
+	At time.Time `json:"at"`
+	// What is what changed: a producer's name, or a flow target's.
+	What string `json:"what"`
+	// From and To are the cadence or target before and after the change, ""
+	// for one not set.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// By is who changed it: FlowChangeByOwner, FlowChangeByHive (a suggestion
+	// the hive wrote and the owner applied) or FlowChangeByDrain (Drain mode
+	// pausing or restoring producers).
+	By string `json:"by"`
+	// Line is the change as the entry and Details say it, set when the change
+	// is recorded.
+	Line string `json:"line,omitempty"`
+}
+
+// SummarizeFlowChange writes one change, such as "quality from 3h to 4h, by
+// the owner".
+func SummarizeFlowChange(c FlowChange) string {
+	from, to := c.From, c.To
+	if from == "" {
+		from = "none"
+	}
+	if to == "" {
+		to = "none"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s from %s to %s, ", c.What, from, to)
+	switch c.By {
+	case FlowChangeByHive:
+		b.WriteString("by the hive")
+	case FlowChangeByDrain:
+		b.WriteString("by drain mode")
+	default:
+		b.WriteString("by the owner")
+	}
+	return b.String()
 }
 
 // Under reports whether the hour merged less than the target.
@@ -62,7 +118,9 @@ func flowHourStageNames(stage string) string {
 
 // SummarizeFlowHour writes the entry for one hour, such as "15:00 to 16:00
 // UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6
-// fewer than an hour ago. Limiting stage: review, 21 waiting."
+// fewer than an hour ago. Limiting stage: review, 21 waiting. Changed: quality
+// from 3h to 4h, by the owner." Every entry ends with the hour's changes, or
+// says nothing changed.
 func SummarizeFlowHour(h FlowHour) string {
 	start := h.Start.UTC()
 	var b strings.Builder
@@ -109,6 +167,19 @@ func SummarizeFlowHour(h FlowHour) string {
 	}
 	if h.BudgetOut {
 		b.WriteString(" The forge request budget was used up.")
+	}
+	switch len(h.Changes) {
+	case 0:
+		b.WriteString(" Nothing changed.")
+	default:
+		lines := make([]string, len(h.Changes))
+		for i, c := range h.Changes {
+			if c.Line == "" {
+				c.Line = SummarizeFlowChange(c)
+			}
+			lines[i] = c.Line
+		}
+		b.WriteString(" Changed: " + strings.Join(lines, "; ") + ".")
 	}
 	return b.String()
 }

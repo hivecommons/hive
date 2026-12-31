@@ -166,6 +166,9 @@ and when they reset; absent when the forge reports none,
 auto-balancer's suggestion, if any), `hours` (the hourly summaries of the
 last day, newest first, each entry with its `line` as written and the
 numbers it came from,
+[#28750](https://github.com/hivecommons/hive/issues/28750)), `changes`
+(the cadence and flow-target changes of the last day, newest first, each
+with its `line`, written where the setting is saved,
 [#28750](https://github.com/hivecommons/hive/issues/28750)), `your_turn`
 (the rows that ask a person, longest waiting first) and `upgrade` — the
 running build against

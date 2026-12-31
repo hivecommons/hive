@@ -195,13 +195,21 @@ It is the panel's one suggestion: it never shows while the sentence names anothe
 Details also has one entry for each of the last 24 hours, newest first ([#28750](https://github.com/hivecommons/hive/issues/28750)).
 The hive writes it from the numbers the panel shows, at the first reading after the hour ends. No model writes it.
 
-> 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.
+> 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting. Changed: quality from 3h to 4h, by the owner.
 
 - "Under the target" is said in those words when the hour merged less than `merges_per_hour_min`, and "over the target" when it merged more than `merges_per_hour_max`. An hour at or between the targets says "on target", and one with no merge target in force says neither.
 - The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written. An hour whose only reading came from a board still stale or restoring says nothing about open work: the count is held rather than written as 0, as the panel holds its numbers for the same states.
 - An hour in which the hive restarted says "The hive restarted." An hour in which the base branch failed its checks, or the forge request budget was used up (the API budget in critical mode), names that too, even if it cleared before the hour ended.
 - Each hour is written once. The entries are kept in `/data/flow-history.json` for as long as the rest of the flow history (48 hours), so a restart neither loses nor repeats one.
-- What changed in the hour, such as a cadence moved by the owner, is not in the entry yet.
+- Every entry ends with the hour's changes from the change log below, such as "Changed: quality from 3h to 4h, by the owner." Several changes are separated by semicolons, and an hour without one says "Nothing changed."
+
+## The change log
+
+Every change to a producer's cadence or to a flow target is written where the setting is saved, whoever made it: the owner in the cadence dialog or the Flow panel's targets, the hive when the owner applies a flow-balance suggestion, and drain mode pausing or restoring a producer.
+Each record says what changed, from what to what, who changed it and when: "quality from 3h to 4h, by the owner", "scanner from 15m to 1h, by the hive", "scanner from 1h to pause, by drain mode".
+A flow target says its own name and "none" for a value not set: "minimum merges per hour from none to 20, by the owner".
+The records are kept in `/data/flow-history.json` with the rest of the flow history (48 hours), listed under Details newest first, and drawn on by the hourly entry above.
+Applying a suggestion with one click, Undo and Auto are not part of this.
 
 The entry can also be sent through the [notification channels](notifications.md#hourly-flow-summary) that are set up.
 That is off by default, and set in **Settings → Notifications**, not on the card.

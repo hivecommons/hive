@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -326,6 +327,9 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 	gov := &s.deps.Config.Governor
 	prevCadences := deepCopyCadences(gov)
 	applied := 0
+	// applied changes with the cadence each replaced, for the change log.
+	type appliedChange struct{ agent, from, to string }
+	wrote := make([]appliedChange, 0, len(cur.Changes))
 	for _, c := range cur.Changes {
 		mode, ok := gov.Modes[c.Mode]
 		if !ok {
@@ -334,6 +338,7 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 		if mode.Cadences == nil {
 			mode.Cadences = map[string]config.Cadence{}
 		}
+		wrote = append(wrote, appliedChange{agent: c.Agent, from: string(mode.Cadences[c.Agent]), to: c.To})
 		mode.Cadences[c.Agent] = config.Cadence(c.To)
 		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
 		gov.Modes[c.Mode] = mode
@@ -345,6 +350,15 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 		s.logger.Error("failed to persist config after flow-balance apply", "error", err)
 		jsonError(w, "flow-balance changes not applied: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	// The hive's own change: the suggestion wrote it and the owner applied it.
+	now := time.Now().UTC()
+	for _, c := range wrote {
+		if c.from == c.to {
+			continue
+		}
+		s.flowHistory().NoteChange(autobalance.FlowChange{What: c.agent, From: c.from, To: c.to, By: autobalance.FlowChangeByHive}, now)
 	}
 
 	s.flowBalance.clearCurrent(time.Now().UTC(), cur.Fingerprint)
@@ -434,6 +448,9 @@ type StageTrackerFlowControl struct {
 	// Hours are the hourly summaries of the last day, newest first
 	// (hivecommons/hive#28750).
 	Hours []autobalance.FlowHour `json:"hours,omitempty"`
+	// Changes are the cadence and flow-target changes of the last day, newest
+	// first, written where the setting is saved (hivecommons/hive#28750).
+	Changes []autobalance.FlowChange `json:"changes,omitempty"`
 
 	// Upgrade is the running build against its target, and whether the panel's
 	// one Request upgrade button may show (hivecommons/hive#28744).
@@ -530,6 +547,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 			}
 			return n
 		})
+	out.Changes = s.flowHistory().Changes(now)
 	return out
 }
 
@@ -717,6 +735,9 @@ func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Req
 		jsonError(w, "flow settings not saved: "+err.Error(), status)
 		return
 	}
+	for _, c := range flowTargetChanges(prev.Targets, next.Targets) {
+		s.flowHistory().NoteChange(c, time.Now().UTC())
+	}
 	s.auditFromRequest(r, "config_flow_balance", auditDetail(detail...), "")
 	s.refreshAndPersist()
 	jsonResponse(w, map[string]any{"ok": true, "enabled": s.deps.Config.Governor.FlowBalanceEnabled(), "targets": fb.Targets, "average_since": fb.AverageSince})
@@ -725,4 +746,35 @@ func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Req
 // flowTargetsText is the targets in one audit value, 0 for one not set.
 func flowTargetsText(t config.FlowTargetsConfig) string {
 	return fmt.Sprintf("merges %d to %d per hour; in work %d; waiting for a person %d", t.MergesPerHourMin, t.MergesPerHourMax, t.InWorkMax, t.WaitingForPersonMax)
+}
+
+// flowTargetChanges lists what one targets save changed, in a fixed order, as
+// the change log keeps it (hivecommons/hive#28750).
+func flowTargetChanges(prev, next config.FlowTargetsConfig) []autobalance.FlowChange {
+	rows := []struct {
+		what     string
+		from, to int
+	}{
+		{"minimum merges per hour", prev.MergesPerHourMin, next.MergesPerHourMin},
+		{"maximum merges per hour", prev.MergesPerHourMax, next.MergesPerHourMax},
+		{"maximum in work", prev.InWorkMax, next.InWorkMax},
+		{"maximum waiting for a person", prev.WaitingForPersonMax, next.WaitingForPersonMax},
+	}
+	var out []autobalance.FlowChange
+	for _, r := range rows {
+		if r.from == r.to {
+			continue
+		}
+		out = append(out, autobalance.FlowChange{What: r.what, From: flowTargetValue(r.from), To: flowTargetValue(r.to), By: autobalance.FlowChangeByOwner})
+	}
+	return out
+}
+
+// flowTargetValue is one target's value as the change log says it, "none" for
+// one not set.
+func flowTargetValue(n int) string {
+	if n == 0 {
+		return "none"
+	}
+	return strconv.Itoa(n)
 }

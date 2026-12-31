@@ -1617,6 +1617,15 @@ Settings → Notifications → *Hourly flow summary* decides when it is sent:
 - *The base branch was failing its checks.* (added to an hour's entry when it applies)
 - *The forge request budget was used up.* (same)
 - *The hive restarted.* (same)
+- *Changed: quality from 3h to 4h, by the owner.* (the end of every hour's entry; several changes are separated by semicolons)
+- *Nothing changed.* (the end of an hour's entry without a change)
+
+Details also has *What changed, newest first:* and one line per change from `SummarizeFlowChange` ([#28750](https://github.com/hivecommons/hive/issues/28750)), written where the setting is saved:
+
+- *quality from 3h to 4h, by the owner* (a cadence the owner moved)
+- *scanner from 15m to 1h, by the hive* (a suggestion the owner applied)
+- *scanner from 1h to pause, by drain mode* (drain mode pausing or restoring a producer)
+- *minimum merges per hour from none to 20, by the owner* (a flow target; *none* for a value not set)
 
 Loading and failure messages:
 
