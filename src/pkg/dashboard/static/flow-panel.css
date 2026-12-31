@@ -73,6 +73,7 @@
 }
 /* Room for the longest sentence, so a new one does not move the page. */
 .flow-panel p.flow-say { min-height: 3em; margin: var(--sp-0); font-size: var(--fs-md); }
+@media (max-width: 640px) { .flow-panel p.flow-say { min-height: 4.75em; } }
 /* The one button, under the sentence it belongs to (issue 28744; the number
    is bare: the panel's theme-variable test reads any hex-looking # as a color). */
 .flow-panel .flow-upgrade { margin-top: var(--sp-3); }
