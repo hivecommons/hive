@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.522.0)
+
+### Added
+
+- A hive now records companion smart-turn hints without turning the log level to debug: the first hint of a meeting is logged at Info and every hint request is counted per channel and outcome on `/metrics` (`hive_meetings_companion_turn_hints_total`), so the consented real-speech scorecard can read whether hints arrive ([#29257](https://github.com/hivecommons/hive/issues/29257)).
+
 ## 2026-12-31 (v6.521.5)
 
 ### Fixed
