@@ -46858,6 +46858,14 @@
                   "override_reason": {
                     "type": "string",
                     "description": "approve, merge-now and queue-merge on a pull request with an open change request from a reviewer with write access: the operator's reason for proceeding anyway. Without it the decision is answered 409 with status changes-requested, the open change requests (reviewer, review_id) and needs_override_reason true. With it the override is recorded for exactly those change requests and audited as repo_item_decision_changes_requested_override with the reason."
+                  },
+                  "head": {
+                    "type": "string",
+                    "description": "The revision the caller saw. With approve on a pull request the approval is refused with 409 when there are newer commits."
+                  },
+                  "bulk": {
+                    "type": "string",
+                    "description": "approve only: names one press of the Flow panel's Approve button (at most 40 letters, digits and hyphens). Such an approval needs head and goes through only while the adjudicator recommends approving that revision, else 409. Without head, with override_reason, with another decision or for an issue it is answered 400."
                   }
                 }
               }
@@ -46910,7 +46918,7 @@
             "description": "Repository write permission required"
           },
           "409": {
-            "description": "The issue is not parked for a decision"
+            "description": "The issue is not parked for a decision, the pull request has newer commits than head, the item is no longer on the board, or the adjudicator does not recommend a bulk approval"
           },
           "502": {
             "description": "GitHub mutation failed"
