@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.512.1)
+
+### Fixed
+
+- The Activity Monitor no longer asks for a decision on a pull request whose review asked a person once the accepted approver's GitHub Approve on that head answered it, the security perspective's question included — and a pull request no Hive lane merges still asks for the hand merge instead of waiting on a merge that will not happen — and a row at the pre-merge soak says "Soaking" even when the hive does not know the time left; the soak clock is now kept when the approval's stage reason replaces the lane's soaking reason, and the "Why you" line is drawn in the skin's warning yellow ([#28611](https://github.com/hivecommons/hive/issues/28611)).
+- A maintainer's `/hive note <instruction>` on a pull request the hive is not asking about is now accepted as work to hand out: the direction is recorded against the live head and routed by the normal rework and takeover rules (the hive's own fixer on its PRs, the contributor's hive on a clanker PR, and the leave-a-changes-requested-review lever on anyone else's), instead of being answered "nothing was recorded" and dropped while the PR waited for hours. An approval on such a PR keeps its one-line reply, since there is no question for it to answer. A review whose every requested change is a low or info finding on a PR the hive did not author now also says plainly that the request does not block the merge, so a maintainer need not hand the hive the change as a note instead of approving ([#29138](https://github.com/hivecommons/hive/issues/29138)).
+
 ## 2026-12-31 (v6.512.0)
 
 ### Added
