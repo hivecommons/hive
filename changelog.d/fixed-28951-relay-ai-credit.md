@@ -1,1 +1,0 @@
-- Contributor workers strip AI credit even when a commit skips verification, and the hub tells outdated relays to upgrade before handing them contributor work ([#28951](https://github.com/hivecommons/hive/issues/28951)).
