@@ -112875,7 +112875,7 @@ function burnAreaChart() {
           `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}">View</button>`,
           owner ? (builtin ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdCopyOf" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Open a copy in the editor under a new name.">Edit a copy</button>`
             : `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Open in the visual editor.">Edit</button>`) : '',
-          owner ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibDuplicate" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Save a copy under a new name as version 1 (provenance: local).">Duplicate</button>` : '',
+          owner ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibDuplicate" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Save a copy under a new name as version 1, or the next free version when 1 is taken (provenance: local).">Duplicate</button>` : '',
           `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibExport" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Show the model as JSON to copy.">Export</button>`,
           typeof wfMktPublishButton === 'function' ? wfMktPublishButton(e, owner) : '',
           canDelete ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="wfLibDelete" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}">Delete</button>`
@@ -113495,23 +113495,21 @@ function burnAreaChart() {
 
     async function wfLibDuplicate(name, version) {
       if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) { showToast('Owner role is required to save a workflow.', 'error'); return; }
-      const newName = await hivePrompt({ title: 'Duplicate ' + name + '@' + version, message: 'Name for the copy (lower-case, digits, dots, dashes). It is saved as version 1 with provenance local; the original is untouched.', defaultValue: name === 'hive-default' ? 'my-lifecycle' : name + '-copy', confirmLabel: 'Duplicate' });
+      const newName = await hivePrompt({ title: 'Duplicate ' + name + '@' + version, message: 'Name for the copy (lower-case, digits, dashes). It is saved as version 1 (or the next free version when 1 is taken) with provenance local and a lineage block saying it was copied from ' + name + '@' + version + '; the original is untouched.', defaultValue: name === 'hive-default' ? 'my-lifecycle' : name + '-copy', confirmLabel: 'Duplicate' });
       if (!newName) return;
       const target = String(newName).trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9._-]*$/.test(target)) { showToast('Name must be lower-case letters, digits, dots, dashes or underscores.', 'error'); return; }
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target)) { showToast('Name must be lower-case letters, digits and dashes (max 64 characters).', 'error'); return; }
       try {
-        const res = await fetch('/api/workflows/' + encodeURIComponent(name) + '/' + encodeURIComponent(version), { headers: _inceptionAuthHeaders() });
+        // The server copies the model and records the copy's origin in its
+        // lineage block (metadata.lineage.forkedFrom), so a duplicate says
+        // what it was copied from and inherits the source's assumptions.
+        const res = await fetch('/api/workflows/' + encodeURIComponent(name) + '/' + encodeURIComponent(version) + '/duplicate', { method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify({ name: target }) });
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         const data = await res.json();
-        const m = data.model || {};
-        m.metadata = Object.assign({}, m.metadata, { name: target });
-        m.spec = Object.assign({}, m.spec);
-        m.spec.meta = Object.assign({}, m.spec.meta, { version: '1', provenance: 'local', description: (m.spec.meta && m.spec.meta.description ? m.spec.meta.description + ' ' : '') + '(copy of ' + name + '@' + version + ')' });
-        const save = await fetch('/api/workflows', { method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify(m) });
-        if (!save.ok) throw new Error(await saveErrorMessage(save));
-        showToast('Saved ' + target + '@1');
+        const entry = data.entry || { version: '1' };
+        showToast('Saved ' + target + '@' + entry.version);
         await wfLibReload();
-        wfLibOpen(target, '1');
+        wfLibOpen(target, entry.version);
       } catch (err) {
         showToast('Duplicate failed: ' + err.message, 'error');
       }

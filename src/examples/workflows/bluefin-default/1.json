@@ -2,7 +2,18 @@
   "apiVersion": "workflow.hivecommons.dev/v1alpha1",
   "kind": "WorkflowModel",
   "metadata": {
-    "name": "bluefin-default"
+    "name": "bluefin-default",
+    "lineage": {
+      "made": {
+        "how": "forked",
+        "tool": "workflow-duplicate",
+        "version": "1"
+      },
+      "forkedFrom": {
+        "name": "hive-default",
+        "version": "1"
+      }
+    }
   },
   "spec": {
     "meta": {

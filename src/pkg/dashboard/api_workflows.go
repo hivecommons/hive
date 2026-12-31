@@ -31,6 +31,7 @@ func (s *Server) registerWorkflowRoutes() {
 	s.mux.HandleFunc("PUT /api/workflows/dispatch/profiles", s.handleWorkflowDispatchProfilePut)
 	s.mux.HandleFunc("GET /api/workflows/{name}/{version}", s.handleWorkflowGet)
 	s.mux.HandleFunc("PUT /api/workflows/{name}/{version}", s.handleWorkflowSave)
+	s.mux.HandleFunc("POST /api/workflows/{name}/{version}/duplicate", s.handleWorkflowDuplicate)
 	s.mux.HandleFunc("DELETE /api/workflows/{name}/{version}", s.handleWorkflowDelete)
 	s.registerWorkflowVersionRoutes()
 	s.mux.HandleFunc("POST /api/workflows/{name}/{version}/simulate", s.handleWorkflowSimulate)
@@ -149,6 +150,16 @@ func (s *Server) handleWorkflowSave(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, fmt.Sprintf("body is %s@%s, path is %s@%s", m.Metadata.Name, m.Spec.Meta.Version, name, r.PathValue("version")), http.StatusBadRequest)
 		return
 	}
+	// Saving a name that already exists is a hand edit: it marks the model
+	// edited since it was made or copied (hivecommons/hive#28760). A model
+	// without a lineage block is left without one, and the ingest, import
+	// and duplicate paths save through the store directly, so a re-ingest
+	// or a fresh copy is not marked.
+	if m.Metadata.Lineage != nil {
+		if _, err := st.Versions(m.Metadata.Name); err == nil {
+			m.Metadata.Lineage.EditedSince = true
+		}
+	}
 	save := st.Save
 	// The editor posts meta.version "" to mean "next free integer version".
 	if r.PathValue("name") == "" && strings.TrimSpace(m.Spec.Meta.Version) == "" && m.Metadata.Name != "" {
@@ -253,6 +264,11 @@ func (s *Server) handleWorkflowBindingPut(w http.ResponseWriter, r *http.Request
 	}
 	if body.Name != "" {
 		s.emitBoundWorkflowChecks(r.Context(), body, resp)
+		// The bound model's lineage assumptions are checked against the
+		// repository's forge and warned about, never refused (#28760).
+		if m, _, err := s.deps.WorkflowStore.Get(body.Name, body.Version); err == nil {
+			resp["assumptions"] = workflowLineageWarnings(s.deps.Config, body.Repo, m)
+		}
 	}
 	jsonResponse(w, resp)
 }
