@@ -163,7 +163,12 @@ finished and does not move, by reason,
 or the last 24 hours), `forge_budget` (what is left of the forge's requests
 and when they reset; absent when the forge reports none,
 [#28747](https://github.com/hivecommons/hive/issues/28747)), `advice` (the
-auto-balancer's suggestion, if any), `hours` (the hourly summaries of the
+plan the panel's one button applies, if any: its `state`, `line`, the
+`changes` it would make, and the `id` the apply route wants — an id the
+hive no longer stands behind is refused as stale), `changes` (the change
+log, newest first: each applied plan with `who` asked, the `changes` as
+made, `why`, and `undone` with `undone_by` once it was put back), `hours`
+(the hourly summaries of the
 last day, newest first, each entry with its `line` as written and the
 numbers it came from,
 [#28750](https://github.com/hivecommons/hive/issues/28750)), `your_turn`
