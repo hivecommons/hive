@@ -69,7 +69,7 @@ var acmmIssueRecommendations = map[string]acmmIssueRecommendation{
 			"Add no script, page or workflow."},
 	"acmm:auto-label": {".github/labeler.yml",
 		"Map paths to labels that already exist in the repository. The file takes effect only once a labeling " +
-			"workflow runs it; adding that workflow is a separate change for a person to make."},
+			"workflow runs it; adding that workflow is a separate change."},
 	"acmm:tier-classifier": {"docs/risk-tiers.md",
 		"Describe how the project classifies changes by risk and what each tier requires before merge."},
 	"acmm:security-ai-md": {"SECURITY-AI.md",
@@ -142,11 +142,13 @@ func acmmIssueHiveReadsNote(use ACMMHiveUse) string {
 		"do not invent commands, checks, labels or people."
 }
 
-// acmmWorkflowsDir is the directory an agent's token cannot push to.
+// acmmWorkflowsDir is the directory an agent can push to only when the hive's
+// App holds workflows: write.
 const acmmWorkflowsDir = ".github/workflows/"
 
 // acmmOnlyWorkflowPatterns reports whether every path the criterion accepts
-// is a GitHub Actions workflow, so an agent cannot add any of them.
+// is a GitHub Actions workflow, so an agent without that permission cannot add
+// any of them.
 func acmmOnlyWorkflowPatterns(criterion *ACMMCriterion) bool {
 	if len(criterion.Patterns) == 0 {
 		return false
@@ -160,18 +162,28 @@ func acmmOnlyWorkflowPatterns(criterion *ACMMCriterion) bool {
 }
 
 // acmmIssueDoNotChange is the "Do not change" section body, on every gap
-// issue.
-func acmmIssueDoNotChange(criterion *ACMMCriterion) string {
+// issue. agentsPushWorkflows is true only when this hive's App is known to
+// hold the workflows permission; otherwise the text keeps its warning
+// (#28864).
+func acmmIssueDoNotChange(criterion *ACMMCriterion, agentsPushWorkflows bool) string {
 	var b strings.Builder
 	b.WriteString("- **Existing files.** This issue adds new files only: do not edit, rename or delete any file " +
 		"already in the repository.\n")
-	if acmmOnlyWorkflowPatterns(criterion) {
+	switch {
+	case acmmOnlyWorkflowPatterns(criterion) && agentsPushWorkflows:
 		b.WriteString("- **Existing workflows in `" + acmmWorkflowsDir + "`.** Every path this criterion accepts is a " +
-			"GitHub Actions workflow, and agents cannot push changes under `" + acmmWorkflowsDir + "`, so a person " +
-			"has to add this file. Do not edit any existing workflow.\n")
-	} else {
-		b.WriteString("- **Anything under `" + acmmWorkflowsDir + "`.** Agents cannot push workflow changes, and a " +
-			"workflow change alters what CI runs.\n")
+			"GitHub Actions workflow, so add the one new workflow file. Do not edit any existing workflow.\n")
+	case acmmOnlyWorkflowPatterns(criterion):
+		b.WriteString("- **Existing workflows in `" + acmmWorkflowsDir + "`.** Every path this criterion accepts is a " +
+			"GitHub Actions workflow, and agents may not be able to push changes under `" + acmmWorkflowsDir +
+			"` on this hive, so a person may have to add this file. Do not edit any existing workflow.\n")
+	case agentsPushWorkflows:
+		b.WriteString("- **Existing workflows in `" + acmmWorkflowsDir + "`.** Do not edit any existing workflow: " +
+			"a workflow change alters what CI runs. Adding one new workflow file from the accepted paths is allowed.\n")
+	default:
+		b.WriteString("- **Anything under `" + acmmWorkflowsDir + "`.** Agents may not be able to push workflow " +
+			"changes on this hive, so do not add or change a workflow; where an accepted path is a workflow, " +
+			"that path is not available here. A workflow change also alters what CI runs.\n")
 	}
 	if rec, ok := acmmIssueRecommendationFor(criterion); ok {
 		b.WriteString("- **Other files from the ACMM pattern list.** Add only `" + rec.file + "`.\n")

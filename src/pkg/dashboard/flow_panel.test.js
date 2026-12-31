@@ -334,7 +334,8 @@ test('Producing opens into where producers work now, per repository', () => {
   assert.equal(v.heading, 'Where producers work now');
   assert.equal(v.canOpen, true);
   assert.deepEqual(v.lines.map(l => l.repo), ['hivecommons/docs', 'hivecommons/crux', 'hivecommons/hive'], 'the endpoint\u2019s own order');
-  assert.deepEqual(v.lines.map(l => l.share), ['45%', '35%', '0%'], 'a share of 0 is listed too');
+  assert.deepEqual(v.lines.map(l => l.share), ['45%', '35%', 'under 1%'], 'a small share does not read as paused');
+  assert.equal(panel.reposView(weightsAnswer([{ repo: 'a', share: 0, inputs: [] }, { repo: 'b', share: 1, inputs: [] }])).lines[0].share, '0%', 'a share of 0 is listed too');
   assert.equal(v.lines[2].reason, 'Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.');
   assert.match(v.lead, /^Producers favour the repositories with room\. Worked out at /);
   assert.equal(v.more, 0);
@@ -364,6 +365,17 @@ test('weighting off is said, and the shares are only what the weights would do',
   const v = panel.reposView(weightsAnswer(null, { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
   assert.match(v.lead, /^Weighting is off\. Producers visit every repository in turn\. The shares are what the weights would do\. Worked out at .+\.$/);
   assert.equal(v.lines[0].share, '45%');
+});
+
+test('the list follows the card\u2019s Repo choice, and the share stays that of the whole hive', () => {
+  const v = panel.reposView(weightsAnswer(), 'HiveCommons/docs');
+  assert.deepEqual(v.lines.map(l => [l.repo, l.share]), [['hivecommons/docs', '45%']]);
+  assert.match(v.lead, /The share is of the whole hive\.$/);
+  assert.equal(v.canOpen, true, 'the hive has others to compare with');
+  const learning = panel.reposView(weightsAnswer([{ repo: 'a', reason: 'Nothing to weigh by yet.', inputs: [] }], { state: 'learning' }), 'a');
+  assert.doesNotMatch(learning.lead, /share/, 'without a share nothing is said about one');
+  const gone = panel.reposView(weightsAnswer(), 'hivecommons/other');
+  assert.deepEqual([gone.lines, gone.lead.endsWith('There is no line for other.')], [[], true]);
 });
 
 test('not learned yet: no share is shown, and it says so', () => {
@@ -407,12 +419,12 @@ test('when what was really opened differs from the aim, the line says both', () 
     { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
   ]));
   assert.equal(v.lines[0].share, '45%', 'the aim alone when they agree');
-  assert.equal(v.lines[1].share, 'aims for 0%, 30% of the last hour\u2019s issues');
+  assert.equal(v.lines[1].share, 'aims for under 1%, 30% of the last hour\u2019s issues');
   // With weighting off nothing aims, so the share stands alone.
   const off = panel.reposView(weightsAnswer([
     { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
   ], { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
-  assert.equal(off.lines[0].share, '0%');
+  assert.equal(off.lines[0].share, 'under 1%');
 });
 
 // The card narrowed (hivecommons/hive#28911).

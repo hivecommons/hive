@@ -58,7 +58,7 @@ func registerHiveNewsRoutes(s *Server) {
 			}
 			resp.Archive = archive
 			if e, ok := store.Newest(archive); ok {
-				resp.Edition = &e
+				resp.Edition = e.Illustrated()
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -80,7 +80,7 @@ func registerHiveNewsRoutes(s *Server) {
 			jsonError(w, "this edition could not be read", http.StatusInternalServerError)
 		default:
 			w.Header().Set("Cache-Control", "no-store")
-			jsonResponse(w, e)
+			jsonResponse(w, e.Illustrated())
 		}
 	})
 }

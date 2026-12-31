@@ -81,11 +81,17 @@
 /* The list Producing opens: read-only, closed until the figure is clicked,
    and a refresh only changes its texts. */
 .flow-panel .flow-openable { cursor: pointer; }
+.flow-openable .flow-name { text-decoration: underline; }
+.flow-openable .flow-name::after { content: '\25B8'; }
+.flow-openable[aria-expanded="true"] .flow-name::after { content: '\25BE'; }
+.flow-repos-head { font-weight: var(--fw-semibold); }
 .flow-panel [data-flow-open]:focus-visible { outline: var(--line-width) solid var(--line-strong); }
 .flow-repos ol { margin: var(--sp-2) var(--sp-0); padding-left: 1.4em; }
 .flow-repos li { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
 .flow-repos li > p { margin: var(--sp-0); }
 .flow-repo-source { color: var(--text-muted); }
+.flow-repo-source p { margin: var(--sp-0); }
+.flow-repo-source summary { cursor: pointer; }
 /* A button that can do nothing now does not look like one that can. */
 .flow-panel .hv-btn:disabled { background: transparent; border-color: var(--line-subtle); color: var(--text-muted); cursor: not-allowed; }
 /* The adjudicator's half of Details (issue 28825): the track record in two small
