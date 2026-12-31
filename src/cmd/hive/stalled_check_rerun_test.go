@@ -8,10 +8,14 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-type fakeStalledRerunner struct{ asked []int }
+type fakeStalledRerunner struct {
+	asked      []int
+	maxPerHead int
+}
 
-func (f *fakeStalledRerunner) RerunStalledCheck(_ context.Context, pr github.PullRequest, _ github.CIReportingObservation) string {
+func (f *fakeStalledRerunner) RerunStalledCheck(_ context.Context, pr github.PullRequest, _ github.CIReportingObservation, maxPerHead int) string {
 	f.asked = append(f.asked, pr.Number)
+	f.maxPerHead = maxPerHead
 	return github.CIReportingRecoveryHiveRerun
 }
 
@@ -67,6 +71,57 @@ func TestRerunStalledChecksLeavesEscalatedAndHeldAlone(t *testing.T) {
 	for _, pr := range []github.PullRequest{escalated, held} {
 		if got := verdicts[github.MergeVerdictKey(pr)].CIReportingStall.Recovery; got != github.CIReportingRecoveryOwner {
 			t.Fatalf("PR #%d recovery = %q, want the recorded owner ask", pr.Number, got)
+		}
+	}
+}
+
+// A repo the CI-pressure gate parks for the cycle is left alone: nothing is
+// asked, and the verdict keeps the ask the observation recorded, so the row
+// does not claim a re-run the hive did not make.
+// auto_merge.ci_rerun.enabled: false switches the stalled-check re-run off
+// with the other ci_rerun re-runs: nothing is asked, and the verdict keeps the
+// ask the observation recorded, so the row does not claim a re-run the hive did
+// not make.
+func TestRerunStalledChecksSwitchedOffAsksNothing(t *testing.T) {
+	cfg := escalationTestConfig()
+	off := false
+	cfg.AutoMerge.CIRerun.Enabled = &off
+	own := github.PullRequest{Repo: "widget", Number: 8, HeadSHA: "cafe", AppAuthored: true}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{own}}}
+	verdicts := map[string]github.MergeVerdict{github.MergeVerdictKey(own): {CIReportingStall: &github.CIReportingObservation{
+		State: "stalled", Recovery: github.CIReportingRecoveryOwner}}}
+	fake := &fakeStalledRerunner{}
+	rerunStalledChecks(t.Context(), cfg, fake, actionable, verdicts, nil, discardLogger())
+
+	if len(fake.asked) != 0 {
+		t.Fatalf("asked for %v, want none with the re-runs switched off", fake.asked)
+	}
+	if got := verdicts[github.MergeVerdictKey(own)].CIReportingStall.Recovery; got != github.CIReportingRecoveryOwner {
+		t.Fatalf("recovery = %q, want the recorded owner ask with the re-runs switched off", got)
+	}
+}
+
+// The bound the hive side enforces is auto_merge.ci_rerun.max_per_head
+// (its default where the operator set none).
+func TestRerunStalledChecksUsesConfiguredMaxPerHead(t *testing.T) {
+	for _, tc := range []struct {
+		maxPerHead int
+		want       int
+	}{
+		{maxPerHead: 5, want: 5},
+		{maxPerHead: 0, want: config.DefaultCIRerunMaxPerHead},
+	} {
+		cfg := escalationTestConfig()
+		cfg.AutoMerge.CIRerun.MaxPerHead = tc.maxPerHead
+		own := github.PullRequest{Repo: "widget", Number: 9, HeadSHA: "cafe", AppAuthored: true}
+		actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{own}}}
+		verdicts := map[string]github.MergeVerdict{github.MergeVerdictKey(own): {CIReportingStall: &github.CIReportingObservation{
+			State: "stalled", Recovery: github.CIReportingRecoveryOwner}}}
+		fake := &fakeStalledRerunner{}
+		rerunStalledChecks(t.Context(), cfg, fake, actionable, verdicts, nil, discardLogger())
+
+		if len(fake.asked) != 1 || fake.maxPerHead != tc.want {
+			t.Fatalf("maxPerHead = %d (config %d), want %d", fake.maxPerHead, tc.maxPerHead, tc.want)
 		}
 	}
 }

@@ -2160,7 +2160,14 @@ requires fresh consistency observations again.
 requests ([#29015](https://github.com/hivecommons/hive/issues/29015)). On a
 confirmed stall on the current head it asks GitHub to re-run that one job,
 under the `ci_rerun` write-back gate, holds, CI pressure and runner-queue
-limits, and only while the run has had at most two attempts. Where GitHub
+limits, and only while the run has had at most `auto_merge.ci_rerun.max_per_head`
+attempts (default two). This is one of the `ci_rerun` re-runs:
+`auto_merge.ci_rerun.enabled: false` switches it off with the others, and the
+verdict keeps the ask a person recorded. The direct re-run is no looser than
+the workflow it falls back to: only a finished `pull_request` run that concluded
+`success` or `failure`, and only the job of that run and attempt GitHub still
+shows unfinished with a conclusion, is re-run, so a run a person cancelled and a
+push run are never re-run. Where GitHub
 refuses the App, the request goes to the repository's `ci-rerun-request.yml`
 with a `job_id`; an older copy of that workflow answers "nothing to do" for a
 green run, and a person is then asked. While the re-run is pending the row says

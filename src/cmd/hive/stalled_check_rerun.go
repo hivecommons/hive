@@ -10,9 +10,10 @@ import (
 )
 
 // stalledCheckRerunner asks for one re-run of a job GitHub left unfinished;
-// *github.Client implements it.
+// *github.Client implements it. maxPerHead is auto_merge.ci_rerun.max_per_head,
+// the bound on the run's attempts the hive side enforces.
 type stalledCheckRerunner interface {
-	RerunStalledCheck(ctx context.Context, pr github.PullRequest, stall github.CIReportingObservation) string
+	RerunStalledCheck(ctx context.Context, pr github.PullRequest, stall github.CIReportingObservation, maxPerHead int) string
 }
 
 // rerunStalledChecks re-runs, for each of the hive's own PRs whose verdict
@@ -23,11 +24,18 @@ type stalledCheckRerunner interface {
 // conflicting, needs-human, escalated and returned-for-changes PRs are left
 // alone, and so is a repo the CI-pressure gate parks for the cycle: nothing
 // is asked there, and the verdict keeps the ask the observation recorded.
+//
+// This is one of the ci_rerun re-runs: auto_merge.ci_rerun.enabled: false
+// switches it off with the others, and its bound per head is
+// auto_merge.ci_rerun.max_per_head.
 func rerunStalledChecks(ctx context.Context, cfg *config.Config, rerunner stalledCheckRerunner, actionable *github.ActionableResult,
 	verdicts map[string]github.MergeVerdict, escalatedPRs map[string]bool, logger *slog.Logger) {
-	if cfg == nil || rerunner == nil || actionable == nil {
+	if cfg == nil || rerunner == nil || actionable == nil || !cfg.AutoMerge.CIRerun.NoChangeIsEnabled() {
+		// The re-runs are switched off: nothing is asked, and the recorded ask
+		// (a person's) stands.
 		return
 	}
+	maxPerHead := cfg.AutoMerge.CIRerun.EffectiveMaxPerHead()
 	held := map[string]bool{}
 	for _, h := range actionable.Hold.Items {
 		held[escalation.Key(fullRepoName(h.Repo, cfg.Project.Org), h.Number)] = true
@@ -50,7 +58,7 @@ func rerunStalledChecks(ctx context.Context, cfg *config.Config, rerunner stalle
 			// claim a re-run the hive did not make.
 			continue
 		}
-		stall.Recovery = rerunner.RerunStalledCheck(ctx, pr, stall)
+		stall.Recovery = rerunner.RerunStalledCheck(ctx, pr, stall, maxPerHead)
 		verdict.CIReportingStall = &stall
 		verdicts[key] = verdict
 	}

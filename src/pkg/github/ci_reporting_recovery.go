@@ -28,8 +28,8 @@ const (
 )
 
 // stalledRerunKeptFor is how long a head's re-run is remembered. A restart
-// forgets it; the run's own attempt count (ciRerunRequestMaxPerRun) still
-// bounds what follows.
+// forgets it; the run's own attempt count (auto_merge.ci_rerun.max_per_head,
+// the maxPerHead argument) still bounds what follows.
 const stalledRerunKeptFor = 24 * time.Hour
 
 type stalledRerun struct {
@@ -49,9 +49,18 @@ var (
 
 // RerunStalledCheck asks for one re-run of the job behind stall, a confirmed
 // reporting stall on pr's current head, and returns the observation's new
-// Recovery. One job is asked for once per head: a re-run that leaves it
+// Recovery. maxPerHead is auto_merge.ci_rerun.max_per_head: the run is not
+// re-run once it has had that many attempts (zero or less falls back to the
+// default bound). One job is asked for once per head: a re-run that leaves it
 // stalled, or does not start within ciRerunRequestAnswerWait, is a person's.
-func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CIReportingObservation) string {
+// The direct re-run is no looser than ci-rerun-request.yml: only a finished
+// pull_request run that concluded success or failure, and only the job of that
+// run and attempt GitHub still shows unfinished with a conclusion, so a run a
+// person cancelled and a push run are never re-run.
+func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CIReportingObservation, maxPerHead int) string {
+	if maxPerHead <= 0 {
+		maxPerHead = ciRerunRequestMaxPerRun
+	}
 	if c == nil || c.client == nil || stall.State != "stalled" || stall.JobID <= 0 || stall.RunID <= 0 ||
 		pr.HeadSHA == "" || !strings.EqualFold(stall.HeadSHA, pr.HeadSHA) {
 		return CIReportingRecoveryOwner
@@ -129,8 +138,28 @@ func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CI
 		// not make.
 		return CIReportingRecoveryOwner
 	}
-	if run.GetRunAttempt() > ciRerunRequestMaxPerRun {
+	if run.GetEvent() != "pull_request" || (run.GetConclusion() != "success" && run.GetConclusion() != "failure") {
+		// The workflow's job_id case takes only a finished pull_request run
+		// that concluded success or failure; the direct re-run is no looser,
+		// so a person's cancel stands and a push run is never re-run here.
+		// Nothing was asked, and nothing is remembered, so the recorded ask
+		// (a person's) stands.
+		return CIReportingRecoveryOwner
+	}
+	if run.GetRunAttempt() > maxPerHead {
 		return giveUp("run already re-run as often as allowed", nil)
+	}
+	job, _, err := c.client.Actions.GetWorkflowJobByID(ctx, owner, name, stall.JobID)
+	if err != nil {
+		return failed(err)
+	}
+	if job.GetRunID() != stall.RunID || job.GetRunAttempt() != int64(stall.Attempt) ||
+		job.GetStatus() == "completed" || job.GetConclusion() == "" {
+		// Not the job the workflow would re-run: one that finished, has no
+		// conclusion yet, or belongs to another run or attempt. Nothing was
+		// asked, and nothing is remembered, so the recorded ask (a person's)
+		// stands — the row must not claim a re-run the hive did not make.
+		return CIReportingRecoveryOwner
 	}
 	_, err = c.rerunOrRequestJobReport(ctx, owner, name, pr.Number, run, stall.JobID, func() error {
 		_, err := c.client.Actions.RerunJobByID(ctx, owner, name, stall.JobID) // writeback:gated: WritebackAllowed(KindCIRerun) consulted above
