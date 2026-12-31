@@ -296,6 +296,48 @@ func TestInspectGitHubWriteEgressDeniesHeuristicCredentialShapes(t *testing.T) {
 			wantCategory: "api-key",
 			secretFrag:   apiKey,
 		},
+		{
+			name:         "api-key fixture-prefix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"sk-test-` + "real_secret_key_12345" + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   "real_secret_key_12345",
+		},
+		{
+			name:         "bearer fixture-prefix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"Authorization: Bearer test-token-` + "real_secret_987654321" + `"}`,
+			wantCategory: "bearer-token",
+			secretFrag:   "real_secret_987654321",
+		},
+		{
+			name:         "bearer fixturetoken-prefix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"Authorization: Bearer fixturetoken` + "_real_secret_987654321" + `"}`,
+			wantCategory: "bearer-token",
+			secretFrag:   "_real_secret_987654321",
+		},
+		{
+			name:         "basic-auth fixture-suffix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"Authorization: Basic dXNlcjpwYXNz` + "EXTRA" + `"}`,
+			wantCategory: "basic-auth",
+			secretFrag:   "dXNlcjpwYXNzEXTRA",
+		},
+		{
+			name:         "api-key in git commit prose denied",
+			path:         "/repos/org/repo/git/commits",
+			body:         `{"message":"commit ` + apiKey + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   apiKey,
+		},
+		{
+			name:         "api-key in repo named git still denied",
+			path:         "/repos/git/repo/issues/1/comments",
+			body:         `{"body":"token ` + apiKey + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   apiKey,
+		},
 	}
 
 	p := &GitHubProxy{logger: slog.Default()}
@@ -344,6 +386,11 @@ func TestInspectGitHubWriteEgressAllowsPlaceholdersAndNamedFixtures(t *testing.T
 			name: "named api-key fixture",
 			path: "/repos/org/repo/issues/1/comments",
 			body: `{"body":"const key = \"sk-test-fixture-key-1234\""}`,
+		},
+		{
+			name: "adjacent named api-key fixtures",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"sk-test-key sk-test-key"}`,
 		},
 		{
 			name: "named bearer fixture",
