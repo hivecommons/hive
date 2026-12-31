@@ -18,8 +18,10 @@ package github
 //     request that belongs to the parent merges;
 //   - an open pull request becomes a `<!-- hive:blocked-on pr=… -->` marker
 //     comment, which ReconcileBlockedIssues lifts once it merges or closes;
-//   - anything else (closed target, unreadable target) records nothing and
-//     the block stays human-lifted, exactly as before.
+//   - anything else records nothing: a closed target, or one that does not
+//     exist, holds nothing — the live blocked read returns unblocked and the
+//     claim gate strips the label — while a target that cannot be read still
+//     counts as blocked (hivecommons/hive#29179).
 
 import (
 	"context"
