@@ -1150,8 +1150,11 @@ PY
 # agent on this task with no_work_needed.
 #
 # What it leaves alone:
-#   - a pull request into another repository than the task's (same rule as
-#     the cover check);
+#   - a pull request into a repository that is neither the task's nor, on a
+#     #28829 fix-repo task, the declared fix repository the work happens in
+#     (same rule as the cover check); a create INTO the fix repository is
+#     exactly the pull request this task exists to open, so it is asked
+#     about like any other;
 #   - a relay that predates the ask channel (no relay.json marker in the ask
 #     directory): the create goes ahead rather than waiting on an answer
 #     that cannot come;
@@ -1184,9 +1187,13 @@ _contributor_pr_create_claim_ask() {
     esac
   done
 
-  # The task's issue, as "<owner/repo> <number>", exactly as the cover check
-  # reads it: nothing to ask for a task that is not an issue.
-  local task task_repo task_number
+  # The task's issue, as "<owner/repo> <number> <fix repo>", exactly as the
+  # cover check reads the first two: nothing to ask for a task that is not an
+  # issue. The third field is #28829's fix repository — where a fix-repo
+  # task's pull request is opened — or "-" when the task carries none; the
+  # ask itself always names the ISSUE (repo number), because that is what
+  # the hive's claim is held on.
+  local task task_repo task_number task_fix_repo
   task="$(python3 - "$task_file" <<'PY' 2>/dev/null || true
 import json
 import sys
@@ -1198,13 +1205,20 @@ try:
 except Exception:
     raise SystemExit
 repo = str(task.get("repo", "")).strip()
+fix_repo = str(task.get("fix_repo", "")).strip()
 if task.get("kind") == "issue" and number > 0 and repo.count("/") == 1:
-    print(repo, number)
+    print(repo, number, fix_repo if fix_repo.count("/") == 1 else "-")
 PY
 )"
-  read -r task_repo task_number <<<"$task" || true
+  read -r task_repo task_number task_fix_repo <<<"$task" || true
   [[ -n "${task_repo:-}" && "${task_number:-}" =~ ^[0-9]+$ ]] || return 0
-  if [[ -n "$repo" && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
+  [[ -n "${task_fix_repo:-}" ]] || task_fix_repo="-"
+  # A create into a repository that is neither the issue's nor the declared
+  # fix repository is not this task's pull request: leave it alone, exactly
+  # as the cover check does. A create into the fix repository IS this task's
+  # pull request, so the ask runs (#28829).
+  if [[ -n "$repo" && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" \
+      && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_fix_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
     return 0
   fi
 
