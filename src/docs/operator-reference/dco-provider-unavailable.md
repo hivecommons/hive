@@ -15,6 +15,16 @@ diagnostic, after the App, head and completed status have been checked. A
 changed or unrecognized provider message continues to fail closed as the
 original check conclusion. No diagnostic text supplies passing evidence.
 
+One PR shape no longer reads the provider at all past the cap: the two
+forward-merge exceptions in
+[native-merge-queue.md](../native-merge-queue.md#required-checks-and-provider-boundaries)
+substitute their own evidence for probot `DCO`, and since the structural
+head check landed they keep doing so at 250 commits and above (#28430), so a
+long-lived sync pull request is admitted by its carry's shape rather than
+blocked on the provider's enumeration failure. Every other PR still needs
+the provider's exact-head verdict, and an UNKNOWN on those remains an
+operator investigation.
+
 ## Observed evidence and provider path
 
 Investigation for [#16404](https://github.com/hivecommons/hive/issues/16404):
@@ -101,7 +111,9 @@ Preserve the true merge ancestry of #16378. Splitting/rebasing the forward
 merge, adding empty commits, accepting the lowercase prow `dco` status, or
 weakening protection does not repair this provider failure. Until authoritative
 current-head DCO success exists, the correct admission outcome remains blocked.
-The only exception is the narrow `sync/v5-to-v6` forward-merge path in
-[native-merge-queue.md](../native-merge-queue.md#required-checks-and-provider-boundaries)
-(#17030), where every carried commit is already on `v5`; any other PR, or a
-top-up carrying a commit not reachable from `v5`, still needs App-1861 DCO.
+The only exceptions are the narrow `sync/v5-to-v6` (#17030) and
+`sync/v6-to-v7` (#28430) forward-merge paths in
+[native-merge-queue.md](../native-merge-queue.md#required-checks-and-provider-boundaries),
+where every carried commit is already on the source line; any other PR, or a
+forward merge carrying a commit not reachable from its source line, still
+needs App-1861 DCO.

@@ -1,0 +1,1 @@
+- Small CI gates, such as `native-queue-policy` and the changelog guard, no longer queue behind test shards and image builds. They use the new repository variable `HIVE_LIGHT_RUNNER_LABELS`, which defaults to GitHub-hosted runners ([#28932](https://github.com/hivecommons/hive/issues/28932)).

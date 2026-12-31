@@ -87,7 +87,7 @@ func TestParkForPersonLooksForTheHivesOwnOpenPR(t *testing.T) {
 	const bot = "hive[bot]"
 	spent := ParkIntent{Producer: "test-spent", Facts: askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true}, Tried: askpolicy.StepsSpent()}
 	choice := ParkIntent{Producer: "test-choice", Facts: askpolicy.Facts{Kind: askpolicy.KindIssue, ChoiceOwed: true, Options: 2}}
-	prAsk := ParkIntent{Producer: "test-pr", Facts: askpolicy.Facts{Kind: askpolicy.KindPR, SentinelFlag: true}}
+	prAsk := ParkIntent{Producer: "test-pr", Facts: askpolicy.Facts{Kind: askpolicy.KindPR, SentinelFlag: true, ReviewFinished: true, CI: askpolicy.CIGreen}}
 	own := guardPR{Number: 7, Body: "Fixes #42", User: bot}
 	for _, tc := range []struct {
 		name       string

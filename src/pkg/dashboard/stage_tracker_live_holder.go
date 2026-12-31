@@ -144,7 +144,7 @@ func stageTrackerLiveRosterHolderFor(status *StatusPayload, repo string, number 
 			continue
 		}
 		for _, item := range a.Items {
-			if item.Number != number || !laneRepoMatches(item.Repo, want) {
+			if item.Number != number || !laneRepoMatches(item.Repo, want) || onlyReads(item.Kind) {
 				continue
 			}
 			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {

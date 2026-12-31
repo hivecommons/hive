@@ -315,6 +315,10 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		filterOperatorHold:                          cardBandHumanHold,
 		contributorAdmissionReasonAwaitingTriage:    cardBandWaitingOnItem,
 		filterUnsupportedForge:                      cardBandNotWork,
+		withheldReasonRecommended:                   cardBandDecide,
+		withheldReasonChecksRunning:                 cardBandQueued,
+		withheldReasonReviewRunning:                 cardBandQueued,
+		withheldReasonNoAnswer:                      cardBandQueued,
 	}
 	for reason := range withheldReasonLabels {
 		band, ok := want[reason]
