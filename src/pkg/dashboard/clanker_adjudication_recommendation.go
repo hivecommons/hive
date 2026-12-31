@@ -108,6 +108,13 @@ func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudication.Record
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	unlockLedger := st.lockLedgerLocked()
+	if unlockLedger == nil && st.path != "" {
+		// The cross-process ledger lock is contended or unavailable and this
+		// store persists: nothing is recorded, in memory or on disk, so the
+		// caller's "not saved; send it again" stays true — the board never
+		// shows a record the delivering worker was told had failed.
+		return false
+	}
 	if unlockLedger != nil {
 		defer unlockLedger()
 	}
@@ -125,7 +132,7 @@ func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudication.Record
 		delete(st.recommendations, oldest)
 	}
 	st.persistLocked()
-	return unlockLedger != nil || st.path == ""
+	return true
 }
 
 // recommendationRow is the part of a stage-tracker row the route reads: the
