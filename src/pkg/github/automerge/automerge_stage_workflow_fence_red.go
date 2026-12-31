@@ -39,15 +39,15 @@ func approvalOverOptionalRed(e stagelabels.Evidence, required map[string]bool) b
 	if !e.Checks.Known || required == nil {
 		return false
 	}
-	any := false
+	sawRed := false
 	for _, name := range e.Checks.Red {
 		if slices.Contains(e.ForkGuard, name) || slices.Contains(e.HeldChecks, name) {
 			continue
 		}
-		any = true
+		sawRed = true
 		if required[strings.TrimSpace(name)] {
 			return false
 		}
 	}
-	return any
+	return sawRed
 }
