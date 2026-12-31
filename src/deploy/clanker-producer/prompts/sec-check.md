@@ -49,7 +49,7 @@ SWEEP="$(ls /work/.launcher/hive/bin/cve-sweep.py /work/hive/bin/cve-sweep.py 2>
 python3 "$SWEEP" --repos "@@REPOS@@" --work /work/cve
 ```
 
-<!-- cve-sweep:begin (the same text is in sec-check-full.md, sec-check-holdgated.md and clanker-producer/prompts/sec-check.md; edit all three) -->
+<!-- cve-sweep:begin (the same text is in sec-check-full.md, sec-check-holdgated.md and clanker-producer/prompts/sec-check.md, plus the defaults/ copies of the two policies; edit all five) -->
 The sweep clones every repository, reads every lockfile, workflow, Dockerfile and install script, and asks https://osv.dev about each version. It covers all repositories every turn, so an advisory published since the last turn is found even where no code changed. A later section that names one area or one repository limits the rest of the turn, not this step. A second run within an hour reuses the first result.
 
 **Your memory is not a source.** Every finding quotes an advisory id and a line that a tool printed in this turn. Never file from what you remember about a version, and never call a package clean without a tool result. Exit code 3, `NOT SWEPT` or `OSV NOT ASKED` means unknown, not clean: name those repositories in your summary.

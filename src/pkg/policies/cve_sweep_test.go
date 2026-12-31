@@ -43,7 +43,7 @@ func TestSecCheckPromptsShareTheCVESweep(t *testing.T) {
 			continue
 		}
 		if cveSweepSection(t, name, body) != section {
-			t.Errorf("the cve-sweep sections of %s and clanker-producer/prompts/sec-check.md differ; edit all three", name)
+			t.Errorf("the cve-sweep sections of %s and clanker-producer/prompts/sec-check.md differ; edit all five", name)
 		}
 		if !strings.Contains(body, `hive-cve-sweep --repos "$HIVE_REPOS"`) {
 			t.Errorf("%s does not sweep every authorized repository", name)
@@ -471,19 +471,30 @@ func TestCVESweepNamesARepositoryItCouldNotClone(t *testing.T) {
 
 // A credential riding in a committed download URL must not reach the report:
 // the report lands in the agent transcript, and a token echoed there is a leak.
+// Both shapes a credential takes: the userinfo part and the query string (a
+// presigned URL's signature, a ?token=).
 func TestCVESweepRedactsACredentialBearingURL(t *testing.T) {
 	dir := gitCheckout(t, map[string]string{
-		"Dockerfile": "FROM alpine:3.1\nRUN curl -fsSL https://deploy:s3cret-pw@dl.example.net/tool -o /t\n",
+		"Dockerfile": "FROM alpine:3.1\n" +
+			"RUN curl -fsSL https://deploy:s3cret-pw@dl.example.net/tool -o /t\n" +
+			"RUN curl -fsSL 'https://dl.example.net/tool2.bin?X-Amz-Signature=deadbeef&token=s3cret-qs' -o /t2\n",
 	})
 	out, code := runCVESweep(t, dir, "--inventory")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	if !strings.Contains(out, "DOWNLOAD Dockerfile:2 https://dl.example.net/tool") {
-		t.Errorf("report lacks the redacted download:\n%s", out)
+	for _, want := range []string{
+		"DOWNLOAD Dockerfile:2 https://dl.example.net/tool",
+		"DOWNLOAD Dockerfile:3 https://dl.example.net/tool2.bin?...",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks the redacted download %q:\n%s", want, out)
+		}
 	}
-	if strings.Contains(out, "s3cret-pw") {
-		t.Error("a credential riding in a committed URL reached the report")
+	for _, leak := range []string{"s3cret-pw", "s3cret-qs", "deadbeef", "X-Amz-Signature"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("a credential riding in a committed URL reached the report: %q", leak)
+		}
 	}
 	if t.Failed() {
 		t.Log(out)
@@ -491,12 +502,13 @@ func TestCVESweepRedactsACredentialBearingURL(t *testing.T) {
 }
 
 // Input the sweep half understands must be named for a person to read, never
-// dropped: an older lockfile format, an action pinned to a bare commit, and an
-// expiry no calendar has.
+// dropped: an older lockfile format, an action pinned to a bare commit, an
+// expiry no calendar has, and a requirements line that names no pinned version.
 func TestCVESweepNamesWhatItCannotRead(t *testing.T) {
 	dir := gitCheckout(t, map[string]string{
 		"pnpm-lock.yaml":   "lockfileVersion: 5.4\n\npackages:\n\n  /left/1.2.3:\n    dev: true\n",
 		"osv-scanner.toml": "[[IgnoredVulns]]\nid = \"GHSA-aaaa-bbbb-cccc\"\nignoreUntil = 2027-02-31\nreason = \"x\"\n",
+		"requirements.txt": "requests==2.31.0\n-e git+https://github.com/corp/private.git#egg=private\n--index-url https://pypi.example/simple\n",
 		".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" +
 			"      - uses: acme/thing@0123456789012345678901234567890123456789\n",
 	})
@@ -506,11 +518,105 @@ func TestCVESweepNamesWhatItCannotRead(t *testing.T) {
 	}
 	for _, want := range []string{
 		"UNLOCKED pnpm-lock.yaml no package found in it",
+		"UNLOCKED requirements.txt:2 not pinned: -e git+https://github.com/corp/private.git#egg=private",
+		"UNLOCKED requirements.txt:3 not pinned: --index-url https://pypi.example/simple",
 		"UNLOCKED .github/workflows/ci.yml:4 action acme/thing@012345678901 names no release",
 		"EXCEPTION osv-scanner.toml 1 expire 2027-02-31 EXPIRED (not a real date)",
+		"PACKAGES PyPI=1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// An exclude block's entries are indented exactly like a require block's, and
+// an exclude names modules the build must not use: sweeping one would have the
+// agent file a CVE for a version nobody builds.
+func TestCVESweepDoesNotSweepGoModExcludes(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.24\n\nrequire (\n\texample.org/kept v1.0.0\n)\n\n" +
+			"exclude (\n\texample.org/dropped v9.9.9\n)\n\nretract v0.0.1\n",
+	})
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": id, "aliases": []string{"CVE-2026-2"}, "summary": "a flaw",
+				"affected": []any{map[string]any{
+					"package": map[string]string{"ecosystem": "Go", "name": id},
+					"ranges":  []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "9.9.10"}}}},
+				}},
+			})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			if q.Package.Name == "example.org/kept" || q.Package.Name == "example.org/dropped" {
+				vulns = []map[string]string{{"id": q.Package.Name}}
+			}
+			results[i] = map[string]any{"vulns": vulns}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	out, code := runCVESweep(t, dir, "--osv", osv.URL)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "FINDING unknown Go example.org/kept 1.0.0") {
+		t.Errorf("report lacks the required module's finding:\n%s", out)
+	}
+	if strings.Contains(out, "example.org/dropped") {
+		t.Error("an excluded module was swept and reported as a finding")
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// A tracked file the sweep cannot read is named UNLOCKED and the sweep keeps
+// going: one unreadable file must not cost the whole report, neither as a
+// traceback with exit 1 nor as the whole repository turning NOT SWEPT.
+func TestCVESweepNamesAFileItCannotRead(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"go.mod":           "module example.com/m\n\ngo 1.24\n\nrequire example.org/bad v1.0.0\n",
+		"requirements.txt": "requests==2.31.0\n",
+	})
+	unreadable := filepath.Join(dir, "requirements.txt")
+	if err := os.Chmod(unreadable, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	// A root user reads through chmod 000: the guard under test never fires.
+	if f, err := os.Open(unreadable); err == nil {
+		f.Close()
+		if err := os.Chmod(unreadable, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Skip("running as root: an unreadable file cannot be simulated")
+	}
+	defer os.Chmod(unreadable, 0o600)
+	out, code := runCVESweep(t, dir, "--inventory")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "UNLOCKED requirements.txt could not be read (PermissionError)") {
+		t.Errorf("report lacks the unreadable file:\n%s", out)
+	}
+	if !strings.Contains(out, "PACKAGES Go=2") {
+		t.Errorf("an unreadable file cost the rest of the sweep:\n%s", out)
+	}
+	if strings.Contains(out, "Traceback") {
+		t.Error("an unreadable file crashed the sweep instead of being named")
+	}
+	if t.Failed() {
+		t.Log(out)
 	}
 }
