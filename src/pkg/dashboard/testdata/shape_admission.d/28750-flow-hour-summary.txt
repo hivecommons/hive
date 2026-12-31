@@ -1,0 +1,7 @@
+root-files +2
+flow_hour.go is the Flow card's hourly summary — the entry writer, the held
+open-count reader and the notification sender — and flow_budget.go is the
+forge-budget readers the card's budget lines come from, both beside
+flow_balance.go whose flowControl builds; the file-size ratchet now blocks
+that file's growth, so the hour's code lands in files of its own. Neither
+adds a Server method or field (hivecommons/hive#28750).

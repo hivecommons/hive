@@ -171,6 +171,10 @@ type FlowReadings struct {
 	// line's Moving count. Held, blocked, stuck and waiting rows are not in it.
 	InWork        int
 	InWorkHourAgo *int // nil when nothing was sampled then
+	// Open is every open issue and change, held and blocked ones too; it
+	// feeds the hourly summary only. OpenHourAgo is nil when none was sampled.
+	Open          int
+	OpenHourAgo   *int
 	PersonHourAgo *int
 	ByProducers   int // issues opened in the last hour, by who opened them
 	ByPeople      int

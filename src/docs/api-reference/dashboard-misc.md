@@ -152,8 +152,12 @@ finished and does not move, by reason,
 or the last 24 hours), `forge_budget` (what is left of the forge's requests
 and when they reset; absent when the forge reports none,
 [#28747](https://github.com/hivecommons/hive/issues/28747)), `advice` (the
-auto-balancer's suggestion, if any), `your_turn` (the rows that ask a
-person, longest waiting first) and `upgrade` — the running build against
+auto-balancer's suggestion, if any), `hours` (the hourly summaries of the
+last day, newest first, each entry with its `line` as written and the
+numbers it came from,
+[#28750](https://github.com/hivecommons/hive/issues/28750)), `your_turn`
+(the rows that ask a person, longest waiting first) and `upgrade` — the
+running build against
 its target ([#28744](https://github.com/hivecommons/hive/issues/28744)):
 `state` (one of `behind`, `up_to_date`, `unknown`, `paused`, `failed`, or
 `upgrading` while a roll is under way), `commits_behind` and `fixes_behind`
@@ -261,7 +265,7 @@ and the last upgrade is longer ago than the minimum interval). See
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:509` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:510` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:511` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2519` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2518` |
 
 ### Activity observation provenance
 
