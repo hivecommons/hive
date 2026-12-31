@@ -2,6 +2,7 @@ package autobalance
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -46,7 +47,7 @@ type FlowSentence struct {
 // off: it then says how things are and suggests nothing.
 func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	said := sayFlow(r, t, advise)
-	said.Source = flowSource(said.About, r, t)
+	said.Source = flowSource(said.About, r, t) + r.eachSource(said)
 	return said
 }
 
@@ -75,11 +76,11 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	case limit == FlowLimitReadyNotMerging:
 		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
 	case limit == FlowLimitMerge:
-		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
+		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet" + r.each(FlowLimitMerge) + "."}
 	case limit == FlowLimitReview:
-		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
+		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review" + r.each(FlowLimitReview) + "."}
 	case limit == FlowLimitCI:
-		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
+		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them" + r.each(FlowLimitCI) + "." + r.RunnerWait.line()}
 	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
 		return FlowSentence{About: FlowSayTooMuch, Line: fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
@@ -92,6 +93,54 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{About: FlowSayOnTarget, Line: "On target. " + flowCount(s.Person, "item waits", "items wait") + " for you."}
 	}
 	return FlowSentence{About: FlowSayOnTarget, Line: "On target. Nothing needs you."}
+}
+
+// each is what the sentence adds when the stage it names is measured.
+func (r FlowReadings) each(limit string) string {
+	t, ok := r.Times[limit]
+	if !ok {
+		return ""
+	}
+	return ", " + flowAbout(t.Minutes) + " each"
+}
+
+// eachSource is where the times in a sentence are from, "" when it says none.
+func (r FlowReadings) eachSource(said FlowSentence) string {
+	limit := map[string]string{FlowSayMerging: FlowLimitMerge, FlowSayReview: FlowLimitReview, FlowSayChecks: FlowLimitCI}[said.About]
+	out := ""
+	// A change that is approved and does not merge is said without a time.
+	if t, ok := r.Times[limit]; ok && strings.Contains(said.Line, r.each(limit)) {
+		out = " " + t.words(map[string]string{FlowLimitMerge: "merging", FlowLimitReview: "review", FlowLimitCI: "checks"}[limit])
+	}
+	if said.About == FlowSayChecks {
+		out += r.RunnerWait.source()
+	}
+	return out
+}
+
+// FlowWait is how long a job waits for a runner, in the one repository that is
+// measured. A change has many jobs, some side by side, so it is said beside the
+// time a change spends in checks and never taken off it.
+type FlowWait struct {
+	Repo        string  `json:"repo"`
+	Minutes     float64 `json:"minutes"`
+	Jobs        int     `json:"jobs"`
+	WindowHours int     `json:"window_hours,omitempty"`
+	Record      string  `json:"record"`
+}
+
+func (w *FlowWait) line() string {
+	if w == nil {
+		return ""
+	}
+	return " A job in " + w.Repo + " waits " + flowAbout(w.Minutes) + " for a runner."
+}
+
+func (w *FlowWait) source() string {
+	if w == nil {
+		return ""
+	}
+	return fmt.Sprintf(" A job's wait: median of %s in %s%s, from %s.", flowCount(w.Jobs, "job", "jobs"), w.Repo, flowWindow(w.WindowHours), w.Record)
 }
 
 // flowBudgetLine is the sentence about a used-up forge request budget

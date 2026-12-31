@@ -98,7 +98,7 @@ func TestFlowStagesOld(t *testing.T) {
 		if v.Stages[2].Old != c.old || strings.Contains(v.Line, "One item in Review has waited") != c.old || v.Stages[2].Oldest.Item != "change 7 of acme/console" || v.Stages[2].Count != 1 {
 			t.Errorf("%s: %+v, %q", name, v.Stages[2], v.Line)
 		}
-		if c.old && (!strings.Contains(v.Source, "change 7 of acme/console is the oldest of 1 item in Review") || !strings.Contains(v.Source, "over 30 days")) {
+		if c.old && (!strings.Contains(v.Source, "It is change 7 of acme/console, one of 1 item in Review") || !strings.Contains(v.Source, "over 30 days")) {
 			t.Errorf("%s: source %q", name, v.Source)
 		}
 	}
@@ -172,8 +172,8 @@ func TestFlowStagesAnswerIsSteady(t *testing.T) {
 // What came to a stage and left it in the last hour, and how old the items in
 // work are.
 func TestFlowStagesLastHourAndAge(t *testing.T) {
-	old := FlowLine{At: stageNow.Add(-2 * time.Hour), Kind: FlowLineRead}
-	lines := []FlowLine{old, stay("a", "CI", 90*time.Minute, 10), stay("b", "CI", 30*time.Minute, 10), stay("c", "CI", 5*time.Minute, 90), stay("d", "Claimed", 20*time.Minute, 90)}
+	reads := []FlowLine{{At: stageNow.Add(-2 * time.Hour), Kind: FlowLineRead}, {At: stageNow.Add(-time.Hour), Kind: FlowLineRead}}
+	lines := append(reads, stay("a", "CI", 90*time.Minute, 10), stay("b", "CI", 30*time.Minute, 10), stay("c", "CI", 5*time.Minute, 90), stay("d", "Claimed", 20*time.Minute, 90))
 	items := append(at("CI", "x", "y", "z"), at("PR in progress", "d")...)
 	items[0].Opened, items[1].Opened, items[2].Opened = stageNow.Add(-72*time.Hour), stageNow.Add(-time.Hour), stageNow.Add(-2*time.Hour)
 	items = append(items, FlowItem{Key: "held", Stage: "Review", Opened: stageNow.Add(-9000 * time.Hour)})
@@ -188,12 +188,66 @@ func TestFlowStagesLastHourAndAge(t *testing.T) {
 	if v.Age == nil || v.Age.Item != "x" || v.Age.Count != 3 || !v.Age.HalfOpened.Equal(stageNow.Add(-2*time.Hour)) {
 		t.Errorf("age %+v, want x, without the held one", v.Age)
 	}
-	if v := ViewFlowStages(FlowFilter{}, stageStops, items, since, lines[2:], nil, nil, stageRules, stageNow); v.Stages[1].In != nil {
-		t.Error("a record younger than an hour does not say what came in it")
+	// A new hour has 15 minutes for its first reading. After that, or with a
+	// reading missing before, what moved is not known, and it is not 0.
+	for name, c := range map[string]struct {
+		lines []FlowLine
+		after time.Duration
+		known bool
+	}{
+		"just before the reading is due": {lines, 14 * time.Minute, true}, "when it is overdue": {lines, 15 * time.Minute, false},
+		"one reading only": {lines[1:], 0, false}, "a reading missing in between": {append([]FlowLine{reads[0]}, lines[2:]...), 0, false},
+	} {
+		if v := ViewFlowStages(FlowFilter{}, stageStops, items, since, c.lines, nil, nil, stageRules, stageNow.Add(c.after)); (v.Stages[1].In != nil) != c.known {
+			t.Errorf("%s: in %v", name, v.Stages[1].In)
+		}
 	}
 	// Each old item is counted.
 	since["x"], since["y"] = standing(500), standing(400)
 	if v := ViewFlowStages(FlowFilter{}, stageStops, items, since, nil, usualOf(0, 15, 0), nil, stageRules, stageNow); v.Stages[1].OldItems != 2 {
 		t.Errorf("%d old, want 2", v.Stages[1].OldItems)
+	}
+	// What "Not moving" reports is not said twice, and is still the oldest there.
+	items[0].Reported = true
+	v = ViewFlowStages(FlowFilter{}, stageStops, items, since, nil, usualOf(0, 15, 0), nil, stageRules, stageNow)
+	if ci := v.Stages[1]; ci.OldItems != 1 || ci.Oldest.Item != "x" || ci.oldestOld.Item != "y" {
+		t.Errorf("one reported: %+v", ci)
+	}
+	items[1].Reported = true
+	if v = ViewFlowStages(FlowFilter{}, stageStops, items, since, nil, usualOf(0, 15, 0), nil, stageRules, stageNow); v.Stages[1].Old {
+		t.Error("both are reported already")
+	}
+}
+
+// Two readings an hour apart do not show that the hive looked in between.
+func TestFlowStagesSilentHour(t *testing.T) {
+	f := OpenFlowRecorder(t.TempDir())
+	view := func(now time.Time) *int {
+		return ViewFlowStages(FlowFilter{}, stageStops, nil, nil, f.Lines(stageNow.Add(-24*time.Hour)), nil, nil, stageRules, now).Stages[1].In
+	}
+	for m := -90; m <= 5; m += 5 {
+		f.Observe(nil, stageNow.Add(time.Duration(m)*time.Minute))
+	}
+	if view(stageNow.Add(5*time.Minute)) == nil {
+		t.Error("looked every five minutes: not known")
+	}
+	if at := stageNow.Add(5 * time.Minute); f.Silent(at.Add(flowRecordGapMax)) || !f.Silent(at.Add(flowRecordGapMax+time.Second)) {
+		t.Error("silent begins after the longest silence a move can be dated in")
+	}
+	// Blind from 15:05 to 16:01. Both hours have their reading.
+	back := stageNow.Add(61 * time.Minute)
+	f.Observe(nil, back)
+	if in := view(back); in != nil {
+		t.Errorf("after a silence: %d came, want not known", *in)
+	}
+	for m := 66; m <= 125; m += 5 {
+		f.Observe(nil, stageNow.Add(time.Duration(m)*time.Minute))
+	}
+	if view(stageNow.Add(125*time.Minute)) == nil {
+		t.Error("an hour after the silence: not known")
+	}
+	var none *FlowRecorder
+	if !none.Silent(stageNow) {
+		t.Error("no record sees nothing")
 	}
 }

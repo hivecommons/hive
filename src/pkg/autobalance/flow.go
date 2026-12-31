@@ -191,6 +191,10 @@ type FlowReadings struct {
 	// mode to move, and Cadences is empty for that reason, not because every
 	// producer is paused, on a schedule or at the end of the ladder.
 	NoSingleMode bool
+	// Times is how long items stay at a stage, by its FlowLimit name, and
+	// RunnerWait how long a job waits for a runner. Not there when not known.
+	Times      map[string]FlowTime
+	RunnerWait *FlowWait
 }
 
 // Flow advice states.

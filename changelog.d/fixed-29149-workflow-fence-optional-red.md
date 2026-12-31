@@ -1,0 +1,1 @@
+- A pull request that waits for an owner's approval of a workflow change is no longer hidden behind a red optional check: it now reaches the owner's inbox and asks for the approval, with the red check named in the head digest, while a red required check still sends it back to the author ([#29149](https://github.com/hivecommons/hive/issues/29149)).
