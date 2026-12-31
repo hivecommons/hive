@@ -11,8 +11,11 @@ Contract (version 1), a JSON object published by a managed repo:
 Subcommands:
   build  --format F --input FILE --tool NAME --out FILE   (F: go, lcov, cobertura, jacoco)
   validate FILE
-  check-branch --branch B --default D   (refuse a publish target that is the default or a release line)
-Stdlib only; no network.
+  check-branch --branch B --default D [--protected true|false] [--open-prs N]
+               (refuse a publish target that is the default, a release line,
+                protected, or the head of open change requests)
+Stdlib only; no network. The caller gathers --protected/--open-prs from the
+GitHub API (see the "Guard the publish target" step of coverage-report.yml).
 """
 import argparse
 import datetime
@@ -125,8 +128,15 @@ def read_contract(raw):
 PROTECTED_BRANCH = re.compile(r"(main|master|trunk|develop|v\d+(\.\d+)*|release([/-].*)?|releases/.*)")
 
 
-def branch_refusal(branch, default):
-    """Return why `branch` may not be force-published to, or None when it is allowed."""
+def branch_refusal(branch, default, protected=False, open_prs=0):
+    """Return why `branch` may not be force-published to, or None when it is allowed.
+
+    Beyond the name checks, the owner decision on #28693 also refuses a branch
+    with protection rules or one that is the head of an open change request,
+    so the force-push can never land on a branch people work on. `protected`
+    and `open_prs` are facts the caller reads from the GitHub API; a branch
+    that does not exist yet has neither.
+    """
     name = (branch or "").strip()
     if name.startswith("refs/heads/"):
         name = name[len("refs/heads/"):]
@@ -136,6 +146,10 @@ def branch_refusal(branch, default):
         return "publish-branch %r is the repository's default branch" % name
     if PROTECTED_BRANCH.fullmatch(name):
         return "publish-branch %r looks like a protected release line" % name
+    if protected:
+        return "publish-branch %r has branch protection rules" % name
+    if open_prs:
+        return "publish-branch %r is the head of %d open change request(s)" % (name, open_prs)
     return None
 
 
@@ -152,9 +166,13 @@ def main(argv):
     c = sub.add_parser("check-branch")
     c.add_argument("--branch", required=True)
     c.add_argument("--default", required=True)
+    c.add_argument("--protected", default="false", choices=("true", "false"),
+                   help="branch protection state reported by the GitHub API")
+    c.add_argument("--open-prs", type=int, default=0, metavar="N",
+                   help="open change requests whose head is the branch")
     a = ap.parse_args(argv)
     if a.cmd == "check-branch":
-        why = branch_refusal(a.branch, a.default)
+        why = branch_refusal(a.branch, a.default, a.protected == "true", a.open_prs)
         if why:
             print("refusing to force-push: " + why, file=sys.stderr)
             return 1
