@@ -1396,8 +1396,9 @@ Working is the Throughput menu chip's middle number.
 - *Producing 12 per hour*
 - *Working 62 in work*
 
-Under the four numbers a thin track has three steps (`trackView`, `dotsFor`); it carries dots and no words.
-Details has a *Stages of Working* summary (`stagesView`) with five stops:
+Under the four numbers a thin track has three steps (`trackView`, `trackDots`, `dotsFor`); it carries dots and no words.
+A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`), and shows no stages list.
+Details has a *Stages of Working* summary (`stagesView`) with five stops, for the whole hive only:
 
 - *Ready for a worker: 4*
 - *Being worked on: 9*
@@ -1470,6 +1471,45 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+
+### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
+
+The four choices are Repo, Workflow, For and Author, each with a value for all of it:
+
+- *All repos*
+- *All workflows*
+- *Everyone*
+- *End users*
+- *Internal*
+- *Hive*
+- *Contributors*
+
+What is shown, beside the button that goes back:
+
+- *Showing: buzzsaw, end users*
+- *Not here any more: crux*
+- *Not kept: the hive answered 403*
+- *Show all*
+
+The sentence, and what stands in for it:
+
+- *CI holds the most: 22 of 31 items in work.*
+- *Nothing is in work here now.*
+- *Reading the numbers for buzzsaw…*
+- *The numbers for buzzsaw could not be read. The next refresh tries again.*
+
+Where the past is not known:
+
+- *Not enough history yet* (in place of a line)
+- *Not enough history yet for end users. The record that tells these apart began Dec 31, 03:00.*
+- *2 more opened or merged in the last hour cannot be told apart, so they are in none of these numbers.*
+
+The title of the list that no choice narrows:
+
+- *Your turn (3), all repos*
+
+- **Words** — 1 sentence; choices ≤ 2
+- **Held by** — `flow_panel.test.js`, `flow_filter_test.go`, `pkg/autobalance/flow_filter_test.go`
 
 ### `static/flow-panel.js` (`adjView`, `adjHtml`, `adjRefresh`)
 
