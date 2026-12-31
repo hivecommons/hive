@@ -854,6 +854,9 @@ type StageTrackerItem struct {
 	// says — a header read "8 PRs" over seven seats because a red 090
 	// row was counted.
 	ciRed bool
+	// failingChecks names the checks the listing saw fail on the current
+	// head, for a row whose CI track does not name them (hivecommons/hive#28997).
+	failingChecks []string
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
@@ -1304,6 +1307,10 @@ type StageTrackerItem struct {
 	// it read. A record on another revision, or on a row that no longer asks,
 	// is not shown.
 	Recommendation *adjudication.Record `json:"recommendation,omitempty"`
+	// AdjudicatorSays is what the adjudicator recorded about this version of
+	// the item, as one plain line beside the choice. It is information only:
+	// nothing that decides reads it (hivecommons/hive#28783).
+	AdjudicatorSays string `json:"adjudicator_says,omitempty"`
 	// bodyDigest is an issue's title-and-body digest, the issue's stand-in
 	// for a head when a recommendation is read.
 	bodyDigest string

@@ -67,17 +67,34 @@ The facts that refuse an approval are the record's own, the same ones everywhere
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
-## The record behind the filters
+## Show only a part
 
-A record of how work flows is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
-It has one file per day in `flow-record/` in the data directory, kept for 35 days.
+One row of choices narrows the whole card: the four numbers, their lines, the sentence, and the chart in Details.
+
+| Choice | What it means |
+|---|---|
+| **Repo** | One repository. It is the same choice as the Repo of the Throughput section, so one changes the other |
+| **Workflow** | The workflow the repository used when the reading was made. Shown when the hive uses more than one |
+| **For** | *End users*: opened by a person Customers tags `end-user`, or a change that closes such an issue. *Internal*: everything else. Shown when the hive has work for end users |
+| **Author** | *Hive*: opened by the hive's own agents. An issue goes by the origin its labels name, because an agent may use a person's account. *Contributors*: everybody else, but not another bot such as Renovate, which is in neither |
+
+The choices narrow together, and the card says so: "Showing: buzzsaw, end users". **Show all** goes back.
+Your choice is kept for your account, so it is there on another device too.
+
+- **What is not known is said.** The hive can split the past only from the day its record began. Until then a number is a dash and its line says "Not enough history yet". The number of the whole hive never stands in for it. The merges and new issues of a repository are known from before.
+- **Targets and advice are for the whole hive**, so a narrowed card shows none. Its sentence says which stage holds the most.
+- **Your turn is never narrowed**, so no decision hides behind a choice.
+- A repository or workflow the hive has no longer is left out, and the card says so.
+
+The numbers come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
+
+### The record behind it
+
+The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
-Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
 What happened while the hive did not look is not in it.
-An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
-An item that comes and goes between two readings is not counted.
-An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
 
 ## Details
 
@@ -88,9 +105,12 @@ Point at it, or use the arrow keys, to read the stage and count. **Show as a tab
 The hive reads the board every 15 minutes at most and keeps it for 48 hours, also across a restart (`flow-history.json`).
 An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
 An item that comes and goes between two readings is not counted.
-An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
+An hour nobody recorded stays empty, and nothing is filled in afterwards.
+Until there are two hours in a row, Open keeps the plain line of its count, and the chart in Details says "Not enough history yet".
+While a scan of the repositories is not complete, no change is said, because items it did not read would look as if they had left.
+Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
-Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
 
 One line counts what is not moving, by reason, such as:
 

@@ -106,9 +106,9 @@ func flowStageCounts(items []StageTrackerItem) map[string]int {
 // hive did not record, never a 0.
 type FlowQueue struct {
 	// Change is how many more items are open than an hour ago; absent when no
-	// reading is that old.
+	// reading is that old, or the board now is not a complete, current one.
 	Change *int `json:"change,omitempty"`
-	// Arriving and Leaving are items per hour over the last day, newest last.
+	// Arriving and Leaving are items per clock hour of Hours, newest last.
 	Arriving []*int `json:"arriving"`
 	Leaving  []*int `json:"leaving"`
 	// Stages names the bands, Hours has their counts.
@@ -122,8 +122,19 @@ type FlowQueueHour struct {
 	Counts []int     `json:"counts"` // null when nothing was recorded
 }
 
-// flowQueue draws the samples, oldest first, up to now.
-func flowQueue(samples []flowMovingSample, open int, now time.Time) FlowQueue {
+// flowBoardOpen is the open count of a complete, current board, nil otherwise:
+// what a partial scan lacks would read as items that left.
+func flowBoardOpen(resp *StageTrackerResponse) *int {
+	if resp.OpenCountsStaleReason != "" || !resp.freshness.restoredAt.IsZero() {
+		return nil
+	}
+	open := resp.OpenIssues + resp.OpenPRs
+	return &open
+}
+
+// flowQueue draws the samples, oldest first, up to now. open is
+// flowBoardOpen: without one no change is said.
+func flowQueue(samples []flowMovingSample, open *int, now time.Time) FlowQueue {
 	q := FlowQueue{Arriving: make([]*int, hourlySeriesBuckets), Leaving: make([]*int, hourlySeriesBuckets), Stages: flowStageNames}
 	// Clock hours, so an hour keeps its name while the page is open.
 	first := now.UTC().Truncate(time.Hour).Add(-(hourlySeriesBuckets - 1) * time.Hour)
@@ -138,11 +149,14 @@ func flowQueue(samples []flowMovingSample, open int, now time.Time) FlowQueue {
 	}
 	for _, sample := range samples {
 		age := now.Sub(sample.At)
-		if hour := hourlySeriesBuckets - 1 - int(age/time.Hour); age >= 0 && hour >= 0 && sample.In != nil && sample.Out != nil {
+		// The same clock hours for both charts, so they can be read together.
+		hour := int(sample.At.Sub(first) / time.Hour)
+		drawn := !sample.At.Before(first) && hour < hourlySeriesBuckets
+		if drawn && sample.In != nil && sample.Out != nil {
 			add(q.Arriving, hour, *sample.In)
 			add(q.Leaving, hour, *sample.Out)
 		}
-		if hour := int(sample.At.Sub(first) / time.Hour); !sample.At.Before(first) && hour < hourlySeriesBuckets && sample.Stages != nil {
+		if drawn && sample.Stages != nil {
 			counts := make([]int, len(flowStageNames))
 			for i, name := range flowStageNames {
 				counts[i] = sample.Stages[name]
@@ -152,8 +166,8 @@ func flowQueue(samples []flowMovingSample, open int, now time.Time) FlowQueue {
 		// The newest reading at least an hour old.
 		if sample.Open != nil && age >= time.Hour {
 			q.Change = nil
-			if age <= time.Hour+flowQueueHourSlack {
-				change := open - *sample.Open
+			if open != nil && age <= time.Hour+flowQueueHourSlack {
+				change := *open - *sample.Open
 				q.Change = &change
 			}
 		}

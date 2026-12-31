@@ -853,6 +853,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// sends a POST, not a read. The GET route above stays registered for
 	// API clients. Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("POST /api/widget/export", s.handleWidgetExport)
+	// How producers are spread over the repositories (hivecommons/hive#28991).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
+	// Hive News (#28901). Registered last so the api-reference citations stay put.
+	registerHiveNewsRoutes(s)
 }
 
 var (

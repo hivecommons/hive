@@ -259,6 +259,19 @@ func (h *flowHistory) OpenedBy(since, now time.Time) (producers, people, unknown
 	return producers, people, unknown
 }
 
+// OpenedByRepo counts the issues opened since, per repository in lower case.
+func (h *flowHistory) OpenedByRepo(since, now time.Time) map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out, latest := map[string]int{}, now.Add(eventClockSkew)
+	for _, e := range h.issues {
+		if !e.OpenedAt.Before(since) && !e.OpenedAt.After(latest) {
+			out[strings.ToLower(e.Repo)]++
+		}
+	}
+	return out
+}
+
 // Sample keeps one reading of the board per flowMovingSampleInterval.
 func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 	h.mu.Lock()
@@ -319,6 +332,14 @@ func (h *flowHistory) Produced(now time.Time, window time.Duration) (int, []floa
 	return count, series
 }
 
+// OpenedSince lists the issues opened at or after since, oldest first.
+func (h *flowHistory) OpenedSince(since time.Time) []flowOpenedIssue {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := sort.Search(len(h.issues), func(i int) bool { return !h.issues[i].OpenedAt.Before(since) })
+	return append([]flowOpenedIssue(nil), h.issues[i:]...)
+}
+
 // MovingSince lists the samples taken at or after since, oldest first.
 func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
 	h.mu.Lock()
@@ -335,6 +356,8 @@ type flowHistoryOnce struct {
 	// record is the long record the Flow card is narrowed with
 	// (hivecommons/hive#28911).
 	record *autobalance.FlowRecorder
+	// filters is what each account narrowed the Flow card to (flow_filter.go).
+	filters flowFilterStore
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
@@ -360,6 +383,7 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		s.flow.filters.path = flowFilterPath(path)
 	})
 	return s.flow.history
 }
@@ -426,9 +450,9 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
-		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
-		if resp.OpenCountsStaleReason == "" {
+		person := stageTrackerYourTurnCount(resp)
+		sample := flowMovingSample{Moving: resp.Health.Moving, Open: flowBoardOpen(resp), Person: &person}
+		if sample.Open != nil {
 			h.NoteOpen(flowOpenKeys(resp.Items), now)
 			sample.Stages = flowStageCounts(resp.Items)
 		}
