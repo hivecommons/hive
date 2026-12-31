@@ -610,6 +610,7 @@ A pull request that reads *PR waiting* (in progress, asking nobody, with nobody 
 past its limit the row is handed out first — the lane carries it under the `offer_past_limit` priority reason, ahead of ordinary work with the starvation guard, whatever `hub.priority_items` says — and where no relay can be handed lane rework (the relay hand-out is on and none that can take rework is connected) it reads `stuck` with that reason instead.
 `contributor-online` and `contributor-offline`: it waits for its author, and `deadline` is when the adoption clock runs out (`presence.adopt_at` where the adoption engine already runs one;
 on a draft, the same `contributor_grace_online`, `adoption.after_offline` or `adoption.after_unregistered` counted from the draft's last update).
+A head whose fix no worker may push waits for its author too: `for` says what they would have to do, and `deadline` is when the hive [carries it on](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on) (`hub.pr_copy_after`).
 `outside`: a bot's next run, or a step the hive already started, with `deadline` as the time the hive looks again (`hub.pr_wait_recheck`);
 for a pull request a merged one replaced, the end of the grace window, when the hive closes it.
 `hold`: a person held it, with no deadline.
@@ -1588,7 +1589,7 @@ This PR closes as superseded when #M merges."
 The tracker sets `superseded_by: M` on the original (omitted for an in-place adoption, cleared when the copy is closed / closed-twice / copy-failed so the original counts again) and `adopted_from.state` / `lineage.from_state` on the copy (`"open"` or `"closed"`).
 A closed original is listed in this muted form only while #M is open and listed;
 it leaves the tracker once #M merges or closes.
-Agent-authored originals close in the adopting pass by policy (`governor.labels.stage.adoption.close_superseded`, default `on_adopt`);
+Agent-authored originals close in the adopting pass by policy (`governor.labels.stage.adoption.close_superseded`, default `on_adopt`), except one whose fix no worker may push, which [stays open until the copy merges](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on);
 a person's PR closes then only with the write-back opt-in label, else when the copy merges — see [hive-merge.md](../hive-merge.md).
 
 A copy that then fails (closed unmerged, or red at two heads) reopens the original: `adopted_by_state: "copy-failed"` renders "Adopted → #N (copy failed) · reopened, needs a person" at 085 with the caption "The hive's copy #N failed;
