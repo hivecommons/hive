@@ -1409,8 +1409,10 @@ Working is the Throughput menu chip's middle number.
 - *Producing 12 per hour*
 - *Working 62 in work*
 
-The card shows the switch *Off / Advise* and one sentence.
+The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
+the one button *Request upgrade* (its words in The Flow card's upgrade words below).
 
+- *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - *Merging is the limit: 14 changes are approved but not merging.*
 - *On target. Nothing needs you.*
 - *Review is the limit: 21 changes are in review.*
@@ -1433,6 +1435,7 @@ The sentence's hover and the first line of Details say:
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
+- the running build against its target, its lines in The Flow card's upgrade words below
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
 - *What limits the flow: …*
@@ -1466,11 +1469,36 @@ Loading and failure messages:
 - *The Flow panel could not be loaded. Reload the page to try again.*
 
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
-New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
+New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
 
+### The Flow card's upgrade words
+
+The upgrade copy of the Flow card's section above (hivecommons/hive#28744):
+
+- the sentence while an upgrade runs, fourth in the sentence's order:
+  *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
+- its source line:
+  *An upgrade is under way, from the hive's own record of it: the marker the upgrade writes, the hub's report of the roll, or the panel's own request.*
+- the button *Request upgrade*, with its tooltip:
+  *Ask for one upgrade of the hive itself. It restarts when the upgrade lands*
+- its notes:
+  *Requesting the upgrade…*
+  *Requested. The hive restarts when the upgrade lands, and the numbers settle within 20 minutes.*
+  *Not requested: …*
+- the running build against its target, one line per state, with unknown said as unknown and never as up to date:
+  *Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.*
+  *Running build is 14 commits behind.*
+  *Running build is up to date.*
+  *Upgrades are paused by the hub.*
+  *An upgrade of the hive is being applied.*
+  *The last upgrade failed, so the running build is still behind. Last upgrade 5 h ago.*
+  *How far the running build is behind is not known.*
+- the ending every line but the one about an upgrade being applied carries, said as not known when nothing is recorded:
+  *Last upgrade 5 h ago.*
+  *Last upgrade is not known.*
 ### `static/flow-panel.js` (`reposView`, `figureWords`, `repoLine`), the list *Producing* opens
 
 The heading is *Where producers work now*, with one line under it, from `GET /api/producers/repo-weights`:
@@ -1484,9 +1512,12 @@ The heading is *Where producers work now*, with one line under it, from `GET /ap
 One line per repository — the name, its share, the endpoint's own reason — with each figure's source under it:
 
 - *hivecommons/docs 45% · Has room: 3 items in flight.*
-- *hivecommons/hive 0% · Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.*
+- *hivecommons/hive under 1% · Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.*
 - *hivecommons/hive aims for 45%, 30% of the last hour's issues · …* (when what was really opened differs from the aim)
 - *median time a merged change spent in checks: 34 minutes over the last 24 hours, 57 samples. From Buzzsaw, worked out at …* (the source rule: measure, time covered, sample size, record, when)
+- *How we know* (opens the sources)
+- *The share is of the whole hive.* (with a repository chosen)
+- *There is no line for docs.*
 - *source not given* (a figure the endpoint gives no source for)
 
 The rest:

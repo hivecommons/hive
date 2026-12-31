@@ -1,8 +1,10 @@
 package hub
 
 import (
+	"fmt"
 	"hash/fnv"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,15 @@ const (
 	// a hub that was down across Tuesday 1pm fires on the next cycle it sees
 	// rather than leaving the hive knowingly behind for another week.
 	AutoUpgradeModeWeekly = "weekly"
+
+	// AutoUpgradeModeInterval upgrades at most once per minimum interval
+	// (autoUpgradeInterval), whatever the clock says: no daily window, no
+	// weekday, only the time since the hive's last automatic upgrade
+	// (AutoUpgradeLastAt). Off by default — it is a fourth choice beside
+	// instant, daily and weekly, never a normalisation target
+	// (hivecommons/hive#28744). The hub's pause and the quiet-branch debounce
+	// still apply on top, as they do for every mode.
+	AutoUpgradeModeInterval = "interval"
 )
 
 // autoUpgradeWeeklyDay is the weekday the weekly window opens on. Tuesday is
@@ -73,6 +84,44 @@ const autoUpgradeDailyHour = 13
 // year and would drift across the DST transitions in March and November.
 const autoUpgradeTimezone = "America/New_York"
 
+// defaultAutoUpgradeInterval is the minimum number of hours between two
+// automatic upgrades of the same interval-mode hive (hivecommons/hive#28744).
+// Twelve sits between instant's six-hour cooldown and the daily window: close
+// enough to latest that a fix rarely waits half a day, far enough apart that a
+// run of releases collapses into one restart instead of several.
+const defaultAutoUpgradeInterval = 12 * time.Hour
+
+// autoUpgradeInterval resolves the live interval-mode minimum from
+// HIVE_UPGRADE_INTERVAL_HOURS, read on every trigger tick. Same conventions as
+// the other upgrade knobs: unset/0/unparseable uses the default, and a
+// NEGATIVE value disables the minimum, restoring upgrade-on-every-target
+// behaviour.
+func autoUpgradeInterval() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("HIVE_UPGRADE_INTERVAL_HOURS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			if n < 0 {
+				return 0
+			}
+			if n > 0 {
+				return time.Duration(n) * time.Hour
+			}
+		}
+	}
+	return defaultAutoUpgradeInterval
+}
+
+// autoUpgradeIntervalInWords says a remaining duration in whole hours and
+// minutes, for a hold reason an operator can read.
+func autoUpgradeIntervalInWords(d time.Duration) string {
+	d = d.Truncate(time.Minute)
+	h := int(d / time.Hour)
+	m := int((d % time.Hour) / time.Minute)
+	if h > 0 {
+		return fmt.Sprintf("%dh%02dm", h, m)
+	}
+	return fmt.Sprintf("%dm", m)
+}
+
 // autoUpgradeDateFormat is the calendar-day key stored per hive. Day identity
 // is evaluated in autoUpgradeTimezone, not UTC, so "at most once per day" means
 // once per ET day as the operator experiences it.
@@ -84,9 +133,10 @@ const candidateRespectAutoUpgradeScheduleEnv = "HIVE_CANDIDATE_RESPECT_AUTO_UPGR
 // values are rejected with 400 rather than silently falling back, so a typo in
 // an API client never quietly changes a hive's upgrade cadence.
 var validAutoUpgradeModes = map[string]bool{
-	AutoUpgradeModeInstant: true,
-	AutoUpgradeModeDaily:   true,
-	AutoUpgradeModeWeekly:  true,
+	AutoUpgradeModeInstant:  true,
+	AutoUpgradeModeDaily:    true,
+	AutoUpgradeModeWeekly:   true,
+	AutoUpgradeModeInterval: true,
 }
 
 // isValidAutoUpgradeMode reports whether mode is acceptable on the API. The
@@ -103,7 +153,7 @@ func isValidAutoUpgradeMode(mode string) bool {
 // toward upgrading sooner matches the timezone-unavailable fallback.
 func normalizeAutoUpgradeMode(mode string) string {
 	switch mode {
-	case AutoUpgradeModeDaily, AutoUpgradeModeWeekly:
+	case AutoUpgradeModeDaily, AutoUpgradeModeWeekly, AutoUpgradeModeInterval:
 		return mode
 	}
 	if strings.TrimSpace(mode) == "" {
@@ -160,10 +210,27 @@ type autoUpgradeDecision struct {
 // defeats the point of having auto-upgrade enabled at all. Only ONE upgrade is
 // ever owed, because the gate is "have we fired today", not a queue of windows.
 func shouldAutoUpgradeNow(mode, lastFiredDate string, now time.Time) autoUpgradeDecision {
+	return shouldAutoUpgradeNowSince(mode, lastFiredDate, time.Time{}, now)
+}
+
+// shouldAutoUpgradeNowSince also knows when an automatic upgrade last went out
+// for this hive, which interval mode gates on (the calendar-day key cannot
+// express "eleven hours ago"). A zero lastAt means never (or unknown to the
+// caller), which interval mode treats as eligible, matching the cooldown's
+// own reading of a first upgrade.
+func shouldAutoUpgradeNowSince(mode, lastFiredDate string, lastAt time.Time, now time.Time) autoUpgradeDecision {
 	norm := normalizeAutoUpgradeMode(mode)
 	if norm == AutoUpgradeModeInstant {
 		// Instant hives are ungated and never record a fire date.
 		return autoUpgradeDecision{Allowed: true, Reason: "instant mode"}
+	}
+	if norm == AutoUpgradeModeInterval {
+		if remaining := autoUpgradeCooldownRemaining(lastAt, autoUpgradeInterval(), now); remaining > 0 {
+			return autoUpgradeDecision{Reason: "inside the minimum interval (" + autoUpgradeIntervalInWords(remaining) + " remains)"}
+		}
+		// No fire date: the gate is AutoUpgradeLastAt, recorded by
+		// recordAutoUpgradeFired when the upgrade actually goes out.
+		return autoUpgradeDecision{Allowed: true, Reason: "interval elapsed"}
 	}
 
 	loc, err := autoUpgradeLocation()
@@ -214,10 +281,16 @@ func shouldAutoUpgradeNow(mode, lastFiredDate string, now time.Time) autoUpgrade
 }
 
 func shouldAutoUpgradeNowForChannel(mode, lastFiredDate, channel string, now time.Time) autoUpgradeDecision {
+	return shouldAutoUpgradeNowForChannelSince(mode, lastFiredDate, time.Time{}, channel, now)
+}
+
+// shouldAutoUpgradeNowForChannelSince is shouldAutoUpgradeNowForChannel with
+// the last automatic upgrade's timestamp, which interval mode gates on.
+func shouldAutoUpgradeNowForChannelSince(mode, lastFiredDate string, lastAt time.Time, channel string, now time.Time) autoUpgradeDecision {
 	if channel == ReleaseChannelCandidate && !candidateAutoUpgradeScheduleOverride() {
 		return autoUpgradeDecision{Allowed: true, Reason: "candidate channel tracks each published image"}
 	}
-	return shouldAutoUpgradeNow(mode, lastFiredDate, now)
+	return shouldAutoUpgradeNowSince(mode, lastFiredDate, lastAt, now)
 }
 
 // autoUpgradeScheduleCandidateBypass names the effective schedule of a
@@ -308,7 +381,9 @@ func autoUpgradeStaggerOffset(hiveID string, spread time.Duration) time.Duration
 // shouldAutoUpgradeNow). Instant hives are never staggered.
 func autoUpgradeStaggerRemaining(hiveID, mode string, now time.Time, spread time.Duration) time.Duration {
 	norm := normalizeAutoUpgradeMode(mode)
-	if norm == AutoUpgradeModeInstant {
+	if norm == AutoUpgradeModeInstant || norm == AutoUpgradeModeInterval {
+		// Interval hives have no window to stagger inside: their gate is the
+		// time since their own last upgrade, not a shared hour of the day.
 		return 0
 	}
 	loc, err := autoUpgradeLocation()

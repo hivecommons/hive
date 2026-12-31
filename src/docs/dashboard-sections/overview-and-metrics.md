@@ -282,7 +282,7 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
-**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. Its **Your turn** list says what waits for you and what the adjudicator recommends. See [The Flow panel](../flow-panel.md).
+**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. It also says how far the running build is behind its target and, when merged fixes are not deployed, offers the one **Request upgrade** button. Its **Your turn** list says what waits for you and what the adjudicator recommends. See [The Flow panel](../flow-panel.md).
 
 **Where the work went.** The next card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
 
@@ -492,6 +492,11 @@ Each story has a headline, a short summary, a line that says what this kind of w
 - A change that three or more projects got with the same title is told as one story.
 - The line under the date says how many items the edition was made from, when, and which hours it covers.
 - An edition is never changed after it is out. If the newest file is damaged, the page opens the one before it, and the list of past editions says which day cannot be read. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
+
+**Pictures.** Every story has a picture that the hive draws from the story's own facts: the initials of its projects, a sign for the kind of work, and a small bar of how much is finished, being worked on and reported.
+Section headings use the same signs.
+A before and after chart appears, with a **How we know** line, only for a story that records both values and where they came from; the plain editions record none.
+The same story always gets the same picture, editions published earlier get pictures too, and nothing is fetched or sent anywhere.
 
 **Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
 

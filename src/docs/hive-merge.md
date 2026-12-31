@@ -4589,7 +4589,10 @@ hive-authored original closes in the adopting pass by policy
 `on_merge` keeps it open until the copy merges): the write-back gate admits
 the close as `superseded-agent-pr` without the repo opt-in label the
 `contributor_adopt` kind otherwise wants, because the copy carries the same
-commits and sign-off (hivecommons/hive#15526 sat open beside hive's #15574
+commits and sign-off, without message lines that credit an AI tool. An original
+whose fix no worker may push stays open until the copy merges, whatever this
+setting says
+([simple-workflow.md](simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on)) (hivecommons/hive#15526 sat open beside hive's #15574
 as "Adopted → #15574 · superseded" with the gate saying
 `needs-opt-in-label`). A human-authored original still needs that opt-in
 label to close in the adopting pass; without it the gate keeps it open after
