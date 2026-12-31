@@ -35,10 +35,16 @@ func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 			c.AutoMerge.ContributorLane.RequireReviewerVerdict = &off
 			return c
 		}, ""},
+		// hivecommons/hive#29254: dispatch-disabled reports require repo auto-merge.
 		{"contributor lane below the auto-merge level", func() *config.Config {
 			c := reviewOffContradictionConfig()
-			level := 3
-			c.ACMMLevel = &level
+			belowLevel := config.SelfMergeMinACMMLevel - 1
+			c.ACMMLevel = &belowLevel
+			return c
+		}, ""},
+		{"contributor lane at L6 with repo auto-merge off", func() *config.Config {
+			c := reviewOffContradictionConfig()
+			c.Project.RepoPolicies = []config.RepoPolicy{{Repo: "cncf/endusers", AutoMerge: &off}}
 			return c
 		}, ""},
 		{"contributor lane requires a verdict", func() *config.Config {
@@ -61,7 +67,7 @@ func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 			reports := payload.FleetReport.Reports
 			if tc.want == "" {
 				if len(reports) != 0 {
-					t.Fatalf("filed %d report(s) with no verdict enforcer: %+v", len(reports), reports)
+					t.Fatalf("expected no stall reports, got %d: %+v", len(reports), reports)
 				}
 				return
 			}

@@ -840,7 +840,8 @@ implying a review is on its way. Both are suspended by a trusted human
 A head the planner leaves waiting for a free reviewer is bounded: after
 `review.stall_report_cycles` (default 6) consecutive cycles with every
 eligible reviewer busy, and whenever dispatch is disabled while green PRs are
-open and a merge gate still requires a verdict (`governor.review_gate.mode:
+open in a repository with effective auto-merge enabled and a merge gate still
+requires a verdict (`governor.review_gate.mode:
 enforce`, or the contributor lane's `require_reviewer_verdict` with a reviewer
 agent configured), the hive files one deduped self-report through the
 fleet-report observation channel (one issue per cause and repository) and
