@@ -46,16 +46,16 @@ func TestFixKickReservingSenderReportsTheSend(t *testing.T) {
 		return func(sent bool) { results = append(results, sent) }, "", true
 	}
 	var sendErr error
-	send := fixKickReservingSender(kicks, reserve, func(string, string) error { return sendErr }, slog.Default())
-	if err := send("scanner", "fix"); err != nil {
+	send := fixKickReservingSender(kicks, reserve, func(string, string, string) error { return sendErr }, slog.Default())
+	if err := send("scanner", "fix", ""); err != nil {
 		t.Fatal(err)
 	}
 	sendErr = boom
-	if err := send("scanner", "fix"); !errors.Is(err, boom) {
+	if err := send("scanner", "fix", ""); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the send's own", err)
 	}
-	_ = send("reviewer", "review")
-	_ = send("scanner", "routine")
+	_ = send("reviewer", "review", "")
+	_ = send("scanner", "routine", "")
 	if len(results) != 2 || !results[0] || results[1] {
 		t.Fatalf("done calls = %v, want [true false] and none for other messages", results)
 	}

@@ -69,14 +69,14 @@ Nothing in the kick path ever spawns a process. `deliverKickLocked`
 ### 1.2 A turn starts with simulated keystrokes
 
 `SendKick` (`src/crux/agent/manager_kick.go:119`) is the entry point; it delegates to
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:299`), which:
+`deliverKickLocked` (`src/crux/agent/manager_kick.go:315`), which:
 
 - clears stale input with `C-c` then `C-u` (Codex uses only `C-u`; Goose skips clearing)
   (`src/crux/agent/manager_kick.go:318-330`),
 - types the prompt literally, chunked, via
-  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:425`, implementation at
+  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:441`, implementation at
   `src/crux/agent/manager_tmux.go:669` → `tmux send-keys -l`),
-- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:455`).
+- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:471`).
 
 Pane writes return errors to the kick caller. A failed clear, prompt chunk, or
 Enter stops delivery, increments the existing undeliverable counter, and leaves
@@ -141,8 +141,11 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   `src/cmd/hive/main.go:7991`, evaluation via `deps.runEval` at
   `src/cmd/hive/main.go:7817` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
   message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1365`
-  (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
-  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1988`.
+  (`src/pkg/scheduler/kickmessage.go:445`), and delivery via the
+  context-aware kick send wired into `dispatchAgentKicks` at
+  `src/cmd/hive/main_eval_cycle.go:1988` — the same call parents the
+  delivery span to the cycle's trace and stamps one kick id per attempt
+  (#28931).
 
 This matters for the RFC: the scheduler is already **stateless with respect to
 turns**. It does not hold a continuation, does not await turn *N* before

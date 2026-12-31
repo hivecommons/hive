@@ -21,6 +21,7 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/api"
 	"github.com/hivecommons/hive/crux/config"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // fakeRuntime answers the Runtime methods the server uses from canned state
@@ -30,17 +31,22 @@ import (
 type fakeRuntime struct {
 	crux.Runtime
 
-	mu        sync.Mutex
-	procs     map[string]*crux.Process
-	buffer    map[string][][]string
-	pane      map[string][]string
-	fullLog   map[string]string
-	header    map[string]string
-	kicks     []string
-	startErr  error
-	outputErr error
-	observer  func(string, string, string)
-	startCtx  context.Context
+	mu      sync.Mutex
+	procs   map[string]*crux.Process
+	buffer  map[string][][]string
+	pane    map[string][]string
+	fullLog map[string]string
+	header  map[string]string
+	kicks   []string
+	// kickTraceID/kickSpanID are what the last context-aware kick's context
+	// carried (#28931), so a test can assert the server joined the request's
+	// traceparent to the runtime's delivery context.
+	kickTraceID string
+	kickSpanID  string
+	startErr    error
+	outputErr   error
+	observer    func(string, string, string)
+	startCtx    context.Context
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -207,6 +213,16 @@ func (f *fakeRuntime) SendKick(name, message string) error {
 	}
 	f.kicks = append(f.kicks, message)
 	return nil
+}
+
+// SendKickWithContext is SendKick recording the trace context it was handed,
+// so a test can pin the W3C join across the kick POST (#28931).
+func (f *fakeRuntime) SendKickWithContext(ctx context.Context, name string, message string, source string) error {
+	sc := trace.SpanFromContext(ctx).SpanContext()
+	f.mu.Lock()
+	f.kickTraceID, f.kickSpanID = sc.TraceID().String(), sc.SpanID().String()
+	f.mu.Unlock()
+	return f.SendKick(name, message)
 }
 
 func (f *fakeRuntime) SetKickObserver(fn func(agentName, event, detail string)) {
@@ -1238,5 +1254,43 @@ func TestIsTrue(t *testing.T) {
 		if isTrue(v) {
 			t.Errorf("%q should be false", v)
 		}
+	}
+}
+
+// TestKickJoinsCallerTrace pins the server half of hivecommons/hive#28931:
+// a kick POST carrying a W3C traceparent hands the runtime a context
+// parented to that trace, and a POST without one leaves the runtime the
+// plain request context (no span, as before).
+func TestKickJoinsCallerTrace(t *testing.T) {
+	s := startServer(t, "", false)
+	s.rt.add("fixer", "f1", crux.StateRunning)
+
+	var ar api.AgentResponse
+	s.expect(http.MethodPost, api.KickPath("fixer"), api.KickRequest{Message: "no trace"}, http.StatusOK, &ar)
+	s.rt.mu.Lock()
+	plainTrace, plainSpan := s.rt.kickTraceID, s.rt.kickSpanID
+	s.rt.mu.Unlock()
+	if plainTrace != "00000000000000000000000000000000" || plainSpan != "00000000000000000000000000000000" {
+		t.Fatalf("plain kick context carried trace %s span %s; want no span", plainTrace, plainSpan)
+	}
+
+	const wantTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	const wantSpan = "00f067aa0ba902b7"
+	req, _ := http.NewRequest(http.MethodPost, "http://crux"+api.KickPath("fixer"), strings.NewReader(`{"message":"join me"}`))
+	req.Header.Set("Content-Type", api.ContentTypeJSON)
+	req.Header.Set("traceparent", "00-"+wantTrace+"-"+wantSpan+"-01")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	s.rt.mu.Lock()
+	gotTrace, gotSpan := s.rt.kickTraceID, s.rt.kickSpanID
+	s.rt.mu.Unlock()
+	if gotTrace != wantTrace || gotSpan != wantSpan {
+		t.Fatalf("kick context trace %s span %s; want the request's %s/%s", gotTrace, gotSpan, wantTrace, wantSpan)
 	}
 }

@@ -15,7 +15,7 @@ import (
 func TestKickOutcomeSenderAttributesAndFilesRefusals(t *testing.T) {
 	s, _ := kickoutcome.Open("", nil)
 	wf := func(agent, message string) bool { return message == "handoff" }
-	send := kickOutcomeSender(s, func(agent, message string) error {
+	send := kickOutcomeSender(s, func(agent, message, kickID string) error {
 		switch message {
 		case "paused":
 			return errors.New("agent a cannot be kicked: it is paused")
@@ -27,11 +27,11 @@ func TestKickOutcomeSenderAttributesAndFilesRefusals(t *testing.T) {
 		s.Delivered(agent, time.Now())
 		return nil
 	}, wf)
-	_ = send("a", "handoff")
-	_ = send("a", "plain")
-	_ = send("a", "busy")
-	_ = send("a", "mystery")
-	if err := send("a", "paused"); err == nil {
+	_ = send("a", "handoff", "")
+	_ = send("a", "plain", "")
+	_ = send("a", "busy", "")
+	_ = send("a", "mystery", "")
+	if err := send("a", "paused", ""); err == nil {
 		t.Fatal("the send error was swallowed")
 	}
 	rs := s.Records("a", 0)

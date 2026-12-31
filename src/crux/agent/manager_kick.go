@@ -139,6 +139,19 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	// (the default). Callers without a context get a root span via
 	// SendKickWithSource. Ended before delivery bookkeeping via defer.
 	_, span := m.startSpan(ctx, "agent.send_kick")
+	// One kick, one id (#28931): the governor's dispatch supplies it through
+	// the context so both halves of a governor kick carry the same id; every
+	// other caller (mention, hooks, CI-failure kicks) gets a span-local one
+	// minted here, so a backend can tell concurrent kick sources apart.
+	kickID := crux.KickIDFromContext(ctx)
+	if kickID == "" {
+		if id, err := newKickID(); err == nil {
+			kickID = id
+		}
+	}
+	if kickID != "" {
+		span.SetAttributes(attribute.String(crux.AttrHiveKickID, kickID))
+	}
 	defer span.End()
 
 	// Kick duration/outcome metrics; role stays kickRoleUnknown until the
@@ -168,6 +181,9 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	if strings.TrimSpace(source) != "" {
 		trigger = strings.TrimSpace(source)
 	}
+	// The trigger on the span (#28931): concurrent kick sources are otherwise
+	// distinguishable only by agent name and an approximate timestamp.
+	span.SetAttributes(attribute.String(crux.AttrHiveKickSource, trigger))
 
 	if m.agentSandboxEnabledLocked(agent) {
 		err := m.startSandboxKickLocked(agent, message, trigger)

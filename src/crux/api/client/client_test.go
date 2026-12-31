@@ -22,14 +22,17 @@ import (
 	"github.com/hivecommons/hive/crux/serve"
 	"github.com/hivecommons/hive/crux/trajectory"
 	"github.com/hivecommons/hive/crux/watchdog"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 const testToken = "client-token"
 
 // servedBy names the runtime method the server calls for a client method
 // whose route is shared: IsPaused reads the agent view the GET agent route
-// builds from GetStatus.
-var servedBy = map[string]string{"IsPaused": "GetStatus"}
+// builds from GetStatus, and every synchronous kick lands on the
+// context-aware SendKickWithSource now that the kick route propagates trace
+// context (hivecommons/hive#28931).
+var servedBy = map[string]string{"IsPaused": "GetStatus", "SendKick": "SendKickWithSource"}
 
 // localOnly is the set of crux.Runtime methods that never cross the wire:
 // the Background loops run in the serving process, and SetKickObserver
@@ -777,5 +780,61 @@ func TestSnapshotDecodeError(t *testing.T) {
 	}
 	if got := rt.AllStatuses(); len(got) != 0 {
 		t.Errorf("bad snapshots must be skipped, got %d", len(got))
+	}
+}
+
+// TestSendKickWithContextPropagatesTraceContext pins the W3C half of
+// hivecommons/hive#28931: a kick sent with a context that carries a span
+// crosses the wire with a traceparent header the remote runtime can join,
+// and the caller cancelling the context after the send does not change the
+// call's own timeout semantics. The context-less calls carry no span and
+// must inject nothing.
+func TestSendKickWithContextPropagatesTraceContext(t *testing.T) {
+	tp := sdktrace.NewTracerProvider()
+	var mu sync.Mutex
+	var header string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		header = r.Header.Get("traceparent")
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(ts.Close)
+	rt, err := New(ts.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, parent := tp.Tracer("test").Start(context.Background(), "governor.kick")
+	if err := rt.SendKickWithContext(ctx, "alpha", "hello", "governor-eval"); err != nil {
+		t.Fatal(err)
+	}
+	parent.End()
+	sc := parent.SpanContext()
+	if !sc.IsValid() {
+		t.Fatal("parent span context is not valid")
+	}
+	mu.Lock()
+	got := header
+	mu.Unlock()
+	parts := strings.Split(got, "-")
+	if len(parts) != 4 || parts[1] != sc.TraceID().String() || parts[2] != sc.SpanID().String() {
+		t.Fatalf("traceparent = %q, want trace %s span %s from the caller's span", got, sc.TraceID(), sc.SpanID())
+	}
+
+	for name, call := range map[string]func() error{
+		"SendKickWithSource": func() error { return rt.SendKickWithSource("alpha", "hello", "governor-eval") },
+		"SendKick":           func() error { return rt.SendKick("alpha", "hello") },
+	} {
+		if err := call(); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		got = header
+		mu.Unlock()
+		if got != "" {
+			t.Fatalf("%s sent traceparent %q; a context-less call carries no span", name, got)
+		}
 	}
 }
