@@ -33,6 +33,10 @@ type flowBalanceState struct {
 	lastAt  time.Time
 	lastFP  string
 	current *autobalance.Suggestion
+	// advice is the Flow panel's outstanding advice (AdviseFlow), remembered
+	// with the id it was given so Apply can refuse a stale one. The alert's
+	// suggestion above is the other, older adviser.
+	advice *autobalance.FlowAdvice
 }
 
 func (st *flowBalanceState) gates() (time.Time, string) {
@@ -76,6 +80,9 @@ func (st *flowBalanceState) clearCurrent(at time.Time, fp string) {
 	st.lastAt = at
 	st.lastFP = fp
 }
+
+// rememberAdvice and adviceByID, the advice half of this memory, are with the
+// apply route that reads them (flow_apply.go).
 
 func flowBalanceMessage(s *autobalance.Suggestion) string {
 	if s == nil {
@@ -274,105 +281,17 @@ func (s *Server) handleFlowBalanceGet(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, cur)
 }
 
-// handleFlowBalanceApply applies one suggestion. A stale id is refused with 409
-// and the current suggestion so the caller can re-render instead of applying an
-// out-of-date plan.
-func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
-		return
-	}
-	if s.deps == nil || s.deps.Config == nil {
-		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := decodeBody(r, &body); err != nil {
-		jsonError(w, "invalid body", http.StatusBadRequest)
-		return
-	}
-	id := strings.TrimSpace(body.ID)
-	if id == "" {
-		jsonError(w, "id is required", http.StatusBadRequest)
-		return
-	}
-
-	s.agentConfigMu.Lock()
-	defer s.agentConfigMu.Unlock()
-
-	cur := s.flowBalance.currentSuggestion()
-	if cur == nil {
-		jsonStatusResponse(w, http.StatusConflict, map[string]any{"ok": false, "error": "no current suggestion", "none": true})
-		return
-	}
-	if cur.ID != id {
-		jsonStatusResponse(w, http.StatusConflict, map[string]any{
-			"ok":         false,
-			"error":      "suggestion is stale",
-			"suggestion": cur,
-		})
-		return
-	}
-	if len(cur.Changes) == 0 {
-		jsonStatusResponse(w, http.StatusConflict, map[string]any{
-			"ok":         false,
-			"error":      "suggestion has no cadence changes",
-			"suggestion": cur,
-		})
-		return
-	}
-
-	gov := &s.deps.Config.Governor
-	prevCadences := deepCopyCadences(gov)
-	applied := 0
-	for _, c := range cur.Changes {
-		mode, ok := gov.Modes[c.Mode]
-		if !ok {
-			continue
-		}
-		if mode.Cadences == nil {
-			mode.Cadences = map[string]config.Cadence{}
-		}
-		mode.Cadences[c.Agent] = config.Cadence(c.To)
-		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
-		gov.Modes[c.Mode] = mode
-		applied++
-	}
-
-	if _, err := s.saveConfigStrict(); err != nil {
-		restoreCadences(gov, prevCadences)
-		s.logger.Error("failed to persist config after flow-balance apply", "error", err)
-		jsonError(w, "flow-balance changes not applied: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	s.flowBalance.clearCurrent(time.Now().UTC(), cur.Fingerprint)
-	s.ClearSystemAlert(flowBalanceAlertID)
-	s.auditFromRequest(r, "flow_balance_apply", auditDetail(
-		"suggestion", cur.ID,
-		"changes", fmt.Sprintf("%d", applied),
-		"actors", suggestionActors(cur),
-	), "")
-	s.refreshAndPersist()
-	jsonResponse(w, map[string]any{"ok": true, "applied": applied})
-}
-
-// suggestionActors names the agents a suggestion touches, for the audit line.
-func suggestionActors(s *autobalance.Suggestion) string {
-	names := make([]string, 0, len(s.Changes))
-	for _, c := range s.Changes {
-		names = append(names, c.Agent)
-	}
-	return strings.Join(names, ",")
-}
-
 // The Flow panel (hivecommons/hive#28692): what the hive produces, works on
 // and merges, against the targets the owner set. The rules are
 // autobalance.AdviseFlow; this only reads the board for them.
 
 // flowRecentWindow is the panel's "just now" merge count.
 const flowRecentWindow = 20 * time.Minute
+
+// flowChangesOnAnswer is how much of the change log rides the board's answer:
+// a week is far past the cool-down an undo lives inside, and the answer is
+// built several times a minute.
+const flowChangesOnAnswer = 7 * 24 * time.Hour
 
 // StageTrackerFlowControl is flow.control on /api/stage-tracker. The open
 // issues and pull requests, and the lines for issues opened and for merges,
@@ -431,6 +350,10 @@ type StageTrackerFlowControl struct {
 	BaseRed *autobalance.FlowBaseRed `json:"base_red,omitempty"`
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
+	// Changes is what the panel's Apply moved, newest first, with who asked
+	// for it and whether it was undone: the panel's change log, kept for undo
+	// (plan step 2). Empty while nothing was applied.
+	Changes []autobalance.FlowChangeEntry `json:"changes,omitempty"`
 	// Hours are the hourly summaries of the last day, newest first
 	// (hivecommons/hive#28750).
 	Hours []autobalance.FlowHour `json:"hours,omitempty"`
@@ -506,8 +429,19 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	out.Say = autobalance.SayFlow(r, want, out.Enabled)
 	if out.Enabled {
 		advice := autobalance.AdviseFlow(r, want)
+		if len(advice.Changes) > 0 {
+			// The id is what the advice would change, so the same plan keeps
+			// one id across board builds and Apply can refuse a stale one.
+			advice.ID = autobalance.FlowAdviceID(advice.Changes)
+			s.flowBalance.rememberAdvice(&advice)
+		} else {
+			s.flowBalance.rememberAdvice(nil)
+		}
 		out.Advice = &advice
 	}
+	// The change log rides the same answer: the panel's Details shows it, and
+	// a nil log (a server whose flow state a test fixed up) answers nothing.
+	out.Changes = s.flow.changes.Since(now.Add(-flowChangesOnAnswer))
 	if upgrade != nil {
 		// The button is the panel's one suggestion, so it waits for a sentence
 		// that names no other problem. flowUpgradeSnapshot hands every board
@@ -588,7 +522,8 @@ func flowReadySince(it StageTrackerItem, now time.Time) time.Duration {
 }
 
 // flowCadenceActions are the audit actions that move a producer's cadence.
-var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply", "producer_hold", "producer_release"}
+// An undo moves them too, so it starts the cool-down like any other change.
+var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply", "flow_balance_undo", "producer_hold", "producer_release"}
 
 // flowCadenceReadEvery spaces the reads of the audit files: the board is built
 // several times a minute.

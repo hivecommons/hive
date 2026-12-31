@@ -2598,14 +2598,7 @@ jobs:
           sleep "$delay"
           delay=$((delay * 2))
         done
-    - name: Restore pinned gosec binary
-      id: gosec-cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ runner.temp }}/hive-ci-tools/gosec
-        key: hive-gosec-${{ runner.os }}-${{ runner.arch }}-v2.29.0-${{ hashFiles('src/go.mod') }}
     - name: Install gosec
-      if: steps.gosec-cache.outputs.cache-hit != 'true'
       env:
         GOBIN: ${{ runner.temp }}/hive-ci-tools
       run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
