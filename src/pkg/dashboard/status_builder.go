@@ -2952,25 +2952,6 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 	return repos
 }
 
-func repoRowKey(rows map[string]string, repo string) string {
-	if key, ok := rows[repo]; ok {
-		return key
-	}
-	return repo
-}
-
-func repoMode(govState governor.State, repoName, full string) string {
-	if len(govState.RepoModes) == 0 {
-		return ""
-	}
-	for _, key := range []string{repoName, full} {
-		if mode, ok := govState.RepoModes[key]; ok {
-			return strings.ToLower(string(mode))
-		}
-	}
-	return ""
-}
-
 // BuildPlanning computes the governor PLANNING metric block from bead metadata
 // across all stores (Phase 2 planning intelligence). An epic is "active" once it
 // carries a plan_status; "awaiting review" while that status is draft; and
