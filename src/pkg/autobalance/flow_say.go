@@ -75,11 +75,11 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	case limit == FlowLimitReadyNotMerging:
 		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
 	case limit == FlowLimitMerge:
-		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
+		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet" + flowTimeEach(r.StageTimes["merging"]) + "."}
 	case limit == FlowLimitReview:
-		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
+		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review" + flowTimeEach(r.StageTimes["review"]) + "."}
 	case limit == FlowLimitCI:
-		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
+		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them" + flowTimeEach(r.StageTimes["ci"]) + "." + flowRunnerWait(r.StageTimes["ci"])}
 	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
 		return FlowSentence{About: FlowSayTooMuch, Line: fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
@@ -104,6 +104,46 @@ func flowBudgetLine(b *FlowBudget, now time.Time) string {
 		line += " It goes on at " + b.ResetAt.UTC().Format("15:04Z") + "."
 	}
 	return line
+}
+
+// flowTimeEach is what the sentence adds when the stage it names was
+// measured: how long an item spends there (hivecommons/hive#28911). ""
+// without a measurement, so the sentence reads exactly as before.
+func flowTimeEach(t FlowStageTime) string {
+	if t.MedianMinutes == nil {
+		return ""
+	}
+	return ", " + flowAboutMinutes(*t.MedianMinutes) + " each"
+}
+
+// flowRunnerWait is the sentence's line about a job's wait for a runner,
+// said beside the checks as what it is (hivecommons/hive#28911): a change has
+// many jobs, some side by side, so the wait is never read as part of the
+// time the change spends in CI.
+func flowRunnerWait(t FlowStageTime) string {
+	if t.WaitMinutes == nil {
+		return ""
+	}
+	return " A job waits about " + flowAboutMinutes(*t.WaitMinutes) + " for a runner."
+}
+
+// flowAboutMinutes is a measured time in the sentence's words: "40 minutes",
+// "2 hours", "3 days". Under a minute says "less than a minute", because a
+// median of seconds is not the panel's to pronounce on.
+func flowAboutMinutes(minutes float64) string {
+	if minutes < 1 {
+		return "less than a minute"
+	}
+	if minutes < 60 {
+		return flowCount(int(minutes+.5), "minute", "minutes")
+	}
+	if hours := minutes / 60; hours < 48 {
+		if hours < 10 && hours != float64(int(hours)) {
+			return fmt.Sprintf("about %.1f hours", hours)
+		}
+		return flowCount(int(hours+.5), "hour", "hours")
+	}
+	return flowCount(int(minutes/1440+.5), "day", "days")
 }
 
 // flowNext ends the sentence about the work in progress: the suggestion, or why there is
@@ -170,8 +210,9 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 		return fmt.Sprintf("%d rows wait for a person now, from %s. The target is at most %d.", r.Stages.Person, board, t.PersonMax)
 	case FlowSayMerging, FlowSayReview, FlowSayChecks:
 		s := r.Stages
-		return merged + fmt.Sprintf(" Rows at each stage now, from %s: ready %d, being worked on %d, checks %d, review %d, merging %d, a person %d, stuck %d. Approved but not merging: %d.",
+		out := merged + fmt.Sprintf(" Rows at each stage now, from %s: ready %d, being worked on %d, checks %d, review %d, merging %d, a person %d, stuck %d. Approved but not merging: %d.",
 			board, s.Ready, s.Working, s.CI, s.Review, s.Merging, s.Person, s.Stuck, r.NotMoving.ReadyNotMerging)
+		return out + flowTimeSource(r, about)
 	case FlowSayTooMuch:
 		return work + fmt.Sprintf(" Issues opened in the last hour: %d by producers, %d by people, from the hive's record of new issues.", r.ByProducers, r.ByPeople)
 	case FlowSayTooLittle:
@@ -182,4 +223,25 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 		return merged + " " + work + fmt.Sprintf(" %d wait for a person.", r.Stages.Person)
 	}
 	return ""
+}
+
+// flowTimeSource says where the time in the limit's stage comes from
+// (hivecommons/hive#28911): the measure, the time it covers and the sample
+// size, so a sentence that compares never lacks a source. "" when nothing
+// was measured and the sentence said no time.
+func flowTimeSource(r FlowReadings, about string) string {
+	key := map[string]string{FlowSayMerging: "merging", FlowSayReview: "review", FlowSayChecks: "ci"}[about]
+	t, ok := r.StageTimes[key]
+	if !ok || (t.MedianMinutes == nil && t.WaitMinutes == nil) {
+		return ""
+	}
+	name := map[string]string{"merging": "merging", "review": "review", "ci": "checks"}[key]
+	out := ""
+	if t.MedianMinutes != nil {
+		out = fmt.Sprintf(" Time in %s: %s, median of %d stays that ended in the last 24 hours, from the hive's flow record.", name, flowAboutMinutes(*t.MedianMinutes), t.Stays)
+	}
+	if t.WaitMinutes != nil {
+		out += fmt.Sprintf(" A job's wait for a runner: %s, median, from the CI measurement of the one repository it covers.", flowAboutMinutes(*t.WaitMinutes))
+	}
+	return out
 }

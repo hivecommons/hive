@@ -362,6 +362,13 @@ type flowHistoryOnce struct {
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
 
+	// The older-than-a-day part of the stay record, re-read at most once an
+	// hour (flow_stops.go): it only feeds the usual time, so a slow volume
+	// holds up no request.
+	staysMu   sync.Mutex
+	staysAt   time.Time
+	staysBase []autobalance.FlowLine
+
 	// The last cadence change found, and when the audit files were last read
 	// for one (flowLastCadenceChange).
 	cadenceMu      sync.Mutex
@@ -583,6 +590,13 @@ func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
 		item.Tags.Author = flowRecordAuthor(it)
 		if rows[i] {
 			item.Working = it.HealthGroup == askpolicy.GroupMoving
+			item.Number = it.Stage
+			if it.StageSince != nil {
+				item.StageSince = *it.StageSince
+			}
+			if it.CreatedAt != nil {
+				item.CreatedAt = *it.CreatedAt
+			}
 			if it.Simple != nil {
 				item.Stage = it.Simple.Stage
 			}

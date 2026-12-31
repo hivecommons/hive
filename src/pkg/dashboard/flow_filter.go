@@ -124,6 +124,16 @@ type flowFilteredView struct {
 	Untold   int                      `json:"untold,omitempty"`
 	Series   flowFilterSeries         `json:"series"`
 	Queue    FlowQueue                `json:"queue"`
+	// Stops are the stages Working opens into, narrowed the same way
+	// (hivecommons/hive#28911): a workflow's own columns when one workflow
+	// is chosen, the monitor's otherwise.
+	Stops []FlowStop `json:"stops,omitempty"`
+	// SlowStep is the stop the narrowed card names as the slow one.
+	SlowStep *FlowSlowStep `json:"slow_step,omitempty"`
+	// Track is what the dots on the track's three steps do.
+	Track []FlowTrackStep `json:"track,omitempty"`
+	// CameIntoWork is how many items began work in the last hour here.
+	CameIntoWork *int `json:"came_into_work,omitempty"`
 	// Began is when the record the past is split with was started.
 	Began time.Time `json:"began,omitzero"`
 }
@@ -270,7 +280,84 @@ func flowFilterView(s *Server, f autobalance.FlowFilter, items []autobalance.Flo
 	for _, hour := range v.Hours {
 		out.Queue.Hours = append(out.Queue.Hours, FlowQueueHour{At: hour.At, Counts: hour.Counts})
 	}
+	out.Stops, out.SlowStep, out.Track, out.CameIntoWork, out.Say = s.flowStopsFiltered(f, items, out.Queue, out.Say, v, now)
 	return out
+}
+
+// flowStopsFiltered builds the narrowed card's stops, slow step, track and
+// the middle step's rate (hivecommons/hive#28911): a workflow's own columns
+// when one workflow is chosen, the monitor's otherwise. The sentence gains
+// the measured time of the stage it names. say is the sentence SayFlowView
+// built; stage is the board column it named.
+func (s *Server) flowStopsFiltered(f autobalance.FlowFilter, items []autobalance.FlowItem, queue FlowQueue, say autobalance.FlowSentence, v autobalance.FlowView, now time.Time) ([]FlowStop, *FlowSlowStep, []FlowTrackStep, *int, autobalance.FlowSentence) {
+	sets := flowMonitorStops
+	if f.Workflow != "" {
+		if name, version, ok := strings.Cut(f.Workflow, "@"); ok {
+			if p, err := s.workflowProfileLookup()(name, version); err == nil && p != nil {
+				sets = workflowStopSets(p)
+			}
+		}
+	}
+	var rows []flowStopRow
+	for _, it := range items {
+		if !it.Working || !f.Match(it.Tags) || it.Stage == "" && it.Number == 0 {
+			continue
+		}
+		rows = append(rows, flowStopRow{key: it.Key, stage: it.Stage, number: it.Number, since: it.StageSince, opened: it.CreatedAt, ref: it.Key})
+	}
+	var lines []autobalance.FlowLine
+	for _, line := range s.flowStayRecord(now) {
+		if f.Match(line.FlowTags) {
+			lines = append(lines, line)
+		}
+	}
+	read := flowReadStays(lines)
+	cfg := flowStopSettings{SlowMin: 3, OldFactor: 6, OldMin: time.Hour}
+	if s.deps != nil && s.deps.Config != nil {
+		cfg = flowStopSettings{SlowMin: s.deps.Config.StageTrackerFlowSlowMinItems(), OldFactor: s.deps.Config.StageTrackerFlowOldFactor(), OldMin: s.deps.Config.StageTrackerFlowOldMin()}
+	}
+	stops := flowStops(sets, rows, read, nil, cfg, now)
+	// The sentence names the stage that holds the most; give it that stop's
+	// measured time, when there is one.
+	if most := flowMostMovingStage(v); most != "" {
+		for i, set := range sets {
+			if slices.Contains(set.stages, most) && i < len(stops) && stops[i].MedianMinutes != nil {
+				say.Line = strings.TrimSuffix(say.Line, ".") + ", " + flowMinutesWords(*stops[i].MedianMinutes) + " each."
+				break
+			}
+		}
+	}
+	slow := flowSlowStep(stops, cfg, nil)
+	track := flowTrackSteps(stops, sets, read, rows, queue, now)
+	hour := now.Add(-time.Hour)
+	n := 0
+	for _, at := range read.intoWork {
+		if at.After(hour) {
+			n++
+		}
+	}
+	working := flowWorkingStagesSlice()
+	for _, r := range rows {
+		if !r.since.IsZero() && r.since.After(hour) && !read.workedBefore[r.key] && slices.Contains(working, r.stage) {
+			n++
+		}
+	}
+	return stops, slow, track, &n, say
+}
+
+// flowMostMovingStage is the board column the narrowed card's sentence named:
+// the one holding the most of what the hive can move, "" with none in work.
+func flowMostMovingStage(v autobalance.FlowView) string {
+	most := -1
+	for i, n := range v.Moving {
+		if n > 0 && (most < 0 || n > v.Moving[most]) {
+			most = i
+		}
+	}
+	if most < 0 {
+		return ""
+	}
+	return flowStageNames[most]
 }
 
 // flowFilterPath is where the choices are, "" to keep them in memory only.

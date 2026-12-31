@@ -105,7 +105,7 @@ The choices narrow together, and the card says so: "Showing: buzzsaw, end users"
 Your choice is kept for your account, so it is there on another device too.
 
 - **What is not known is said.** The hive can split the past only from the day its record began. Until then a number is a dash and its line says "Not enough history yet". The number of the whole hive never stands in for it. The merges and new issues of a repository are known from before.
-- **Targets and advice are for the whole hive**, so a narrowed card shows none. Its sentence says which stage holds the most.
+- **Targets and advice are for the whole hive**, so a narrowed card shows none. Its sentence says which stage holds the most, with that stage's measured time, and its *Stages of Working* are its own: a workflow's own columns when one workflow is chosen, the monitor's otherwise.
 - **Your turn is never narrowed**, so no decision hides behind a choice.
 - A repository or workflow the hive has no longer is left out, and the card says so.
 
@@ -241,11 +241,33 @@ The [Your turn](#your-turn) list and the [Request upgrade](#details) button are 
 
 A thin track under the four figures has three steps: Producing to Open, Open to Working, Working to Merging.
 Dots sit on a step, one for each 5 items an hour through it, from 1 to 8, and none at 0.
-Only the opened and merged rates are recorded, so the middle step has no dots yet.
-No stage time is read back yet, so the dots stand still and evenly spaced; nothing on the card moves.
+The opened and merged rates and how many items came into work are recorded, so a step whose rate is not known has no dots.
 The track is hidden on a phone and reads in forced colours.
 
-**Stages of Working** in *Details* lists how many items stand at each stage.
-Of the stages holding at least 3 items, the one holding the most is ringed and marked with a symbol, and named: "Review is the slow step: 21 items sit there."
-Until stage times are read back, "slow" means "holds the most", and the line gives no time.
-Stage medians and the usual over 30 days are not built yet; the record they will be read from is written already ([The record behind it](#the-record-behind-it)).
+How fast the dots go is the median time in the stage ahead — Working for the middle step, Merging for the last — slower for longer, between 3 and 9 seconds for the way.
+A step whose stage ahead is not measured stands still, and so does everything under reduced motion.
+Dots bunch at the end of a step when more came into the stage ahead than left it over the last hour.
+A dot that has stopped at the stop is an old item there (see below): one dot for each, up to 3, and the step's hover gives the number.
+
+**Stages of Working** in *Details* lists every stop: its count and the usual time an item spends there, from the hive's flow record — the median of the stays that ended in the last 24 hours, said from 3 of them on.
+The hover of a stop carries the ages of what stands there now — how long the oldest has stood in the stage, and since it was opened — and the source of every number.
+The ages are read on a clock truncated to the hour, so an answer does not change each minute only because time passes.
+Rows that Working leaves out (held, blocked, stuck or waiting for a person) are left out of every age, and so are rows "Not moving" already reports, so the oldest item is never a deliberate hold.
+
+The stops come from the workflow: with one workflow chosen on the card, they are that workflow's own columns, every column but the last, so a workflow with a column for a release candidate gets a stop for it.
+With "All", they are the monitor's columns.
+
+### The slow step and old items
+
+Of the stops that hold at least 3 items, the one with the longest median time is the slow step; with no median anywhere, the one holding the most, and its line gives the count and no time; fewer than 3 items everywhere, none is named.
+A stage where nothing gets out has no ended stays, so an item that has stood longer than the median counts with the time it has stood so far, and such a stage does not look fast.
+The slow step is ringed, marked with a symbol and named: "CI is the slow step: 32 items, about 40 minutes each."
+When the sentence at the top of the card names review, checks or merging as the limit, it says that stage's measured time too, and beside the checks a job's wait for a runner, as what it is — a change has many jobs, some side by side, so the wait is never read as part of the time the change spends in CI.
+The wait comes from the CI measurement of the one repository it covers; where that is off, has no samples or is stale, nothing is said.
+
+An old item is flagged by itself, however few there are: a stage is flagged when its oldest item has stood there for more than 6 times the usual time (the median over the last 30 days) and at least an hour.
+Without a usual there is no flag.
+The old items carry their own mark and their own words: "One item in Review has waited 3 hours, usual is 15 minutes."
+The 3, the 6 and the hour are settings: `dashboard.stage_tracker.flow_slow_min_items` (3), `flow_old_factor` (6) and `flow_old_min_m` (60).
+
+The 30-day comparisons of every figure against its own usual — "▲ 18% above usual" and the rest — are not built yet; the record they will be read from is written already ([The record behind it](#the-record-behind-it)).

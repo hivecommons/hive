@@ -187,6 +187,29 @@ type FlowReadings struct {
 	// mode to move, and Cadences is empty for that reason, not because every
 	// producer is paused, on a schedule or at the end of the ladder.
 	NoSingleMode bool
+	// StageTimes is what was measured about the stages the sentence can name
+	// as the limit (hivecommons/hive#28911), keyed "ci", "review" and
+	// "merging". The sentence says the time an item spends there, and a job's
+	// wait for a runner beside the checks, so "the limit" also says how much
+	// of one. Absent when nothing was measured: the sentence then reads as
+	// before and nothing is made up.
+	StageTimes map[string]FlowStageTime
+}
+
+// FlowStageTime is what the Flow card measured about one stage of the board
+// (hivecommons/hive#28911). Every field is optional: what was not measured
+// is left out, never guessed.
+type FlowStageTime struct {
+	// MedianMinutes is the median time items spent in the stage, over the
+	// stays that ended in the last 24 hours; nil under three stays.
+	MedianMinutes *float64
+	// Stays is how many of those there were.
+	Stays int
+	// WaitMinutes is the median wait of a job for a runner, from the CI
+	// measurement of the one repository it covers; nil without one. It is
+	// said beside the checks, as what it is, never read as part of the
+	// stage's own time.
+	WaitMinutes *float64
 }
 
 // Flow advice states.

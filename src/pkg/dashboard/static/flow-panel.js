@@ -424,13 +424,12 @@
 
   // Pure: the track under the four figures. The three steps run Producing to
   // Open, Open to Working, Working to Merging. The hive measures the items an
-  // hour only where it records them (opened and merged); a step without a
-  // measured rate has no dots. No stage time is known yet, so the dots stand
-  // still and evenly spaced (#28911).
+  // hour where it records them (opened, came into work and merged); a step
+  // without a measured rate has no dots (#28911).
   function trackView(d) {
     var c = d && d.flow && d.flow.control;
     if (!c) return [0, 0, 0];
-    return [dotsFor(c.by_producers + c.by_people + c.by_unknown), 0, dotsFor(c.merged_hour)];
+    return [dotsFor(c.by_producers + c.by_people + c.by_unknown), dotsFor(c.came_into_work), dotsFor(c.merged_hour)];
   }
 
   // Pure: the dots a narrowed card shows. `answer` is the filtered view while
@@ -438,22 +437,88 @@
   // null otherwise: the filter's rates drive the steps then, never the whole
   // hive's, and a rate the record does not know leaves its step empty (#28911).
   function trackDots(d, answer) {
-    return answer ? [dotsFor(answer.produced), 0, dotsFor(answer.merged)] : trackView(d);
+    return answer ? [dotsFor(answer.produced), dotsFor(answer.came_into_work), dotsFor(answer.merged)] : trackView(d);
   }
 
-  // Pure: the stops Working opens into, in the order work goes through them.
-  // Counts are the rows the hive can move at each stage now.
-  var STOPS = [['ready', 'Ready for a worker'], ['working', 'Being worked on'], ['ci', 'CI'], ['review', 'Review'], ['merging', 'Merging']];
-  var SLOW_MIN = 3; // a stage must hold at least this many items to be the slow one
-  function stagesView(d) {
-    var s = d && d.flow && d.flow.control && d.flow.control.stages;
-    if (!s) return { stops: [], slow: '', line: '' };
-    var stops = STOPS.map(function (x) { return { key: x[0], label: x[1], count: Number(s[x[0]]) || 0, slow: false }; });
-    // No stage times are measured yet, so the slow stage is the one holding the most (first on a tie).
-    var slow = null;
-    stops.forEach(function (st) { if (st.count >= SLOW_MIN && (!slow || st.count > slow.count)) slow = st; });
-    if (slow) slow.slow = true;
-    return { stops: stops, slow: slow ? slow.key : '', line: slow ? slow.label + ' is the slow step: ' + slow.count + ' items sit there.' : '' };
+  // Pure: minutes as words: "40 minutes", "2 hours", "3 days". "" with none
+  // or 0, and under a minute says so, because a median of seconds is not the
+  // panel's to pronounce on.
+  function minutesWords(m) {
+    var minutes = Math.floor(Number(m) + 0.5);
+    if (!isFinite(minutes) || minutes <= 0) return 'less than a minute';
+    if (minutes < 60) return minutes + (minutes === 1 ? ' minute' : ' minutes');
+    var hours = Math.floor(minutes / 60 + 0.5);
+    if (minutes < 2880) return hours + (hours === 1 ? ' hour' : ' hours');
+    var days = Math.floor(minutes / 1440 + 0.5);
+    return days + (days === 1 ? ' day' : ' days');
+  }
+
+  // Pure: one stop's words for the Stages of Working list: its count, and
+  // the usual time an item spends there when the server measured one
+  // (#28911). The marks for the slow and the old stop are drawn beside them,
+  // never only a colour.
+  var SLOW_MARK = '\u25CE', OLD_MARK = '\u23F3';
+  function stopWords(stop) {
+    var words = stop.label + ': ' + stop.count;
+    if (stop.median_minutes != null) words += ', about ' + minutesWords(stop.median_minutes) + ' each';
+    if (stop.old) words += ' (' + stop.old + (stop.old === 1 ? ' item has stood too long' : ' items have stood too long') + ')';
+    return words;
+  }
+
+  // Pure: one stop's hover: the ages of what stands there now, then the
+  // source of every number, so it is also there on a phone and with a
+  // keyboard (#28911).
+  function stopHover(stop) {
+    var parts = [];
+    if (stop.oldest_in_stage_minutes) parts.push('oldest has stood ' + age(stop.oldest_in_stage_minutes * 6e10) + ' in this stage');
+    if (stop.median_in_stage_minutes) parts.push('median ' + age(stop.median_in_stage_minutes * 6e10));
+    if (stop.oldest_since_open_minutes) parts.push('oldest was opened ' + age(stop.oldest_since_open_minutes * 6e10) + ' ago');
+    if (stop.median_since_open_minutes) parts.push('median opened ' + age(stop.median_since_open_minutes * 6e10) + ' ago');
+    return (parts.length ? parts.join(', ') + '. ' : '') + (stop.source || '');
+  }
+
+  // Pure: the slow step's words, from what the server measured: "CI is the
+  // slow step: 32 items, about 40 minutes each. A job waits about 12 minutes
+  // for a runner." With no time measured the sentence gives the count only.
+  function slowWords(slow) {
+    if (!slow) return '';
+    var line = slow.label + ' is the slow step: ' + slow.count + (slow.count === 1 ? ' item' : ' items');
+    if (slow.median_minutes != null) line += ', about ' + minutesWords(slow.median_minutes) + ' each';
+    line += '.';
+    if (slow.wait_minutes != null) line += ' A job waits about ' + minutesWords(slow.wait_minutes) + ' for a runner.';
+    return line;
+  }
+
+  // Pure: the old-item sentence, naming the stop whose oldest item is
+  // furthest past its usual: "One item in Review has waited 3 hours, usual
+  // is 15 minutes." Nothing is said without a usual to read against.
+  function oldWords(stops) {
+    var worst = null;
+    (stops || []).forEach(function (stop) {
+      if (!stop.old || !stop.usual_minutes || !stop.oldest_in_stage_minutes) return;
+      var past = stop.oldest_in_stage_minutes / stop.usual_minutes;
+      if (!worst || past > worst.past) worst = { stop: stop, past: past };
+    });
+    if (!worst) return '';
+    var stop = worst.stop;
+    return (stop.old === 1 ? 'One item in ' : stop.old + ' items in ') + stop.label + (stop.old === 1 ? ' has' : ' have')
+      + ' waited ' + minutesWords(stop.oldest_in_stage_minutes) + ', usual is ' + minutesWords(stop.usual_minutes) + '.';
+  }
+
+  // Pure: the stops Working opens into, and the slow step's words, from what
+  // the server measured (#28911). `c` is the control block of the whole
+  // hive's answer, or a narrowed card's own view; both carry the stops and
+  // the slow step, and neither is made up here.
+  function stagesView(c) {
+    var stops = ((c && c.stops) || []).map(function (stop) {
+      return { key: stop.key, label: stop.label, count: stop.count, old: stop.old || 0, slow: false, words: stopWords(stop), hover: stopHover(stop) };
+    });
+    var slow = c && c.slow_step;
+    if (slow) stops.forEach(function (stop) { if (stop.key === slow.key) stop.slow = true; });
+    return {
+      stops: stops, slow: slow ? slow.key : '', line: slowWords(slow), oldLine: oldWords(stops),
+      slowSource: slow ? slow.source || '' : '',
+    };
   }
 
   // Pure: what the card is narrowed to, in words; '' for all of it.
@@ -1283,29 +1348,60 @@
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = short ? NO_HISTORY : series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
-    // The track follows the card's choice: the filter's rates when one
-    // narrows it, the hive's otherwise (#28911).
-    var dots = trackDots(d, isFiltered(st.filter) ? (st.answer && st.answer.view) || {} : null);
+    // The track follows the card's choice: the filter's rates and motion when
+    // one narrows it, the hive's otherwise (#28911). The dots move at the
+    // speed the server measured for the stage ahead, bunch when more came
+    // into it than left, and stand still where no time is known or under
+    // reduced motion.
+    var narrowed = isFiltered(st.filter), own = narrowed ? (st.answer && st.answer.view) || null : null;
+    var dots = trackDots(d, narrowed ? own || {} : null);
+    var motion = ((own || (d && d.flow && d.flow.control) || {}).track) || [];
+    st.steps = st.steps || {};
     dots.forEach(function (n, i) {
-      var step = card.querySelector('[data-flow-step="' + i + '"]');
-      if (step.getAttribute('data-dots') === String(n)) return;
-      step.setAttribute('data-dots', String(n));
-      step.innerHTML = new Array(n + 1).join('<i></i>');
+      var step = card.querySelector('[data-flow-step="' + i + '"]'), m = motion[i] || {};
+      var stuck = Math.max(0, Math.min(3, Number(m.stuck) || 0));
+      var key = [n, stuck, m.speed_seconds, m.bunch].join('|');
+      if (st.steps[i] === key) return;
+      st.steps[i] = key;
+      step.innerHTML = '';
+      for (var k = 0; k < n; k++) {
+        var dot = document.createElement('i');
+        if (m.speed_seconds != null) {
+          dot.className = 'is-moving';
+          dot.style.animationDuration = m.speed_seconds + 's';
+          dot.style.animationDelay = '-' + (k / Math.max(n, 1) * m.speed_seconds) + 's';
+        }
+        step.appendChild(dot);
+      }
+      for (var s = 0; s < stuck; s++) {
+        var still = document.createElement('i');
+        still.className = 'is-stuck';
+        step.appendChild(still);
+      }
+      step.classList.toggle('is-bunch', !!m.bunch);
+      var tip = [];
+      if (stuck) tip.push(stuck + (stuck === 1 ? ' item has' : ' items have') + ' stood past the usual time at the stop');
+      if (m.bunch) tip.push('more came into the stage ahead than left it in the last hour');
+      if (m.speed_seconds != null) tip.push('a dot takes about ' + m.speed_seconds + ' seconds for the way');
+      step.title = tip.join('. ');
     });
-    // The stages are counted only for the whole hive; a narrowed card's own
-    // sentence names the stage that holds the most there.
-    var sv = isFiltered(st.filter) ? { stops: [], slow: '', line: '' } : stagesView(d), stops = card.querySelector('[data-flow-stops]'), key = JSON.stringify(sv.stops);
-    if (st.stops !== key) {
-      st.stops = key;
+    // The stops Working opens into follow the card's choice too: a narrowed
+    // card has its own, a workflow's own columns when one workflow is chosen.
+    var sv = stagesView(own || (d && d.flow && d.flow.control)), stops = card.querySelector('[data-flow-stops]'), key = JSON.stringify(sv.stops);
+    if (st.stopsKey !== key) {
+      st.stopsKey = key;
       stops.textContent = '';
       sv.stops.forEach(function (stop) {
         var li = document.createElement('li');
-        li.className = stop.slow ? 'flow-stop is-slow' : 'flow-stop';
-        li.textContent = (stop.slow ? '\u25CE ' : '') + stop.label + ': ' + stop.count;
+        li.className = 'flow-stop' + (stop.slow ? ' is-slow' : '') + (stop.old ? ' is-old' : '');
+        li.title = stop.hover;
+        li.textContent = (stop.slow ? SLOW_MARK + ' ' : '') + (stop.old ? OLD_MARK + ' ' : '') + stop.words;
         stops.appendChild(li);
       });
     }
-    setText(card.querySelector('[data-flow-slow]'), sv.line);
+    var slowEl = card.querySelector('[data-flow-slow]');
+    setText(slowEl, sv.line ? sv.line + (sv.oldLine ? ' ' + sv.oldLine : '') : sv.oldLine);
+    slowEl.title = sv.slowSource;
     if (v.queue || isFiltered(st.filter)) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
@@ -1371,7 +1467,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackView: trackView, trackDots: trackDots, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackView: trackView, trackDots: trackDots, stagesView: stagesView, dotsFor: dotsFor, minutesWords: minutesWords, stopWords: stopWords, stopHover: stopHover, slowWords: slowWords, oldWords: oldWords, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

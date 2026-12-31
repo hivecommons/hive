@@ -126,3 +126,49 @@ func TestSayFlowHasASource(t *testing.T) {
 		}
 	}
 }
+
+// The sentence says the measured time of the stage it names as the limit,
+// and a job's wait for a runner beside the checks, as what it is — never
+// read as part of the stage's own time (hivecommons/hive#28911). Without a
+// measurement the sentence reads exactly as before.
+func TestSayFlowNamesTheMeasuredTime(t *testing.T) {
+	median, wait := 40.0, 12.0
+	r, targets := flowBase()
+	r.MergedLastHour, r.Stages.CI = 8, 30
+	r.StageTimes = map[string]FlowStageTime{"ci": {MedianMinutes: &median, Stays: 57, WaitMinutes: &wait}}
+	got := SayFlow(r, targets, true)
+	if got.Line != "Checks are the limit: 30 changes wait for them, about 40 minutes each. A job waits about 12 minutes for a runner." {
+		t.Errorf("line = %q", got.Line)
+	}
+	if !strings.Contains(got.Source, "median of 57 stays that ended in the last 24 hours") || !strings.Contains(got.Source, "A job's wait for a runner") {
+		t.Errorf("source = %q, want the measure, the sample size and the record for both", got.Source)
+	}
+
+	review, reviewTargets := flowBase()
+	review.MergedLastHour = 8
+	review.StageTimes = map[string]FlowStageTime{"review": {MedianMinutes: &median, Stays: 30}}
+	if got := SayFlow(review, reviewTargets, true); got.Line != "Review is the limit: 20 changes are in review, about 40 minutes each." {
+		t.Errorf("review line = %q", got.Line)
+	}
+
+	merging, mergingTargets := flowBase()
+	merging.MergedLastHour, merging.Stages.Merging = 8, 30
+	merging.StageTimes = map[string]FlowStageTime{"merging": {MedianMinutes: &median, Stays: 30}}
+	if got := SayFlow(merging, mergingTargets, true); got.Line != "Merging is the limit: 30 changes are ready but not merged yet, about 40 minutes each." {
+		t.Errorf("merging line = %q", got.Line)
+	}
+
+	// The wait is said as what it is, with or without the stage's own time;
+	// with no measurement at all the sentence reads as before.
+	waitOnly, waitTargets := flowBase()
+	waitOnly.MergedLastHour, waitOnly.Stages.CI = 8, 30
+	waitOnly.StageTimes = map[string]FlowStageTime{"ci": {WaitMinutes: &wait}}
+	if got := SayFlow(waitOnly, waitTargets, true); got.Line != "Checks are the limit: 30 changes wait for them. A job waits about 12 minutes for a runner." {
+		t.Errorf("wait-only line = %q", got.Line)
+	}
+	plain, plainTargets := flowBase()
+	plain.MergedLastHour, plain.Stages.CI = 8, 30
+	if got := SayFlow(plain, plainTargets, true); got.Line != "Checks are the limit: 30 changes wait for them." {
+		t.Errorf("plain line = %q", got.Line)
+	}
+}

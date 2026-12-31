@@ -80,6 +80,15 @@ type FlowItem struct {
 	// waiting for a person.
 	Working bool
 	Tags    FlowTags
+	// Number is the stage number of the item's row, 0 when it is drawn on
+	// another item's row. A workflow's own columns hold work by it
+	// (hivecommons/hive#28911).
+	Number int
+	// StageSince is when the item entered its column, CreatedAt when it was
+	// opened; zero when not known. They feed the Flow card's stops; the
+	// record itself does not read them.
+	StageSince time.Time
+	CreatedAt  time.Time
 }
 
 // FlowLine is one line of the record.

@@ -1,0 +1,1 @@
+- The Flow panel's track now moves: each stage of Working shows how long items spend there and the ages of what stands now, the slow step is named with its time and source (a job's runner wait beside CI when Buzzsaw measures one), old items stop dots at their stop, and a card narrowed to one workflow shows that workflow's own columns as stops (hivecommons/hive#28911).

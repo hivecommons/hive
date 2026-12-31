@@ -603,6 +603,19 @@ type DashboardStageTrackerConfig struct {
 	// than pull requests merged before the Produced gauge is marked. 0 means
 	// the default (3); at most a day.
 	FlowSustainedH int `yaml:"flow_sustained_h,omitempty" json:"flow_sustained_h,omitempty"`
+	// FlowSlowMinItems is how many items a stage of the Flow card's track
+	// must hold before it can be the slow one (hivecommons/hive#28911).
+	// 0 means the default (3).
+	FlowSlowMinItems int `yaml:"flow_slow_min_items,omitempty" json:"flow_slow_min_items,omitempty"`
+	// FlowOldFactor is how many times the usual time an item must have stood
+	// in a stage before the stage is flagged as holding an old item
+	// (hivecommons/hive#28911). 0 means the default (6); at least 2.
+	FlowOldFactor int `yaml:"flow_old_factor,omitempty" json:"flow_old_factor,omitempty"`
+	// FlowOldMinM is the least number of minutes an item must have stood
+	// over the usual before the stage is flagged as holding an old item
+	// (hivecommons/hive#28911), so a stage that usually takes two minutes is
+	// not flagged after twelve. 0 means the default (60).
+	FlowOldMinM int `yaml:"flow_old_min_m,omitempty" json:"flow_old_min_m,omitempty"`
 	// View is the row view a browser with no choice of its own opens the
 	// activity monitor in: "simple" (the default) or "detailed".
 	View string `yaml:"view,omitempty" json:"view,omitempty"`

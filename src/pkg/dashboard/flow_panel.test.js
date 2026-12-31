@@ -396,21 +396,51 @@ test('the track has dots by the measured rate and none where none is measured (#
   assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
   assert.equal(panel.dotsFor(null), 0);
   assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
+  assert.deepEqual(panel.trackView(answer({ came_into_work: 7 })), [3, 2, 5], 'the middle step counts what came into work');
   assert.deepEqual(panel.trackView(null), [0, 0, 0]);
   assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
 });
 
-test('Working opens into its stages and rings the one holding the most (#28911)', () => {
-  const v = panel.stagesView(answer());
+// The server's stops for one board: what was measured about each stage
+// (hivecommons/hive#28911). The panel words them; it counts nothing itself.
+const boardStops = [
+  { key: 'ready', label: 'Ready for a worker', count: 3 },
+  { key: 'working', label: 'Being worked on', count: 9 },
+  { key: 'ci', label: 'CI', count: 12, median_minutes: 40, median_stays: 57, usual_minutes: 19, usual_stays: 412, old: 1, oldest_in_stage_minutes: 190, median_in_stage_minutes: 30, oldest_since_open_minutes: 4320, median_since_open_minutes: 600, source: 'Time there: 57 stays that ended in the last 24 hours, median 40 minutes; usual 19 minutes is the median of 412 stays in the last 30 days; from the hive\u2019s flow record. Ages read at 15:00 UTC, from the board.' },
+  { key: 'review', label: 'Review', count: 21, median_minutes: 25, median_stays: 30, usual_minutes: 15, usual_stays: 200 },
+  { key: 'merging', label: 'Merging', count: 4 },
+];
+
+test('Working opens into its stages with the usual time an item spends there (#28911)', () => {
+  const v = panel.stagesView({ stops: boardStops, slow_step: { key: 'review', label: 'Review', count: 21, median_minutes: 25, median_stays: 30 } });
   assert.deepEqual(v.stops.map(s => s.key + ':' + s.count), ['ready:3', 'working:9', 'ci:12', 'review:21', 'merging:4']);
+  assert.deepEqual(v.stops.filter(s => s.slow).map(s => s.key), ['review'], 'the slow step is ringed');
+  assert.deepEqual(v.stops.filter(s => s.old).map(s => s.key), ['ci'], 'an old item is flagged by itself, however few there are');
+  assert.equal(v.stops[2].words, 'CI: 12, about 40 minutes each (1 item has stood too long)');
+  assert.match(v.stops[2].hover, /oldest has stood 3 h in this stage, median 30 m, oldest was opened 3 d ago/);
+  assert.match(v.stops[2].hover, /from the hive\u2019s flow record/);
+  assert.equal(v.line, 'Review is the slow step: 21 items, about 25 minutes each.');
   assert.equal(v.slow, 'review');
-  assert.equal(v.line, 'Review is the slow step: 21 items sit there.');
-  assert.deepEqual(v.stops.filter(s => s.slow).map(s => s.key), ['review']);
-  const few = panel.stagesView(answer({ stages: { ready: 2, working: 1, ci: 2, review: 0, merging: 1 } }));
-  assert.equal(few.slow, '', 'fewer than 3 items anywhere: nothing is ringed');
-  assert.equal(few.line, '');
-  assert.deepEqual(panel.stagesView(null), { stops: [], slow: '', line: '' });
+  assert.equal(v.oldLine, 'One item in CI has waited about 3 hours, usual is 19 minutes.');
+});
+
+test('the slow step without a measured time gives the count only, and no usual means nothing is old (#28911)', () => {
+  const only = panel.stagesView({ stops: [{ key: 'review', label: 'Review', count: 21 }], slow_step: { key: 'review', label: 'Review', count: 21 } });
+  assert.equal(only.line, 'Review is the slow step: 21 items.');
+  assert.equal(only.oldLine, '', 'no usual on the record: nothing is old');
+  const none = panel.stagesView({ stops: [{ key: 'review', label: 'Review', count: 2 }] });
+  assert.equal(none.line, '', 'the server named no slow step: nothing is named');
+  assert.deepEqual(panel.stagesView(null).stops, []);
+  assert.equal(panel.stagesView(null).line, '');
   assert.match(panel.markup(), /<details class="flow-stages">/);
+});
+
+test('a job\u2019s wait for a runner is said beside the checks, as what it is (#28911)', () => {
+  const v = panel.stagesView({ stops: [{ key: 'ci', label: 'CI', count: 32, median_minutes: 40 }], slow_step: { key: 'ci', label: 'CI', count: 32, median_minutes: 40, wait_minutes: 12 } });
+  assert.equal(v.line, 'CI is the slow step: 32 items, about 40 minutes each. A job waits about 12 minutes for a runner.');
+  assert.equal(panel.minutesWords(0.4), 'less than a minute');
+  assert.equal(panel.minutesWords(90), '2 hours');
+  assert.equal(panel.minutesWords(3000), '2 days');
 });
 
 // The list Producing opens (#28989): where producers work now, per
@@ -583,11 +613,14 @@ test('what is not known for a filter is said, and never filled with the whole hi
   }
 });
 
-test('a narrowed card\u2019s track follows its filter, and its stages are the whole hive\u2019s alone (#28911)', () => {
+test('a narrowed card\u2019s track and stages follow its filter (#28911)', () => {
   assert.deepEqual(panel.trackDots(answer(), null), [3, 0, 5], 'no filter: the hive\u2019s rates');
   assert.deepEqual(panel.trackDots(answer(), narrowed().view), [1, 0, 0], 'a filter: its own rates, never the hive\u2019s');
+  assert.deepEqual(panel.trackDots(answer(), narrowed({ came_into_work: 11 }).view), [1, 3, 0], 'what came into work there drives the middle step');
   assert.deepEqual(panel.trackDots(answer(), narrowed({ produced: null, merged: null }).view), [0, 0, 0], 'not known for the filter: no dots');
   assert.deepEqual(panel.trackDots(answer(), {}), [0, 0, 0], 'still being read: no dots either');
+  const v = panel.stagesView(narrowed({ stops: [{ key: 'build', label: 'Build', count: 4, median_minutes: 12 }], slow_step: { key: 'build', label: 'Build', count: 4, median_minutes: 12 } }).view);
+  assert.equal(v.line, 'Build is the slow step: 4 items, about 12 minutes each.', 'a workflow\u2019s own columns, not the monitor\u2019s');
 });
 
 // The adjudicator's half of Details (hivecommons/hive#28825): the track

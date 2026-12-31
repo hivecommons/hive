@@ -1456,26 +1456,37 @@ Working is the Throughput menu chip's middle number.
 - *Working 62 in work*
 
 Under the four numbers a thin track has three steps (`trackView`, `trackDots`, `dotsFor`); it carries dots and no words.
-A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`), and shows no stages list.
-Details has a *Stages of Working* summary (`stagesView`) with five stops, for the whole hive only:
+The dots move at the speed of the median time in the stage ahead (3 to 9 seconds for the way), bunch at the end of a step that backs up, and stand still where no time is known or under reduced motion.
+A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`).
+A step's hover:
+
+- *3 items have stood past the usual time at the stop. More came into the stage ahead than left it in the last hour. A dot takes about 6 seconds for the way.*
+
+Details has a *Stages of Working* summary (`stagesView`): five stops for the whole hive, a workflow's own columns when one workflow is chosen. Each stop says its count and the usual time an item spends there:
 
 - *Ready for a worker: 4*
 - *Being worked on: 9*
-- *CI: 2*
+- *CI: 12, about 40 minutes each (1 item has stood too long)*
 - *Review: 21*
 - *Merging: 3*
 
-The stop holding the most items (at least 3) is marked with ◎, and one sentence names it:
+The slow step is marked with ◎ and an old item with ⏳, each with its own words. A stop's hover carries the ages and the source:
 
-- *Review is the slow step: 21 items sit there.*
+- *oldest has stood 3 h in this stage, median 30 m, oldest was opened 3 d ago. Time there: 57 stays that ended in the last 24 hours, median 40 minutes; usual 19 minutes is the median of 412 stays in the last 30 days; from the hive's flow record. Ages read at 21:00 UTC, from the board.*
+
+One sentence under the list names the slow step and an old item:
+
+- *CI is the slow step: 32 items, about 40 minutes each. A job waits about 12 minutes for a runner.*
+- *One item in Review has waited 3 hours, usual is 15 minutes.*
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
 the one button *Request upgrade* (its words in The Flow card's upgrade words below).
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
+- *Checks are the limit: 32 changes wait for them, about 40 minutes each. A job waits about 12 minutes for a runner.*
 - *Merging is the limit: 14 changes are approved but not merging.*
 - *On target. Nothing needs you.*
-- *Review is the limit: 21 changes are in review.*
+- *Review is the limit: 21 changes are in review, about 40 minutes each.*
 - *The hive has used up its requests to the forge. It goes on at 15:42Z.*
 - *The one rule is off, so what is in work is not counted.*
 

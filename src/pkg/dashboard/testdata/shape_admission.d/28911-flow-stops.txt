@@ -1,0 +1,8 @@
+root-files +1
+methods +3
+flow_stops.go builds the Flow card's stops, slow step and track
+(hivecommons/hive#28911): the medians and usual times read from the long
+record this package owns unexported (autobalance.FlowRecorder), the ages from
+the board, and a job's wait from the CI panel's cached document, so the three
+builders are Server methods reading what only Server holds. The rules
+themselves are free functions; no Server field is added.

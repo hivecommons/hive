@@ -395,6 +395,20 @@ type StageTrackerFlowControl struct {
 	ByUnknown   int `json:"by_unknown"`
 
 	Stages autobalance.FlowStages `json:"stages"`
+	// Stops are the stages Working opens into, with what was measured about
+	// each (hivecommons/hive#28911): the count, the usual time an item
+	// spends there, and the ages of what stands there now.
+	Stops []FlowStop `json:"stops,omitempty"`
+	// SlowStep is the stop the card names as the slow one, with its source;
+	// nil when no stop holds enough items to be named.
+	SlowStep *FlowSlowStep `json:"slow_step,omitempty"`
+	// Track is what the dots on the track's three steps between the figures
+	// do (hivecommons/hive#28911): how fast, whether they bunch, and the
+	// stopped dots for old items.
+	Track []FlowTrackStep `json:"track,omitempty"`
+	// CameIntoWork is how many items began work in the last hour: the middle
+	// step's dots. nil when the record cannot tell yet.
+	CameIntoWork *int `json:"came_into_work,omitempty"`
 	// NotMoving is the work that is finished or nearly finished and does not
 	// move, by reason, counted from the same rows as Stages
 	// (hivecommons/hive#28745). A reason with 0 is not shown.
@@ -460,12 +474,16 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	// start does not read as a rate of dozens.
 	out.MergedAverage = math.Round(float64(merged(since))/math.Max(now.Sub(since).Hours(), 1)*10) / 10
 	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
+	// The stops of Working, the slow step and the track (hivecommons/hive#28911),
+	// from the same board as Stages; the sentence reads what they measured.
+	var stageTimes map[string]autobalance.FlowStageTime
+	out.Stops, out.SlowStep, out.Track, out.CameIntoWork, stageTimes = s.flowStopsBoard(resp, out.Queue, out.NotMoving.Refs, now)
 	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
 	upgrade := s.flowUpgradeSnapshot(now)
 	out.Budget = flowForgeBudget(s.deps)
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
-		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget,
+		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget, StageTimes: stageTimes,
 		// With the one rule off there is no health line, so InWork is not
 		// counted: the readings hold instead of reading 0 as a measurement.
 		NoHealth:       resp.Health == nil,
