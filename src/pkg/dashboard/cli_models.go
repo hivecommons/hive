@@ -370,7 +370,8 @@ var copilotStaticModels = []string{
 // Sonnet 5. The DOTTED claude-opus-5.5 / claude-sonnet-5.5 below are the
 // CLI's actual accepted ids for that model (every other X.Y id in this list
 // — the 4.x family, GPT's 5.x, Gemini's — is dotted too); keep this list and
-// the crux root's copilotCLIAcceptedModels in sync. The GPT-6 family,
+// the crux root's copilotCLIAcceptedModels in sync (enforced by
+// TestCopilotPinnedCLIModelsMatchCrux). The GPT-6 family,
 // claude-fable-5.2, claude-fable-5.1 and claude-haiku-5.5 were added from the
 // `copilot help config` model list of @github/copilot 1.0.117 (#20535), and
 // gemini-3.8-flash from the same list in 1.0.121 and 1.0.88 (#21959).

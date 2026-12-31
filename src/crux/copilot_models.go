@@ -1,7 +1,6 @@
 package crux
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/config"
@@ -24,7 +23,9 @@ import (
 // accepted id instead of being dropped entirely. Keep in sync with
 // copilotPinnedCLIModels in pkg/dashboard/cli_models.go (the dashboard
 // canonicalizes through crux.CanonicalizeCopilotModel, so this list lives in
-// the module root rather than crux/agent).
+// the module root rather than crux/agent). That sync is machine-checked by
+// TestCopilotPinnedCLIModelsMatchCrux in pkg/dashboard, which parses this
+// declaration directly instead of exporting the list.
 var copilotCLIAcceptedModels = []string{
 	// Anthropic — bare generation numbers are separator-free.
 	"claude-opus-5",
@@ -74,12 +75,6 @@ var copilotCLIAcceptedModels = []string{
 	"kimi-k3",
 	"kimi-k2.7-code",
 	"mai-code-1-flash-picker",
-}
-
-// CopilotModelAliasTargets returns a copy of the canonical IDs used by the
-// Copilot model alias table. The dashboard can use it to check picker parity.
-func CopilotModelAliasTargets() []string {
-	return slices.Clone(copilotCLIAcceptedModels)
 }
 
 // copilotModelKey collapses the separator drift ("." vs "-") and case so two

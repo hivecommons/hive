@@ -1,1 +1,0 @@
-- Dashboard regression tests now catch drift between the model picker and the model IDs accepted by the Copilot CLI and Codex CLI, helping contributors catch mismatches before release ([#29259](https://github.com/hivecommons/hive/issues/29259)).
