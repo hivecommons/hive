@@ -76,7 +76,7 @@ Nothing in the kick path ever spawns a process. `deliverKickLocked`
 - types the prompt literally, chunked, via
   `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:425`, implementation at
   `src/crux/agent/manager_tmux.go:669` → `tmux send-keys -l`),
-- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:455`).
+- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:448`).
 
 Pane writes return errors to the kick caller. A failed clear, prompt chunk, or
 Enter stops delivery, increments the existing undeliverable counter, and leaves
