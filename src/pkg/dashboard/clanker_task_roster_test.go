@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -255,12 +256,27 @@ func TestClankerRosterBothReadsRoleAndTaskRowsInOnePass(t *testing.T) {
 // and task rows alike, and a connecting or idle worker is not a busy one.
 func TestClankerRosterFeedsTheScaleHistory(t *testing.T) {
 	s := rosterTestServer(t)
-	s.flow.agentScale.Path = filepath.Join(t.TempDir(), "scale.json")
+	scalePath := filepath.Join(t.TempDir(), "scale.json")
+	s.flow.agentScale.Path = scalePath
 	now := time.Now()
 	taskRelay(s, "conn-a", "alice", "c-alice", now, now)
 	rosterRelay(s, "conn-scanner", "scanner", now)
 	s.clankerRosterBoth(now.Add(-collect.AgentScaleWarmUp))
 	s.clankerRosterBoth(now)
+	// That last read handed the rows to the scale history, which writes its
+	// file in the background (Observe → go Save). Wait for the write to land
+	// before the test returns: one that arrives while t.TempDir's RemoveAll
+	// cleanup is walking the directory leaves it not empty and fails the
+	// test (shuffle CI, #28917).
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(scalePath); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the scale history was not saved to %s", scalePath)
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	_, pattern := s.mux.Handler(httptest.NewRequest(http.MethodGet, "/api/clankers/scale-history", nil))
 	if pattern != "GET /api/clankers/scale-history" {
