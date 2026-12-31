@@ -54,6 +54,10 @@ type Publisher struct {
 	// the edition is stored (hivecommons/hive#28915).
 	Images ImageSource
 	Limits func() ImageLimits
+	// GenerateImage and ImageModelSettings, when enabled, make optional
+	// illustrations for public stories without a real picture (#28916).
+	GenerateImage      ImageGenerator
+	ImageModelSettings func() ImageModelSettings
 }
 
 // Run publishes what is due until ctx ends.
@@ -167,6 +171,17 @@ func (p *Publisher) PublishDue(ctx context.Context) []string {
 			attachCtx, cancel := context.WithTimeout(ctx, imageBudget)
 			Attach(attachCtx, &e, p.Images, p.Store, p.Limits(), c.Repos)
 			cancel()
+		}
+		if p.ImageModelSettings != nil && p.GenerateImage != nil {
+			if imSet := p.ImageModelSettings(); imSet.Enabled {
+				var lim ImageLimits
+				if p.Limits != nil {
+					lim = p.Limits()
+				}
+				genCtx, cancel := context.WithTimeout(ctx, imageBudget)
+				AttachGenerated(genCtx, &e, p.GenerateImage, p.Store, imSet, lim, c.Repos)
+				cancel()
+			}
 		}
 		switch err := p.Store.Publish(e); {
 		case errors.Is(err, ErrPublished):
