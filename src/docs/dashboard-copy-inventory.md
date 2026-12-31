@@ -993,6 +993,19 @@ nothing.
 - **Words** — 1 each + 2
 - **Held by** — the view choice by `stage_tracker_simple_view.test.js` (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test
 
+### `hive-news.js` (`hiveNewsHTML`, `hiveNewsStoryHTML`) and `Build` (Go, `pkg/hivenews`)
+
+- **Reaches** — the *Hive News* section:
+  *300 changes finished in 17 projects*,
+  a story's headline
+  (*app: 3 problems fixed about “settings”*),
+  its counts,
+  *Why it matters*,
+  and *Generated from 490 items at …*.
+  New (hivecommons/hive#28901)
+- **Words** — one story ≤ 60 + the quoted titles
+- **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
+
 ### Go `nextStepOwnerActions` (`stage_tracker_next_step.go`)
 
 - **Reaches** — the owner's own buttons that stand in for *Let hive decide* once the hive answered:
