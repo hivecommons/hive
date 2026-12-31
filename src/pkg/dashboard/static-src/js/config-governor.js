@@ -22,7 +22,7 @@
           <label>Hive ID ${settingHelpMark('settings', 'general', 'Hive ID', `This hive's own name. It never changes on its own. Agent instructions can use it as \${HIVE_ID}.`)}</label>
           <div style="display:flex;gap:var(--sp-4);align-items:center">
             <input type="text" id="cfg-hive-id" value="${esc(currentId)}" placeholder="hive-xxxxxxxx" style="flex:1" ${hiveIdEditable ? '' : 'readonly disabled'} data-input-action="markDirty" data-arg0="general" data-arg1="hiveId" data-arg-types="s,s,v">
-            ${hiveIdEditable ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveId">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Hub-managed</span>'}
+            ${hiveIdEditable ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveId">Save</button>' : '<span class="muted-xs" style="white-space:nowrap">&#128274; Hub-managed</span>'}
           </div>
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">${hiveIdEditable ? 'Format: hive-adjective-noun (e.g. hive-bold-hawk). Lowercase letters, digits and hyphens only. Changes take effect immediately.' : esc(hiveIdLockReason)}</span>
         </div>
@@ -403,7 +403,7 @@
       return `
         <p class="fs-sm text-muted mb-4">The agents in this hive. Click a name to change its settings.</p>
         ${drainControlHtml()}
-        <div style="font-size:0.72rem;color:var(--muted);margin-bottom:10px">${esc(sandboxNote)}</div>
+        <div class="muted-xs mb-4">${esc(sandboxNote)}</div>
         ${govBulkToolbarHtml()}
         <ul class="config-agent-list">${list}</ul>
         <div class="config-list-add mt-5">
@@ -1168,7 +1168,7 @@
         ${renderOutsideBucketsPanel(labels, requireLabels)}
         <h4 style="margin:var(--sp-0) var(--sp-0) var(--sp-3)">Exempt labels (deny-list)</h4>
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">Labels that filter issues <b>out</b> of the actionable issues list and PRs out of the mergeable PRs list — issues carrying one of these are never agent work. Agents receive the filtered lists as variable substitutions in their kick prompts.</p>
-        <p style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-4);font-style:italic">Permanent labels cannot be removed. Hold labels also appear in the On Hold section of the dashboard.</p>
+        <p class="muted-xs mb-4" style="font-style:italic">Permanent labels cannot be removed. Hold labels also appear in the On Hold section of the dashboard.</p>
         <div class="config-list">
           ${staticList}
           <div style="border-top:1px solid var(--border);margin:var(--sp-3) var(--sp-0)"></div>
@@ -3373,7 +3373,7 @@
         </div>`;
       }).join('');
 
-      return `<div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px">
+      return `<div class="config-callout">
           <b>What this is.</b> Custom metrics shown on this agent's dashboard card, each pulling a <code>field</code> from a named <code>source</code> such as the agent's metrics collector or stats.json.
           <b>Why use it.</b> It surfaces the agent-specific KPIs you care about right on the card, without opening the full detail view.
           <b>Where it shows up.</b> Each configured entry renders as a metric on this agent's card in the chosen style.
@@ -3514,7 +3514,7 @@
             <input type="number" min="30" max="86400" value="${esc(String(w.probeIntervalS || 300))}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogProbeIntervalS" data-arg-types="s,s,N">
           </div>
         </div>
-        <div style="font-size:0.7rem;color:var(--muted);margin:-4px 0 12px;line-height:1.5">${modeHelp}</div>
+        <div class="muted-xs" style="margin:-4px 0 12px;line-height:1.5">${modeHelp}</div>
         <div class="config-field-row">
           <div class="config-field">
             <label>Give up after (failed restarts) ${settingHelpMark('agent-watchdog', 'configuration', 'Give up after (failed restarts)', `After this many failed restarts in a row, the watchdog pauses the agent and waits for you.`)}</label>
@@ -3525,7 +3525,7 @@
             <input type="text" placeholder="30m" value="${esc(w.healthyReset || '30m')}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogHealthyReset" data-arg-types="s,s,s">
           </div>
         </div>
-        <div style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-3)">
+        <div class="muted-xs mb-3">
           Restart backoff ladder: <code style="font-family:var(--font-mono)">${ladder}</code>
           <span style="opacity:0.8">— fixed progression; the last step is the cap.</span>
         </div>`;

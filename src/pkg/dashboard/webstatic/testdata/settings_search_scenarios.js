@@ -151,6 +151,9 @@ module.exports = {
       h.resolveName('_configState').data = state.data;
       return Promise.resolve(true);
     });
+    h.define('configKnownGet', () => null);
+    h.define('configWarmTab', () => {});
+    h.define('configMarkChecking', () => {});
     h.call('handleSettingHash');
     await h.flush();
     return {

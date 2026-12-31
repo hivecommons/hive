@@ -993,6 +993,12 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "An adjudicator already ruled on this head; the verdict is on the pull request.")
 	case withheldReasonInPodAdjudicator:
 		return cardBand(cardBandWorking, code, "The hive's own adjudicator was handed it and has not ruled yet.")
+	case withheldReasonRecommended:
+		return cardBand(cardBandDecide, code, "The adjudicator already recommended on this revision; it waits on a person's decision.")
+	case withheldReasonChecksRunning, withheldReasonReviewRunning:
+		return cardBand(cardBandQueued, code, "Its checks or review are still running; it comes back to the lane on its own.")
+	case withheldReasonNoAnswer:
+		return cardBand(cardBandQueued, code, "Two turns ended without a recommendation; it is offered again when the item changes or after a few hours.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		issueRepo := cardChurnIssueRepo(item, row.repoFull)
