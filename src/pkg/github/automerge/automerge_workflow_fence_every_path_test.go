@@ -44,6 +44,14 @@ func workflowFenceCases() []workflowFenceCase {
 	return []workflowFenceCase{
 		{name: "nobody approved", file: fencedWorkflowFile, wantReason: contributorLaneReasonWorkflowPath},
 		{name: "action file", file: ".github/actions/setup/action.yml", wantReason: contributorLaneReasonWorkflowPath},
+		// #28724: the boundary guard's own rules and the pinned workflow
+		// files wait for a person like a workflow edit does.
+		{name: "boundary manifest", file: ".github/workflow-boundary.json", wantReason: contributorLaneReasonWorkflowPath},
+		{name: "boundary guard script", file: ".github/scripts/workflow-boundary.py", wantReason: contributorLaneReasonWorkflowPath},
+		{name: "boundary guard test", file: ".github/scripts/test-workflow-boundary.py", wantReason: contributorLaneReasonWorkflowPath},
+		{name: "boundary guard trusted-tree test", file: ".github/scripts/test-workflow-boundary-trusted-tree.py", wantReason: contributorLaneReasonWorkflowPath},
+		{name: "pinned workflow transcript", file: "src/pkg/workflowmodel/conformance/testdata/hive-default@1.golden", wantReason: contributorLaneReasonWorkflowPath},
+		{name: "pinned hive-default golden", file: "src/pkg/workflowmodel/hivedefault/testdata/hive-default.golden.json", wantReason: contributorLaneReasonWorkflowPath},
 		{name: "approved on an older head", file: fencedWorkflowFile, reviews: []map[string]any{decisionApprovedReview("bob", "sha6")}, wantReason: contributorLaneReasonWorkflowPath},
 		{name: "approved by someone who is no owner", file: fencedWorkflowFile, reviews: []map[string]any{decisionApprovedReview("passerby", "sha7")}, wantReason: contributorLaneReasonWorkflowPath},
 		{name: "an owner approved this head", file: fencedWorkflowFile, reviews: []map[string]any{decisionApprovedReview("bob", "sha7")}},

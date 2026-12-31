@@ -147,6 +147,9 @@ PRODUCER GATING (throughput mandate: sustained MERGE_TARGET_PER_HR):
   reads clanker-producer-config (consumed by every clanker-produce-* CronJob)
   * BP > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR -> PRODUCER_CAP_LOW
   * velocity >= MERGE_TARGET_PER_HR and BP < BP_HIGH_THRESHOLD -> PRODUCER_CAP_HIGH
+  While the hive weighs repositories (GET /api/producers/repo-weights, state
+  on), BP leaves out the repositories it holds back, and BP below the
+  threshold is enough to restore the cap.
   * mixed band -> leave the cap alone (no thrash)
   patched only when the value actually differs.
 
@@ -794,6 +797,20 @@ def describe_utilisation(role, entry):
     return "%d of %d %s workers busy (%s)" % (entry["busy"], entry["total"], role, parts)
 
 
+def held_back_open_issues():
+    """Open issues in the repositories the hive holds back from its producers
+    (hivecommons/hive#28991), or None when it does not weigh repositories: the
+    setting is off, there is nothing to weigh by yet, the hive is older than
+    the route, or it did not answer. The hive decides; this only adds up."""
+    try:
+        weights = hive_get("/api/producers/repo-weights")
+        if weights.get("state") != "on":
+            return None
+        return sum(int(r.get("open_issues") or 0) for r in weights["repos"] if r.get("held_back"))
+    except Exception:  # noqa: BLE001 - without an answer the cap works as before
+        return None
+
+
 def sense(now=None):
     """Collect every signal from the full board. Raises when the board itself is
     unreadable so the caller skips the round instead of scaling on a bad read."""
@@ -832,6 +849,31 @@ def sense(now=None):
     hive_hold = hive_health(status, status_err, now)
     if hive_hold:
         log("%s; HOLDING every role this round (no scale-up, no scale-down)" % hive_hold)
+
+    # The hive's own producer issue cap (governor.producer_max_issues,
+    # hivecommons/hive#28748), read from the same /api/status: while the hive
+    # states a number the producer cap below stands back. A hive without the
+    # field (older than #28748) reports nothing, which reads as "the hive
+    # states no number" and changes nothing. An UNREADABLE status is not that:
+    # the governor block was never read, so whether the hive states a cap is
+    # unknown, and the producer cap below holds instead of steering a knob
+    # that may be the hive's this round (the same bad-read rule as the roles).
+    gov = (status or {}).get("governor") or {}
+    producer_max_hive_known = status is not None
+    try:
+        producer_max_hive = int(gov.get("producerMaxIssues") or 0)
+    except (TypeError, ValueError):
+        producer_max_hive = 0
+    producer_max_hive_roles = {}
+    raw_roles = gov.get("producerMaxIssuesByRole")
+    if isinstance(raw_roles, dict):
+        for role, value in raw_roles.items():
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                producer_max_hive_roles[str(role)] = value
 
     bp_issues = stages.get("open_issues")
     bp_prs = stages.get("open_prs")
@@ -968,6 +1010,10 @@ def sense(now=None):
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
+        "producer_max_hive": producer_max_hive,
+        "producer_max_hive_roles": producer_max_hive_roles,
+        "producer_max_hive_known": producer_max_hive_known,
+        "held_back_open_issues": held_back_open_issues(),
     }
 
 
@@ -1486,6 +1532,18 @@ def producer_cap_for(sig):
     """Desired HIVE_PRODUCER_MAX_ISSUES, or None to leave it alone."""
     bp = sig["bp_issues"]
     velocity = sig["velocity"]
+    held = sig.get("held_back_open_issues")
+    if held is not None:
+        # The hive already keeps producers out of the full repositories, so
+        # their issues must not throttle the others. The merge target does not
+        # gate the restore here: with production cut, merges cannot reach it.
+        room = max(0, bp - held)
+        said = "bp=%d less %d in repositories held back = %d, threshold=%d" % (bp, held, room, BP_HIGH_THRESHOLD)
+        if room > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:
+            return PRODUCER_CAP_LOW, said + " and velocity=%s < target=%d -> throttle producers" % (velocity, MERGE_TARGET_PER_HR)
+        if room < BP_HIGH_THRESHOLD:
+            return PRODUCER_CAP_HIGH, said + " -> restore producers"
+        return None, "hold (%s)" % said
     if bp > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:
         return PRODUCER_CAP_LOW, "bp=%d > %d and velocity=%s < target=%d -> throttle producers" % (
             bp, BP_HIGH_THRESHOLD, velocity, MERGE_TARGET_PER_HR)
@@ -1527,6 +1585,28 @@ def adjudicator_manifest(kube, replicas):
 
 
 def apply_producer_cap(kube, sig):
+    """Republish HIVE_PRODUCER_MAX_ISSUES in the producer ConfigMap — unless
+    the hive states its own cap (governor.producer_max_issues,
+    hivecommons/hive#28748): then the hive owns the knob, the workers read it
+    from producer-allowed, and this autoscaler leaves the limit alone so two
+    controllers never steer the same thing."""
+    hive_max = sig.get("producer_max_hive") or 0
+    hive_roles = sig.get("producer_max_hive_roles") or {}
+    if not sig.get("producer_max_hive_known", True):
+        # /api/status was unreadable this round (sense() read the cap as 0):
+        # the hive may state a number the autoscaler never saw, so the knob is
+        # held at its current value rather than patched on a bad read.
+        log("  producer cap: /api/status unreadable; leaving %s alone this round — cannot tell whether the hive states producer_max_issues, and two controllers must not steer the same thing"
+            % PRODUCER_CAP_KEY)
+        return
+    if hive_max or hive_roles:
+        said = "all producers: %s" % (hive_max if hive_max else "unset")
+        if hive_roles:
+            said += "; per role: %s" % ", ".join(
+                "%s=%d" % (role, hive_roles[role]) for role in sorted(hive_roles))
+        log("  producer cap: the hive states producer_max_issues (%s); leaving %s alone — the hive owns the cap"
+            % (said, PRODUCER_CAP_KEY))
+        return
     cap, why = producer_cap_for(sig)
     if cap is None:
         log("  producer cap: %s" % why)

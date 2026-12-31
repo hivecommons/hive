@@ -200,7 +200,9 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 				return false
 			}
 			if workflow {
-				// GitHub refuses the hive this push. Kept on the record, so the
+				// The engine refuses to supersede this diff: GitHub refuses
+				// the hive the workflow-file push, and the fence refuses to
+				// publish the other fenced files. Kept on the record, so the
 				// row knows it too.
 				store.NoteAdoptDiffFence(key, prstage.ContributorLaneReasonWorkflowPath)
 			}

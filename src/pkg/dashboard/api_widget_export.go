@@ -9,10 +9,14 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/ubersichtwidget"
 )
 
-// GET /api/widget/export (RFC #22969 S-51): a ready-to-install Übersicht
-// widget with this hive's origin, a freshly minted read-only widget token
-// and the skin choice baked in. Owner-only, because the response carries a
-// widget token's plaintext (shown once, like the mint endpoint).
+// GET/POST /api/widget/export (RFC #22969 S-51): a ready-to-install
+// Übersicht widget with this hive's origin, a freshly minted read-only
+// widget token and the skin choice baked in. Owner-only, because the
+// response carries a widget token's plaintext (shown once, like the mint
+// endpoint). The dashboard's own export dialog sends a POST (#28844):
+// minting rotates the hive's single widget token, so it is a write, and the
+// dialog asks before it fires. GET stays registered for API clients and the
+// per-panel/pinned-skin spellings the exported widget's note advertises.
 //
 // Query:
 //

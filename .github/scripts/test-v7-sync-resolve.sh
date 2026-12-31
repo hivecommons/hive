@@ -143,6 +143,7 @@ jobs:
       - run: echo "./..."
 EOF
   printf 'name: crux sync\non:\n  push:\n    branches: [v6]\n' > .github/workflows/crux-sync.yml
+  printf 'name: crux size\non: push\n' > .github/workflows/crux-file-size-ratchet.yml
   printf 'name: retired\non: push\n' > .github/workflows/old.yml
   cat > .github/release-lines.yml <<'EOF'
 release_lines: [v6, v7]
@@ -185,7 +186,7 @@ new_repo() {
   git add -A && git commit -qm base
 
   git checkout -qb v7
-  git rm -q -r src/crux .github/workflows/crux-sync.yml
+  git rm -q -r src/crux .github/workflows/crux-sync.yml .github/workflows/crux-file-size-ratchet.yml
   sed -i.bak 's#github.com/hivecommons/hive/crux#github.com/hivecommons/crux#g' \
     src/pkg/app/app.go src/internal/testutil/dashboard_import_allowlist.txt
   rm -f src/pkg/app/app.go.bak src/internal/testutil/dashboard_import_allowlist.txt.bak
@@ -216,6 +217,19 @@ jobs:
       - run: echo "./... (crux external)"
 EOF
   drop_crux_entry .github/release-lines.yml
+  cat > .github/workflows/dupl.yml <<'EOF'
+name: dupl
+on: push
+jobs:
+  dupl:
+    runs-on: ubuntu-latest
+    steps:
+      - run: dupl ./... # external crux
+  v7-only:
+    runs-on: v7-only-pool
+    steps:
+      - run: echo v7
+EOF
   printf '# Home (cmd/hive).\n/data/home\n' > src/internal/testutil/wire_contract_allowlist.txt
   echo "# go-module-crux-dependency" > src/docs/knowledge/go-module-crux-dependency.md
   echo "Consumes github.com/hivecommons/crux." >> src/docs/knowledge/go-module-crux-dependency.md
@@ -268,9 +282,21 @@ jobs:
     steps:
       - run: echo "agent shard developed on v6"
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.POOL_SPLIT || '["ubuntu-latest"]') }}
     steps:
       - run: echo "./..."
+EOF
+  # v6 still edits a workflow that went with src/crux on v7.
+  printf 'name: crux size\non: push\n# v6 moved its runner\n' > .github/workflows/crux-file-size-ratchet.yml
+  # A second v7-owned workflow, as v6 has it.
+  cat > .github/workflows/dupl.yml <<'EOF'
+name: dupl
+on: push
+jobs:
+  dupl: # report only
+    runs-on: ${{ vars.LIGHT }}
+    steps:
+      - run: dupl ./... ./crux/...
 EOF
   # v6 adds an allowlist entry inside the Crux block while v7 rewrote the
   # block's module paths: the file must conflict, and the resolver must take
@@ -297,6 +323,7 @@ case_resolves() {
 
   [ ! -e src/crux ] || { echo "src/crux survived"; return 1; }
   [ ! -e .github/workflows/crux-sync.yml ] || { echo "crux-sync.yml survived"; return 1; }
+  [ ! -e .github/workflows/crux-file-size-ratchet.yml ] || { echo "the crux size ratchet survived"; return 1; }
   grep -q 'github.com/hivecommons/crux/agent' src/pkg/app/app.go || { echo "app.go not rewritten"; return 1; }
   grep -q 'fmt.Sprint' src/pkg/app/app.go || { echo "app.go lost v6's edit"; return 1; }
   ! grep -q 'hivecommons/hive/crux' src/pkg/app/extra.go || { echo "extra.go not rewritten"; return 1; }
@@ -315,6 +342,12 @@ case_resolves() {
   ! grep -q 'test-agent' .github/workflows/v2-tests.yml || { echo "agent shard survived"; return 1; }
   grep -q 'v6-only comment' .github/workflows/v2-tests.yml || { echo "lost v6's other change"; return 1; }
   grep -q 'crux external' .github/workflows/v2-tests.yml || { echo "lost v7's hunk"; return 1; }
+  # Each kept workflow still gets v6's runner line for every job it has.
+  [ "$(grep 'runs-on' .github/workflows/v2-tests.yml)" = "    runs-on: \${{ fromJSON(vars.POOL_SPLIT || '[\"ubuntu-latest\"]') }}" ] \
+    || { echo "v2-tests.yml lost v6's runner line"; return 1; }
+  [ "$(grep 'runs-on' .github/workflows/dupl.yml)" = "    runs-on: \${{ vars.LIGHT }}
+    runs-on: v7-only-pool" ] || { echo "dupl.yml lost v6's runner line, or a v7-only job's"; return 1; }
+  grep -q 'dupl ./... # external crux' .github/workflows/dupl.yml || { echo "dupl.yml lost v7's step"; return 1; }
   [ -f src/docs/knowledge/go-module-crux-dependency.md ] || { echo "v7-only crux doc dropped"; return 1; }
   ! grep -rqE '^(<<<<<<<|=======|>>>>>>>)' src .github CHANGELOG.md || { echo "markers remain"; return 1; }
   # `:src/scripts` cannot name a directory (it is index-entry syntax), so

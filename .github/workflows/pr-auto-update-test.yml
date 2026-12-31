@@ -24,6 +24,11 @@ on:
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/scripts/test-changelog-guard-autofix-head.py'
+      # The boundary guard's rules and their tests (#28724).
+      - '.github/workflow-boundary.json'
+      - '.github/scripts/workflow-boundary.py'
+      - '.github/scripts/test-workflow-boundary.py'
+      - '.github/scripts/test-workflow-boundary-trusted-tree.py'
       - '.github/workflows/*.yml'
   push:
     branches: [v5, v6, v7]
@@ -49,6 +54,11 @@ on:
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/scripts/test-changelog-guard-autofix-head.py'
+      # The boundary guard's rules and their tests (#28724).
+      - '.github/workflow-boundary.json'
+      - '.github/scripts/workflow-boundary.py'
+      - '.github/scripts/test-workflow-boundary.py'
+      - '.github/scripts/test-workflow-boundary-trusted-tree.py'
       - '.github/workflows/*.yml'
 
 concurrency:
@@ -85,3 +95,5 @@ jobs:
         run: python3 .github/scripts/test-required-check-concurrency.py
       - name: Changelog autofix commits on the PR head, not the merge ref
         run: python3 .github/scripts/test-changelog-guard-autofix-head.py
+      - name: The workflow boundary guard judges a PR with the base branch's rules (#28724)
+        run: python3 .github/scripts/test-workflow-boundary-trusted-tree.py

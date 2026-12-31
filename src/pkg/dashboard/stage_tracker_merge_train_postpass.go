@@ -345,8 +345,8 @@ func stageTrackerSoakLeftOf(it *StageTrackerItem, now time.Time) time.Duration {
 	if it == nil {
 		return 0
 	}
-	if it.MergeGate != nil && it.MergeGate.SoakRemainingSeconds > 0 {
-		return time.Duration(it.MergeGate.SoakRemainingSeconds) * time.Second
+	if it.MergeGate != nil && it.MergeGate.SoakUntil != nil && it.MergeGate.SoakUntil.After(now) {
+		return it.MergeGate.SoakUntil.Sub(now)
 	}
 	if it.Soak != nil && it.Soak.Until.After(now) {
 		return it.Soak.Until.Sub(now)

@@ -6,7 +6,7 @@
 100755 3cec335bd745b23f27f87fec4889ebdea6aadf72 src/scripts/check-changelog-fragment.sh
 100755 65391cddef3ede22fcb3580d85fb3668027643a6 src/scripts/check-cli-model-lists.sh
 100755 f9b7d52378c730b7b21a822e6491cbe23c5ef49b src/scripts/check-dco-trailers.sh
-100755 f07113e87b9c6ca75556d610f79cd207158cbf80 src/scripts/check-docs-citations.py
+100755 ef8d45f42172e27f84ab7d7d63cb6f67be15aa01 src/scripts/check-docs-citations.py
 100755 f58cbc4e74d247d7fe102fff5e6ff6693e2c6cf5 src/scripts/check-docs-links.py
 100755 65e8593d520e542c5989de06687de2dfdf79cf02 src/scripts/check-go-file-size-ratchet.sh
 100755 76328db8737fa5a8ab73e1f161fd83dde25543b6 src/scripts/check-no-image-attestations.sh
@@ -76,7 +76,7 @@
 100755 2aaa8406b274be1223ff44f5d1a78898bbd657fb src/scripts/test-check-changelog-fragment.sh
 100755 58cc0177820678750bb6869ce7f4e426d97ba15c src/scripts/test-check-cli-model-lists.sh
 100755 ce106158e4f215f65d4cb6c5fc871fb4ced203f9 src/scripts/test-check-dco-trailers.sh
-100755 b58a80acae28ec1f1200da13c3a9d29474c44d5e src/scripts/test-check-docs-citations.sh
+100755 6f92fbb566e3cd7a946a9ffdc2c1a09f61b11715 src/scripts/test-check-docs-citations.sh
 100755 4fb92432eb6bfa1c56489bf2c8c3d46c12353191 src/scripts/test-check-docs-links.sh
 100755 aaf94287ef67fa20380a452a97409b69e7754ac0 src/scripts/test-check-notice-drift.sh
 100755 0aaa8024a27ab3a96f2714ee855cea37d357df68 src/scripts/test-check-release-sha-ancestry.sh
