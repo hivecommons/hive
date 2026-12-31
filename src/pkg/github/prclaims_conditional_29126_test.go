@@ -21,6 +21,15 @@ func TestConditionalClosingProseIsNotAClaim(t *testing.T) {
 		"Dropping the guard instead could also resolve hivecommons/hive#28125.",
 		"If we only record it, this would close #28125.",
 		"That would close #28125 if we took the other route.",
+		// Inflected keywords are conditional prose too, not claims the
+		// stripper misses (claimRefPattern matches the full set).
+		"Option A: closes #28125",
+		"To choose option B, fixes #28125 as a side effect.",
+		// A closing keyword earlier in the sentence must not reach the
+		// reference the strip keeps: the planted full stop ends the prose
+		// gap, so no residual firm claim survives (review of #29137).
+		"Fix the crash and, if it works, this would close #28125.",
+		"Resolves the symptom, and choosing option A instead fixes #28125.",
 	} {
 		for _, ref := range ParseClaimedIssues(body, repo) {
 			if ref.Issue == 28125 {

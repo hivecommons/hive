@@ -460,7 +460,7 @@ func closingLinkAsk(reason string) string {
 		return ""
 	}
 	if prefix == prstage.ClosingContradictionReasonPrefix {
-		return fmt.Sprintf("The body says #%d stays open (`Refs … partial`) and also `Closes #%d`, or names closing it only as a condition or option (`Option A: close #%d`), so GitHub would close #%d on merge. Keep one: drop the closing keyword (write `close issue %d`), or the partial or conditional wording. No new commit is needed.", n, n, n, n, n)
+		return fmt.Sprintf("The body says #%d stays open (`Refs … partial`) and also `Closes #%d`, or names closing it only as a condition or option (`Option A: close #%d`), so GitHub would close #%d on merge. Keep one: drop the closing keyword (write `same change as #%d`), or the partial or conditional wording. No new commit is needed.", n, n, n, n, n)
 	}
 	if prefix == prstage.ClosingContradictionCommitReasonPrefix {
 		return fmt.Sprintf("A commit message on this PR's head closes #%d (`Fixes #%d` or another closing keyword), but the PR body says #%d stays open, so GitHub would close #%d on merge. Keep one: reword that commit message so it only refers to the issue (`Refs #%d`) and push it, or, if this PR does finish #%d, replace the stays-open note in the PR body with `Closes #%d`.", n, n, n, n, n, n, n)
