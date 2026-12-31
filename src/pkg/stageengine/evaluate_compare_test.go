@@ -237,6 +237,46 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 		}
 	}
 
+	// 3e. A human approval does not retire the security ask: askpolicy
+	// places the security cases ahead of OwnerApproved, so today still
+	// asks a person to sign off on a sentinel-flagged head the owner
+	// already approved (an unanswered owner question keeps the same
+	// shape); Evaluate clears every ask the moment HumanApproved is set
+	// and answers merge.
+	{
+		f := scriptedPRFacts(func(f *Facts) {
+			f.PR.Review.HumanApprover = "maintainer"
+			f.Park.Sentinel = true
+		})
+		gate := askpolicy.Decide(askpolicy.Facts{
+			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen, ReviewFinished: true,
+			SentinelFlag: true, OwnerApproved: true,
+		})
+		ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+		ev := Evaluate(b, ef, cap6)
+		if gate != nil && ev.Next.Kind == ActionMerge {
+			disagreements = append(disagreements, fmt.Sprintf("[known:approved-head-keeps-sentinel-ask] today: ask=%s (%s) with the head already owner-approved vs evaluate.Next=%s (%s)",
+				gate.Kind, gate.Reason, ev.Next.Kind, ev.Row.Why))
+		}
+	}
+
+	// 3f. Mergeability the engine does not know: the lane stopped at
+	// mergeable-unknown and today's deriver abstains (no opinion on a
+	// head nobody vouched for), while the engine adapter defaults
+	// Mergeable to yes, so Evaluate answers merge for it.
+	{
+		f := scriptedPRFacts(func(f *Facts) {
+			f.PR.Lanes = []LaneFact{{Lane: "contributor-lane", Reason: prstage.StageReasonMergeableUnknown}}
+		})
+		today := prEngine.Derive(f)
+		ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+		ev := Evaluate(b, ef, cap6)
+		if today.Abstain && ev.Next.Kind == ActionMerge {
+			disagreements = append(disagreements, fmt.Sprintf("[known:mergeable-unknown-laundered-to-yes] today: abstains (%s: no opinion) vs evaluate.Next=%s (%s)",
+				today.Reason, ev.Next.Kind, ev.Row.Why))
+		}
+	}
+
 	// 4. Level-only differences (listed apart from the others per #28656).
 	for lvl := 1; lvl <= 5; lvl++ {
 		ef := EvalFacts{

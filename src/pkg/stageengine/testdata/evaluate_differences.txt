@@ -5466,3 +5466,5 @@
 - [known:ready-vs-writer-refuses] today: next-step=merge, ask=pr-hive-may-not-merge (Ready: the hive may not merge this kind (human-merge-path).) vs evaluate.Next=ask (Ready: the hive may not merge this kind (human-merge-path).)
 - [known:approval-recorded-stale-park] stage: today=085-needs-decision (parked on a person: needs-human) vs evaluate=080-awaiting-merge-admission (ready to merge)
 - [known:two-gates-one-pr] today: stage=085-needs-decision (sentinel-decision) + ask=pr-security (A security flag stands on this pull request and the review found nothing to change.) vs evaluate: one verdict stage=085-needs-decision ask=pr-security hold=sentinel
+- [known:approved-head-keeps-sentinel-ask] today: ask=pr-security (A security flag stands on this pull request and the review found nothing to change.) with the head already owner-approved vs evaluate.Next=merge (ready to merge)
+- [known:mergeable-unknown-laundered-to-yes] today: abstains (mergeable-unknown: no opinion) vs evaluate.Next=merge (ready to merge)
