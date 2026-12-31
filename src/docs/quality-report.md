@@ -9,7 +9,7 @@ The `quality-badges` branch holds a single commit that is replaced on every refr
 - `report.json`: every entry with its status, value, source link and `as_of` timestamp, plus the top-level `generated_at`.
 - `tests.json`, `coverage.json`, `acmm.json`, `security.json`, `scorecard.json`, `outcomes.json`: one file per badge in the shields.io endpoint schema (`schemaVersion`, `label`, `message`, `color`).
 
-Repositories that publish their own coverage use the [hive-coverage contract](coverage-contract.md); no collector reads it yet. The per-repo coverage dashboard (#28738) reads codecov totals and CI job logs instead — the contract read is deferred until the publish-branch name can be discovered ([Collector side](coverage-contract.md#collector-side)).
+Repositories that publish their own coverage use the [hive-coverage contract](coverage-contract.md), published to the conventional `hive-coverage` branch; the collector does not read it yet.
 
 ## The badges
 
