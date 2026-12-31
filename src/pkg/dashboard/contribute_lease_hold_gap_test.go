@@ -156,6 +156,13 @@ func TestLeaseHold_ExpiredLeaseReleasesTheIssue(t *testing.T) {
 	hub.leaseMu.Lock()
 	hub.leaseForLocked("c-gone", "ct-gone").expiresAt = time.Now().Add(-time.Second) // per-task key (#7774)
 	hub.leaseMu.Unlock()
+	// Checked BEFORE the re-offer below: that hand-out mints a fresh lease on
+	// #10 for its new holder, and since #29086 every live lease holds its item
+	// for every asker, so a check after it would see the fresh lease, not the
+	// expired one this is about.
+	if hub.leasedIssueKeys(time.Now())["myorg/repo1#10"] {
+		t.Fatalf("an expired lease must not hold #10")
+	}
 	seedTwoIssues(s, 10, 20)
 	another := &ContributorConnection{
 		profile:  &ContributorProfile{GitHubUsername: "later", ContributorID: "c-later", TrustTier: "contributor"},
@@ -166,8 +173,5 @@ func TestLeaseHold_ExpiredLeaseReleasesTheIssue(t *testing.T) {
 	msg = hub.selectTask(another)
 	if msg == nil || msg.Type != "task_assign" || msg.Number != 10 {
 		t.Fatalf("expected #10 to be re-offered once its lease expired (and #20 to stay held by its live lease), got %+v", msg)
-	}
-	if hub.leasedIssueKeys(time.Now())["myorg/repo1#10"] {
-		t.Fatalf("an expired lease must not hold #10")
 	}
 }
