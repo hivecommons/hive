@@ -2156,28 +2156,47 @@ default to five minutes; verified check/workflow events request a refresh bounde
 to once per minute. Duplicate deliveries cannot shorten grace; cold restart
 requires fresh consistency observations again.
 
-**Automatic recovery is not implemented or enabled.** A confirmed stall exposes
-owner action: inspect the exact workflow's current attempt and logs before one
-affected-workflow rerun. When the contributor lane refuses the merge relay on
-a confirmed stall, the merge classifier attaches the stalled observation the CI
-evaluation recorded for that exact head to the verdict (`ci_reporting_stall`),
-and the dashboard puts the ask in the your-turn inbox (`ci_reporting_stalled`),
-on the Overview card's Other reason row and in the Activity monitor's Waiting
-on you list, naming the check, run and attempt and the `gh run rerun` command
-for the job. It reads only that observation, never reason text. A
-hive-authored, trusted-bot or trusted-author PR whose verdict is eligible
-gets the same ask while its CI reads pending. That is display only:
-the stage, the gates and the verdict's bucket, state and reason are unchanged,
-and the hive still re-runs nothing. Do not rerun all CI or rebase to hide reporting failure.
-The existing filesystem mutation ledger only serializes users sharing that
-filesystem; shared-CI post-effect comment markers are not atomic cross-hive
-claims. Future recovery must prove a pre-mutation episode claim and enforced
-designated executor (other hives observe only), with durable ambiguous intent
-blocking blind retries. Actions rerun RPCs accept no fencing/idempotency token:
-designated routing or a forge CAS alone is not failover fencing or exactly-once
-execution, and ambiguous intent must not be automatically stolen after a TTL.
-App permission changes, live configuration and experimental integration
-activation are not prerequisites for detection and are not made by this change.
+**The hive re-runs the stalled job once** on its own (App-authored) pull
+requests ([#29015](https://github.com/hivecommons/hive/issues/29015)). On a
+confirmed stall on the current head it asks GitHub to re-run that one job,
+under the `ci_rerun` write-back gate, holds, CI pressure and runner-queue
+limits, and only while the run has had at most `auto_merge.ci_rerun.max_per_head`
+attempts (default two). This is one of the `ci_rerun` re-runs:
+`auto_merge.ci_rerun.enabled: false` switches it off with the others, and the
+verdict keeps the ask a person recorded. The direct re-run is no looser than
+the workflow it falls back to: only a finished `pull_request` run that concluded
+`success` or `failure`, and only the job of that run and attempt GitHub still
+shows unfinished with a conclusion, is re-run, so a run a person cancelled and a
+push run are never re-run. Where GitHub
+refuses the App, the request goes to the repository's `ci-rerun-request.yml`
+with a `job_id`; an older copy of that workflow answers "nothing to do" for a
+green run, and a person is then asked. While the re-run is pending the row says
+which check is stuck and that the hive re-runs its job, and nobody is asked. The
+check is never counted as passed: it stays pending until the new attempt
+reports. The row never claims a re-run that was not asked for: while CI
+pressure parks the repo, while the runner queue is saturated, or when the run
+has moved under the recorded observation, the hive asks nothing that pass and
+the person's ask stands until a later pass.
+
+**A person is asked only when that fails**: the re-run is refused or cannot be
+made, the request is not answered within ten minutes, or the job stalls again.
+Other authors' pull requests are asked about as before. When the contributor
+lane refuses the merge relay on a confirmed stall, the merge classifier
+attaches the stalled observation the CI evaluation recorded for that exact head
+to the verdict (`ci_reporting_stall`); so does any pull request whose CI reads
+pending, unless it conflicts with its base. The dashboard puts the ask in the
+your-turn inbox (`ci_reporting_stalled`), on the Overview card's Other reason
+row and in the Activity monitor's Waiting on you list, naming the check, run and
+attempt and the `gh run rerun` command for the job. It reads only that
+observation, never reason text. Do not rerun all CI or rebase to hide reporting
+failure.
+
+The hive remembers its one re-run per head and check in memory. GitHub's rerun
+calls take no fencing or idempotency token, so this is not exactly-once across
+restarts or failover: the run's attempt count is the bound that survives them.
+Only the hive whose App opened the pull request asks. App permission changes are
+not prerequisites for detection.
+
 ### Merge train: ready PRs lead
 
 Every lane groups its candidates on one base whose changed files overlap

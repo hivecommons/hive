@@ -265,6 +265,11 @@ type Facts struct {
 	// WorkflowRunNeedsApproval: CI cannot start until a maintainer allows the
 	// workflow run for this author.
 	WorkflowRunNeedsApproval bool
+	// StuckCheck names the pending checks when every one of them is stuck:
+	// nothing on the head is running. StuckCheckRerun: the hive is re-running
+	// the stuck job.
+	StuckCheck      string
+	StuckCheckRerun bool
 	// WorkflowRunHeld: GitHub holds the head's workflow runs for approval,
 	// whoever is to allow them. WorkflowRunIsPersons: the hive looked and will
 	// not allow them itself, or GitHub refused it, so a person must, whoever
