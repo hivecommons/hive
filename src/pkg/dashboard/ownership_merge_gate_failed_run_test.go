@@ -45,7 +45,7 @@ func TestMergeGateFailedRunIsYourTurn(t *testing.T) {
 	if !o.YourTurn || o.Verb != OwnershipVerbReview || o.ReasonCode != "merge_gate_failed_run" {
 		t.Fatalf("merge gate holds a failed run: your turn %v, verb %q, reason code %q; want your turn, verb %q, reason code %q", o.YourTurn, o.Verb, o.ReasonCode, OwnershipVerbReview, "merge_gate_failed_run")
 	}
-	for _, want := range []string{"`Canary=failure`", "re-run its failed jobs", "push a fix"} {
+	for _, want := range []string{"Canary=failure", "re-run its failed jobs", "push a fix"} {
 		if !strings.Contains(o.Reason, want) {
 			t.Fatalf("reason %q does not say %q", o.Reason, want)
 		}

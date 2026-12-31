@@ -39,6 +39,9 @@ const (
 	// blocked. The lanes hold the merge back for it (ReasonParksPR); the pull
 	// request itself is not on hold, it waits for that issue.
 	effLinkedIssueHeld
+	// effMergeHeldOnRun: the merge gate holds the head on a failed run no
+	// required check reports. Only a person clears it (Facts.MergeHeld).
+	effMergeHeldOnRun
 )
 
 // The lane reasons a pull request carries for the open issue it closes
@@ -81,7 +84,13 @@ const (
 	ownerStepReopen     = "close and reopen the pull request: GitHub shows an older commit than its branch has"
 	ownerStepForkGuard  = "run the check that is guarded against forks"
 	unreadableFilesText = "the changed files"
+	// ownerStepFailedRun is followed by the runs the merge gate named.
+	ownerStepFailedRun = "re-run the failed workflow run, or push a fix: the merge gate holds this pull request on "
 )
+
+// reasonFailedRun opens the merge gate's reason for such a run
+// (prstage.CIAwarenessReasonFailedRun): "ci-failed-run:Build=cancelled".
+const reasonFailedRun = "ci-failed-run:"
 
 // reasonMeanings maps exact reason strings. The strings are the values of the
 // reason constants in pkg/stageengine, pkg/stageengine/prstage and
@@ -193,6 +202,7 @@ var reasonPrefixes = []struct {
 	{"ci-rerun-exhausted:", reasonMeaning{effect: effCIRed}},
 	{"ci-rerun-cancelled:", reasonMeaning{effect: effCIRed}},
 	{"ci-rerun:", reasonMeaning{effect: effProgress}},
+	{reasonFailedRun, reasonMeaning{effect: effMergeHeldOnRun}},
 	{"fixer-exhausted:", reasonMeaning{effect: effWorkerFailed}},
 	{"adoption-stalled:", reasonMeaning{effect: effWorkerFailed}},
 	{"hive-superseder-hard-stop:", reasonMeaning{effect: effWorkerFailed}},
@@ -308,6 +318,10 @@ func ApplyReason(f Facts, reason string) Facts {
 	case effLinkedIssueHeld:
 		if strings.TrimSpace(f.BlockedOn) == "" {
 			f.BlockedOn = linkedIssueOf(reason) + linkedIssueHeldTail
+		}
+	case effMergeHeldOnRun:
+		if runs := strings.TrimSpace(strings.TrimSpace(reason)[len(reasonFailedRun):]); runs != "" && strings.TrimSpace(f.MergeHeld) == "" {
+			f.MergeHeld = ownerStepFailedRun + runs
 		}
 	}
 	return f
