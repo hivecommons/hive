@@ -1456,10 +1456,20 @@ The waiting line:
 - *3 items wait for a recommendation now; the oldest has waited 12 minutes. The target is 5 minutes.*
 - *No item waits for a recommendation now.*
 
-Two tables, captioned *By kind of item, last 14 days* and *By day*, the first
-with a *Kind* column and the second a *Day* column, both then the same six:
-*Made*, *Accepted*, *Overridden*, *Agreement*, *Refused by the fact check*,
-*Minutes to recommend*:
+Two tables. The first is captioned *By kind of item, last 14 days*; the second
+is captioned *By day*. The first column of each table names its grouping, and
+both then have the same six columns after it, one label per source line:
+
+- *Kind* (the by-kind table's grouping column)
+- *Day* (the by-day table's grouping column)
+- *Made*
+- *Accepted*
+- *Overridden*
+- *Agreement*
+- *Refused by the fact check*
+- *Minutes to recommend*
+
+Cells that say more than a number:
 
 - *2 (the author is not trusted 1, a check failed 1)* (refusals, with why)
 - *21 m* (minutes to a recommendation)
