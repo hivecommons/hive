@@ -173,6 +173,9 @@ type DashboardConfig struct {
 	// WorkFlow tunes the Throughput section's "Where the work went" chart
 	// (hivecommons/hive#28087).
 	WorkFlow DashboardWorkFlowConfig `yaml:"work_flow,omitempty" json:"work_flow,omitempty"`
+	// News configures the Hive News section and its daily edition
+	// (hivecommons/hive#28901).
+	News DashboardNewsConfig `yaml:"news,omitempty" json:"news,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
 	// EffectiveModels is the minimum sample before a model is ranked (#21606).

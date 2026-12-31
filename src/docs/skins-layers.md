@@ -74,10 +74,10 @@ From ADR-0003 (`src/docs/adr/0003-acmm-autonomy-levels.md`):
 
 ### Section visibility matrix
 
-The matrix in `src/pkg/dashboard/experience.go` (`experienceLevelSections`) defines which of the 27 dashboard sections are visible at each level × tier. Each level's beginner set contains the previous level's beginner set; intermediate and advanced add to that level's beginner set.
+The matrix in `src/pkg/dashboard/experience.go` (`experienceLevelSections`) defines which of the 28 dashboard sections are visible at each level × tier. Each level's beginner set contains the previous level's beginner set; intermediate and advanced add to that level's beginner set.
 
 **Example (L3):**
-- Beginner: overview, sessions, agents, FAQ, advisory, activity monitor, PR throughput, review queue
+- Beginner: overview, sessions, agents, FAQ, advisory, activity monitor, Hive News, PR throughput, review queue
 - Intermediate: + knowledge, inbox, calendar, search, contributors, meetings, repos, runs
 - Advanced: + token panel, ACMM eval, audit, debug, logs
 
@@ -121,7 +121,7 @@ These are applied once when the layer resolves; the viewer can override them in 
   "apiVersion": "experience.hivecommons.dev/v1",
   "levels": [1,2,3,4,5,6],
   "tiers": ["beginner","intermediate","advanced"],
-  "sections": [...],  // all 27 section IDs in template order
+  "sections": [...],  // all 28 section IDs in template order
   "controls": [...],  // the 6 experience controls with minLevel and tier
   "layers": [
     { "level": 1, "tier": "beginner", "visibleSections": [...], "hiddenSections": [...], "collapsedSections": [...], "defaults": {...}, "allowedControls": [], "fullConsole": false },
