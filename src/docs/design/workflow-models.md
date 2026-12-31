@@ -37,7 +37,7 @@ state it fills. One workflow serving several triggers binds to each role its tri
 | Package | Role |
 |---|---|
 | `pkg/workflowmodel` | types, `Validate`, `Hash`, `HiveDefault`, `Bind`, topological `Levels`, `Compile` → `Profile` |
-| `pkg/workflowmodel/hivedefault` | `Generate()` the `hive-default` model from `stagelabels.Table` + `stageengine.DiagramEdges()`; `Profile()` compiled |
+| `pkg/workflowmodel/hivedefault` | `Model()`: the `hive-default` model from its file, `hive-default/1.json`, built into the binary; `Profile()` compiled; `Generate()`: the same model from `stagelabels.Table` + `stageengine.DiagramEdges()`, which a test compares the file with |
 | `pkg/stageengine` (`workflow.go`) | `DeriveFromModel(profile, kind)`: builtin delegation or the rules evaluator; `Options.Workflow` |
 | `pkg/workflowmodel/githubactions` | `.github/workflows/*.y*ml` → pipelines |
 | `pkg/workflowmodel/tekton` | Pipeline / PipelineRun / Task (+ Pipelines-as-Code annotations) → pipelines |
@@ -69,8 +69,9 @@ outside the repository; the results are on #17620.
 ## Lifecycle half and the compiler (RFC phase 1)
 
 The RFC (#17620) asks for one engine that derives under any model. The decision that keeps v5/v6
-byte-identical is that **`hive-default` derivation stays in Go**: `hivedefault.Generate()` builds
-the model from the stage table, the engine's expected edges and the monitor's column anchors, and
+byte-identical is that **`hive-default` derivation stays in Go**: its file
+([#28654](https://github.com/hivecommons/hive/issues/28654)) is what `hivedefault.Generate()` builds
+from the stage table, the engine's expected edges and the monitor's column anchors, and
 declares `derivation: builtin`. `stageengine.DeriveFromModel` then delegates to `IssueDeriver` /
 `PRDeriver` and only checks coverage — a stage the model has no state for abstains with
 `workflow: not covered` instead of writing a label the model does not know. The parity test
@@ -137,7 +138,8 @@ numbered state starts a new built-in stage record.
 
 - **Store** (`pkg/workflowmodel/store`): `<DataDir>/workflows/<name>/<version>.json` plus an
   `index.json` rebuilt on write; names/versions are regex-guarded, writes are atomic.
-  `hive-default` is virtual and read-only. Drafts (models that do not compile) save but
+  `hive-default` ships inside the binary as a file and is read-only; if that file cannot be used,
+  the hive logs it and runs the same model from the generator. Drafts (models that do not compile) save but
   `Profile()` returns `ErrNotCompiled`.
 - **Binding** (`pkg/config/workflow_binding.go`): `project.workflow_bindings: [{repo, name,
   version}]`, mirroring `repo_policies`. `WorkflowBindingFor` is keyed like repo pauses
@@ -169,7 +171,7 @@ numbered state starts a new built-in stage record.
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
 composes on top of it:
 
-1. Start from `hivedefault.Generate()` — the compiled hive-default lifecycle, `derivation: builtin`.
+1. Start from `hivedefault.Model()` — the compiled hive-default lifecycle, `derivation: builtin`.
 2. Copy the ingested pipelines, sources and coverage; `meta.source` is the system(s) read,
    `meta.provenance` is `ingested-unreviewed`, `meta.version` is `1` (the store assigns later
    versions).

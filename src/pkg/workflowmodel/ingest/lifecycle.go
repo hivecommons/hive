@@ -40,9 +40,10 @@ func Lifecycle(scope workflowmodel.Scope, files map[string][]byte) *workflowmode
 // (the forge API reading, when the caller had a client).
 func LifecycleOptions(scope workflowmodel.Scope, files map[string][]byte, opts Options) *workflowmodel.Model {
 	base := Repository(scope, files)
-	m := hivedefault.Generate()
-	m.Metadata.Name = base.Metadata.Name
-	m.Metadata.Annotations = base.Metadata.Annotations
+	m := hivedefault.Model()
+	// The metadata is the ingested model's own: where hive-default came from
+	// is not where this model came from.
+	m.Metadata = workflowmodel.Metadata{Name: base.Metadata.Name, Annotations: base.Metadata.Annotations}
 	m.Spec.Scope = scope
 	m.Spec.Meta.Version = LifecycleVersion
 	m.Spec.Meta.Author = ""

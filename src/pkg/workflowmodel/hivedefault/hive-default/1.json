@@ -1,0 +1,1352 @@
+{
+  "apiVersion": "workflow.hivecommons.dev/v1alpha1",
+  "kind": "WorkflowModel",
+  "metadata": {
+    "name": "hive-default"
+  },
+  "spec": {
+    "meta": {
+      "version": "1",
+      "author": "hivecommons",
+      "description": "Hive's built-in issue and pull-request lifecycle, generated from the stage table",
+      "license": "Apache-2.0",
+      "source": "built-in",
+      "provenance": "built-in"
+    },
+    "scope": {
+      "forge": "github.com",
+      "repository": "*"
+    },
+    "initial": "open",
+    "columns": [
+      {
+        "id": "open",
+        "label": "Open",
+        "hint": "Filed; not yet staged",
+        "states": [
+          "open",
+          "excluded"
+        ]
+      },
+      {
+        "id": "actionable",
+        "label": "Actionable",
+        "hint": "Triaged or parked on a person",
+        "states": [
+          "actionable",
+          "triage-needed",
+          "possible-existing",
+          "open-for-discussion",
+          "needs-decision-issue"
+        ]
+      },
+      {
+        "id": "claimed",
+        "label": "Claimed",
+        "hint": "An agent or contributor holds it",
+        "states": [
+          "claimed"
+        ]
+      },
+      {
+        "id": "pr-in-progress",
+        "label": "PR in progress",
+        "hint": "A PR is under way or open",
+        "states": [
+          "pr-in-progress",
+          "covered-by-pr"
+        ]
+      },
+      {
+        "id": "ci-review",
+        "label": "CI / Review",
+        "hint": "Verdict and checks on the current head",
+        "states": [
+          "review-pending",
+          "reviewed",
+          "fixing",
+          "needs-author",
+          "returned-to-contributor",
+          "adopted-by-hive"
+        ]
+      },
+      {
+        "id": "merge-queue",
+        "label": "Merge queue",
+        "hint": "Admitted; waiting on soak, tide or a human merge",
+        "states": [
+          "awaiting-merge-admission",
+          "needs-decision-pr",
+          "ready-for-human-merge",
+          "pre-merge-soak",
+          "merge-queue"
+        ]
+      },
+      {
+        "id": "merged",
+        "label": "Merged",
+        "hint": "Done",
+        "states": [
+          "merged",
+          "closed"
+        ],
+        "terminal": true
+      }
+    ],
+    "states": [
+      {
+        "id": "open",
+        "label": "Open",
+        "owner": "external-observation",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "open"
+        }
+      },
+      {
+        "id": "excluded",
+        "label": "Excluded",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "open",
+          "number": 5,
+          "kinds": [
+            "issue"
+          ]
+        }
+      },
+      {
+        "id": "actionable",
+        "label": "Actionable",
+        "owner": "registered-agent",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "actionable",
+          "number": 10,
+          "kinds": [
+            "issue"
+          ],
+          "waiting": [
+            "stalled after 24h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "triage-needed",
+        "label": "Triage needed",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "actionable",
+          "number": 15,
+          "kinds": [
+            "issue"
+          ],
+          "waiting": [
+            "stalled after 24h0m0s"
+          ],
+          "replies": [
+            "accept-triage",
+            "decide:close-issue"
+          ]
+        }
+      },
+      {
+        "id": "possible-existing",
+        "label": "Possible existing",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "actionable",
+          "number": 17,
+          "kinds": [
+            "issue"
+          ],
+          "replies": [
+            "decide:approve",
+            "decide:close-superseded"
+          ]
+        }
+      },
+      {
+        "id": "open-for-discussion",
+        "label": "Open for discussion",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "actionable",
+          "number": 18,
+          "kinds": [
+            "issue"
+          ]
+        }
+      },
+      {
+        "id": "claimed",
+        "label": "Claimed",
+        "owner": "registered-agent",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "claimed",
+          "number": 20,
+          "kinds": [
+            "issue"
+          ],
+          "waiting": [
+            "stalled after 2h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "pr-in-progress",
+        "label": "Pr in progress",
+        "owner": "registered-agent",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "pr-in-progress",
+          "number": 30,
+          "kinds": [
+            "issue"
+          ],
+          "waiting": [
+            "stalled after 1h30m0s"
+          ]
+        }
+      },
+      {
+        "id": "covered-by-pr",
+        "label": "Covered by pr",
+        "owner": "external-observation",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "pr-in-progress",
+          "number": 40,
+          "kinds": [
+            "issue"
+          ]
+        }
+      },
+      {
+        "id": "needs-decision-issue",
+        "label": "Needs decision",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "actionable",
+          "number": 45,
+          "kinds": [
+            "issue"
+          ],
+          "replies": [
+            "decide:delegate",
+            "decide:approve",
+            "decide:direction",
+            "decide:close-superseded",
+            "decide:close-wontfix",
+            "hold"
+          ]
+        }
+      },
+      {
+        "id": "review-pending",
+        "label": "Review pending",
+        "owner": "external-service",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "ci-review",
+          "number": 50,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 1h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "reviewed",
+        "label": "Reviewed",
+        "owner": "external-service",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "ci-review",
+          "number": 60,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 30m0s"
+          ]
+        }
+      },
+      {
+        "id": "fixing",
+        "label": "Fixing",
+        "owner": "registered-agent",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "ci-review",
+          "number": 70,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 2h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "needs-author",
+        "label": "Needs author",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "ci-review",
+          "number": 71,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 24h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "returned-to-contributor",
+        "label": "Returned to contributor",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "ci-review",
+          "number": 72,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 24h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "adopted-by-hive",
+        "label": "Adopted by hive",
+        "owner": "registered-agent",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "ci-review",
+          "number": 74,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 3h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "awaiting-merge-admission",
+        "label": "Awaiting merge admission",
+        "owner": "external-service",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merge-queue",
+          "number": 80,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 30m0s"
+          ]
+        }
+      },
+      {
+        "id": "needs-decision-pr",
+        "label": "Needs decision",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merge-queue",
+          "number": 85,
+          "kinds": [
+            "pr"
+          ],
+          "replies": [
+            "decide:delegate",
+            "decide:approve",
+            "decide:direction",
+            "decide:merge-now",
+            "decide:queue-merge",
+            "decide:adopt",
+            "decide:close-superseded",
+            "hold"
+          ]
+        }
+      },
+      {
+        "id": "ready-for-human-merge",
+        "label": "Ready for human merge",
+        "owner": "human",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merge-queue",
+          "number": 90,
+          "kinds": [
+            "pr"
+          ],
+          "replies": [
+            "decide:approve",
+            "decide:merge-now"
+          ]
+        }
+      },
+      {
+        "id": "pre-merge-soak",
+        "label": "Pre merge soak",
+        "owner": "external-service",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merge-queue",
+          "number": 95,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 45m0s"
+          ]
+        }
+      },
+      {
+        "id": "merge-queue",
+        "label": "Merge queue",
+        "owner": "external-service",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merge-queue",
+          "number": 100,
+          "kinds": [
+            "pr"
+          ],
+          "waiting": [
+            "stalled after 3h0m0s"
+          ]
+        }
+      },
+      {
+        "id": "merged",
+        "label": "Merged",
+        "owner": "external-observation",
+        "type": "final",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merged",
+          "kinds": [
+            "pr"
+          ]
+        }
+      },
+      {
+        "id": "closed",
+        "label": "Closed",
+        "owner": "external-observation",
+        "type": "final",
+        "origin": "hive-default",
+        "lifecycle": {
+          "column": "merged"
+        }
+      }
+    ],
+    "transitions": [
+      {
+        "from": "actionable",
+        "to": "triage-needed",
+        "on": "stage-change",
+        "note": "010-actionable → 015-triage-needed"
+      },
+      {
+        "from": "actionable",
+        "to": "open-for-discussion",
+        "on": "stage-change",
+        "note": "010-actionable → 018-open-for-discussion"
+      },
+      {
+        "from": "actionable",
+        "to": "claimed",
+        "on": "stage-change",
+        "note": "010-actionable → 020-claimed"
+      },
+      {
+        "from": "actionable",
+        "to": "needs-decision-issue",
+        "on": "stage-change",
+        "note": "010-actionable → 045-needs-decision"
+      },
+      {
+        "from": "triage-needed",
+        "to": "actionable",
+        "on": "stage-change",
+        "note": "015-triage-needed → 010-actionable"
+      },
+      {
+        "from": "triage-needed",
+        "to": "open-for-discussion",
+        "on": "stage-change",
+        "note": "015-triage-needed → 018-open-for-discussion"
+      },
+      {
+        "from": "triage-needed",
+        "to": "claimed",
+        "on": "stage-change",
+        "note": "015-triage-needed → 020-claimed"
+      },
+      {
+        "from": "triage-needed",
+        "to": "needs-decision-issue",
+        "on": "stage-change",
+        "note": "015-triage-needed → 045-needs-decision"
+      },
+      {
+        "from": "open-for-discussion",
+        "to": "actionable",
+        "on": "stage-change",
+        "note": "018-open-for-discussion → 010-actionable"
+      },
+      {
+        "from": "open-for-discussion",
+        "to": "triage-needed",
+        "on": "stage-change",
+        "note": "018-open-for-discussion → 015-triage-needed"
+      },
+      {
+        "from": "open-for-discussion",
+        "to": "claimed",
+        "on": "stage-change",
+        "note": "018-open-for-discussion → 020-claimed"
+      },
+      {
+        "from": "open-for-discussion",
+        "to": "needs-decision-issue",
+        "on": "stage-change",
+        "note": "018-open-for-discussion → 045-needs-decision"
+      },
+      {
+        "from": "claimed",
+        "to": "actionable",
+        "on": "stage-change",
+        "note": "020-claimed → 010-actionable"
+      },
+      {
+        "from": "claimed",
+        "to": "triage-needed",
+        "on": "stage-change",
+        "note": "020-claimed → 015-triage-needed"
+      },
+      {
+        "from": "claimed",
+        "to": "open-for-discussion",
+        "on": "stage-change",
+        "note": "020-claimed → 018-open-for-discussion"
+      },
+      {
+        "from": "claimed",
+        "to": "pr-in-progress",
+        "on": "stage-change",
+        "note": "020-claimed → 030-pr-in-progress"
+      },
+      {
+        "from": "claimed",
+        "to": "covered-by-pr",
+        "on": "stage-change",
+        "note": "020-claimed → 040-covered-by-pr"
+      },
+      {
+        "from": "claimed",
+        "to": "needs-decision-issue",
+        "on": "stage-change",
+        "note": "020-claimed → 045-needs-decision"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "actionable",
+        "on": "stage-change",
+        "note": "030-pr-in-progress → 010-actionable"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "triage-needed",
+        "on": "stage-change",
+        "note": "030-pr-in-progress → 015-triage-needed"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "open-for-discussion",
+        "on": "stage-change",
+        "note": "030-pr-in-progress → 018-open-for-discussion"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "claimed",
+        "on": "stage-change",
+        "note": "030-pr-in-progress → 020-claimed"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "covered-by-pr",
+        "on": "stage-change",
+        "note": "030-pr-in-progress → 040-covered-by-pr"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "needs-decision-issue",
+        "on": "stage-change",
+        "note": "030-pr-in-progress → 045-needs-decision"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "actionable",
+        "on": "stage-change",
+        "note": "040-covered-by-pr → 010-actionable"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "triage-needed",
+        "on": "stage-change",
+        "note": "040-covered-by-pr → 015-triage-needed"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "open-for-discussion",
+        "on": "stage-change",
+        "note": "040-covered-by-pr → 018-open-for-discussion"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "claimed",
+        "on": "stage-change",
+        "note": "040-covered-by-pr → 020-claimed"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "pr-in-progress",
+        "on": "stage-change",
+        "note": "040-covered-by-pr → 030-pr-in-progress"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "review-pending",
+        "on": "stage-change",
+        "note": "040-covered-by-pr → 050-review-pending"
+      },
+      {
+        "from": "needs-decision-issue",
+        "to": "actionable",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "045-needs-decision → 010-actionable"
+      },
+      {
+        "from": "needs-decision-issue",
+        "to": "triage-needed",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "045-needs-decision → 015-triage-needed"
+      },
+      {
+        "from": "needs-decision-issue",
+        "to": "open-for-discussion",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "045-needs-decision → 018-open-for-discussion"
+      },
+      {
+        "from": "review-pending",
+        "to": "reviewed",
+        "on": "stage-change",
+        "note": "050-review-pending → 060-reviewed"
+      },
+      {
+        "from": "review-pending",
+        "to": "fixing",
+        "on": "stage-change",
+        "note": "050-review-pending → 070-fixing"
+      },
+      {
+        "from": "review-pending",
+        "to": "needs-author",
+        "on": "stage-change",
+        "note": "050-review-pending → 071-needs-author"
+      },
+      {
+        "from": "review-pending",
+        "to": "returned-to-contributor",
+        "on": "stage-change",
+        "note": "050-review-pending → 072-returned-to-contributor"
+      },
+      {
+        "from": "review-pending",
+        "to": "needs-decision-pr",
+        "on": "stage-change",
+        "note": "050-review-pending → 085-needs-decision"
+      },
+      {
+        "from": "reviewed",
+        "to": "fixing",
+        "on": "stage-change",
+        "note": "060-reviewed → 070-fixing"
+      },
+      {
+        "from": "reviewed",
+        "to": "awaiting-merge-admission",
+        "on": "stage-change",
+        "note": "060-reviewed → 080-awaiting-merge-admission"
+      },
+      {
+        "from": "reviewed",
+        "to": "ready-for-human-merge",
+        "on": "stage-change",
+        "note": "060-reviewed → 090-ready-for-human-merge"
+      },
+      {
+        "from": "fixing",
+        "to": "review-pending",
+        "on": "stage-change",
+        "note": "070-fixing → 050-review-pending"
+      },
+      {
+        "from": "fixing",
+        "to": "needs-decision-pr",
+        "on": "stage-change",
+        "note": "070-fixing → 085-needs-decision"
+      },
+      {
+        "from": "needs-author",
+        "to": "review-pending",
+        "on": "stage-change",
+        "gateRef": "author-push",
+        "note": "071-needs-author → 050-review-pending"
+      },
+      {
+        "from": "returned-to-contributor",
+        "to": "review-pending",
+        "on": "stage-change",
+        "gateRef": "author-push",
+        "note": "072-returned-to-contributor → 050-review-pending"
+      },
+      {
+        "from": "returned-to-contributor",
+        "to": "adopted-by-hive",
+        "on": "stage-change",
+        "gateRef": "author-push",
+        "note": "072-returned-to-contributor → 074-adopted-by-hive"
+      },
+      {
+        "from": "returned-to-contributor",
+        "to": "needs-decision-pr",
+        "on": "stage-change",
+        "gateRef": "author-push",
+        "note": "072-returned-to-contributor → 085-needs-decision"
+      },
+      {
+        "from": "adopted-by-hive",
+        "to": "returned-to-contributor",
+        "on": "stage-change",
+        "note": "074-adopted-by-hive → 072-returned-to-contributor"
+      },
+      {
+        "from": "adopted-by-hive",
+        "to": "awaiting-merge-admission",
+        "on": "stage-change",
+        "note": "074-adopted-by-hive → 080-awaiting-merge-admission"
+      },
+      {
+        "from": "adopted-by-hive",
+        "to": "needs-decision-pr",
+        "on": "stage-change",
+        "note": "074-adopted-by-hive → 085-needs-decision"
+      },
+      {
+        "from": "adopted-by-hive",
+        "to": "pre-merge-soak",
+        "on": "stage-change",
+        "note": "074-adopted-by-hive → 095-pre-merge-soak"
+      },
+      {
+        "from": "adopted-by-hive",
+        "to": "merge-queue",
+        "on": "stage-change",
+        "note": "074-adopted-by-hive → 100-merge-queue"
+      },
+      {
+        "from": "awaiting-merge-admission",
+        "to": "review-pending",
+        "on": "stage-change",
+        "note": "080-awaiting-merge-admission → 050-review-pending"
+      },
+      {
+        "from": "awaiting-merge-admission",
+        "to": "fixing",
+        "on": "stage-change",
+        "note": "080-awaiting-merge-admission → 070-fixing"
+      },
+      {
+        "from": "awaiting-merge-admission",
+        "to": "pre-merge-soak",
+        "on": "stage-change",
+        "note": "080-awaiting-merge-admission → 095-pre-merge-soak"
+      },
+      {
+        "from": "awaiting-merge-admission",
+        "to": "merge-queue",
+        "on": "stage-change",
+        "note": "080-awaiting-merge-admission → 100-merge-queue"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "review-pending",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "085-needs-decision → 050-review-pending"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "reviewed",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "085-needs-decision → 060-reviewed"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "fixing",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "085-needs-decision → 070-fixing"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "returned-to-contributor",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "085-needs-decision → 072-returned-to-contributor"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "adopted-by-hive",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "085-needs-decision → 074-adopted-by-hive"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "ready-for-human-merge",
+        "on": "stage-change",
+        "gateRef": "maintainer-decision",
+        "note": "085-needs-decision → 090-ready-for-human-merge"
+      },
+      {
+        "from": "ready-for-human-merge",
+        "to": "review-pending",
+        "on": "stage-change",
+        "note": "090-ready-for-human-merge → 050-review-pending"
+      },
+      {
+        "from": "ready-for-human-merge",
+        "to": "returned-to-contributor",
+        "on": "stage-change",
+        "note": "090-ready-for-human-merge → 072-returned-to-contributor"
+      },
+      {
+        "from": "ready-for-human-merge",
+        "to": "needs-decision-pr",
+        "on": "stage-change",
+        "note": "090-ready-for-human-merge → 085-needs-decision"
+      },
+      {
+        "from": "pre-merge-soak",
+        "to": "fixing",
+        "on": "stage-change",
+        "note": "095-pre-merge-soak → 070-fixing"
+      },
+      {
+        "from": "pre-merge-soak",
+        "to": "returned-to-contributor",
+        "on": "stage-change",
+        "note": "095-pre-merge-soak → 072-returned-to-contributor"
+      },
+      {
+        "from": "pre-merge-soak",
+        "to": "merge-queue",
+        "on": "stage-change",
+        "note": "095-pre-merge-soak → 100-merge-queue"
+      },
+      {
+        "from": "merge-queue",
+        "to": "fixing",
+        "on": "stage-change",
+        "note": "100-merge-queue → 070-fixing"
+      },
+      {
+        "from": "merge-queue",
+        "to": "returned-to-contributor",
+        "on": "stage-change",
+        "note": "100-merge-queue → 072-returned-to-contributor"
+      },
+      {
+        "from": "merge-queue",
+        "to": "needs-decision-pr",
+        "on": "stage-change",
+        "note": "100-merge-queue → 085-needs-decision"
+      },
+      {
+        "from": "merge-queue",
+        "to": "pre-merge-soak",
+        "on": "stage-change",
+        "note": "100-merge-queue → 095-pre-merge-soak"
+      },
+      {
+        "from": "open",
+        "to": "actionable",
+        "on": "opened",
+        "note": "triaged intake"
+      },
+      {
+        "from": "open",
+        "to": "triage-needed",
+        "on": "opened",
+        "note": "reporter-trust gate"
+      },
+      {
+        "from": "open",
+        "to": "review-pending",
+        "on": "opened",
+        "note": "PR opened"
+      },
+      {
+        "from": "excluded",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "actionable",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "triage-needed",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "possible-existing",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "open-for-discussion",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "claimed",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "pr-in-progress",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "covered-by-pr",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "needs-decision-issue",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "review-pending",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "reviewed",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "fixing",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "needs-author",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "returned-to-contributor",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "adopted-by-hive",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "awaiting-merge-admission",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "needs-decision-pr",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "ready-for-human-merge",
+        "to": "merged",
+        "on": "merged",
+        "gateRef": "maintainer-approve",
+        "note": "maintainer merges"
+      },
+      {
+        "from": "ready-for-human-merge",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "pre-merge-soak",
+        "to": "closed",
+        "on": "closed"
+      },
+      {
+        "from": "merge-queue",
+        "to": "merged",
+        "on": "merged",
+        "gateRef": "maintainer-approve",
+        "note": "tide / lane merges"
+      },
+      {
+        "from": "merge-queue",
+        "to": "closed",
+        "on": "closed"
+      }
+    ],
+    "derivation": {
+      "mode": "builtin"
+    },
+    "events": [
+      {
+        "id": "opened",
+        "label": "Item opened",
+        "fact": {
+          "fact": "open",
+          "op": "true"
+        }
+      },
+      {
+        "id": "merged",
+        "label": "PR merged",
+        "fact": {
+          "fact": "merged",
+          "op": "true"
+        }
+      },
+      {
+        "id": "closed",
+        "label": "Item closed unmerged",
+        "fact": {
+          "fact": "open",
+          "op": "false"
+        }
+      },
+      {
+        "id": "claimed",
+        "label": "Claim taken",
+        "fact": {
+          "fact": "issue.claimed",
+          "op": "true"
+        }
+      },
+      {
+        "id": "covered",
+        "label": "PR covers the issue",
+        "fact": {
+          "fact": "issue.covered",
+          "op": "true"
+        }
+      },
+      {
+        "id": "checks-green",
+        "label": "Checks green",
+        "fact": {
+          "fact": "pr.checks",
+          "op": "is",
+          "value": "green"
+        }
+      },
+      {
+        "id": "checks-red",
+        "label": "Checks red",
+        "fact": {
+          "fact": "pr.checks",
+          "op": "is",
+          "value": "red"
+        }
+      },
+      {
+        "id": "review-approved",
+        "label": "Verdict approve",
+        "fact": {
+          "fact": "pr.review",
+          "op": "is",
+          "value": "approved"
+        }
+      },
+      {
+        "id": "changes-requested",
+        "label": "Changes requested",
+        "fact": {
+          "fact": "pr.changes_requested",
+          "op": "true"
+        }
+      },
+      {
+        "id": "held",
+        "label": "Hold label applied",
+        "fact": {
+          "fact": "hold",
+          "op": "true"
+        }
+      },
+      {
+        "id": "parked",
+        "label": "Park label applied",
+        "fact": {
+          "fact": "park",
+          "op": "true"
+        }
+      },
+      {
+        "id": "stage-change",
+        "label": "Stage re-derived",
+        "fact": {
+          "fact": "labels",
+          "op": "has",
+          "value": "stage/*"
+        }
+      }
+    ],
+    "gates": [
+      {
+        "id": "maintainer-decision",
+        "releasedBy": "maintainer",
+        "reply": "/hive decision"
+      },
+      {
+        "id": "maintainer-approve",
+        "conditions": [
+          {
+            "fact": "pr.checks",
+            "op": "is",
+            "value": "green"
+          }
+        ],
+        "releasedBy": "maintainer",
+        "reply": "/lgtm /approve"
+      },
+      {
+        "id": "author-push",
+        "releasedBy": "author"
+      }
+    ],
+    "roles": [
+      {
+        "id": "maintainer",
+        "label": "Maintainer",
+        "kind": "permission",
+        "params": {
+          "permission": "write"
+        },
+        "human": true
+      },
+      {
+        "id": "author",
+        "label": "Author",
+        "kind": "author-kind",
+        "params": {
+          "kind": "human"
+        },
+        "human": true
+      },
+      {
+        "id": "review-swarm",
+        "label": "Review swarm",
+        "kind": "bot",
+        "params": {
+          "login": "hive"
+        }
+      },
+      {
+        "id": "hive-agent",
+        "label": "Hive agent",
+        "kind": "bot",
+        "params": {
+          "login": "hive"
+        }
+      },
+      {
+        "id": "ci",
+        "label": "CI",
+        "kind": "bot"
+      }
+    ],
+    "agents": [
+      {
+        "profile": "scanner",
+        "states": [
+          "actionable",
+          "triage-needed",
+          "open-for-discussion"
+        ],
+        "produces": [
+          "claim"
+        ]
+      },
+      {
+        "profile": "worker",
+        "states": [
+          "claimed",
+          "pr-in-progress",
+          "fixing",
+          "adopted-by-hive"
+        ],
+        "produces": [
+          "pull-request",
+          "push"
+        ]
+      },
+      {
+        "profile": "review-swarm",
+        "states": [
+          "review-pending"
+        ],
+        "produces": [
+          "review"
+        ]
+      }
+    ],
+    "labels": {
+      "prefix": "stage/",
+      "entries": [
+        {
+          "name": "stage/005-excluded",
+          "description": "Open, not on the ladder: held, blocked, a tracker, or work a person holds; the reason names why",
+          "state": "excluded"
+        },
+        {
+          "name": "stage/010-actionable",
+          "description": "Triaged; eligible for the hive to pick up",
+          "state": "actionable"
+        },
+        {
+          "name": "stage/015-triage-needed",
+          "description": "Actionable but awaiting a maintainer's first look: untrusted author or reporter-trust hold",
+          "state": "triage-needed"
+        },
+        {
+          "name": "stage/017-possible-existing",
+          "description": "Possibly exists · needs author: prior art found; confirm the gap or close before an agent takes it",
+          "state": "possible-existing"
+        },
+        {
+          "name": "stage/018-open-for-discussion",
+          "description": "Open for discussion: proposal / design issue with no live claim; claimable, no agent work queued",
+          "state": "open-for-discussion"
+        },
+        {
+          "name": "stage/020-claimed",
+          "description": "Claimed by the scanner or a relay contributor",
+          "state": "claimed"
+        },
+        {
+          "name": "stage/030-pr-in-progress",
+          "description": "An agent has a PR under way for this issue (branch pushed or PR request in flight)",
+          "state": "pr-in-progress"
+        },
+        {
+          "name": "stage/040-covered-by-pr",
+          "description": "An open PR covers this issue",
+          "state": "covered-by-pr"
+        },
+        {
+          "name": "stage/045-needs-decision",
+          "description": "Issue parked on a person: needs-human or a maintainer decision is owed; a hold label outranks it",
+          "state": "needs-decision-issue"
+        },
+        {
+          "name": "stage/050-review-pending",
+          "description": "Review swarm requested; awaiting a verdict for the current head",
+          "state": "review-pending"
+        },
+        {
+          "name": "stage/060-reviewed",
+          "description": "Review swarm verdict approve; a gate is still pending (CI running, or soak on an unadmitted head)",
+          "state": "reviewed"
+        },
+        {
+          "name": "stage/070-fixing",
+          "description": "Hive-authored PR: CI red, changes requested or needs rebase; a hive agent is fixing it",
+          "state": "fixing"
+        },
+        {
+          "name": "stage/071-needs-author",
+          "description": "Human-authored PR: CI red, changes requested or conflicting; diagnosis posted, the author must act",
+          "state": "needs-author"
+        },
+        {
+          "name": "stage/072-returned-to-contributor",
+          "description": "Clanker PR: CI red, changes requested or conflicting; diagnosis posted, its hive must act",
+          "state": "returned-to-contributor"
+        },
+        {
+          "name": "stage/074-adopted-by-hive",
+          "description": "Contributor PR adopted: author unavailable after red CI; the hive is finishing it (takeover path)",
+          "state": "adopted-by-hive"
+        },
+        {
+          "name": "stage/080-awaiting-merge-admission",
+          "description": "CI green, verdict approve, no modifiers; the automerge lane has not admitted it yet",
+          "state": "awaiting-merge-admission"
+        },
+        {
+          "name": "stage/085-needs-decision",
+          "description": "PR parked on a human decision: sentinel alert, hold/needs-decision label or human-only rule",
+          "state": "needs-decision-pr"
+        },
+        {
+          "name": "stage/090-ready-for-human-merge",
+          "description": "Hive would merge this but trust/role blocks it; a maintainer's /lgtm /approve is all that is missing",
+          "state": "ready-for-human-merge"
+        },
+        {
+          "name": "stage/095-pre-merge-soak",
+          "description": "Lane admitted; the pre-merge soak window is running before the merge is attempted",
+          "state": "pre-merge-soak"
+        },
+        {
+          "name": "stage/100-merge-queue",
+          "description": "Lane admitted and soak complete: merge-eligible, waiting for tide / the merge window",
+          "state": "merge-queue"
+        }
+      ]
+    },
+    "coverage": {
+      "files": 0,
+      "parsed": 0
+    }
+  }
+}
