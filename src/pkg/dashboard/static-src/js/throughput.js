@@ -314,7 +314,7 @@
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '20rem', FLOW_PANEL_PHONE_HEIGHT = '26rem';
+    const FLOW_PANEL_HEIGHT = '19rem', FLOW_PANEL_PHONE_HEIGHT = '25rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');

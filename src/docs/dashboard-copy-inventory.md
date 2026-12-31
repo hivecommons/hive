@@ -1436,26 +1436,6 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 - **Words** — 1 sentence; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`
 
-### `static/flow-panel.js` (`netWords`, `netSource`, `gapSvg`, `bandsSvg`, `bandWords`, `bandsTable`), whether the queue grows
-
-Under *Open*, with a hover that says where it is from:
-
-- *▲ up 12 in the last hour*
-- *▼ down 8 in the last hour*
-- *▬ the same as an hour ago*
-- *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, one every 15 minutes. Read Dec 30, 21:05.* (the hover, and a line in Details)
-
-In Details, the rows by stage and hour:
-
-- *Where the open work stands, by hour*
-- *CI 49, of 144 rows.* (after the hour)
-- *not recorded*
-- *Not enough history yet. The hive records it from now on, every 15 minutes.*
-- *Show as a table*
-
-- **Words** — ≤ 8 under the number; 1 sentence for the source
-- **Held by** — `flow_panel.test.js`, `flow_queue_test.go`
-
 ### `static/flow-panel.js` (`turnView`, `untick`, `drawTurn`, `approveTicked`), the *Your turn* list
 
 The recommendation on record, followed by its reason:

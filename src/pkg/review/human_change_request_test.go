@@ -474,3 +474,27 @@ func TestPlanDispatchAnsweredHeadsOnlyIgnoredWhileReviewIsOn(t *testing.T) {
 		t.Fatal("an unreviewed head was not reviewed with review dispatch on")
 	}
 }
+
+// The observer is notified after a record is stored, so a listener can count
+// a maintainer's answer as it lands (hivecommons/hive#28820); a record that
+// fails to persist notifies nobody.
+func TestHumanChangeRequestsObserver(t *testing.T) {
+	store := NewHumanChangeRequests(filepath.Join(t.TempDir(), "hcr.json"))
+	var seen []HumanChangeRequest
+	store.SetObserver(func(req HumanChangeRequest) { seen = append(seen, req) })
+	req := liveCaseRequest()
+	req.RecordedAt = time.Now().UTC()
+	if err := store.Record(req); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].SourceID != req.SourceID || seen[0].Actor != req.Actor {
+		t.Fatalf("observer saw %+v", seen)
+	}
+	store.SetObserver(nil)
+	if err := store.Record(req); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("a removed observer was still notified: %+v", seen)
+	}
+}

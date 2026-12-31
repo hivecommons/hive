@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -114,19 +113,12 @@ type flowMovingSample struct {
 	Moving int       `json:"moving"`
 	Open   *int      `json:"open,omitempty"`
 	Person *int      `json:"person,omitempty"`
-	// In and Out are how many items came into and left the open set since the
-	// sample before (flow_queue.go); nil when that is not known. Stages is how
-	// many rows stood at each stage.
-	In     *int           `json:"in,omitempty"`
-	Out    *int           `json:"out,omitempty"`
-	Stages map[string]int `json:"stages,omitempty"`
 }
 
 type flowHistoryFile struct {
 	Version int                `json:"version"`
 	Issues  []flowOpenedIssue  `json:"issues"`
 	Moving  []flowMovingSample `json:"moving"`
-	Queue   *flowOpenSet       `json:"queue,omitempty"`
 }
 
 // flowHistory is the persistent record; use newFlowHistory.
@@ -136,7 +128,6 @@ type flowHistory struct {
 	issues []flowOpenedIssue // oldest first
 	seen   map[string]bool
 	moving []flowMovingSample // oldest first
-	queue  *flowOpenSet       // nil until a complete board was read
 }
 
 // newFlowHistory loads the history at path ("" keeps it in memory only).
@@ -160,7 +151,7 @@ func newFlowHistory(path string) *flowHistory {
 	for _, e := range f.Issues {
 		h.addLocked(e)
 	}
-	h.moving, h.queue = f.Moving, f.Queue
+	h.moving = f.Moving
 	h.sortLocked()
 	return h
 }
@@ -265,10 +256,6 @@ func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 		return false
 	}
 	sample.At = now.UTC()
-	if sample.Stages != nil {
-		// Only a complete board says what came and went.
-		sample.In, sample.Out = h.queue.take()
-	}
 	h.moving = append(h.moving, sample)
 	h.settleLocked(now)
 	return true
@@ -292,7 +279,7 @@ func (h *flowHistory) settleLocked(now time.Time) {
 	if h.path == "" {
 		return
 	}
-	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving, Queue: h.queue})
+	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving})
 	if err == nil {
 		err = writeFileAtomicUnique(h.path, data)
 	}
@@ -425,13 +412,11 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
 		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
-		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
-		if resp.OpenCountsStaleReason == "" {
-			h.NoteOpen(flowOpenKeys(resp.Items), now)
-			sample.Stages = flowStageCounts(resp.Items)
-			s.flow.record.Observe(flowRecordItems(resp), now)
-		}
-		h.Sample(sample, now)
+		h.Sample(flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}, now)
+	}
+	if resp.Health != nil && resp.freshness.restoredAt.IsZero() && resp.OpenCountsStaleReason == "" {
+		// A complete, current board only: an item missing from it has left.
+		s.flow.record.Observe(flowRecordItems(resp), now)
 	}
 	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,
 		Merged: len(s.mergedLedger().Since(now.Add(-window), now))}
@@ -509,160 +494,6 @@ func hourlyEventSeries(n int, at func(int) time.Time, now time.Time) (buckets []
 		}
 	}
 	return buckets, found
-}
-
-// Whether the open work grows or shrinks, for the Flow panel
-// (hivecommons/hive#28887): what comes in and what leaves per hour, and how
-// many rows stand at each stage.
-//
-// Both sides are read from one thing, the set of open items on the board: an
-// item that was not in it before came in (opened or reopened), one that is gone
-// left (merged or closed). So they always add up to the change in the open
-// count, on any forge. An item that comes and goes between two readings is not
-// seen. The set is kept in the flow history's file, so a restart loses nothing.
-// Nothing is filled in for the time before the first reading, or for a gap.
-
-// flowQueueGapMax is the longest silence after which what came and went can
-// still be dated. After a longer one the hour is not known.
-const flowQueueGapMax = 3 * flowMovingSampleInterval
-
-// flowQueueHourSlack is how much older than an hour the reading compared with
-// may be for "in the last hour" to be true.
-const flowQueueHourSlack = 2 * flowMovingSampleInterval
-
-// flowStageNames are the stages of the bands, in the order the activity monitor
-// has its columns.
-var flowStageNames = []string{simpleStageOpen, simpleStageActionable, simpleStageClaimed, simpleStagePR, simpleStageCI, simpleStageReview, simpleStageMerge}
-
-// flowOpenSet is the open items at the last reading, and what came and went
-// since the last sample.
-type flowOpenSet struct {
-	At   time.Time `json:"at"`
-	Open []string  `json:"open"` // sorted
-	In   int       `json:"in"`
-	Out  int       `json:"out"`
-	// Unknown is set when In and Out do not cover the time since the last
-	// sample: the first reading ever, or a gap.
-	Unknown bool `json:"unknown,omitempty"`
-}
-
-// take returns what came and went since the last call; nil when not known.
-func (q *flowOpenSet) take() (in, out *int) {
-	if q == nil {
-		return nil, nil
-	}
-	if !q.Unknown {
-		cameIn, left := q.In, q.Out
-		in, out = &cameIn, &left
-	}
-	q.In, q.Out, q.Unknown = 0, 0, false
-	return in, out
-}
-
-// NoteOpen compares the open items with the last reading. Give it a complete
-// board only: a repository that could not be read would look closed.
-func (h *flowHistory) NoteOpen(keys []string, now time.Time) {
-	keys = slices.Clone(keys)
-	slices.Sort(keys)
-	keys = slices.Compact(keys)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	last := h.queue
-	if last == nil || now.Sub(last.At) > flowQueueGapMax || now.Before(last.At) {
-		h.queue = &flowOpenSet{At: now.UTC(), Open: keys, Unknown: true}
-		return
-	}
-	next := &flowOpenSet{At: now.UTC(), Open: keys, In: last.In, Out: last.Out, Unknown: last.Unknown}
-	for _, k := range keys {
-		if _, found := slices.BinarySearch(last.Open, k); !found {
-			next.In++
-		}
-	}
-	for _, k := range last.Open {
-		if _, found := slices.BinarySearch(keys, k); !found {
-			next.Out++
-		}
-	}
-	h.queue = next
-}
-
-// flowOpenKeys names every item the open counts count.
-func flowOpenKeys(items []StageTrackerItem) []string {
-	keys := make([]string, 0, len(items))
-	for _, it := range items {
-		keys = append(keys, strings.ToLower(it.Repo)+"/"+it.Kind+"#"+strconv.Itoa(it.Number))
-	}
-	return keys
-}
-
-// flowStageCounts counts the activity monitor's rows by its own column.
-func flowStageCounts(items []StageTrackerItem) map[string]int {
-	counts := map[string]int{}
-	for _, i := range stageTrackerRowIndices(items) {
-		if row := items[i].Simple; row != nil && slices.Contains(flowStageNames, row.Stage) {
-			counts[row.Stage]++
-		}
-	}
-	return counts
-}
-
-// FlowQueue is flow.control.queue on /api/stage-tracker. A null is an hour the
-// hive did not record, never a 0.
-type FlowQueue struct {
-	// Change is how many more items are open than an hour ago; absent when no
-	// reading is that old.
-	Change *int `json:"change,omitempty"`
-	// Arriving and Leaving are items per hour over the last day, newest last.
-	Arriving []*int `json:"arriving"`
-	Leaving  []*int `json:"leaving"`
-	// Stages names the bands, Hours has their counts.
-	Stages []string        `json:"stages"`
-	Hours  []FlowQueueHour `json:"hours"`
-}
-
-// FlowQueueHour is the last reading in one clock hour.
-type FlowQueueHour struct {
-	At     time.Time `json:"at"`
-	Counts []int     `json:"counts"` // null when nothing was recorded
-}
-
-// flowQueue draws the samples, oldest first, up to now.
-func flowQueue(samples []flowMovingSample, open int, now time.Time) FlowQueue {
-	q := FlowQueue{Arriving: make([]*int, hourlySeriesBuckets), Leaving: make([]*int, hourlySeriesBuckets), Stages: flowStageNames}
-	// Clock hours, so an hour keeps its name while the page is open.
-	first := now.UTC().Truncate(time.Hour).Add(-(hourlySeriesBuckets - 1) * time.Hour)
-	for i := range hourlySeriesBuckets {
-		q.Hours = append(q.Hours, FlowQueueHour{At: first.Add(time.Duration(i) * time.Hour)})
-	}
-	add := func(to []*int, hour int, n int) {
-		if to[hour] == nil {
-			to[hour] = new(int)
-		}
-		*to[hour] += n
-	}
-	for _, sample := range samples {
-		age := now.Sub(sample.At)
-		if hour := hourlySeriesBuckets - 1 - int(age/time.Hour); age >= 0 && hour >= 0 && sample.In != nil && sample.Out != nil {
-			add(q.Arriving, hour, *sample.In)
-			add(q.Leaving, hour, *sample.Out)
-		}
-		if hour := int(sample.At.Sub(first) / time.Hour); !sample.At.Before(first) && hour < hourlySeriesBuckets && sample.Stages != nil {
-			counts := make([]int, len(flowStageNames))
-			for i, name := range flowStageNames {
-				counts[i] = sample.Stages[name]
-			}
-			q.Hours[hour].Counts = counts
-		}
-		// The newest reading at least an hour old.
-		if sample.Open != nil && age >= time.Hour {
-			q.Change = nil
-			if age <= time.Hour+flowQueueHourSlack {
-				change := open - *sample.Open
-				q.Change = &change
-			}
-		}
-	}
-	return q
 }
 
 // flowDefaultWorkflow names the workflow of a repository bound to none.

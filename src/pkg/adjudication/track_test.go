@@ -216,3 +216,60 @@ func TestTrackLockBusyStaysProcessLocal(t *testing.T) {
 		t.Fatalf("on disk = made %d, want nothing written through a busy lock", got.Made)
 	}
 }
+
+// A decision read from the forge counts only on an item the record knows:
+// whole repositories merge and close every hour, and a decision on an item
+// the adjudicator was never offered changes nothing (hivecommons/hive#28820).
+func TestTrackDecidedKnown(t *testing.T) {
+	tr := open(t)
+	observe(t, tr, after(0), "", "1", "2")
+	recommendAt(t, tr, "1", Approve, after(2))
+	merge := Outcome{By: "sam", Decision: DecisionMerged, Means: Approve, At: after(3)}
+	if err := tr.DecidedKnown("O/R", "9", merge); err != nil {
+		t.Fatal(err)
+	}
+	got := tr.Report(after(4), 1)
+	if got.Total.Made != 1 || got.Total.Pending != 1 || len(got.Days) != 1 || got.Days[0].Unanswered != 0 {
+		t.Fatalf("a merge of an unknown item counted: %+v %+v", got.Total, got.Days)
+	}
+	if err := tr.DecidedKnown("O/R", "2", merge); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.DecidedKnown("O/R", "1", merge); err != nil {
+		t.Fatal(err)
+	}
+	got = tr.Report(after(5), 1)
+	if got.Total.Accepted != 1 || got.Days[0].Unanswered != 1 {
+		t.Fatalf("an asking item's merge is its decision, an unanswered one counted: %+v %+v", got.Total, got.Days)
+	}
+}
+
+// A revert of a merged change marks the case taken back, within the same
+// week a changed decision counts in, and only once (hivecommons/hive#28820).
+func TestTrackReverted(t *testing.T) {
+	tr := open(t)
+	observe(t, tr, after(0), "", "1", "2")
+	recommendAt(t, tr, "1", Approve, after(2))
+	decide(t, tr, "1", Approve, after(3))
+	if err := tr.Reverted("O/R", "9", after(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Reverted("O/R", "1", after(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Reverted("O/R", "1", after(3).Add(reversalWindow+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.Report(after(4), 1).Total; got.Reversed != 0 {
+		t.Fatalf("a revert of an unknown item, before the decision or past the week counted: %+v", got)
+	}
+	if err := tr.Reverted("O/R", "1", after(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Reverted("O/R", "1", after(5)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.Report(after(6), 1).Total; got.Reversed != 1 || got.Accepted != 1 {
+		t.Fatalf("a revert within the week marks the case taken back once: %+v", got)
+	}
+}
