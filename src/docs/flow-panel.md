@@ -193,10 +193,10 @@ The [Your turn](#your-turn) list is the one exception: its **Approve** records t
 A thin track under the four figures has three steps: Producing to Open, Open to Working, Working to Merging.
 Dots sit on a step, one for each 5 items an hour through it, from 1 to 8, and none at 0.
 Only the opened and merged rates are recorded, so the middle step has no dots yet.
-No stage time is measured yet, so the dots stand still and evenly spaced; nothing on the card moves.
+No stage time is read back yet, so the dots stand still and evenly spaced; nothing on the card moves.
 The track is hidden on a phone and reads in forced colours.
 
 **Stages of Working** in *Details* lists how many items stand at each stage.
 Of the stages holding at least 3 items, the one holding the most is ringed and marked with a symbol, and named: "Review is the slow step: 21 items sit there."
-Until stage times are measured, "slow" means "holds the most", and the line gives no time.
-Stage medians, the usual over 30 days, the recorder and the filters in [#28911](https://github.com/hivecommons/hive/issues/28911) are not built yet.
+Until stage times are read back, "slow" means "holds the most", and the line gives no time.
+Stage medians, the usual over 30 days and the filters in [#28911](https://github.com/hivecommons/hive/issues/28911) are not built yet; the record they will be read from is written already ([The record behind the filters](#the-record-behind-the-filters)).
