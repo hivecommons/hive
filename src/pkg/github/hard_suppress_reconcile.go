@@ -49,7 +49,11 @@ type HardSuppressReconcileConfig struct {
 	// AIAuthor is the configured AI author (Config.EffectiveAIAuthor); a
 	// cross-reference counts only when it or the App bot authored the PR.
 	AIAuthor string
-	// Labels overrides DefaultHardSuppressReconcileLabels.
+	// Labels overrides DefaultHardSuppressReconcileLabels. The default is
+	// `hold` only: `blocked` is not lifted here, because blockedNow and the
+	// blocked sweep answer it (hivecommons/hive#29179). A caller that lists
+	// `blocked` anyway gets this reconcile's label-only rules with none of
+	// blockedNow's awareness of what an issue names.
 	Labels []string
 }
 

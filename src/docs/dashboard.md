@@ -1048,9 +1048,11 @@ in exactly one band, while non-winning states remain as badges on the pill:
    still open — whether it is blocked is read from GitHub at every listing
    and before every claim, not remembered
    ([#29179](https://github.com/hivecommons/hive/issues/29179)) — so the
-   issue stops being parked the moment that item closes (the label itself can
-   stay on for up to half an hour, until the sweep takes it off), and a
-   `blocked` with nothing behind it parks nothing; the Your turn decision
+   issue stops being parked the moment that item closes (the label itself
+   can stay on until the sweep takes it off — the sweep runs every five
+   minutes, and only its comment budget, forty blocked issues read per
+   pass, can stretch that), and a `blocked` with nothing behind it parks
+   nothing; the Your turn decision
    still tells a block on another
    item (waiting elsewhere) from one nothing explains (`blocked_unexplained`)
    ([#12376](https://github.com/hivecommons/hive/issues/12376)).
