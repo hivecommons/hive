@@ -338,6 +338,10 @@ func (st *Store) Record(d Decision) error {
 	if len(st.file.Decisions) > maxDecisions {
 		st.file.Decisions = st.file.Decisions[len(st.file.Decisions)-maxDecisions:]
 	}
+	// Any recorded decision that differs stops the rule, whoever took it and
+	// whether or not the item was excluded. This is deliberately wider than
+	// the evidence rule (only a trusted actor teaches): a stop is fail-safe,
+	// and the owner is asked again after the suppression window.
 	for _, r := range st.file.Rules {
 		if r.State != StateAccepted || !r.Matches(d.Facts) || r.Action == d.Action {
 			continue

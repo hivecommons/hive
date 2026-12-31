@@ -91,6 +91,10 @@ var standingRulesFactsFunc func(ctx context.Context, repoFull string, number int
 // production means the stage tracker's own lookup.
 var standingRulesItemForFunc func(s *Server, repoFull string, number int) (StageTrackerItem, bool)
 
+// standingRulesFactsTimeout bounds every forge read the decision feed makes
+// for one decision (the pull request and its changed files together).
+const standingRulesFactsTimeout = 10 * time.Second
+
 // standingRules is the server's store, opened on first use.
 func (s *Server) standingRules() *standingrules.Store {
 	if s == nil {
@@ -234,6 +238,11 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 	if s.deps != nil && s.deps.Ctx != nil {
 		ctx = s.deps.Ctx
 	}
+	// The forge reads run on the decide request's goroutine after the
+	// response is written, so bound them: a degraded forge costs one
+	// decision its record (logged below), never an open-ended hold.
+	ctx, cancel := context.WithTimeout(ctx, standingRulesFactsTimeout)
+	defer cancel()
 	author, association, files, err := s.standingRulesItemFacts(ctx, repoFull, number, item.Kind)
 	if err != nil {
 		if s.logger != nil {

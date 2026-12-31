@@ -273,6 +273,37 @@ func TestAcceptedRuleStopsAtFirstDifferingDecision(t *testing.T) {
 	}
 }
 
+// A non-owner writer's differing decision, or one on an excluded item, still
+// stops an accepted rule and suppresses the kind: stopping is fail-safe, and
+// only teaching is limited to trusted actors.
+func TestUntrustedOrExcludedDifferingDecisionStopsAcceptedRule(t *testing.T) {
+	for name, d := range map[string]Decision{
+		"untrusted actor": {Actor: "writer", ActorTrusted: false},
+		"excluded item":   {Actor: "owner", ActorTrusted: true, Excluded: Exclusions{ProtectedPath: true}},
+	} {
+		st := New("")
+		decide(t, st, workflowFacts, "allow-ci", 10)
+		now := day0.Add(30 * 24 * time.Hour)
+		r, err := st.Propose(now)
+		if err != nil || r == nil {
+			t.Fatalf("%s: propose: %v, %v", name, r, err)
+		}
+		if _, err := st.Accept(r.ID, "owner", now); err != nil {
+			t.Fatalf("%s: accept: %v", name, err)
+		}
+		d.Facts, d.Number, d.Action, d.At = workflowFacts, 600, "close-wontfix", now.Add(time.Hour)
+		if err := st.Record(d); err != nil {
+			t.Fatalf("%s: record: %v", name, err)
+		}
+		if _, ok := st.Match(workflowFacts, Exclusions{}); ok {
+			t.Fatalf("%s: the rule still matched after a differing decision", name)
+		}
+		if again, err := st.Propose(now.Add(8 * 24 * time.Hour)); err != nil || again != nil {
+			t.Fatalf("%s: the stopped kind was re-proposed inside the suppression window: %v, %v", name, again, err)
+		}
+	}
+}
+
 func TestTakenBackDecisionStopsAcceptedRule(t *testing.T) {
 	st := New("")
 	decide(t, st, workflowFacts, "allow-ci", 10)
