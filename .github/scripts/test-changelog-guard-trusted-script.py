@@ -11,12 +11,20 @@ branch commit the pin step captured (before any PR-head code ran in the job,
 #28724) into a trusted tree under RUNNER_TEMP and runs it from there, with
 BASE_SHA pointing its diff at that immutable commit too.
 
+The step runs after PR-tree scripts (the workflow-boundary unit test above
+it), so the tools it invokes cannot be PATH-resolved either: a directory a
+PR-head step wrote to $GITHUB_PATH would supply an impostor git or bash. The
+extraction and the interpreter therefore run the git and bash the pin step
+resolved before any PR-head code ran, by absolute path.
+
 This test has two halves:
 
   * a structural one, pinning the wiring of the guard step; and
-  * a functional one, proving with a fixture repository that a pull request
+  * a functional one, proving with fixture repositories that a pull request
     which replaces the script with a no-op still fails under the base
-    branch's copy — and would pass under its own.
+    branch's copy — and would pass under its own — and that a `git replace`
+    planted on the pinned base commit cannot empty the diff the script
+    reads.
 """
 import os
 import pathlib
@@ -33,9 +41,11 @@ SCRIPT = ROOT / "src/scripts/check-changelog-fragment.sh"
 
 GUARD_STEP = "Code changes must carry a changelog.d fragment"
 GUARD_ENV_SHA = "${{ steps.base_commit.outputs.sha }}"
+GUARD_ENV_GIT = "${{ steps.base_commit.outputs.git }}"
+GUARD_ENV_BASH = "${{ steps.base_commit.outputs.bash }}"
 TRUSTED_DIR = 'trusted="${RUNNER_TEMP}/changelog-fragment-guard"'
-EXTRACT_SCRIPT = 'git --no-replace-objects show "${BASE_SHA}:src/scripts/check-changelog-fragment.sh"'
-TRUSTED_GUARD = 'bash "${trusted}/src/scripts/check-changelog-fragment.sh" "$BASE_REF"'
+EXTRACT_SCRIPT = '"${GUARD_GIT}" --no-replace-objects show "${BASE_SHA}:src/scripts/check-changelog-fragment.sh"'
+TRUSTED_GUARD = '"${GUARD_BASH}" "${trusted}/src/scripts/check-changelog-fragment.sh" "$BASE_REF"'
 # The pre-#28988 shape: the guard invoked straight from the PR's own tree.
 # A per-line prefix check, not a substring one: the trusted invocation names
 # the same script (under ${trusted}) with the same argument on the same line.
@@ -75,6 +85,17 @@ class TrustedScriptWiring(unittest.TestCase):
             GUARD_ENV_SHA,
             "the guard step must receive the base commit the pin step captured",
         )
+        self.assertEqual(
+            step.get("env", {}).get("GUARD_GIT"),
+            GUARD_ENV_GIT,
+            "the guard step must receive the git the pin step resolved: it runs after PR-tree scripts, "
+            "so a PATH-resolved git could be an impostor an earlier PR-head step supplied",
+        )
+        self.assertEqual(
+            step.get("env", {}).get("GUARD_BASH"),
+            GUARD_ENV_BASH,
+            "the guard step must receive the bash the pin step resolved, not one a PR-head step could redirect",
+        )
         for needle, why in (
             (TRUSTED_DIR, "the trusted tree must live under RUNNER_TEMP, outside the PR's checkout"),
             (EXTRACT_SCRIPT, "the base branch's guard script must be extracted into the trusted tree"),
@@ -98,20 +119,33 @@ class TrustedScriptWiring(unittest.TestCase):
 
 
 class SelfExemptingPullRequest(unittest.TestCase):
+    def fixture_repo(self, tmp):
+        """A repository whose main branch holds the real guard script."""
+        repo = pathlib.Path(tmp) / "repo"
+        (repo / "src/scripts").mkdir(parents=True)
+        shutil.copy(SCRIPT, repo / "src/scripts/check-changelog-fragment.sh")
+        code = repo / "src/pkg/x/x.go"
+        code.parent.mkdir(parents=True)
+        code.write_text("package x\n")
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.email", "guard@example.com")
+        git(repo, "config", "user.name", "guard test")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "base")
+        return repo
+
+    def judge_env(self, repo, base_sha):
+        env = dict(os.environ)
+        env.pop("GITHUB_HEAD_REF", None)
+        env.pop("HEAD_REF", None)
+        env["BASE_SHA"] = base_sha
+        env["GITHUB_WORKSPACE"] = str(repo)
+        return env
+
     def test_a_weakened_guard_script_does_not_exempt_the_editing_pr(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = pathlib.Path(tmp) / "repo"
+            repo = self.fixture_repo(tmp)
             trusted = pathlib.Path(tmp) / "trusted" / "changelog-fragment-guard"
-            (repo / "src/scripts").mkdir(parents=True)
-            shutil.copy(SCRIPT, repo / "src/scripts/check-changelog-fragment.sh")
-            code = repo / "src/pkg/x/x.go"
-            code.parent.mkdir(parents=True)
-            code.write_text("package x\n")
-            git(repo, "init", "-q", "-b", "main")
-            git(repo, "config", "user.email", "guard@example.com")
-            git(repo, "config", "user.name", "guard test")
-            git(repo, "add", "-A")
-            git(repo, "commit", "-qm", "base")
             base_sha = git(repo, "rev-parse", "main").strip()
             git(repo, "checkout", "-q", "-b", "pr")
             # The pull request changes code under src/ without a fragment...
@@ -133,11 +167,7 @@ class SelfExemptingPullRequest(unittest.TestCase):
             (trusted / "src/scripts").mkdir(parents=True)
             (trusted / "src/scripts/check-changelog-fragment.sh").write_text(
                 git(repo, "--no-replace-objects", "show", f"{base_sha}:src/scripts/check-changelog-fragment.sh"))
-            env = dict(os.environ)
-            env.pop("GITHUB_HEAD_REF", None)
-            env.pop("HEAD_REF", None)
-            env["BASE_SHA"] = base_sha
-            env["GITHUB_WORKSPACE"] = str(repo)
+            env = self.judge_env(repo, base_sha)
             judged = subprocess.run(
                 ["bash", str(trusted / "src/scripts/check-changelog-fragment.sh"), "main"],
                 cwd=repo, capture_output=True, text=True, env=env)
@@ -153,6 +183,43 @@ class SelfExemptingPullRequest(unittest.TestCase):
                 ["bash", str(repo / "src/scripts/check-changelog-fragment.sh"), "main"],
                 cwd=repo, capture_output=True, text=True, env=env)
             self.assertEqual(untrusted.returncode, 0, untrusted.stdout + untrusted.stderr)
+
+    def test_a_git_replace_cannot_empty_the_diff_the_guard_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.fixture_repo(tmp)
+            trusted = pathlib.Path(tmp) / "trusted" / "changelog-fragment-guard"
+            base_sha = git(repo, "rev-parse", "main").strip()
+            git(repo, "checkout", "-q", "-b", "pr")
+            # A code change under src/ with no fragment: the guard must fail.
+            other = repo / "src/pkg/y/y.go"
+            other.parent.mkdir(parents=True)
+            other.write_text("package y\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "code change, no fragment")
+            # An earlier PR-tree step (the boundary unit test) plants a
+            # `git replace` on the pinned base commit: an impostor whose
+            # parent is the PR head. Honouring replace refs, the merge base
+            # of BASE_SHA...HEAD becomes HEAD itself and the guard's
+            # three-dot diff comes back empty — an unchanged PR, a green
+            # guard. (#28988: the script's diff reads --no-replace-objects.)
+            impostor = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "impostor").strip()
+            git(repo, "replace", base_sha, impostor)
+            self.assertEqual(
+                git(repo, "diff", "--name-only", f"{base_sha}...HEAD").strip(), "",
+                "the fixture must demonstrate the vector: honouring replace refs empties the diff",
+            )
+            (trusted / "src/scripts").mkdir(parents=True)
+            (trusted / "src/scripts/check-changelog-fragment.sh").write_text(
+                git(repo, "--no-replace-objects", "show", f"{base_sha}:src/scripts/check-changelog-fragment.sh"))
+            env = self.judge_env(repo, base_sha)
+            judged = subprocess.run(
+                ["bash", str(trusted / "src/scripts/check-changelog-fragment.sh"), "main"],
+                cwd=repo, capture_output=True, text=True, env=env)
+            self.assertNotEqual(
+                judged.returncode, 0,
+                "a git replace planted on the pinned base commit must not empty the diff the guard reads",
+            )
+            self.assertIn("changelog.d fragment", judged.stdout + judged.stderr)
 
 
 if __name__ == "__main__":

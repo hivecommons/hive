@@ -351,15 +351,23 @@ jobs:
         id: base_commit
         run: |
           set -euo pipefail
+          # Assign before the echo: set -e does not abort on a command
+          # substitution that is only echo's argument, and an empty
+          # BASE_SHA would turn `git show "${BASE_SHA}:path"` into
+          # `git show ":path"` (stage 0, this pull request's own index),
+          # silently reverting the extraction below to untrusted copies.
           if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
-            echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+            sha="$(git rev-parse HEAD^1)"
           else
-            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            sha="$(git rev-parse HEAD)"
           fi
-          # The interpreter the judge runs on, resolved before any PR-head
-          # code could prepend a directory to PATH: a PATH appended to
-          # GITHUB_ENV reaches every later step.
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          # The interpreter and the extractor the judge invokes, resolved
+          # before any PR-head code could prepend a directory to PATH: a
+          # PATH appended to GITHUB_ENV reaches every later step, and the
+          # gate step must not honour it for git any more than for python3.
           echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
+          echo "git=$(command -v git)" >> "$GITHUB_OUTPUT"
 
       # cache: false — the hive runners mount a persistent GOCACHE/GOMODCACHE;
       # setup-go's post-step would otherwise tar that multi-GB shared cache
@@ -485,24 +493,26 @@ jobs:
       #
       # --no-replace-objects: PR-head scripts ran earlier in this job, and a
       # `git replace` could otherwise stand an impostor in for the pinned
-      # commit. -I and GATE_PYTHON: an earlier PR-head step could have
-      # appended a PYTHONPATH or a PATH to GITHUB_ENV, and the judge must not
-      # honour either (the gate imports stdlib only; the interpreter was
-      # resolved by the pin step, before any PR-head code could touch PATH).
-      # A missing or unreadable extraction fails closed, exactly like a
-      # missing report or baseline.
+      # commit. -I, GATE_PYTHON and GATE_GIT: an earlier PR-head step could
+      # have appended a PYTHONPATH or a PATH to GITHUB_ENV, and the judge
+      # must not honour either — not the interpreter, and not the git whose
+      # output the gate step extracts and the judge then trusts (the gate
+      # imports stdlib only; both were resolved by the pin step, before any
+      # PR-head code could touch PATH). A missing or unreadable extraction
+      # fails closed, exactly like a missing report or baseline.
       - name: Fail on HIGH-severity findings
         env:
           # The base commit pinned above, before any PR-head code ran (#28988).
           BASE_SHA: ${{ steps.base_commit.outputs.sha }}
           GATE_PYTHON: ${{ steps.base_commit.outputs.python }}
+          GATE_GIT: ${{ steps.base_commit.outputs.git }}
         run: |
           set -euo pipefail
           trusted="${RUNNER_TEMP}/gosec-high-gate"
           rm -rf "${trusted}"
           mkdir -p "${trusted}/.github/scripts"
-          git --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
-          git --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
+          "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
+          "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
           "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json" "${RUNNER_TEMP}/gosec-crux.json"
 
   golangci-lint:

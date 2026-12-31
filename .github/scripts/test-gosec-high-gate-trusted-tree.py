@@ -17,14 +17,22 @@ finish before there is anything to judge):
   * the base branch's exact commit is pinned by a step immediately after
     checkout, before any PR-head code runs anywhere in the job — a SHA is
     content-addressed, so a later PR-tree script cannot repoint what the
-    extraction reads the way it could repoint the local origin/<base> ref;
+    extraction reads the way it could repoint the local origin/<base> ref.
+    The pin assigns the rev-parse result before echoing it, so a failed
+    rev-parse aborts the step instead of leaving BASE_SHA empty — an empty
+    BASE_SHA would make `git show "${BASE_SHA}:path"` read stage 0, the
+    pull request's own index;
   * the extraction and the judge read that immutable SHA with
     --no-replace-objects, so a `git replace` planted by an earlier PR-tree
     step cannot stand an impostor in for the pinned commit;
-  * the interpreter is resolved by the pin step (before any PR-head code
-    could prepend to PATH) and the judge runs under `python3 -I`, which
-    ignores a PYTHONPATH an earlier PR-tree step appended to $GITHUB_ENV
-    (the gate imports stdlib only).
+  * the interpreter and the git the extraction invokes are resolved by the
+    pin step (before any PR-head code could prepend to PATH) and invoked by
+    absolute path, and the judge runs under `python3 -I`, which ignores a
+    PYTHONPATH an earlier PR-tree step appended to $GITHUB_ENV (the gate
+    imports stdlib only). A PATH-resolved git would restore self-exemption
+    through the exact vector the comment above claims is closed: a
+    directory written to $GITHUB_PATH by an earlier PR-tree step supplies
+    an impostor git whose output the judge then trusts verbatim.
 
 The gate's own self-test (test-gosec-high-gate.py) still runs the pull
 request's copies: it validates the PR's changes to the gate and judges
@@ -56,14 +64,17 @@ UNIT_TEST = "python3 .github/scripts/test-gosec-high-gate.py"
 PIN_STEP = "Pin the base branch commit"
 GATE_STEP = "Fail on HIGH-severity findings"
 PIN_PULL_REQUEST = 'if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then'
-PIN_BASE_SHA = 'echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"'
-PIN_OTHER_EVENT = 'echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"'
+PIN_SHA_PULL_REQUEST = 'sha="$(git rev-parse HEAD^1)"'
+PIN_SHA_OTHER_EVENT = 'sha="$(git rev-parse HEAD)"'
+PIN_ECHO_SHA = 'echo "sha=${sha}" >> "$GITHUB_OUTPUT"'
 PIN_PYTHON = 'echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"'
+PIN_GIT = 'echo "git=$(command -v git)" >> "$GITHUB_OUTPUT"'
 GATE_ENV_SHA = "${{ steps.base_commit.outputs.sha }}"
 GATE_ENV_PYTHON = "${{ steps.base_commit.outputs.python }}"
+GATE_ENV_GIT = "${{ steps.base_commit.outputs.git }}"
 TRUSTED_DIR = 'trusted="${RUNNER_TEMP}/gosec-high-gate"'
-EXTRACT_SCRIPT = 'git --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py"'
-EXTRACT_BASELINE = 'git --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json"'
+EXTRACT_SCRIPT = '"${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py"'
+EXTRACT_BASELINE = '"${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json"'
 TRUSTED_GATE = '"${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json"'
 # The pre-#28988 shape: the gate invoked straight from the PR's own tree.
 UNTRUSTED_GATE = "python3 .github/scripts/gosec-high-gate.py"
@@ -116,18 +127,20 @@ class TrustedTreeWiring(unittest.TestCase):
             f"the '{PIN_STEP}' step must sit directly after actions/checkout, before any PR-head code runs",
         )
         # The pin step itself must run nothing but git rev-parse and resolve
-        # the interpreter: it is the one step whose output the trusted
-        # extraction believes. Comment lines do not count.
+        # the tools the gate step invokes: it is the one step whose output
+        # the trusted extraction believes. Comment lines do not count.
         self.assertEqual(
             [line.strip() for line in run_commands(steps[pin]).strip().splitlines()],
             [
                 "set -euo pipefail",
                 PIN_PULL_REQUEST,
-                PIN_BASE_SHA,
+                PIN_SHA_PULL_REQUEST,
                 "else",
-                PIN_OTHER_EVENT,
+                PIN_SHA_OTHER_EVENT,
                 "fi",
+                PIN_ECHO_SHA,
                 PIN_PYTHON,
+                PIN_GIT,
             ],
             f"the '{PIN_STEP}' step must run only git rev-parse and command -v, never a PR-head script",
         )
@@ -156,6 +169,12 @@ class TrustedTreeWiring(unittest.TestCase):
             step.get("env", {}).get("GATE_PYTHON"),
             GATE_ENV_PYTHON,
             "the gate step must receive the interpreter the pin step resolved, not one a PR-head step could redirect",
+        )
+        self.assertEqual(
+            step.get("env", {}).get("GATE_GIT"),
+            GATE_ENV_GIT,
+            "the gate step must receive the git the pin step resolved: a PATH-resolved git would let an "
+            "earlier PR-head step supply an impostor whose output the judge then trusts",
         )
         for needle, why in (
             (TRUSTED_DIR, "the trusted tree must live under RUNNER_TEMP, outside the PR's checkout"),
@@ -224,6 +243,13 @@ def gosec_report(line, rule="G204"):
     }
 
 
+def judge_env(repo):
+    """The environment the workflow gives the judge: the workspace, a PATH a
+    poisoned $GITHUB_PATH could not have reordered from under it, and a
+    PYTHONPATH the judge's -I flag must anyway ignore."""
+    return {"GITHUB_WORKSPACE": str(repo), "PATH": "/usr/bin:/bin", "PYTHONPATH": "/nonexistent"}
+
+
 class SelfExemptingPullRequest(unittest.TestCase):
     def write_report(self, tmp, report):
         path = pathlib.Path(tmp) / "gosec-src.json"
@@ -266,7 +292,7 @@ class SelfExemptingPullRequest(unittest.TestCase):
                 [sys.executable, "-I", str(trusted / ".github/scripts/gosec-high-gate.py"),
                  "--baseline", str(trusted / ".github/gosec-high-baseline.json"), src, crux],
                 cwd=repo, capture_output=True, text=True,
-                env={"GITHUB_WORKSPACE": str(repo), "PATH": "/usr/bin:/bin", "PYTHONPATH": "/nonexistent"})
+                env=judge_env(repo))
             self.assertNotEqual(judged.returncode, 0, "a self-exempting baseline must not pass the gate")
             self.assertIn("1 new", judged.stdout, judged.stdout + judged.stderr)
             # Without the trusted tree the same change passes: this is the
@@ -275,7 +301,7 @@ class SelfExemptingPullRequest(unittest.TestCase):
             untrusted = subprocess.run(
                 [sys.executable, "-I", str(repo / ".github/scripts/gosec-high-gate.py"), src, crux],
                 cwd=repo, capture_output=True, text=True,
-                env={"GITHUB_WORKSPACE": str(repo), "PATH": "/usr/bin:/bin", "PYTHONPATH": "/nonexistent"})
+                env=judge_env(repo))
             self.assertEqual(untrusted.returncode, 0, untrusted.stdout + untrusted.stderr)
 
     def test_a_weakened_gate_script_does_not_exempt_the_editing_pr(self):
@@ -301,13 +327,13 @@ class SelfExemptingPullRequest(unittest.TestCase):
                 [sys.executable, "-I", str(trusted / ".github/scripts/gosec-high-gate.py"),
                  "--baseline", str(trusted / ".github/gosec-high-baseline.json"), src, crux],
                 cwd=repo, capture_output=True, text=True,
-                env={"GITHUB_WORKSPACE": str(repo), "PATH": "/usr/bin:/bin", "PYTHONPATH": "/nonexistent"})
+                env=judge_env(repo))
             self.assertNotEqual(judged.returncode, 0, "a neutered gate must not pass the base branch's gate")
             # Under its own copy the same change passes.
             untrusted = subprocess.run(
                 [sys.executable, "-I", str(repo / ".github/scripts/gosec-high-gate.py"), src, crux],
                 cwd=repo, capture_output=True, text=True,
-                env={"GITHUB_WORKSPACE": str(repo), "PATH": "/usr/bin:/bin", "PYTHONPATH": "/nonexistent"})
+                env=judge_env(repo))
             self.assertEqual(untrusted.returncode, 0, untrusted.stdout + untrusted.stderr)
 
 
