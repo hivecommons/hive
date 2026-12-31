@@ -219,7 +219,9 @@ silently couples to it, on purpose — the operator explicitly asked for these
 to stay decoupled.
 
 Hub-managed hives on the `candidate` channel follow their stored auto-upgrade
-cadence (`auto_upgrade_mode`: `daily` by default, `weekly`, or `instant`) just
+cadence (`auto_upgrade_mode`: `daily` by default, `weekly`, `instant`, or
+`interval` — at most one upgrade per minimum number of hours, whatever the
+clock says, #28744) just
 like stable hives (#11816). A daily candidate hive therefore picks up the newest
 published candidate image once a day, in the first poll at or after 1pm ET; the
 hub reports the hold as `upgradeWhyNotNow: "before the daily window"` and the
