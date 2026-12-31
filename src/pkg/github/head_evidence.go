@@ -35,6 +35,15 @@ type HeadEvidence struct {
 	ChecksRead bool
 	Checks     []HeadCheck
 
+	// RequiredRead is false when the target branch's required-check list
+	// could not be read. RequiredNotReported names the checks that list
+	// requires with no status and no check run on the head: GitHub calls
+	// them "expected". A check that never started, or a shard not created
+	// yet, leaves no trace in Checks, so the fact check reads them here
+	// (hivecommons/hive#28819).
+	RequiredRead        bool
+	RequiredNotReported []string
+
 	CommitsRead    bool
 	CommitMessages []string
 
@@ -69,6 +78,7 @@ func (c *Client) ReadHeadEvidence(ctx context.Context, repo string, number int) 
 	}
 	if statuses, runs, err := fetchCommitChecks(ctx, c.client, owner, name, out.HeadSHA); err == nil {
 		out.ChecksRead, out.Checks = true, headChecks(statuses, runs, number, out.Labels)
+		out.RequiredRead, out.RequiredNotReported = c.headRequiredNotReported(ctx, repo, owner, name, pr.GetBase().GetRef(), statuses, runs)
 	}
 	if commits, complete, err := ListPRRepositoryCommits(ctx, c.client, owner, name, number); err == nil && complete {
 		out.CommitsRead = len(commits) > 0 && len(commits) >= pr.GetCommits()
@@ -113,4 +123,24 @@ func headChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun, number int, labe
 		}
 	}
 	return out
+}
+
+// headRequiredNotReported names the checks the pull request's target branch
+// requires that have neither a status nor a check run on the head, the same
+// reading SummarizeCommitChecksRequired gives the merge gate
+// (summarizeRequiredChecks). required comes from branch protection, rulesets
+// or the configured fallback (RequiredStatusCheckContexts); a branch whose
+// required set cannot be read answers false, so the fact check refuses the
+// approval rather than treating the silence as green (hivecommons/hive#28819).
+func (c *Client) headRequiredNotReported(ctx context.Context, repo, owner, name, base string, statuses []*gh.RepoStatus, runs []*gh.CheckRun) (bool, []string) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return false, nil
+	}
+	configSet, configKnown := c.configRequiredChecksForRepo(repo)
+	required, known := RequiredStatusCheckContexts(ctx, c.client, owner, name, base, configSet, configKnown)
+	if !known || len(required) == 0 {
+		return known, nil
+	}
+	return true, summarizeRequiredChecks(statuses, runs, required).Missing
 }

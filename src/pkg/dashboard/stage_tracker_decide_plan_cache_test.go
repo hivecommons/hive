@@ -211,7 +211,7 @@ func TestStageTrackerNoHumanMarkerWithoutReason(t *testing.T) {
 	}
 	merge := StageTrackerItem{Repo: "o/r", Kind: "pr", Number: 15760, Stage: trackerNumberReadyForHuman, Reason: "contributor-lane:workflow-path"}
 	merge.HumanMergeReason, _, _ = stageTrackerHumanMergeReason(merge.Reason)
-	if a := stageTrackerStageActor(merge, nil, now); a.HumanReason != "workflow files" {
+	if a := stageTrackerStageActor(merge, nil, now); a.HumanReason != "fenced files" {
 		t.Errorf("090 human_reason = %q (code %q)", a.HumanReason, merge.HumanMergeReason)
 	}
 	issue := StageTrackerItem{Repo: "o/r", Kind: "issue", Number: 15503, Stage: trackerNumberPRInProgress, Actor: "its PR", LinkedPRs: []StageTrackerLinkedPR{{Number: 15759, DrawnUnder: 15502}}}

@@ -468,7 +468,12 @@ while IFS='|' read -r cli cred; do
   # 3. The 5s poll must name it too. That is the backstop when inotify is
   #    unavailable (NFS) or its per-user watch limit is exhausted — and after
   #    #5730 it is the arm that cannot die silently.
-  if printf '%s\n' "$FAST_POLL_REACH" | grep -qF "$cred"; then
+  # No `printf | grep -q` here: grep -q exits on the first match, and under
+  # `set -o pipefail` a printf that has not finished its write when grep quits
+  # dies of a broken pipe and turns a MATCH into a pipeline failure (seen red
+  # on CI). A here-string leaves grep as the only process in the command, so
+  # its verdict is the verdict — the same form the rest of this file uses.
+  if grep -qF "$cred" <<<"$FAST_POLL_REACH"; then
     ok "$cli: the 5s poll repairs $cred"
   else
     bad "$cli: the 5s poll does not repair $cred" \

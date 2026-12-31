@@ -29,6 +29,9 @@ import (
 //	10a. 📚 REFERENCE REPOS                  semi-static (project.reference_repos; rendered inside 10, after
 //	                                         the authorized/paused lists and before its ⛔ scope lines, so
 //	                                         "repos not listed above" covers them — #18015/#18020)
+//	10b. producer issue cap                  semi-static (producer agents only; governor.producer_max_issues,
+//	                                         hivecommons/hive#28748)
+//	10c. REPOS HELD BELOW THE HIVE'S LEVEL   semi-static (repo-policy ACMM overrides; #28677)
 //	11. hold-gated PR coordination           dynamic (held PR snapshot)
 //	12. red-PR fix-before-new                dynamic (ci-failing.json)
 //	13. review-thread fix-before-new         dynamic (review-threads.json)
@@ -116,12 +119,27 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 		// would name repos it cannot write to (#6204).
 		message = appendKickSection(message, s.buildReposSectionFor(a.agent))
 	}
+	// hivecommons/hive#28748: the hive's producer issue cap. Semi-static like
+	// the repos block — it changes when the operator edits
+	// governor.producer_max_issues, not per kick — and only a producer agent
+	// whose cap the hive states gets one.
+	message = s.addProducerIssueCap(a.agent, message)
+
+	// Repositories a repo policy holds below the hive's ACMM level are written
+	// at their own level (hivecommons/hive#28677). Also semi-static, and also
+	// per agent: the repos the agent serves decide whether it appears. Like
+	// AUTHORIZED REPOS, a no-GitHub agent gets none — it cannot write anywhere.
+	if !s.isNoGitHubAgent(a.agent) {
+		if section := s.heldReposBelowHiveSection(a.agent); section != "" {
+			message = appendKickSection(message, section)
+		}
+	}
 
 	// Dynamic tail, in reading order.
 	message = s.addHeldPRCoordination(a.agent, a.actionable, message)
 	message = s.addRedMainNotice(a.agent, a.actionable, message)
 	message = s.addOpenHeldPRCapNotice(a.agent, a.actionable, message)
-	message = s.addRedPRFixFirst(a.agent, message)
+	message = s.addRedPRFixFirstFor(a.agent, a.repo, message)
 	message = s.addReviewThreadFixFirst(a.agent, message)
 	message = s.addPRFollowUpHandoff(a.agent, message)
 	message = s.addRemoteItemHandoff(a.agent, message)
@@ -137,9 +155,9 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 	// every timeout from a repo-scoped kick.
 	message = s.addTimeoutPostmortem(a.agent, "", message)
 	message = s.addQuestionAnswerContract(a.agent, message, a.issues)
-	message = addInProgressClaimRuleText(message, a.issues, s.inProgressClaimRuleFor(a.agent))
+	message = addInProgressClaimRuleText(message, a.issues, s.inProgressClaimRuleFor(a.agent, a.repo))
 	if a.idleReason == "" {
-		message = addConcreteKickClosingInstructionText(message, s.concreteKickClosingInstructionFor(a.agent))
+		message = addConcreteKickClosingInstructionText(message, s.concreteKickClosingInstructionFor(a.agent, a.repo))
 	}
 	return message
 }

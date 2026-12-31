@@ -833,6 +833,31 @@ def sense(now=None):
     if hive_hold:
         log("%s; HOLDING every role this round (no scale-up, no scale-down)" % hive_hold)
 
+    # The hive's own producer issue cap (governor.producer_max_issues,
+    # hivecommons/hive#28748), read from the same /api/status: while the hive
+    # states a number the producer cap below stands back. A hive without the
+    # field (older than #28748) reports nothing, which reads as "the hive
+    # states no number" and changes nothing. An UNREADABLE status is not that:
+    # the governor block was never read, so whether the hive states a cap is
+    # unknown, and the producer cap below holds instead of steering a knob
+    # that may be the hive's this round (the same bad-read rule as the roles).
+    gov = (status or {}).get("governor") or {}
+    producer_max_hive_known = status is not None
+    try:
+        producer_max_hive = int(gov.get("producerMaxIssues") or 0)
+    except (TypeError, ValueError):
+        producer_max_hive = 0
+    producer_max_hive_roles = {}
+    raw_roles = gov.get("producerMaxIssuesByRole")
+    if isinstance(raw_roles, dict):
+        for role, value in raw_roles.items():
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                producer_max_hive_roles[str(role)] = value
+
     bp_issues = stages.get("open_issues")
     bp_prs = stages.get("open_prs")
     if status:
@@ -968,6 +993,9 @@ def sense(now=None):
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
+        "producer_max_hive": producer_max_hive,
+        "producer_max_hive_roles": producer_max_hive_roles,
+        "producer_max_hive_known": producer_max_hive_known,
     }
 
 
@@ -1527,6 +1555,28 @@ def adjudicator_manifest(kube, replicas):
 
 
 def apply_producer_cap(kube, sig):
+    """Republish HIVE_PRODUCER_MAX_ISSUES in the producer ConfigMap — unless
+    the hive states its own cap (governor.producer_max_issues,
+    hivecommons/hive#28748): then the hive owns the knob, the workers read it
+    from producer-allowed, and this autoscaler leaves the limit alone so two
+    controllers never steer the same thing."""
+    hive_max = sig.get("producer_max_hive") or 0
+    hive_roles = sig.get("producer_max_hive_roles") or {}
+    if not sig.get("producer_max_hive_known", True):
+        # /api/status was unreadable this round (sense() read the cap as 0):
+        # the hive may state a number the autoscaler never saw, so the knob is
+        # held at its current value rather than patched on a bad read.
+        log("  producer cap: /api/status unreadable; leaving %s alone this round — cannot tell whether the hive states producer_max_issues, and two controllers must not steer the same thing"
+            % PRODUCER_CAP_KEY)
+        return
+    if hive_max or hive_roles:
+        said = "all producers: %s" % (hive_max if hive_max else "unset")
+        if hive_roles:
+            said += "; per role: %s" % ", ".join(
+                "%s=%d" % (role, hive_roles[role]) for role in sorted(hive_roles))
+        log("  producer cap: the hive states producer_max_issues (%s); leaving %s alone — the hive owns the cap"
+            % (said, PRODUCER_CAP_KEY))
+        return
     cap, why = producer_cap_for(sig)
     if cap is None:
         log("  producer cap: %s" % why)

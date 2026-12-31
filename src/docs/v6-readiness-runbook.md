@@ -625,7 +625,11 @@ Prerequisites:
   `agents.<lane>.mode: ISSUES_AND_PRS` and
   `agents.<lane>.mode_owner: operator` for this exercise. Without the owner
   marker, pack reconciliation resets the mode on startup. `ADVISORY` and
-  `ISSUES_ONLY` lanes are refused with `mode_ceiling`.
+  `ISSUES_ONLY` lanes are refused with `mode_ceiling`. The item's repository is
+  held to the same rule: a repository a repo policy holds below the hive's
+  ACMM level, where the lane's default mode cannot create PRs, is refused with
+  `mode_ceiling` too (hivecommons/hive#28677), so pick an item whose
+  repository is not held below the lane's reach.
 - For a private sandbox repository, explicitly opt in with
   `hub.standby_allow_private_repos: true` (default `false`); otherwise dispatch
   returns `private_repo: standby private repositories are not enabled`.

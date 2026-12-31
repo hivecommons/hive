@@ -119,7 +119,7 @@ func (c *Client) recordLiftedParkDecision(ctx context.Context, displayRepo, owne
 	notifyItemRefresh(owner+"/"+repo, number, false)
 	result.Replies++
 	if audit != nil {
-		audit(IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL()})
+		audit(IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL(), Command: string(command.Kind)})
 	}
 	if c.logger != nil {
 		c.logger.Info("decision recorded on an issue no longer parked",

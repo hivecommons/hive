@@ -155,14 +155,17 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ macOS widgets** row exports a ready
-`hive-status.widget/` for
-[Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
-canonical widget source with this hive's origin, a freshly minted read-only
-widget token and the skin choice baked in, shown in the dashboard's in-app
+The account/avatar menu's **Export → ⬇ macOS widgets** row opens the export
+dialog at once (owner only): it says that exporting creates a new widget
+token and that a widget exported earlier stops updating until it is
+re-exported, and it mints the token only when **Export widget** is pressed
+(#28844). The ready `hive-status.widget/` for
+[Übersicht](https://github.com/felixhageloh/uebersicht) — the canonical
+widget source with this hive's origin, a freshly minted read-only widget
+token and the skin choice baked in — then lands in the dashboard's in-app
 export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
-Minting rotates the hive's single widget token, so a previously exported
-widget stops updating until it is re-exported.
+Minting rotates the hive's single widget token, which is why the dialog
+asks first and sends a `POST /api/widget/export`.
 
 An installed Übersicht widget keeps itself current without a re-export or a
 manual re-copy. On start and at most once a day it fetches its own latest
@@ -1238,6 +1241,22 @@ buckets the scanner records (`needs_human`, `needs_direction`,
 **Yours** is your turn with the verb shown; **Not yours** shows no marker; **—**
 means the situation cannot occur at that level.
 
+Where a row turns on an ACMM level, the level is the one in force for the
+item's repository — the hive's level, lowered by a repository-policy override
+(`project.repo_policies[].acmm_level`, hivecommons/hive#28677) — so a
+repository held below the hive's level keeps the rows of its own level: on an
+L6 hive, a hive PR with `needs-human` in a repository held below L5 is a
+person's at once, with no adjudicator wait and no adjudicator-recommended-close
+row, and an agent PR opened in a repository held at L3–L5 carries the level
+gate's hold exactly as it would if the whole hive ran at that level. The
+self-authorization hold row is no exception: the hold, too, is resolved at
+the level in force for the repository — on by default below L6, off at L6 —
+so on an L6 hive a repository held below L6 keeps the hold on, and an
+agent-filed issue there is yours to triage. The repository's own hold switch
+(`project.repo_policies[].self_authorization_hold`), or the hive-wide
+`github.self_authorization_hold` override, can turn the hold on or off at any
+level.
+
 The PR rows below have two additional exceptions at every applicable level.
 A person's PR carrying `needs-human` waits on the hive (`fork_rehome_takeover`)
 when its current head has a recorded fork-rehome refusal, maintainer edits are
@@ -1390,8 +1409,8 @@ hold" is offered only when `level_gate` is the hold's only source, and an
 by precedence rules 1 to 8 and is otherwise Not yours; a hold Hive's own record
 does not attribute to a Hive source counts as `person`.
 
-**Adjudicator wait rule.** A hive-authored `needs-human` PR on a hive whose
-hive-wide level is L5 or L6 is your turn immediately, with `reviewer_unavailable`,
+**Adjudicator wait rule.** A hive-authored `needs-human` PR in a repository
+whose level in force is L5 or L6 is your turn immediately, with `reviewer_unavailable`,
 when no agent that runs the reviewer lane serves the repository or every such
 agent is paused or unscheduled in the current mode (the advisory `reviewer`
 agent does not count). It is also your turn immediately, with

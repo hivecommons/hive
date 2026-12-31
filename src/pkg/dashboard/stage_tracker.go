@@ -517,9 +517,11 @@ type StageTrackerItem struct {
 	FromFork            bool `json:"from_fork,omitempty"`
 	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
 	Adoptable           bool `json:"adoptable,omitempty"`
-	// WorkflowPath marks a head whose recorded diff fence edits
-	// .github/workflows/: the hive's App cannot publish that upstream, so
-	// the head cannot be superseded and its human route stands.
+	// WorkflowPath marks a head whose recorded diff fence edits a fenced
+	// file — a CI workflow / action definition, a workflow boundary guard
+	// rule file or a pinned workflow golden file: the hive never publishes
+	// those upstream, so the head cannot be superseded and its human route
+	// stands.
 	WorkflowPath bool `json:"workflow_path,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an
 	// adopt already queued for the sweep, or a head already adopted. Either
@@ -818,12 +820,6 @@ type StageTrackerItem struct {
 	StallBudget int    `json:"stall_budget,omitempty"`
 	StallAction string `json:"stall_action,omitempty"`
 	StallActor  string `json:"stall_actor,omitempty"`
-	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
-	// soak window is left now (the record's soak deadline; a record written
-	// before the deadline existed falls back to its `soaking(remaining=…)`
-	// reason aged by the time since it was recorded); 0 when unknown or
-	// not soaking.
-	SoakRemainingSeconds int64 `json:"soak_remaining_seconds,omitempty"`
 	// MergeGate narrates a PR's position at the merge gate (060 / 080 /
 	// 095 / 100): state, what holds it, whether hive's merge sweep is on
 	// it now, the next pass and the soak countdown (hivecommons/hive#15073).
@@ -972,7 +968,7 @@ type StageTrackerItem struct {
 	// the current head settled a requires_human verdict or a manual-merge
 	// lane rule (the `:human-approved@login` suffix on the stage reason).
 	// ManualMerge is true when the stage reason is a lane rule the hive
-	// never merges unattended (CI workflow / action edits, removed tests,
+	// never merges unattended (fenced-file edits, removed tests,
 	// a human-merge path): at 090 the merge gate then reads "Awaiting
 	// human merge" and names the approver, since the only step left is
 	// the maintainer's merge click.
@@ -1021,7 +1017,7 @@ type StageTrackerItem struct {
 	// "workflow-files", "untrusted-author", "branch-protection", …;
 	// "policy" when the lane reason has no more specific code), and
 	// HumanMergeReasonText the one-sentence tooltip for it, so the gate
-	// cell reads "Ready for human merge · workflow files" rather than
+	// cell reads "Ready for human merge · fenced files" rather than
 	// leaving the owner to ask why (hivecommons/hive#14658).
 	HumanMergeReason     string `json:"human_merge_reason,omitempty"`
 	HumanMergeReasonText string `json:"human_merge_reason_text,omitempty"`
@@ -1409,11 +1405,10 @@ type StageTrackerLinkedPR struct {
 	// DecisionNeeded mirrors the nested PR's own row field so the issue's
 	// sub-row can open the same "Needs human" popover.
 	DecisionNeeded *StageTrackerDecision `json:"decision_needed,omitempty"`
-	// SoakRemainingSeconds / MergeGate mirror the PR item's (#15073): a
-	// nested Soaking sub-row shows its time left too.
-	SoakRemainingSeconds int64                   `json:"soak_remaining_seconds,omitempty"`
-	MergeGate            *StageTrackerMergeGate  `json:"merge_gate,omitempty"`
-	MergeTrain           *StageTrackerMergeTrain `json:"merge_train,omitempty"`
+	// MergeGate mirrors the PR item's (#15073): a nested Soaking sub-row
+	// shows its clock through the gate's soak_until.
+	MergeGate  *StageTrackerMergeGate  `json:"merge_gate,omitempty"`
+	MergeTrain *StageTrackerMergeTrain `json:"merge_train,omitempty"`
 	// HumanGate mirrors the nested PR's own row gate (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
 	// MergeBlocker mirrors the nested PR's own row field.
