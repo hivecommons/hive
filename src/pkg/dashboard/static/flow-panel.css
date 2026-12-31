@@ -115,3 +115,15 @@
 .flow-turn-link { color: var(--text); font-weight: var(--fw-semibold); }
 .flow-turn-about { color: var(--text-muted); }
 .flow-turn-flags { color: var(--status-attention); font-weight: var(--fw-semibold); }
+/* The track under the four figures: fixed height, so a refresh moves
+   nothing. Dots stand still; nothing here animates, so reduced motion needs no case. */
+.flow-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); height: 12px; margin: var(--sp-0) var(--sp-0) var(--sp-3); }
+.flow-step { position: relative; display: flex; justify-content: space-evenly; align-items: center; border-bottom: var(--line-width) solid var(--line-strong); }
+.flow-step i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+@media (forced-colors: active) { .flow-step i { background: CanvasText; forced-color-adjust: none; } .flow-step { border-bottom-color: CanvasText; } }
+@media (max-width: 640px) { .flow-track { display: none; } }
+.flow-stages summary { cursor: pointer; color: var(--text-muted); }
+.flow-stops { margin: var(--sp-2) var(--sp-0); padding-left: var(--sp-5); }
+/* The slow stage is ringed and marked with a symbol, never by colour alone. */
+.flow-stop.is-slow { font-weight: var(--fw-semibold); outline: var(--line-width) solid var(--line-strong); outline-offset: 2px; }
+.flow-panel p.flow-slow { min-height: 1.5em; }

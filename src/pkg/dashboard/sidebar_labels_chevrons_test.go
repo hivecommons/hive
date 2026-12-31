@@ -111,7 +111,7 @@ func TestSidebarChevronIsFirstChild(t *testing.T) {
 	// and down-when-expanded rotation, sized flush right so the gap to the
 	// icon is the tree rows' --oc-nav-item-gap.
 	for _, want := range []string{
-		".oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }",
+		".oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-grip-w) - var(--sp-7)); }",
 		".oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }",
 		"width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);",
 		"justify-content: flex-end;",

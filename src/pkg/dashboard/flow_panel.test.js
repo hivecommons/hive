@@ -154,6 +154,7 @@ const fakeNode = () => ({
   querySelector() { return fakeNode(); },
   appendChild() {},
   setAttribute(k, v) { this.attrs[k] = v; },
+  getAttribute(k) { return this.attrs[k]; },
   hasAttribute(k) { return k in this.attrs; },
 });
 
@@ -395,6 +396,27 @@ test('no comparative word on the card without a source', () => {
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
 
+test('the track has dots by the measured rate and none where none is measured (#28911)', () => {
+  assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
+  assert.equal(panel.dotsFor(null), 0);
+  assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
+  assert.deepEqual(panel.trackView(null), [0, 0, 0]);
+  assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
+});
+
+test('Working opens into its stages and rings the one holding the most (#28911)', () => {
+  const v = panel.stagesView(answer());
+  assert.deepEqual(v.stops.map(s => s.key + ':' + s.count), ['ready:3', 'working:9', 'ci:12', 'review:21', 'merging:4']);
+  assert.equal(v.slow, 'review');
+  assert.equal(v.line, 'Review is the slow step: 21 items sit there.');
+  assert.deepEqual(v.stops.filter(s => s.slow).map(s => s.key), ['review']);
+  const few = panel.stagesView(answer({ stages: { ready: 2, working: 1, ci: 2, review: 0, merging: 1 } }));
+  assert.equal(few.slow, '', 'fewer than 3 items anywhere: nothing is ringed');
+  assert.equal(few.line, '');
+  assert.deepEqual(panel.stagesView(null), { stops: [], slow: '', line: '' });
+  assert.match(panel.markup(), /<details class="flow-stages">/);
+});
+
 // The list Producing opens (#28989): where producers work now, per
 // repository, from GET /api/producers/repo-weights (#28991's contract). The
 // panel shows what the endpoint says and works out no share, reason or rank
@@ -565,6 +587,13 @@ test('what is not known for a filter is said, and never filled with the whole hi
   }
 });
 
+test('a narrowed card\u2019s track follows its filter, and its stages are the whole hive\u2019s alone (#28911)', () => {
+  assert.deepEqual(panel.trackDots(answer(), null), [3, 0, 5], 'no filter: the hive\u2019s rates');
+  assert.deepEqual(panel.trackDots(answer(), narrowed().view), [1, 0, 0], 'a filter: its own rates, never the hive\u2019s');
+  assert.deepEqual(panel.trackDots(answer(), narrowed({ produced: null, merged: null }).view), [0, 0, 0], 'not known for the filter: no dots');
+  assert.deepEqual(panel.trackDots(answer(), {}), [0, 0, 0], 'still being read: no dots either');
+});
+
 // The adjudicator's half of Details (hivecommons/hive#28825): the track
 // record of GET /api/adjudicator/track-record, the endpoint #28817 added.
 const adjAnswer = extra => Object.assign({
@@ -730,7 +759,7 @@ test('the adjudicator half is asked for on its own, at most once a minute', asyn
 });
 
 // The base branch's own failure (#28743): the sentence names the likely
-// cause when the hive knows it, the one button beside it starts a fix while
+// cause when the hive knows it, the button beside it starts a fix while
 // none is under way, and Details says which checks, since when and what is
 // being done about them.
 test('a red base branch: the sentence, the button and what Details says', () => {
@@ -769,9 +798,12 @@ test('a red base branch: the sentence, the button and what Details says', () => 
   const narrowed = panel.filtered(answer(), { view: { series: {}, say: { line: 'Review is the limit.', source: 'x' } }, produced: 2, open: 9, working: 4, merged: 1, queue: { change: 0 } }, { repo: 'acme/console' });
   assert.equal(narrowed.startFix, false);
 
-  // The button is the one action beside the sentence, and it is the
-  // owner's: the endpoint refuses anybody else.
+  // Two actions sit beside the sentence: this change's Start a fix and the
+  // Request upgrade button the upgrade half put there (#28888). Each is the
+  // owner's: the endpoints refuse anybody else.
   const beside = panel.markup().split('data-flow="say"')[1] || '';
   assert.match(beside, /data-flow-start-fix[^>]*>Start a fix</);
-  assert.equal((beside.split('<section')[0].match(/<button/g) || []).length, 1, 'exactly one button beside the sentence');
+  const actions = beside.split('<section')[0];
+  assert.match(actions, /data-flow-upgrade[^>]*>Request upgrade</);
+  assert.equal((actions.match(/<button/g) || []).length, 2, 'the fix and upgrade buttons beside the sentence, nothing else');
 });

@@ -574,9 +574,18 @@ that touches the workflow, the allow list or a scanned image's Dockerfile
 runs the same scan report-only, because a PR publishes no images and must
 not fail for debt it did not introduce.
 
-Coverage today is the `hive-hub` image, that finding's subject; the other
-published images still carry fixable findings and join the scan as each
-scans clean.
+Coverage today is `hive-hub` (that finding's subject), `hive-mx` and
+`hive-relays`; the other published images still carry fixable findings and
+join the scan as each scans clean. One finding on that path is not clearable
+by this repository alone: every Node-based image ships npm's bundled
+node-tar 7.5.22, whose HIGH CVEs are fixed only in tar 8.x — a major version
+no npm release ships (npm 12.2.3, the newest, still pins `^7.5.22`) and that
+`npm install` itself reaches when it extracts a third-party tarball, so it
+takes neither an ignore entry (reachable code, unlike the kubectl rule
+above) nor a package move. `hive`, `hive-contributor` and `hive-fakehub`
+join the scan only after npm moves and their remaining fixable debt (the
+`ws` pin, npm-bundled dependencies, `setuptools`, the yq/spektacular/gosec
+and litellm pins, apt/apk upgrades) is cleared by their own PRs.
 
 ## Third-party notices (NOTICE)
 
