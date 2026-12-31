@@ -29,8 +29,6 @@ const (
 	DefaultDailyTokens = 20000
 	// callTimeout bounds one model call.
 	callTimeout = 45 * time.Second
-	// maxTitleRunes cuts an item title given to the model.
-	maxTitleRunes = 200
 	// maxSentenceWords keeps sentences short.
 	maxSentenceWords = 25
 	// maxFieldRunes bounds each written field.
