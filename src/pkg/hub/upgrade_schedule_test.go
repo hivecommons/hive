@@ -328,6 +328,7 @@ func TestAutoUpgradeModeValidation(t *testing.T) {
 		{mode: AutoUpgradeModeInstant, wantValid: true, wantNorm: AutoUpgradeModeInstant},
 		{mode: AutoUpgradeModeDaily, wantValid: true, wantNorm: AutoUpgradeModeDaily},
 		{mode: AutoUpgradeModeWeekly, wantValid: true, wantNorm: AutoUpgradeModeWeekly},
+		{mode: AutoUpgradeModeInterval, wantValid: true, wantNorm: AutoUpgradeModeInterval},
 		{mode: "Daily", wantValid: false, wantNorm: AutoUpgradeModeInstant},
 		{mode: "Weekly", wantValid: false, wantNorm: AutoUpgradeModeInstant},
 		{mode: "hourly", wantValid: false, wantNorm: AutoUpgradeModeInstant},
@@ -389,6 +390,13 @@ func TestHandleToggleAutoUpgradeModePersistence(t *testing.T) {
 			body:       `{"auto_upgrade":true,"auto_upgrade_mode":"weekly"}`,
 			wantStatus: http.StatusOK,
 			wantMode:   AutoUpgradeModeWeekly,
+			wantOn:     true,
+		},
+		{
+			name:       "interval mode is accepted and stored",
+			body:       `{"auto_upgrade":true,"auto_upgrade_mode":"interval"}`,
+			wantStatus: http.StatusOK,
+			wantMode:   AutoUpgradeModeInterval,
 			wantOn:     true,
 		},
 		{
@@ -589,5 +597,47 @@ func TestShouldAutoUpgradeNowEmptyModeIsDaily(t *testing.T) {
 	now = mustET(t, 2026, time.July, 15, 13, 5)
 	if got := shouldAutoUpgradeNow("", "", now); !got.Allowed || got.FireDate != "2026-07-15" {
 		t.Errorf("empty mode in the window: %+v, want allowed with FireDate 2026-07-15", got)
+	}
+}
+
+// TestShouldAutoUpgradeNowInterval pins the interval mode's timing
+// (hivecommons/hive#28744): the gate is the time since the hive's last
+// automatic upgrade, not a calendar-day window, so whatever the clock says a
+// hive inside the minimum waits and one past it fires.
+func TestShouldAutoUpgradeNowInterval(t *testing.T) {
+	now := mustET(t, 2026, time.December, 30, 3, 0) // any hour, no window
+	t.Setenv("HIVE_UPGRADE_INTERVAL_HOURS", "")
+	cases := []struct {
+		name        string
+		lastAt      time.Time
+		wantAllowed bool
+		wantReason  string
+	}{
+		{"never upgraded", time.Time{}, true, "interval elapsed"},
+		{"inside the minimum", now.Add(-5 * time.Hour), false, "inside the minimum interval"},
+		{"exactly at the minimum", now.Add(-12 * time.Hour), true, "interval elapsed"},
+		{"past the minimum", now.Add(-13 * time.Hour), true, "interval elapsed"},
+	}
+	for _, c := range cases {
+		got := shouldAutoUpgradeNowSince(AutoUpgradeModeInterval, "", c.lastAt, now)
+		if got.Allowed != c.wantAllowed || !strings.Contains(got.Reason, c.wantReason) {
+			t.Errorf("%s: %+v, want allowed=%v reason containing %q", c.name, got, c.wantAllowed, c.wantReason)
+		}
+		if got.FireDate != "" {
+			t.Errorf("%s: FireDate = %q, want none — the gate is AutoUpgradeLastAt, not a fire date", c.name, got.FireDate)
+		}
+	}
+	// The minimum is tunable in hours, and a negative value disables it.
+	t.Setenv("HIVE_UPGRADE_INTERVAL_HOURS", "1")
+	if got := shouldAutoUpgradeNowSince(AutoUpgradeModeInterval, "", now.Add(-5*time.Hour), now); !got.Allowed {
+		t.Errorf("one-hour minimum: %+v, want a five-hour-old upgrade to be eligible", got)
+	}
+	t.Setenv("HIVE_UPGRADE_INTERVAL_HOURS", "-1")
+	if got := shouldAutoUpgradeNowSince(AutoUpgradeModeInterval, "", now.Add(-time.Minute), now); !got.Allowed {
+		t.Errorf("disabled minimum: %+v, want eligible at once", got)
+	}
+	// An interval hive is never staggered into the daily window's spread.
+	if got := autoUpgradeStaggerRemaining("hive-1", AutoUpgradeModeInterval, mustET(t, 2026, time.December, 30, 13, 30), 2*time.Hour); got != 0 {
+		t.Errorf("stagger = %v, want none: interval has no shared hour to stagger inside", got)
 	}
 }

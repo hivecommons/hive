@@ -142,6 +142,11 @@ github.com/hivecommons/hive/pkg/feedbackbundle
 github.com/hivecommons/hive/pkg/filelock
 github.com/hivecommons/hive/pkg/fixqueue
 github.com/hivecommons/hive/pkg/fleetreport
+# forge: the workflow lineage warnings (hivecommons/hive#28760) judge a
+# model's lineage assumptions through the adapters' own fact table
+# (forge.ReportsFact) and name the ingest forge kind, so adding a forge
+# capability cannot drift from what the dashboard warns about; no existing
+# seam reaches the adapters' fact table.
 # forge: ChangeFactsReader is the OPTIONAL seam the recommendation route reads a
 # change request's checks, commits and changed paths through, so the dashboard
 # never reads a forge itself and a forge without a reader refuses every
@@ -152,10 +157,11 @@ github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github
 github.com/hivecommons/hive/pkg/governor
 github.com/hivecommons/hive/pkg/hiveadvisor
-# hivenews: GET /api/news and GET /api/news/{year}/{month}/{day} serve the
-# editions the news publisher builds, dates and stores; a leaf importing no
-# dashboard code (pkg/atomicfile beside the standard library), and no
-# existing seam reaches it (hivecommons/hive#28901).
+# hivenews: GET /api/news, GET /api/news/{year}/{month}/{day} and the
+# search over every stored edition, GET /api/news/search, serve what the
+# news publisher builds, dates and stores; a leaf importing no dashboard
+# code (pkg/atomicfile beside the standard library), and no existing seam
+# reaches it (hivecommons/hive#28901, search hivecommons/hive#28899).
 github.com/hivecommons/hive/pkg/hivenews
 github.com/hivecommons/hive/pkg/hivestate
 # holdguard: dashboard releases record the reviewed head in the governor's shared hold-guard ledger (hivecommons/hive#20164).

@@ -30,6 +30,7 @@ import (
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/dashboard/viewlevel"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
@@ -321,6 +322,10 @@ type Server struct {
 	merged     *MergedLedger
 	mergedOnce sync.Once
 	flow       flowHistoryOnce
+	// flowUpgrade is the Flow panel's reading of the running build against
+	// its target, rebuilt at most once a minute (flow_upgrade.go,
+	// hivecommons/hive#28744).
+	flowUpgrade flowUpgradeCache
 	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger
@@ -2478,6 +2483,14 @@ func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
+	// The view level belongs to the signed-in account, not the browser
+	// (#28959). Its store and handlers live in pkg/dashboard/viewlevel so
+	// Server does not grow a field and a method per feature
+	// (shape_admission_test.go); the closure reads the account the same
+	// npsActor way the handlers-once-here did.
+	viewLevelActor := func(r *http.Request) string { login, _ := s.npsActor(r); return login }
+	s.mux.HandleFunc("GET /api/experience/tier", viewlevel.HandleGet(viewLevelActor))
+	s.mux.HandleFunc("PUT /api/experience/tier", viewlevel.HandlePut(viewLevelActor, experienceTiers))
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -3914,8 +3927,10 @@ func (s *Server) roleEnforcement(next http.Handler) http.Handler {
 			// "/api/contributors/...", letting a "read" viewer promote/revoke/delete
 			// contributors past this gate.
 			isContributeFlow := r.URL.Path == "/api/contribute" || strings.HasPrefix(r.URL.Path, "/api/contribute/")
-			// /api/stars is a personal view preference (api_stars.go), not hive state.
-			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && r.URL.Path != "/api/stars" {
+			// /api/stars and /api/experience/tier are personal view preferences
+			// (api_stars.go, viewlevel), not hive state.
+			isViewPreference := r.URL.Path == "/api/stars" || r.URL.Path == "/api/experience/tier"
+			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && !isViewPreference {
 				http.Error(w, `{"error":"your permissions on this hive are read-only, so changes are not allowed. Contact the owner of this hive to ask for write permissions."}`, http.StatusForbidden)
 				return
 			}

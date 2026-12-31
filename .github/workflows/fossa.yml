@@ -1,13 +1,18 @@
 name: FOSSA license scan
 
 on:
+  # Same release lines as static-security.yml and scorecard.yml: every
+  # maintained line, including the default branch v6 that publishes
+  # candidate/stable, gets the licence gate at PR time and on merge (#29051).
   push:
     branches:
       - v5
+      - v6
       - v7
   pull_request:
     branches:
       - v5
+      - v6
       - v7
   workflow_dispatch:
 

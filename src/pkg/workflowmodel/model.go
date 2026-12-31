@@ -88,6 +88,10 @@ type Metadata struct {
 	Name        string            `json:"name"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	Annotations map[string]string `json:"annotations,omitempty"`
+	// Lineage records where the model came from and what it assumes
+	// (#28760). Nil on every model that does not record one, so the JSON of
+	// an existing model does not change. The compiler never reads it.
+	Lineage *Lineage `json:"lineage,omitempty"`
 }
 
 // Spec is the model body: the process graph (states, transitions, guards,

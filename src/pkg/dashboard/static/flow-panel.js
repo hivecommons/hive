@@ -13,9 +13,12 @@
   'use strict';
 
   var API = '/api/config/governor/flow-balance';
+  var WEIGHTS_API = '/api/producers/repo-weights';
   var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max'];
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
+  var WEIGHTS_EVERY_MS = 60000; // the weights are learned over hours
+  var REPOS_SHOWN = 5; // #28989: the first five, then "and N more"
   var UNKNOWN = '–';
   var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
   var TURN_RESULT_MS = 300000; // how long the result of an approval stays
@@ -91,6 +94,40 @@
     return isNaN(at) ? UNKNOWN : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
+  // Pure: how long ago an ISO time was, in the panel's short words, measured
+  // from the answer's own generated_at so a test can pin it.
+  function ago(iso, now) {
+    var at = new Date(iso), from = new Date(now || Date.now());
+    if (isNaN(at.getTime()) || isNaN(from.getTime())) return UNKNOWN;
+    var mins = Math.round((from.getTime() - at.getTime()) / 60000);
+    if (mins < 0) return UNKNOWN;
+    if (mins < 60) return mins + ' min ago';
+    var hours = Math.round(mins / 60);
+    if (hours < 48) return hours + ' h ago';
+    return Math.round(hours / 24) + ' d ago';
+  }
+
+  // Pure: the Details line about the running build. Unknown is said as
+  // unknown, never as up to date (#28744).
+  function upgradeLine(u, now) {
+    if (!u) return '';
+    var line;
+    switch (u.state) {
+      case 'behind':
+        line = 'Running build is ' + num(u.commits_behind) + ' commits behind';
+        if (known(u.fixes_behind)) line += ', ' + u.fixes_behind + ' of them fixes';
+        line += '.';
+        break;
+      case 'up_to_date': line = 'Running build is up to date.'; break;
+      case 'paused': line = 'Upgrades are paused by the hub.'; break;
+      case 'upgrading': line = 'An upgrade of the hive is being applied.'; break;
+      case 'failed': line = 'The last upgrade failed, so the running build is still behind.'; break;
+      default: line = 'How far the running build is behind is not known.';
+    }
+    if (u.state === 'upgrading') return line;
+    return line + ' Last upgrade ' + (u.last_upgrade_at ? ago(u.last_upgrade_at, now) : 'is not known') + '.';
+  }
+
   // Pure: the merge target in words, "" with none.
   function range(t) {
     var low = t.merges_per_hour_min, high = t.merges_per_hour_max;
@@ -137,6 +174,82 @@
   // Pure: where a statement is from, and when it was read. Whatever says
   // too much, under, over or the limit goes through here.
   function sourceOf(source, at) { return source ? source + (at ? ' Read ' + when(at) + '.' : '') : ''; }
+
+  // Pure: a time window the server sends as minutes, in the panel's words:
+  // "45 minutes", "1 hour", "24 hours".
+  function spanWords(minutes) {
+    var m = Math.round(Number(minutes) || 0);
+    if (m > 0 && m % 60 === 0) { var h = m / 60; return h === 1 ? '1 hour' : h + ' hours'; }
+    return m === 1 ? '1 minute' : m + ' minutes';
+  }
+
+  // Pure: one input of a repository's weight, as a sentence with its source:
+  // the measure, the time it covers, the sample size, the record it is from
+  // and when it was worked out (#28911's rule). A figure the endpoint gives
+  // no source for says so; the panel makes none up.
+  function figureWords(f) {
+    if (!f) return '';
+    if (!f.record) return (f.measure || f.key || 'this figure') + ': source not given';
+    var words = f.measure + ': ' + (f.value != null ? num(f.value) + (f.unit ? ' ' + f.unit : '') : 'at ' + when(f.at));
+    if (f.window_minutes) words += ' over the last ' + spanWords(f.window_minutes);
+    if (f.samples != null) words += ', ' + f.samples + (f.samples === 1 ? ' sample' : ' samples');
+    return words + '. From ' + f.record + (f.as_of ? ', worked out at ' + when(f.as_of) : '') + '.';
+  }
+
+  // Pure: the source text of one repository's line. Every input is listed;
+  // with none, the panel says so rather than staying quiet, so a line with a
+  // reason never lacks source text (#28989).
+  function repoSource(r) {
+    var parts = ((r && r.inputs) || []).map(figureWords).filter(Boolean);
+    return parts.length ? parts.join(' ') : 'source not given';
+  }
+
+  // Pure: a share in words. A repository held back keeps a small one, and "0%"
+  // would read as paused.
+  function percent(share) { return share > 0 && share < 0.01 ? 'under 1%' : Math.round(share * 100) + '%'; }
+
+  // Pure: one repository's line for the list Producing opens (#28989): its
+  // name, its share in words, the endpoint's own reason, and the source
+  // behind it. The share is a share of the whole hive; when what was really
+  // opened in the last hour differs from the aim, the line says both. The
+  // panel works out no share, reason or rank of its own.
+  function repoLine(r, on) {
+    var share = '';
+    if (r && r.share != null) {
+      share = percent(r.share);
+      var opened = r.issues_opened_share;
+      if (on && opened != null && Math.round(opened * 100) !== Math.round(r.share * 100))
+        share = 'aims for ' + share + ', ' + percent(opened) + ' of the last hour\u2019s issues';
+    }
+    return { repo: (r && r.repo) || '', share: share, reason: (r && r.reason) || '', source: repoSource(r) };
+  }
+
+  // Pure: the texts of the list Producing opens (#28989). `a` is the last
+  // answer of GET /api/producers/repo-weights: undefined while it is being
+  // read, null when the hive gave none, the answer itself otherwise. The
+  // order is the endpoint's, a share of 0 is listed, and with one repository
+  // there is nothing to compare, so it does not open. `only` is the card's Repo
+  // choice (#28911): that line alone, its share still of the whole hive.
+  function reposView(a, only) {
+    var none = a == null, repos = none ? [] : a.repos || [], on = !none && a.state === 'on';
+    var lead;
+    if (none) lead = a === undefined ? 'Reading where producers work\u2026' : 'The hive has not said where producers work yet.';
+    else {
+      lead = a.message || '';
+      if (a.state === 'off') lead += ' The shares are what the weights would do.';
+      if (a.as_of) lead += ' Worked out at ' + when(a.as_of) + '.';
+    }
+    var shown = !only ? repos : repos.filter(function (r) { return r && String(r.repo).toLowerCase() === only.toLowerCase(); });
+    if (only && !none && !shown.length) lead += ' There is no line for ' + only.split('/').pop() + '.';
+    else if (only && shown.some(function (r) { return r.share != null; })) lead += ' The share is of the whole hive.';
+    return {
+      canOpen: none || repos.length > 1,
+      heading: 'Where producers work now',
+      lead: lead,
+      lines: shown.map(function (r) { return repoLine(r, on); }),
+      more: Math.max(0, shown.length - REPOS_SHOWN),
+    };
+  }
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -261,6 +374,7 @@
   // without the numbers gives dashes, never zeros.
   function view(d) {
     var flow = (d && d.flow) || {}, c = flow.control || {}, s = c.stages || {}, advice = c.advice || null, has = !!flow.control, target = c.targets_in_force || {};
+    var upgrade = c.upgrade || null;
     var opened = has ? c.by_producers + c.by_people + c.by_unknown : null;
     var open = has && known(d.open_issues) && known(d.open_prs) ? d.open_issues + d.open_prs : null;
     var merged = has ? c.merged_hour : null;
@@ -295,11 +409,51 @@
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
+        upgradeLine(upgrade, d && d.generated_at),
       ].filter(Boolean),
+      requestUpgrade: !!(upgrade && upgrade.request),
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
     };
+  }
+
+  // Pure: how many dots ride a step. One for each 5 items an hour, from 1 to
+  // 8, none at 0 or when the rate is not known. A drawing size only.
+  function dotsFor(rate) { return known(rate) && rate > 0 ? Math.min(8, Math.max(1, Math.ceil(rate / 5))) : 0; }
+
+  // Pure: the track under the four figures. The three steps run Producing to
+  // Open, Open to Working, Working to Merging. The hive measures the items an
+  // hour only where it records them (opened and merged); a step without a
+  // measured rate has no dots. No stage time is known yet, so the dots stand
+  // still and evenly spaced (#28911).
+  function trackView(d) {
+    var c = d && d.flow && d.flow.control;
+    if (!c) return [0, 0, 0];
+    return [dotsFor(c.by_producers + c.by_people + c.by_unknown), 0, dotsFor(c.merged_hour)];
+  }
+
+  // Pure: the dots a narrowed card shows. `answer` is the filtered view while
+  // a choice narrows the card ({} while its numbers are still being read) and
+  // null otherwise: the filter's rates drive the steps then, never the whole
+  // hive's, and a rate the record does not know leaves its step empty (#28911).
+  function trackDots(d, answer) {
+    return answer ? [dotsFor(answer.produced), 0, dotsFor(answer.merged)] : trackView(d);
+  }
+
+  // Pure: the stops Working opens into, in the order work goes through them.
+  // Counts are the rows the hive can move at each stage now.
+  var STOPS = [['ready', 'Ready for a worker'], ['working', 'Being worked on'], ['ci', 'CI'], ['review', 'Review'], ['merging', 'Merging']];
+  var SLOW_MIN = 3; // a stage must hold at least this many items to be the slow one
+  function stagesView(d) {
+    var s = d && d.flow && d.flow.control && d.flow.control.stages;
+    if (!s) return { stops: [], slow: '', line: '' };
+    var stops = STOPS.map(function (x) { return { key: x[0], label: x[1], count: Number(s[x[0]]) || 0, slow: false }; });
+    // No stage times are measured yet, so the slow stage is the one holding the most (first on a tie).
+    var slow = null;
+    stops.forEach(function (st) { if (st.count >= SLOW_MIN && (!slow || st.count > slow.count)) slow = st; });
+    if (slow) slow.slow = true;
+    return { stops: stops, slow: slow ? slow.key : '', line: slow ? slow.label + ' is the slow step: ' + slow.count + ' items sit there.' : '' };
   }
 
   // Pure: what the card is narrowed to, in words; '' for all of it.
@@ -528,10 +682,10 @@
     };
   }
 
-  function number(title, name, tip) {
+  function number(title, name, tip, open) {
     // The queue history's words stand under the Open number, whose count they
     // are about (#28908 made Working the in-work count).
-    return '<div title="' + tip + '"><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
+    return '<div title="' + tip + '"' + (open ? ' data-flow-open="' + open + '" role="button" tabindex="0" aria-expanded="false"' : '') + '><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
@@ -544,17 +698,22 @@
       + filterBox('for', 'For', 'End users: opened by a person Customers tags end-user, or a change that closes such an issue') + filterBox('author', 'Author', 'Hive: opened by the hive\u2019s own agents, also under a person\u2019s account')
       + '<div class="flow-shown"><span role="status" data-flow-showing></span> <button type="button" class="hv-btn btn-secondary btn-sm" data-flow-all hidden>Show all</button></div>'
       + '</div><div class="flow-numbers">'
-      + number('Producing', 'produced', 'Issues opened in the last hour')
+      + number('Producing', 'produced', 'Issues opened in the last hour. Opens where producers work now, per repository', 'producing')
       // In the order work goes through the hive.
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
       + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
       + number('Merging', 'merged', 'Changes merged in the last hour')
-      + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '</div><div class="flow-track" data-flow-track aria-hidden="true">' + [0, 1, 2].map(function (i) { return '<span class="flow-step" data-flow-step="' + i + '"></span>'; }).join('') + '</div>'
+      // The list Producing opens (#28989): closed until the figure is clicked.
+      + '<div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '<button type="button" class="hv-btn btn-primary btn-sm flow-upgrade" data-flow-upgrade hidden title="Ask for one upgrade of the hive itself. It restarts when the upgrade lands">Request upgrade</button>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
       + '<ul class="flow-turn-list" data-turn-list tabindex="0"></ul></section>'
-      + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div>'
+      + '<details class="flow-details"><summary>Details</summary>'
+      + '<details class="flow-stages"><summary>Stages of Working</summary><ol class="flow-stops" data-flow-stops></ol><p class="flow-slow" data-flow-slow></p></details>'
+      + '<div data-flow-details></div>'
       + '<h4 class="flow-title">Where the open work stands, by hour</h4><p class="flow-spot" role="status" data-flow-spot></p><div class="flow-bands-box" data-flow-bands></div>'
       + '<ul class="flow-legend" data-flow-legend></ul><details class="flow-data"><summary>Show as a table</summary><div class="flow-table" tabindex="0" data-flow-table></div></details>'
       + '<form class="flow-form" novalidate>'
@@ -589,6 +748,25 @@
     }).then(function () { state.busy = false; });
   }
   function say(card, text) { card._flow.said = text; note(card); }
+
+  // The one button: asks the hive's existing upgrade endpoint for one upgrade
+  // of the hive itself. It shows only when the hive says it may (#28744).
+  function requestUpgrade(card) {
+    var state = card._flow;
+    if (state.busy) return;
+    state.busy = true;
+    say(card, 'Requesting the upgrade…');
+    fetch('/api/self-upgrade', { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        say(card, 'Requested. The hive restarts when the upgrade lands, and the numbers settle within 20 minutes.');
+        state.requested = true;
+      });
+    }).catch(function (err) {
+      say(card, 'Not requested: ' + err.message);
+      card.querySelector('details').open = true;
+    }).then(function () { state.busy = false; });
+  }
   function note(card) {
     var st = card._flow;
     setText(card.querySelector('[data-flow-note]'), st.said || (st.owner ? 'An empty box uses the default it shows.' : 'Only the owner can change this.'));
@@ -715,6 +893,108 @@
     root.hamFilter('q', refs.join(' '));
   }
 
+  // The list Producing opens (#28989). Read-only: no switch, no box, no
+  // button in it changes a weight. It is read again only while it is open,
+  // riding the page's own refresh, and a refresh changes its texts only,
+  // never whether it is open.
+  function renderRepos(card) {
+    var st = card._flow, el = card.querySelector('[data-flow-repos]'), tile = card.querySelector('[data-flow-open]');
+    if (!el || !tile) return;
+    var v = reposView(st.weights, st.filter.repo);
+    // One repository is nothing to compare: what is open closes, and the
+    // figure does not open again.
+    if (st.producingOpen && st.weights && (st.weights.repos || []).length < 2) st.producingOpen = false;
+    el.hidden = !st.producingOpen;
+    tile.setAttribute('aria-expanded', st.producingOpen ? 'true' : 'false');
+    tile.classList.toggle('flow-openable', v.canOpen);
+    tile.title = v.canOpen ? 'Issues opened in the last hour. Opens where producers work now, per repository' : 'Issues opened in the last hour. One repository is nothing to compare';
+    if (!st.producingOpen) { st.reposKey = ''; return; }
+    var key = JSON.stringify(v) + (st.reposMore ? '+' : '-');
+    if (st.reposKey === key) return;
+    st.reposKey = key;
+    el.textContent = '';
+    var head = document.createElement('p');
+    head.className = 'flow-repos-head';
+    head.textContent = v.heading;
+    el.appendChild(head);
+    if (v.lead) {
+      var lead = document.createElement('p');
+      lead.className = 'flow-repos-lead';
+      lead.textContent = v.lead;
+      el.appendChild(lead);
+    }
+    var list = document.createElement('ol');
+    v.lines.slice(0, st.reposMore ? v.lines.length : REPOS_SHOWN).forEach(function (line) {
+      var li = document.createElement('li');
+      // The source is in the hover and as text, so it is also there on a
+      // phone and with a keyboard.
+      li.title = line.source;
+      var main = document.createElement('p');
+      main.className = 'flow-repo-line';
+      var repo = document.createElement('strong');
+      repo.textContent = line.repo;
+      main.appendChild(repo);
+      main.appendChild(document.createTextNode((line.share ? ' ' + line.share : '') + (line.reason ? ' \u00b7 ' + line.reason : '')));
+      // Folded: four or five figures for each repository are hard to scan.
+      var source = document.createElement('details'), name = document.createElement('summary'), text = document.createElement('p');
+      source.className = 'flow-repo-source';
+      name.textContent = 'How we know';
+      text.textContent = line.source;
+      source.appendChild(name);
+      source.appendChild(text);
+      source.open = !!st.reposSource[line.repo];
+      source.addEventListener('toggle', function () { st.reposSource[line.repo] = source.open; });
+      li.appendChild(main);
+      li.appendChild(source);
+      list.appendChild(li);
+    });
+    el.appendChild(list);
+    if (v.more > 0) {
+      var more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'flow-notmoving-part';
+      more.setAttribute('data-flow-more', '');
+      more.setAttribute('aria-expanded', st.reposMore ? 'true' : 'false');
+      more.textContent = st.reposMore ? 'Show fewer' : 'and ' + v.more + ' more';
+      more.addEventListener('click', function () {
+        card._flow.reposMore = !card._flow.reposMore;
+        renderRepos(card);
+      });
+      el.appendChild(more);
+    }
+  }
+
+  // Reads the weights endpoint, one request at a time. The answer is kept
+  // while the list is closed, so opening it again shows the last one at once.
+  function fetchWeights(card) {
+    var st = card._flow;
+    if (st.weightsBusy || Date.now() - st.weightsAt < WEIGHTS_EVERY_MS) return;
+    st.weightsBusy = true;
+    st.weightsAt = Date.now();
+    fetch(WEIGHTS_API).then(function (r) {
+      if (!r.ok) throw new Error('the hive answered ' + r.status);
+      return r.json();
+    }).then(function (a) {
+      st.weights = a && Array.isArray(a.repos) ? a : null;
+    }).catch(function () {
+      st.weights = null;
+    }).then(function () {
+      st.weightsBusy = false;
+      renderRepos(card);
+    });
+  }
+
+  function toggleProducing(card) {
+    var st = card._flow;
+    if (st.producingOpen) st.producingOpen = false;
+    else {
+      if (!reposView(st.weights).canOpen) return;
+      st.producingOpen = true;
+      fetchWeights(card);
+    }
+    renderRepos(card);
+  }
+
   // The adjudicator's half is asked for on its own, at most once a minute
   // while the card is on the page: the stage tracker's answers say nothing
   // about it. An answer the hive could not read is shown as that; a request
@@ -809,10 +1089,17 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, reposMore: false, requested: false, reposKey: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
+    });
+    var openTile = card.querySelector('[data-flow-open]');
+    openTile.addEventListener('click', function () { toggleProducing(card); });
+    openTile.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      toggleProducing(card);
     });
     listenBands(card);
     card.querySelectorAll('[data-flow-filter]').forEach(function (el) {
@@ -854,6 +1141,9 @@
     card.querySelector('[data-flow-since]').addEventListener('click', function () {
       // The hive refuses a start in its own future, and the clocks may differ.
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
+    });
+    card.querySelector('[data-flow-upgrade]').addEventListener('click', function () {
+      requestUpgrade(card);
     });
   }
 
@@ -993,6 +1283,29 @@
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = short ? NO_HISTORY : series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
+    // The track follows the card's choice: the filter's rates when one
+    // narrows it, the hive's otherwise (#28911).
+    var dots = trackDots(d, isFiltered(st.filter) ? (st.answer && st.answer.view) || {} : null);
+    dots.forEach(function (n, i) {
+      var step = card.querySelector('[data-flow-step="' + i + '"]');
+      if (step.getAttribute('data-dots') === String(n)) return;
+      step.setAttribute('data-dots', String(n));
+      step.innerHTML = new Array(n + 1).join('<i></i>');
+    });
+    // The stages are counted only for the whole hive; a narrowed card's own
+    // sentence names the stage that holds the most there.
+    var sv = isFiltered(st.filter) ? { stops: [], slow: '', line: '' } : stagesView(d), stops = card.querySelector('[data-flow-stops]'), key = JSON.stringify(sv.stops);
+    if (st.stops !== key) {
+      st.stops = key;
+      stops.textContent = '';
+      sv.stops.forEach(function (stop) {
+        var li = document.createElement('li');
+        li.className = stop.slow ? 'flow-stop is-slow' : 'flow-stop';
+        li.textContent = (stop.slow ? '\u25CE ' : '') + stop.label + ': ' + stop.count;
+        stops.appendChild(li);
+      });
+    }
+    setText(card.querySelector('[data-flow-slow]'), sv.line);
     if (v.queue || isFiltered(st.filter)) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
@@ -1020,11 +1333,15 @@
         details.appendChild(p);
       });
     }
+    var upgradeBtn = card.querySelector('[data-flow-upgrade]');
+    if (upgradeBtn) upgradeBtn.hidden = !v.requestUpgrade || !!st.requested;
     var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
     st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
+    // The Request upgrade button is the panel's own ask: only the owner may press it.
+    if (upgradeBtn) upgradeBtn.disabled = !st.owner;
     if (v.turn) drawTurn(card, v.turn);
     // The boxes follow the hive until somebody types in them. An answer built
     // before a save still has the old targets, so the saved ones stand until
@@ -1045,12 +1362,16 @@
       var mode = (st.enabled === undefined ? v.enabled : st.enabled) ? 'advise' : 'off';
       card.querySelectorAll('[name="flow-mode"]').forEach(function (el) { if (el.checked !== (el.value === mode)) el.checked = el.value === mode; });
     }
+    // The list under Producing follows the same answers. While it is open it
+    // is read again; closed, nothing about it moves.
+    if (st.producingOpen) fetchWeights(card);
+    renderRepos(card);
     adjRefresh(card);
     adjDraw(card);
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackView: trackView, trackDots: trackDots, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

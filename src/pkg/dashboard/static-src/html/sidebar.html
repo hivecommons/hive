@@ -8,6 +8,12 @@
         <div class="oc-logo-sub">GATEWAY DASHBOARD</div>
       </div>
     </div>
+    <!-- Which view the menu shows (js/nav-menu.js); its height is kept free so
+         the menu does not move when the text arrives. -->
+    <div class="oc-nav-view" id="oc-nav-view" role="status">
+      <span id="oc-nav-view-text"></span>
+      <button type="button" class="oc-nav-view-action" id="oc-nav-view-action" data-ux-tier="beginner" hidden></button>
+    </div>
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>

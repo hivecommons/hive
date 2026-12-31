@@ -20,6 +20,14 @@ html.xp-tier-intermediate [data-ux-tier="advanced"] {
   display: none !important;
 }
 
+/* An arrow the view does not offer keeps its place in the menu row, so an
+   entry starts at the same edge with or without one (hivecommons/hive#28959). */
+html .oc-nav-row > .oc-nav-disclosure.xp-control-hidden,
+html.xp-tier-beginner .oc-nav-row > .oc-nav-disclosure {
+  display: inline-flex !important;
+  visibility: hidden;
+}
+
 /* The experience chip starts hidden until a status frame resolves a layer. */
 [id="oc-xp-tier"][hidden] {
   display: none !important;

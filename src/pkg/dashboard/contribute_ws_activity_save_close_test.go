@@ -52,3 +52,47 @@ func TestCloseWaitsForInFlightActivitySave(t *testing.T) {
 		t.Fatalf("activity feed not persisted after Close: %v", err)
 	}
 }
+
+// A feed entry appended AFTER Close has drained the saves must not spawn a
+// further detached save. The disconnect release writes a relay's "left" row
+// while the read loops unwind, and a teardown that closes the hub before
+// waiting those handlers out drains first — so the late append used to Add(1)
+// and launch a save nobody waits for, racing the very t.TempDir removal the
+// drain exists to protect (the residual window of #28096). It now saves on
+// the caller's goroutine, which the handler drain does cover.
+//
+// The race is made deterministic the same way as above: activitySaveMu is
+// held across the append. A detached save would let addActivity return at
+// once with the write parked; the synchronous save cannot return until the
+// lock is released.
+func TestActivitySaveAfterCloseRunsOnTheCaller(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", filepath.Join(root, "contributors"))
+	hub := NewContributeWSHub(slog.Default(), nil)
+	hub.asyncActivitySave = true
+	hub.persistActivity = true
+	hub.Close()
+
+	hub.activitySaveMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		hub.addActivity("bee2", "left", "fix", "claude", "opus", "", "", "")
+	}()
+	select {
+	case <-done:
+		hub.activitySaveMu.Unlock()
+		t.Fatal("addActivity returned while its save was still parked: the late entry spawned a detached save nobody waits for")
+	case <-time.After(100 * time.Millisecond):
+		// The append is inside the synchronous save, as it must be.
+	}
+	hub.activitySaveMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("synchronous activity save did not finish")
+	}
+	if _, err := os.Stat(hub.activityPath()); err != nil {
+		t.Fatalf("activity feed not persisted after Close: %v", err)
+	}
+}

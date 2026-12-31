@@ -245,6 +245,8 @@ The **Hub settings** block at the bottom of the tab sets explicit task acceptanc
 
 ## Appearance
 
+**Menu view** at the top of the tab is your own view level (Beginner, Intermediate, Advanced): how many sections the left menu and the dashboard show you. It applies at once and is kept with your account, so every browser you sign in with shows the same menu.
+
 **Settings → Appearance** sets the dashboard's look, stored under `dashboard.theme_overrides`: a background image (URL, opacity, position, size, attachment), the UI and monospace fonts, CSS token overrides, light-mode token overrides and custom CSS. See [Appearance themes](dashboard.md#appearance-themes).
 
 ## Skins
