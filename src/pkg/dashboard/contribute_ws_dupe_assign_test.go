@@ -88,10 +88,12 @@ func TestDupeAssign_ConcurrentSelectTaskSingleIssue(t *testing.T) {
 
 		assigned := 0
 		var assignedTo string
+		winner := -1
 		for idx, r := range results {
 			if r != nil && r.Type == "task_assign" {
 				assigned++
 				assignedTo = []string{"ct-a", "ct-b"}[idx]
+				winner = idx
 				if r.Number != 48 {
 					t.Fatalf("round %d: unexpected issue number %d", round, r.Number)
 				}
@@ -107,6 +109,12 @@ func TestDupeAssign_ConcurrentSelectTaskSingleIssue(t *testing.T) {
 		if !active["projectbluefin/fsdk-containers#48"] {
 			t.Fatalf("round %d: winner did not register the issue as active — the in-flight guard is not authoritative", round)
 		}
+
+		// Release the winner's lease before the next round, as task_complete /
+		// task_failed would (#29086): a live lease now holds its item against
+		// the holder's own next ask too, so a round that left it standing would
+		// correctly hand every later round nothing at all.
+		hub.revokeLease([]string{"c-a", "c-b"}[winner], results[winner].TaskID)
 	}
 }
 
