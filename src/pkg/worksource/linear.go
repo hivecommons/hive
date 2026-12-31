@@ -19,12 +19,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prosefilter"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // defaultLinearBaseURL is Linear's single GraphQL endpoint.
@@ -33,9 +35,11 @@ const defaultLinearBaseURL = "https://api.linear.app/graphql"
 // defaultLinearStates is used when a team's States list is empty.
 var defaultLinearStates = []string{"Todo", "In Progress", "Backlog"}
 
-// defaultLinearHoldLabels mirrors the GitHub hold-label defaults without
-// reading the mutable github.HoldLabels slice during Linear tests.
-var defaultLinearHoldLabels = []string{"hold", "on-hold", "hold/review"}
+// defaultLinearHoldLabels is a private copy of the owner's merge-hold set
+// (stagelabels.MergeHoldLabels), so Linear and GitHub hold gating cannot
+// drift and a test that mutates the owner's slice cannot leak into Linear
+// tests (hivecommons/hive#29240).
+var defaultLinearHoldLabels = slices.Clone(stagelabels.MergeHoldLabels)
 
 // LinearTeamConfig maps one Linear team to the GitHub repo its agents clone.
 type LinearTeamConfig struct {
@@ -562,7 +566,7 @@ func (s *LinearSource) designIssueLabels(ctx context.Context, ref Ref) (string, 
 
 func linearHasHoldLabel(label string, extraHoldLabels []string) bool {
 	lower := strings.ToLower(label)
-	for _, sub := range append(append([]string{}, defaultLinearHoldLabels...), extraHoldLabels...) {
+	for _, sub := range slices.Concat(defaultLinearHoldLabels, extraHoldLabels) {
 		sub = strings.ToLower(strings.TrimSpace(sub))
 		if sub != "" && strings.Contains(lower, sub) {
 			return true

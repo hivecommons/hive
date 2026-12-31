@@ -50,7 +50,10 @@ var (
 	prHumanGateLabels         = []string{"needs-human", prNeedsDecisionLabel, "needs-decision", "2-discussing"}
 	issueBandOrder            = []string{"ready", "in-progress", "agent-filed", "waiting", "done"}
 	prBandOrder               = []string{"waiting", "eligible", "blocked", "in-review", "open", "draft"}
-	holdLabelSpellings        = []string{"hold", "on-hold", "hold/review"}
+	// holdLabelSpellings is a private copy of the owner's merge-hold set so
+	// a test that mutates stagelabels.MergeHoldLabels cannot leak into band
+	// classification; it is never re-spelled here (hivecommons/hive#29240).
+	holdLabelSpellings = slices.Clone(stagelabels.MergeHoldLabels)
 )
 
 // issueLabelChips names the label that put an issue in the waiting band, in
