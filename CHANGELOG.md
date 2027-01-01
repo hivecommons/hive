@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.528.5)
+
+### Fixed
+
+- A maintainer's PR held under `maintainer_policy: ask` with `adoption.ask_wait: "0"` no longer sits pinned to an offline relay with no clock: the question waits without a deadline only while the author's relay is connected, an offline or push-held relay gets the offline wait (`adoption.after_offline`), and the tracker row shows that takeover countdown ([#29304](https://github.com/hivecommons/hive/issues/29304)).
+- The Forager launch setting now explains that the installer skips pre-releases, including those that carry forager-web ([#29325](https://github.com/hivecommons/hive/issues/29325)).
+
 ## 2027-01-01 (v6.528.4)
 
 ### Changed
