@@ -652,9 +652,14 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 		// Observe (never alter) the body of an untrusted issue/pull/comment
 		// read so the host can taint the consuming session (#24004). The
 		// wrapper relays every byte unchanged and hands the host a bounded
-		// prefix once the body has been read.
+		// prefix once the body has been read. A GitHub GraphQL query is the
+		// same read over another transport (#29307): graphQLBody is set only
+		// when this handler parsed the document, and mutation responses stay
+		// out of the class.
+		untrustedGraphQLRead := graphQLBody != nil && (host == "" || IsGitHubHost(host)) &&
+			isUntrustedBodyGraphQLRead(req.Method, req.URL.Path, graphQLMutation)
 		if p.responseBodyTaint != nil && agentName != internalCallerName &&
-			resp.StatusCode == http.StatusOK && isUntrustedBodyRESTRead(req.Method, req.URL.Path) {
+			resp.StatusCode == http.StatusOK && (isUntrustedBodyRESTRead(req.Method, req.URL.Path) || untrustedGraphQLRead) {
 			resp.Body = responseBodyTaintRead(resp.Body, agentName, req.URL.Path, resp.Header.Get("Content-Encoding"), p.responseBodyTaint)
 		}
 
