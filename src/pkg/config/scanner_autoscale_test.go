@@ -26,8 +26,8 @@ func TestScannerAutoscaleDefaultsAndOff(t *testing.T) {
 	if a.EffectiveCooldown() != DefaultScannerAutoscaleCooldown || a.EffectiveScaleUpCycles() != DefaultScannerAutoscaleScaleUpCycles || a.EffectiveScaleDownCycles() != DefaultScannerAutoscaleScaleDownCycles {
 		t.Fatalf("cycle defaults wrong: %+v", a)
 	}
-	a.Max = MaxAgentReplicas + 3
-	if a.EffectiveMax() != MaxAgentReplicas {
+	a.Max = DefaultMaxAgentReplicas + 3
+	if a.EffectiveMax() != DefaultMaxAgentReplicas {
 		t.Fatalf("max not capped: %d", a.EffectiveMax())
 	}
 	a.Cooldown = "90s"
@@ -44,7 +44,7 @@ func TestScannerAutoscaleValidate(t *testing.T) {
 	}{
 		{"disabled anything goes", ScannerAutoscaleConfig{Min: 9, Max: 1}, ""},
 		{"min above max", ScannerAutoscaleConfig{Enabled: true, Min: 3, Max: 2}, "min 3 is greater than max 2"},
-		{"max above cap", ScannerAutoscaleConfig{Enabled: true, Max: MaxAgentReplicas + 1}, "exceeds the replica cap"},
+		{"max above cap", ScannerAutoscaleConfig{Enabled: true, Max: DefaultMaxAgentReplicas + 1}, "exceeds the replica cap"},
 		{"bad cooldown", ScannerAutoscaleConfig{Enabled: true, Cooldown: "soon"}, "cooldown"},
 		{"ok", ScannerAutoscaleConfig{Enabled: true, Min: 1, Max: 4, Cooldown: "5m"}, ""},
 	}

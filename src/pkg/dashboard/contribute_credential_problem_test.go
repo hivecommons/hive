@@ -30,7 +30,7 @@ func TestBlockedVerdictContributorCredential_Classifier(t *testing.T) {
 		"the organization forbids fine-grained personal access tokens with no expiry",
 	}
 	for _, reason := range contributor {
-		if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason); !ok || v != completionVerdictIdle {
+		if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason, ""); !ok || v != completionVerdictIdle {
 			t.Errorf("a contributor-credential reason must demote blocked to idle, got (%q, %v) for %q", v, ok, reason)
 		}
 	}
@@ -43,7 +43,7 @@ func TestBlockedVerdictContributorCredential_Classifier(t *testing.T) {
 		"the e2e path to the fixture was rejected by the test harness",
 	}
 	for _, reason := range issueScoped {
-		if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason); ok || v != completionVerdictBlocked {
+		if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason, ""); ok || v != completionVerdictBlocked {
 			t.Errorf("an issue-scoped reason must keep blocked, got (%q, %v) for %q", v, ok, reason)
 		}
 	}

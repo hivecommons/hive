@@ -11,6 +11,12 @@ func obs(now time.Time, budget bool, headroom float64) map[string]Observation {
 	return map[string]Observation{"reviewer": {Now: now, BudgetExceeded: budget, HeadroomPct: headroom}}
 }
 
+// obsDown is obs with the agent-liveness guard set: the provider guards are
+// quiet and only the lane's native fleet is unavailable (#29386).
+func obsDown(now time.Time, agentsDown bool) map[string]Observation {
+	return map[string]Observation{"reviewer": {Now: now, HeadroomPct: 80, AgentsDown: agentsDown}}
+}
+
 // TestDegraded mirrors autoscale.ProviderGuard: the budget latch fires
 // first, a headroom below the floor fires second, unknown headroom never
 // fires, and a healthy reading never fires.
@@ -210,5 +216,68 @@ func TestZeroNowLeavesSinceZero(t *testing.T) {
 	m.Observe(obs(time.Time{}, true, 80))
 	if s := m.Observe(obs(time.Time{}, true, 80))[0]; s.State != StateDegraded || !s.Since.IsZero() {
 		t.Fatalf("zero-time latch = %+v, want degraded with zero since", s)
+	}
+}
+
+// TestUnavailable is the widened predicate (#29386): the provider guards
+// fire as Degraded does, the agent-liveness guard fires under its own
+// reason, both quiet is not unavailable, and a lane that is both
+// spent-limited and agent-down names the provider reason — the one the
+// operator can act on from the provider's console.
+func TestUnavailable(t *testing.T) {
+	cases := []struct {
+		name       string
+		o          Observation
+		want       bool
+		wantReason string
+	}{
+		{"provider budget", Observation{BudgetExceeded: true, HeadroomPct: 80}, true, ReasonProviderBudget},
+		{"provider headroom", Observation{HeadroomPct: 5}, true, ReasonProviderHeadroom},
+		{"agents down", Observation{HeadroomPct: 80, AgentsDown: true}, true, ReasonAgentsDown},
+		{"healthy", Observation{HeadroomPct: 80}, false, ""},
+		{"budget wins over agents down", Observation{BudgetExceeded: true, AgentsDown: true}, true, ReasonProviderBudget},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, reason := Unavailable(tc.o)
+			if got != tc.want || reason != tc.wantReason {
+				t.Fatalf("Unavailable(%+v) = (%v, %q), want (%v, %q)", tc.o, got, reason, tc.want, tc.wantReason)
+			}
+		})
+	}
+}
+
+// TestAgentsDownLatchesAndRecovers: the agent-liveness guard latches through
+// the same two-cycle hysteresis the provider guards use — one down cycle is
+// a blip (an agent restarting reads stopped for a cycle), two consecutive
+// ones latch under ReasonAgentsDown, and two clean cycles recover it.
+func TestAgentsDownLatchesAndRecovers(t *testing.T) {
+	m := NewMonitor()
+	if s := m.Observe(obsDown(base, true))[0]; s.State != StateHealthy {
+		t.Fatalf("first agents-down observation latched: %+v", s)
+	}
+	got := m.Observe(obsDown(base.Add(time.Minute), true))[0]
+	if got.State != StateDegraded || got.Reason != ReasonAgentsDown {
+		t.Fatalf("second agents-down observation did not latch: %+v", got)
+	}
+	// One healthy cycle: still degraded.
+	if s := m.Observe(obsDown(base.Add(2*time.Minute), false))[0]; s.State != StateDegraded {
+		t.Fatalf("single fleet-back observation unlatched the lane: %+v", s)
+	}
+	if s := m.Observe(obsDown(base.Add(3*time.Minute), false))[0]; s.State != StateHealthy || s.Reason != "" {
+		t.Fatalf("second fleet-back observation did not recover: %+v", s)
+	}
+}
+
+// TestAgentsDownReasonFollowsTheFiringGuard: while latched agents-down, a
+// provider guard that starts firing takes over the reason, and when it
+// clears the lane stays degraded only while the fleet is still down.
+func TestAgentsDownReasonFollowsTheFiringGuard(t *testing.T) {
+	m := NewMonitor()
+	m.Observe(obsDown(base, true))
+	m.Observe(obsDown(base.Add(time.Minute), true)) // latched: agents-down
+	got := m.Observe(obs(base.Add(2*time.Minute), true, 80))[0]
+	if got.State != StateDegraded || got.Reason != ReasonProviderBudget {
+		t.Fatalf("latched reason = %q, want the provider guard that started firing", got.Reason)
 	}
 }

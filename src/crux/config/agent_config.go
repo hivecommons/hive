@@ -9,13 +9,21 @@ import (
 // the backend allow/deny list, provider status, the tool-approval desk, the
 // credential-free sandbox and the re-entrant turn model. Config embeds it
 // with `yaml:",inline"`, so every key keeps its historical top-level
-// position (`agents:`, `backends:`, `providers:`, `tool_approval:`,
-// `agent_sandbox:`, `turn:`) and existing hive.yaml files parse
+// position (`agents:`, `max_agent_replicas:`, `backends:`, `providers:`,
+// `tool_approval:`, `agent_sandbox:`, `turn:`) and existing hive.yaml files parse
 // identically; the struct exists so the runtime's configuration can be
 // named, documented and eventually handed to Crux as one value. Governor-
 // nested runtime keys live in AgentRuntimeGovernorConfig.
 type AgentRuntimeConfig struct {
 	Agents map[string]AgentConfig `yaml:"agents"`
+	// MaxAgentReplicas is the fleet-wide ceiling on any one agent's replicas
+	// (top-level max_agent_replicas). Every agents.<name>.replicas, review
+	// head replicas and autoscale band is validated and clamped against it;
+	// pkg/config's Config.MaxAgentReplicasCap resolves it (zero or negative
+	// means the default cap, so an existing config that says nothing keeps
+	// the historical ceiling). The cluster autoscales nodes; this knob is the
+	// operator's choice of how far the hive itself may fan out one lane.
+	MaxAgentReplicas int `yaml:"max_agent_replicas,omitempty" json:"max_agent_replicas,omitempty"`
 	// AgentsGitHubAPIHourlyCap is the fleet default for per-agent GitHub API
 	// reads through the proxy. It is encoded under agents.github_api_hourly_cap
 	// by Config's YAML hooks so existing agent-name keys remain unchanged.

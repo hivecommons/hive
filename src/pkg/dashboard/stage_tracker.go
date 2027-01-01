@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/actortrail"
 	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -447,6 +448,10 @@ type StageTrackerItem struct {
 	// (hivecommons/hive#28600). Not serialized: it is this build's
 	// configuration, not the row's.
 	trainsDisabled bool
+	// hardSuppressLabels records the owner-configured hard-suppress label
+	// buckets for this build so row-level human-gate checks honour Settings ->
+	// Labels overrides without re-reading server config. Not serialized.
+	hardSuppressLabels config.HardSuppressLabelsConfig
 	// ReasonHead is the commit the stage pass read Reason on
 	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
 	// it survives the payload's JSON round-trip, so the rework lanes that
@@ -1810,28 +1815,6 @@ func stageTrackerFallsTo(d stagelabels.Definition) []int {
 		}
 	}
 	return out
-}
-
-// stageByNumber resolves a table number to its stage (None when absent).
-func stageByNumber(number int) stagelabels.Stage {
-	for _, d := range stagelabels.Table {
-		if d.Number == number {
-			return d.Stage
-		}
-	}
-	return stagelabels.None
-}
-
-// labelStage returns the stage carried by a `stage/NNN-slug` label, or None.
-func labelStage(labels []string) stagelabels.Stage {
-	for _, l := range labels {
-		if n := stageNumber(l); n > 0 {
-			if s := stageByNumber(n); s != stagelabels.None {
-				return s
-			}
-		}
-	}
-	return stagelabels.None
 }
 
 var trackerPRNumberRE = regexp.MustCompile(`#(\d+)`)

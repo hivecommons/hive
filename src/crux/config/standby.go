@@ -75,6 +75,41 @@ type StandbyConfig struct {
 	// control and auto_dispatch both honour it; auto dispatch additionally
 	// requires AutoDispatch.
 	FailoverOnDegraded bool `yaml:"failover_on_degraded,omitempty" json:"failover_on_degraded,omitempty"`
+	// Parity lets Hive offer this lane's queued work to qualified standby
+	// contributors while the lane is HEALTHY too — clankers used as equals
+	// of native agents, not only as failover (hivecommons/hive#29386).
+	// With it on, the standby dispatch gate accepts the lane while healthy,
+	// and auto dispatch load-balances across the combined pool: the side
+	// with fewer in-flight items (native agents mid-turn vs standby tasks
+	// held) takes the lane's next queued item, so neither class is the
+	// default. It composes with FailoverOnDegraded rather than replacing
+	// it: parity covers the healthy lane, failover covers the degraded one.
+	//
+	// Default off, like every standby switch: parity is an opt-in per lane,
+	// and every other standby rule (floors, caps, suspension, hold-gated
+	// completion) still applies to the donated work. Auto dispatch
+	// additionally requires AutoDispatch, exactly as a paused or degraded
+	// lane's does.
+	Parity bool `yaml:"parity,omitempty" json:"parity,omitempty"`
+	// KickFailover lets Hive hand the WORK behind a withheld or undeliverable
+	// kick to qualified standby contributors of the lane's role
+	// (hivecommons/hive#29406). FailoverOnDegraded and parity route a lane's
+	// item-shaped work — admission-queue rows — but a lane whose work is
+	// kick-shaped (a rendered turn with a work list, like the scanner's
+	// cadence kick over the actionable band) has no queue rows to hand: when
+	// its kick is withheld by the per-agent provider quota hold, or its
+	// delivery to a down native agent fails, the work died with the kick
+	// while clankers of the role sat connected and idle. With this switch the
+	// kick's issue refs are matched against the admission queue and the first
+	// honestly dispatchable one is assigned through the ordinary standby
+	// path.
+	//
+	// Default off, like every standby switch, and self-sufficient: it needs
+	// no auto_dispatch (the governor cycle is the trigger, not the standby
+	// poll). A kick delivered to a healthy native agent still routes nothing
+	// — parity, not preference. Composes with failover_on_degraded (this
+	// covers the kick, that the queue) and with parity (#29386).
+	KickFailover bool `yaml:"kick_failover,omitempty" json:"kick_failover,omitempty"`
 }
 
 // StandbyFailoverOnDegraded resolves the lane's failover-on-degraded
@@ -83,6 +118,22 @@ type StandbyConfig struct {
 // lane-health monitor's verdict, not the config's.
 func (s *StandbyConfig) StandbyFailoverOnDegraded() bool {
 	return s != nil && s.FailoverOnDegraded
+}
+
+// StandbyParity resolves the lane's parity switch
+// (hivecommons/hive#29386). A nil block is off. It says only that a healthy
+// lane's queue MAY be shared with standby contributors; which side takes the
+// next item is the dispatcher's load-balancing decision, not the config's.
+func (s *StandbyConfig) StandbyParity() bool {
+	return s != nil && s.Parity
+}
+
+// StandbyKickFailover resolves the lane's kick-failover switch. A nil block
+// is off. It says only that a withheld or undeliverable kick's work MAY be
+// handed to standby contributors of the lane's role; whether a kick was
+// withheld or failed is the governor cycle's verdict, not the config's.
+func (s *StandbyConfig) StandbyKickFailover() bool {
+	return s != nil && s.KickFailover
 }
 
 // IsStandbyEnabled resolves the lane's standby switch. A nil block is off.

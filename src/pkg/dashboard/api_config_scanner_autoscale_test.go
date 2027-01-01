@@ -66,11 +66,28 @@ func TestScannerConfigPut_OwnerOnlyAndValidation(t *testing.T) {
 	}
 
 	// Max is clamped to the fleet replica cap, not refused.
-	if rec := doPut(s, "/api/config/scanner", map[string]any{"autoscale": map[string]any{"max": config.MaxAgentReplicas + 4}}); rec.Code != http.StatusOK {
+	if rec := doPut(s, "/api/config/scanner", map[string]any{"autoscale": map[string]any{"max": config.DefaultMaxAgentReplicas + 4}}); rec.Code != http.StatusOK {
 		t.Fatalf("PUT over-cap max: %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cfg.Scanner.Autoscale.Max; got != config.MaxAgentReplicas {
-		t.Fatalf("max not clamped: %d, want %d", got, config.MaxAgentReplicas)
+	if got := cfg.Scanner.Autoscale.Max; got != config.DefaultMaxAgentReplicas {
+		t.Fatalf("max not clamped: %d, want %d", got, config.DefaultMaxAgentReplicas)
+	}
+
+	// A raised max_agent_replicas widens the clamp: a max above the default
+	// cap but below the configured one is stored verbatim, and one above the
+	// configured cap clamps to it.
+	cfg.MaxAgentReplicas = config.DefaultMaxAgentReplicas + 3
+	if rec := doPut(s, "/api/config/scanner", map[string]any{"autoscale": map[string]any{"enabled": true, "max": config.DefaultMaxAgentReplicas + 2}}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT raised-cap max: %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := cfg.Scanner.Autoscale.Max; got != config.DefaultMaxAgentReplicas+2 {
+		t.Fatalf("raised-cap max = %d, want %d stored verbatim", got, config.DefaultMaxAgentReplicas+2)
+	}
+	if rec := doPut(s, "/api/config/scanner", map[string]any{"autoscale": map[string]any{"max": config.DefaultMaxAgentReplicas + 9}}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT above-raised-cap max: %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := cfg.Scanner.Autoscale.Max; got != config.DefaultMaxAgentReplicas+3 {
+		t.Fatalf("above-raised-cap max = %d, want the clamp at %d", got, config.DefaultMaxAgentReplicas+3)
 	}
 
 	// Absent keys leave the rest of the band alone.
@@ -149,7 +166,11 @@ func TestScannerConfigPut_SaveFailureRollsBack(t *testing.T) {
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("PUT scanner = %d (%s), want %d", rec.Code, rec.Body.String(), tc.wantStatus)
 			}
-			if got := cfg.Scanner.Autoscale; got != (config.ScannerAutoscaleConfig{Enabled: true, Min: 1, Max: 3}) {
+			// Field-by-field: the band also carries the stamped (unexported)
+			// fleet replica cap, which a struct-literal comparison would
+			// flag even when nothing operator-visible changed.
+			got := cfg.Scanner.Autoscale
+			if !got.Enabled || got.Min != 1 || got.Max != 3 {
 				t.Fatalf("failed save left scanner settings mutated: %+v", got)
 			}
 		})

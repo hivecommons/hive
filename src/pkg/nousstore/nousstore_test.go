@@ -1,10 +1,10 @@
 package nousstore
 
 import (
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -246,9 +246,7 @@ func TestPanelConfigRoundTrip(t *testing.T) {
 	if err := l.SavePanelConfig(in, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(l.PanelConfigPath() + tmpSuffix); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("temp file must not linger after a successful save: %v", err)
-	}
+	assertNoAtomicTemps(t, filepath.Dir(l.PanelConfigPath()))
 
 	out, ok, err := l.LoadPanelConfig()
 	if err != nil || !ok {
@@ -304,6 +302,24 @@ func TestPanelConfigErrors(t *testing.T) {
 	}
 }
 
+func TestWriteAtomicIgnoresFixedTmpSibling(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.Mkdir(path+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(path, []byte("new")); err != nil {
+		t.Fatalf("write with stale fixed temp sibling: %v", err)
+	}
+	if got := read(t, path); got != "new" {
+		t.Fatalf("content = %q, want new", got)
+	}
+	if info, err := os.Stat(path + ".tmp"); err != nil || !info.IsDir() {
+		t.Fatalf("stale fixed temp sibling was touched: %v", err)
+	}
+	assertNoAtomicTemps(t, dir)
+}
+
 func TestWriteAtomicRenameFailureCleansTemp(t *testing.T) {
 	dir := t.TempDir()
 	// Destination is a non-empty directory: rename of a file onto it fails.
@@ -314,12 +330,23 @@ func TestWriteAtomicRenameFailureCleansTemp(t *testing.T) {
 	if err := writeAtomic(dst, []byte("x")); err == nil {
 		t.Fatal("rename onto a non-empty directory must fail")
 	}
-	if _, err := os.Stat(dst + tmpSuffix); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("temp file must be removed after a failed rename: %v", err)
-	}
+	assertNoAtomicTemps(t, dir)
 	// Unwritable temp location.
 	if err := writeAtomic(filepath.Join(dir, "missing", "f"), []byte("x")); err == nil {
 		t.Fatal("write into a missing directory must fail")
+	}
+}
+
+func assertNoAtomicTemps(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp-") {
+			t.Fatalf("atomic temp file %q left behind", entry.Name())
+		}
 	}
 }
 

@@ -70,7 +70,7 @@ func (s *Server) flowAutoReviewers(r autobalance.FlowReadings, t autobalance.Flo
 
 	a := &s.deps.Config.Review.Reviewers.Autoscale
 	c := autobalance.AdviseFlowReviewers(r, t, autobalance.FlowReviewers{
-		Lane: st.Agent, Max: a.EffectiveMax(), Cap: config.MaxAgentReplicas, Added: max(a.FlowAdded, 0),
+		Lane: st.Agent, Max: a.EffectiveMax(), Cap: s.deps.Config.MaxAgentReplicasCap(), Added: max(a.FlowAdded, 0),
 		Running: st.Current, Waiting: st.Backlog, LastChange: s.flowLastReviewersChange(now, r.Cooldown),
 	})
 	if c == nil {

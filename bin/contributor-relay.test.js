@@ -2314,6 +2314,61 @@ test('#7790 headless mode sweeps the checkout after killing the one-shot child',
   } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+test('#29402 headless revoke kills the agent\'s whole process tree, not just the direct child', () => {
+  // SIGKILL on the child PID alone orphaned every descendant: they were
+  // reparented to PID 1 and kept running into the relay's next task. The
+  // revoke must freeze the root (so it cannot spawn more while the tree is
+  // walked), then kill the snapshot leaves-first.
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { defer: true } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 0, (pid, sig) => signals.push([pid, sig]),
+    pid => (pid === 5555 ? [6666] : []));
+  try {
+    const task = { task_id: 't-29402-revoke', task_gen: 1, kind: 'issue', repo: 'x/y', number: 5, title: 'revoke' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.pid = 5555; // an agent root with one background subprocess
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: task.task_id, reason: 'operator stop' }));
+    assert.strictEqual(child.killed, true, 'revoke did not kill the child');
+    assert.ok(signals.some(([pid, sig]) => pid === 5555 && sig === 'SIGSTOP'),
+      `expected the root to be frozen before the tree walk; got ${JSON.stringify(signals)}`);
+    const killed = signals.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid);
+    assert.deepStrictEqual(killed, [6666, 5555],
+      `expected the whole tree to be killed leaves-first; got ${JSON.stringify(signals)}`);
+  } finally { teardown(relay); }
+});
+
+test('#29402 a cline tree kill keeps SIGTERM, then force-kills the survivors after the grace period', async () => {
+  const relay = loadRelay({ backend: 'cline', mode: 'headless', model: 'openrouter/test', execFileResult: { defer: true },
+    env: { HIVE_CHILD_TERM_GRACE_MS: '40' } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 0, (pid, sig) => signals.push([pid, sig]),
+    pid => (pid === 5555 ? [6666] : []));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    const task = { task_id: 't-29402-cline', task_gen: 1, kind: 'issue', repo: 'x/y', number: 6, title: 'revoke' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.pid = 5555;
+    let killSignal = '';
+    child.kill = sig => { child.killed = true; killSignal = sig; };
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: task.task_id, reason: 'operator stop' }));
+    assert.strictEqual(killSignal, 'SIGTERM', 'cline keeps its graceful shutdown signal');
+    // The whole tree is offered the graceful shutdown — and continued, since a
+    // stopped process holds a pending SIGTERM until it runs again.
+    assert.ok(signals.some(([pid, sig]) => pid === 5555 && sig === 'SIGSTOP'), `expected the root frozen first; got ${JSON.stringify(signals)}`);
+    assert.ok(signals.some(([pid, sig]) => pid === 6666 && sig === 'SIGTERM'), `expected the descendant offered SIGTERM; got ${JSON.stringify(signals)}`);
+    assert.ok(signals.some(([pid, sig]) => pid === 6666 && sig === 'SIGCONT'), `expected the tree continued; got ${JSON.stringify(signals)}`);
+    assert.ok(!signals.some(([, sig]) => sig === 'SIGKILL'), 'no force kill before the grace period expires');
+    await sleep(150);
+    const killed = signals.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid);
+    assert.deepStrictEqual(killed, [6666, 5555],
+      `expected the survivors force-killed leaves-first after the grace; got ${JSON.stringify(signals)}`);
+  } finally { teardown(relay); }
+});
+
 test('#7790 the sweep never touches a directory it cannot prove is the task checkout', () => {
   // Three ways the relay could end up pointing git at somebody else's tree,
   // each of which must produce NO git command at all:
@@ -8832,12 +8887,13 @@ test('a currentTask with no recorded hub still reaches the hub (regression: synt
 
 // N20 (CWE-20): the /tmp cleanup's second `find` must parenthesize its -o group.
 //
-// `-type f -user dev -name '*.out' -o -name '*.html' -mmin +60 -exec rm -f`
-// parses as (-type f AND -user dev AND -name '*.out') OR (-name '*.html' AND
+// `-type f -uid N -name '*.out' -o -name '*.html' -mmin +60 -exec rm -f`
+// parses as (-type f AND -uid N AND -name '*.out') OR (-name '*.html' AND
 // -mmin +60 AND -exec rm), because -o binds looser than the implicit -a. The
-// right branch drops BOTH -type f and -user dev, so ANY owner's /tmp/*.html
-// older than 60 minutes was deleted — root's included, directories included.
-// The left branch carries no -exec, so the *.out cleanup never ran at all.
+// right branch therefore drops BOTH -type f and the UID scope, so ANY owner's
+// /tmp/*.html older than 60 minutes was deleted — root's included, directories
+// included. The left branch carries no -exec, so the *.out cleanup never ran
+// at all.
 //
 // This asserts on the SOURCE rather than a live run: the command is built as a
 // template literal, and the bug is in shell-operator precedence, so what matters
@@ -8855,16 +8911,84 @@ test('the /tmp cleanup find scopes its -o group (N20: no cross-owner *.html dele
   // paren) so the template literal yields \( / \) for the shell. Match that
   // literally via indexOf rather than fighting a third layer of regex escaping.
   assert.ok(
-    line.includes("-type f -user dev \\\\( -name '*.out' -o -name '*.html' \\\\) -mmin +60"),
+    line.includes(`-type f -uid \${process.getuid()} \\\\( -name '*.out' -o -name '*.html' \\\\) -mmin +60`),
     'the -o group is not parenthesized — any owner\'s /tmp/*.html would be deleted:\n' + line
   );
 
   // Guard the specific broken form, so a future edit cannot silently reintroduce
   // it by dropping the escapes.
   assert.ok(
-    !line.includes("-user dev -name '*.out' -o -name"),
+    !line.includes("-name '*.out' -o -name '*.html' -mmin +60 -exec"),
     'the unparenthesized (vulnerable) form is back:\n' + line
   );
+
+  // #29403: ownership must be scoped to the relay's own numeric UID, not the
+  // hardcoded user name `dev` — isolated contributor containers run the relay
+  // under other UIDs/usernames, and `-user dev` matched nothing there, so the
+  // sweep silently skipped every entry it should have owned.
+  assert.ok(
+    line.includes('-type d -uid ${process.getuid()}') && line.includes('-type f -uid ${process.getuid()}'),
+    'the sweep must match the relay\'s own UID, not a hardcoded user name:\n' + line
+  );
+  assert.ok(
+    !line.includes('-user dev'),
+    'the hardcoded `-user dev` scope is back:\n' + line
+  );
+
+  // #29413 (review): find applies its predicates to the /tmp start point at
+  // depth 0 too, and reports its basename as `tmp`, never `.` — so the old
+  // `-not -name '.'` guard never matched it, and under -uid a relay running
+  // as the UID that owns /tmp would rm -rf /tmp itself once it went an hour
+  // without a write. -mindepth 1 is the guard that actually holds.
+  assert.ok(
+    line.includes('find /tmp -mindepth 1 -maxdepth 1 -type d'),
+    'the directory arm must skip the /tmp start point itself (-mindepth 1):\n' + line
+  );
+  assert.ok(
+    !line.includes("-not -name '.'"),
+    'the dead `-not -name \'.\'` guard is back — it never matched the start point:\n' + line
+  );
+
+  // #29413 (review): the relay's claim-ask directory (PR_ASK_DIR) matches no
+  // other exclusion, its relay.json marker is written once at startup and
+  // never recreated, and the gh wrapper fails open without it — letting the
+  // sweep delete it would silently disable the claim-ask gate until restart.
+  assert.ok(
+    line.includes("-not -name 'hive-contributor-pr-ask-*'"),
+    'the sweep must exclude the relay\'s claim-ask directory:\n' + line
+  );
+});
+
+// #29403: the /tmp sweep used to exist only inside tmuxSendKeys(), so headless
+// mode — which never types a prompt — never swept between tasks, and task
+// temporary files accumulated unbounded on the contributor container's
+// overlayfs (12 GB observed after five days of headless operation).
+// runHeadlessTask() must run the same sweep at the same task boundary, and the
+// extraction must not drop it from the interactive prompt path either.
+test('#29403 both dispatch modes sweep /tmp at the task boundary', () => {
+  const isSweep = c => c.includes('find /tmp -maxdepth 1') && c.includes(`-uid ${process.getuid()}`) && c.includes('-mmin +60');
+
+  const headless = loadRelay({ backend: 'copilot', mode: 'headless' });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 't-29403', task_gen: 1, kind: 'issue', repo: 'x/y', number: 3, title: 'sweep' };
+    headless.setCurrentTask(task);
+    const before = headless.__commands.length;
+    headless.runHeadlessTask(task);
+    const after = headless.__commands.slice(before);
+    assert.ok(after.some(isSweep),
+      `headless dispatch must sweep /tmp between tasks; got ${JSON.stringify(after.slice(0, 12))}`);
+  } finally { console.log = log; teardown(headless); }
+
+  const interactive = loadRelay({ backend: 'copilot' });
+  try {
+    interactive.setCliReady(true);
+    const before = interactive.__commands.length;
+    interactive.tmuxSendKeys('task prompt');
+    const after = interactive.__commands.slice(before);
+    assert.ok(after.some(isSweep),
+      `the interactive prompt path must still sweep /tmp; got ${JSON.stringify(after.slice(0, 12))}`);
+  } finally { teardown(interactive); }
 });
 
 // ---------------------------------------------------------------------------
@@ -23340,6 +23464,163 @@ test('#11775 end to end: a tooling-failure blocked verdict applies no label and 
     assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create)/.test(c)).length, 0,
       `no blocked label for a tooling failure: ${JSON.stringify(relay.__commands.filter(c => /gh /.test(c)))}`);
     assert.ok(logged.some(l => /own tooling/.test(l) && /not applying the 'blocked' label/.test(l)), `expected the demotion to be logged, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+// ── hivecommons/hive#29179, rule 3: a blocked report that names nothing the
+// hive can check is refused ───────────────────────────────────────────────────
+//
+// Such a report used to become an owner-action marker plus the `blocked`
+// label: an issue parked behind a wait nothing named, lifted only by a human.
+// Refused, the issue stays workable and is re-offered on the short cooldown,
+// exactly as for a tooling failure — and the worker is told what a blocked
+// report has to name.
+
+const NOTHING_CHECKABLE_REASON = 'cannot proceed: the module structure is too tangled to follow';
+
+test('#29179 isNothingCheckableBlockedReason separates a bare giving-up from a named wait', () => {
+  const relay = loadRelay({});
+  try {
+    for (const r of [
+      NOTHING_CHECKABLE_REASON,
+      'too complex for one turn',
+      'out of scope for this repository',
+      'I could not figure out how the pieces fit together',
+      'this is broken',
+      '',
+    ]) assert.ok(relay.isNothingCheckableBlockedReason(r), `nothing checkable: ${JSON.stringify(r)}`);
+    for (const r of [
+      BLOCKED_REASON,
+      'waiting on the first outside usage report',
+      'depends on hivecommons/hub#42 landing first',
+      '#12 must merge first',
+      'needs foo/bar settings change',
+      'grant the app contents:write on foo/bar',
+      'a maintainer must approve the OWNERS change',
+      'blocked until 2027-06-15',
+      're-triage after the release at the end of the month',
+      'CI is red on the base branch',
+      'please re-run the failed CI jobs',
+      'the upstream library has not released the API this needs',
+      'waiting on an external vendor to renew the certificate',
+      // A hive-step ask is checkable (#27719): the blocked sweep takes the
+      // step itself, so the report is kept — the Go copy reads it through
+      // blocker.HiveStepFor.
+      'please update the branch with its base',
+    ]) assert.ok(!relay.isNothingCheckableBlockedReason(r), `names something: ${JSON.stringify(r)}`);
+    // A tooling failure is classified before this and never reaches it.
+    assert.ok(!relay.isNothingCheckableBlockedReason(TOOLING_BLOCKED_REASON),
+      'a tooling failure is the tooling branch, not the refusal one');
+  } finally { teardown(relay); }
+});
+
+test('#29179 a nothing-checkable blocked verdict is flagged like a tooling failure and verdictWireFields drops the verdict', () => {
+  const relay = loadRelay({});
+  try {
+    const v = relay.detectNoWorkVerdict([`HIVE_VERDICT: blocked — ${NOTHING_CHECKABLE_REASON}`]);
+    assert.strictEqual(v.verdict, 'blocked');
+    assert.strictEqual(v.nothingCheckable, true);
+    assert.strictEqual(v.reason, NOTHING_CHECKABLE_REASON);
+    // On the wire: the reason for the hub's log, but NO verdict — the hub
+    // books idle on the short cooldown and the issue stays workable.
+    assert.deepStrictEqual(relay.verdictWireFields(v), { verdict_reason: NOTHING_CHECKABLE_REASON });
+    // A genuine blocked verdict is untouched.
+    const g = relay.detectNoWorkVerdict([`HIVE_VERDICT: blocked — ${BLOCKED_REASON}`]);
+    assert.strictEqual(g.nothingCheckable, undefined);
+    assert.strictEqual(relay.verdictWireFields(g).verdict_blocked, true);
+    // The older spelling is flagged the same way.
+    assert.strictEqual(relay.detectNoWorkVerdict([`HIVE_VERDICT: no_work_needed — blocked: ${NOTHING_CHECKABLE_REASON}`]).nothingCheckable, true);
+  } finally { teardown(relay); }
+});
+
+test('#29179 markIssueBlocked refuses a nothing-checkable report: no label, no marker, and the worker is told', () => {
+  const relay = loadRelay({});
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, NOTHING_CHECKABLE_REASON);
+    const cmds = relay.__commands.slice(before);
+    // The one read the refusal makes: the issue's comments, to keep an
+    // outside-event marker the agent left itself. Nothing is written.
+    assert.ok(cmds.every(c => /gh api .*\/issues\/7\/comments/.test(c)),
+      `only the comment read, no write: ${JSON.stringify(cmds)}`);
+    assert.strictEqual(cmds.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
+      'a refused report writes no label and no marker');
+    assert.ok(logged.some(l => /names nothing the hive can check/.test(l) && /report refused/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);
+    // The same report standing beside a pull request is not refused: the PR
+    // is itself checkable (#27874/#27909), so the label goes on as before.
+    const beside = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, NOTHING_CHECKABLE_REASON, true);
+    assert.ok(relay.__commands.slice(beside).some(c => /gh issue edit .*--add-label 'blocked'/.test(c)),
+      `a report beside a pull request keeps the label: ${JSON.stringify(relay.__commands.slice(beside))}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 end to end: a nothing-checkable blocked verdict applies no label and reaches the hub without the blocked marker', () => {
+  const PANE = `HIVE_VERDICT: blocked — ${NOTHING_CHECKABLE_REASON}\n${IDLE_PANE}`;
+  const relay = loadRelay({ backend: 'copilot', paneText: PANE });
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'newcomer', permissions: ['issues:write'] }));
+    dispatchTask(relay, 'ct-29179-nothing', 100);
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1, 'the verdict still completes the task');
+    assert.strictEqual(completed[0].verdict, undefined, 'no verdict on the wire: the hub books idle');
+    assert.strictEqual(completed[0].verdict_blocked, undefined);
+    assert.strictEqual(completed[0].verdict_reason, NOTHING_CHECKABLE_REASON, 'the reason still reaches the hub log');
+    assert.match(completed[0].summary, /refused/i, 'the summary tells the worker the report was refused');
+    assert.match(completed[0].summary, /must name what it waits on/i, 'the summary says what a blocked report must name');
+    assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
+      `no label and no marker for a refused report: ${JSON.stringify(relay.__commands)}`);
+    assert.ok(logged.some(l => /names nothing the hive can check/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 a blocked report that stands beside a pull request is not refused', () => {
+  // hivecommons/hive#27874/#27909: the worker left a draft pull request and
+  // reported blocked. The report carries that pull request beside it, so it
+  // names something the hive can check: the refusal (#29179) does not fire,
+  // the verdict reaches the hub with its blocked marker, and the label goes
+  // on exactly as before — the hub's beside-PR booking decides the report.
+  // Mirror of reclassifyToolingBlockedVerdict's reportedPR guard on the hub.
+  const DRAFT = 'https://github.com/foo/bar/pull/77';
+  const PANE = `opened ${DRAFT} as a draft\nHIVE_VERDICT: blocked — ${NOTHING_CHECKABLE_REASON}\n${IDLE_PANE}`;
+  const relay = loadRelay({
+    backend: 'claude',
+    paneText: PANE,
+    env: { HIVE_CONTRIBUTOR_USERNAME: 'me' },
+    prMeta: { url: DRAFT, author: { login: 'me' }, createdAt: new Date().toISOString(), mergedAt: null, state: 'OPEN', isDraft: true },
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'newcomer', permissions: ['issues:write'] }));
+    dispatchTask(relay, 'ct-29179-beside', 100);
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].pr_url, DRAFT, 'the draft is still reported beside the verdict');
+    assert.strictEqual(completed[0].verdict, 'no_work_needed', 'the verdict goes out as the blocked marker');
+    assert.strictEqual(completed[0].verdict_blocked, true, 'a report standing beside a pull request is not refused');
+    assert.strictEqual(completed[0].verdict_reason, NOTHING_CHECKABLE_REASON);
+    assert.doesNotMatch(completed[0].summary || '', /refused/i, 'the summary does not claim a refusal');
+    assert.ok(relay.__commands.some(c => /gh issue edit .*--add-label 'blocked'/.test(c)),
+      `the label goes on as before #29179: ${JSON.stringify(relay.__commands)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 a nothing-checkable reason keeps the agent\'s own outside-event marker and the label', () => {
+  const relay = loadRelay({ issueComments: '<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" -->\nBlocked: waiting on the first outside usage report' });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'cannot tell what this is about');
+    const cmds = relay.__commands.slice(before);
+    assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments before refusing');
+    assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied over the agent\'s marker');
+    assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
   } finally { console.log = log; teardown(relay); }
 });
 

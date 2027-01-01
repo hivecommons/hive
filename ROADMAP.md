@@ -319,7 +319,9 @@ the epic that tracked it
 closed as completed on 2026-11-14 with every guard-invariant conformance row
 checked and these live exercises waived by the operator ("Not exercised live,
 closing anyway per operator"): Slack, Discord reconnect, Teams / Matrix /
-Telegram, Email reply-to-act, Push / on-call. Those round-trips, and the
+Telegram, Email escalation, Push / on-call. Inbound reply-to-act was later
+descoped on [#26030](https://github.com/hivecommons/hive/issues/26030), so
+there is no pending reply round-trip. The shipped-surface exercises, and the
 GitHub Actions OIDC dispatch that was skipped as optional, are scheduled in
 [#28064](https://github.com/hivecommons/hive/issues/28064) now that `v6` owns
 the `stable` promotion.
@@ -369,10 +371,12 @@ line (`v5-latest`, its only channel since #25615) do not have them:
   ([#7586](https://github.com/hivecommons/hive/pull/7586)), as reconnect and
   cancellation parity across every backend rather than a Discord-only fix.
 - **Slack** — Socket Mode first (works from pull-only clusters with no
-  public URL), Events API as a later accelerator. **Socket Mode merged on
+  public URL). **Socket Mode merged on
   `v6`** ([#7585](https://github.com/hivecommons/hive/pull/7585),
-  [design doc](src/docs/design/slack-integration.md)); the Events API
-  accelerator is not built.
+  [design doc](src/docs/design/slack-integration.md)). The Events API
+  accelerator is **not built and not scheduled**: revisit it only on operator
+  demand for slash commands or faster ingress from a deployment with a public
+  HTTPS endpoint, through a new tracked proposal.
 - **GitHub @-mention triggers** — a human summons an agent by mentioning
   the App on an issue or PR, mirroring the existing Linear inbound-mention
   path ([#7483](https://github.com/hivecommons/hive/issues/7483),
@@ -388,13 +392,17 @@ line (`v5-latest`, its only channel since #25615) do not have them:
   [#7617](https://github.com/hivecommons/hive/pull/7617),
   [#7616](https://github.com/hivecommons/hive/pull/7616)).
 - **Escalation surfaces** — email (outbound digest and HUMAN DECISION
-  NEEDED escalation; allowlisted inbound reply-to-act) and push/on-call
+  NEEDED escalation) and push/on-call
   (ntfy / Pushover / PagerDuty) so a `requires_human` verdict pages a
   person instead of waiting in a queue. **Outbound merged on `v6`**
   ([#7618](https://github.com/hivecommons/hive/pull/7618),
   [design doc](src/docs/design/escalation-surfaces.md)): `pkg/escalate`
   severity routing, SMTP sink with daily digest, and the three push sinks.
-  Inbound reply-to-act is still unbuilt, as the design sequenced it.
+  Email and push are notify-only. Inbound reply-to-act was **descoped by
+  owner decision** on
+  [#26030](https://github.com/hivecommons/hive/issues/26030); reopen it only
+  with a concrete authenticated design. Operators act through the linked,
+  authenticated GitHub, dashboard, or chat path.
 
 Beyond the dashboard-optional theme, the line has begun accepting new
 tracks by RFC, each measured against the same readiness bar
@@ -529,10 +537,10 @@ Actions trigger (comment relay), dashboard chat, operator admin MCP, runs via
 chat and the serialized merge lane, and the other chat and escalation live
 exercises **waived by the operator at the 2026-11-14 epic close** ("Not
 exercised live, closing anyway per operator" — Slack, Discord reconnect, Teams / Matrix /
-Telegram, Email reply-to-act, Push / on-call;
+Telegram, Email escalation, Push / on-call;
 [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)),
-with those round-trips, plus the still-open GitHub Actions OIDC dispatch,
-scheduled in
+with those shipped-surface round-trips, plus the still-open GitHub Actions
+OIDC dispatch, scheduled in
 [#28064](https://github.com/hivecommons/hive/issues/28064).
 
 **Known gap, since closed by the re-cut: `v6` was not yet a release line

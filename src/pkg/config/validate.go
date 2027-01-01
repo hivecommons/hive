@@ -22,6 +22,9 @@ func (c *Config) Validate() error {
 }
 
 func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
+	if err := c.validateMaxAgentReplicas(); err != nil {
+		return err
+	}
 	if err := c.validateJobAffinities(); err != nil {
 		return err
 	}
@@ -997,11 +1000,7 @@ func validateAPIURL(raw string) error {
 }
 
 func (c *Config) validate() error {
-	return c.validateWithOptions(ValidateOptions{RequireAgents: true})
-}
-
-func (c *Config) validateWithOptions(opts ValidateOptions) error {
-	return c.ValidateWithOptions(opts)
+	return c.ValidateWithOptions(ValidateOptions{RequireAgents: true})
 }
 
 func validateChannels(agentName string, channels []ChannelConfig) error {

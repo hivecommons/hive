@@ -334,15 +334,15 @@ func TestPruneTrashReportsRemoveFailure(t *testing.T) {
 }
 
 func TestResetKnowledgeSurfacesWriteFailures(t *testing.T) {
-	orig := rename
-	t.Cleanup(func() { rename = orig })
+	orig := atomicWrite
+	t.Cleanup(func() { atomicWrite = orig })
 	for _, file := range []string{LedgerFile, PrinciplesFile} {
 		l := seedResetTree(t)
-		rename = func(from, to string) error {
-			if filepath.Base(to) == file {
+		atomicWrite = func(path string, data []byte, mode os.FileMode) error {
+			if filepath.Base(path) == file {
 				return errors.New("injected write failure")
 			}
-			return os.Rename(from, to)
+			return orig(path, data, mode)
 		}
 		if _, _, err := l.ResetKnowledge(resetT0); err == nil || !strings.Contains(err.Error(), "injected write failure") {
 			t.Fatalf("%s: ResetKnowledge = %v", file, err)
