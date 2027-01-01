@@ -1,0 +1,1 @@
+- security: pin the hub API docs Redoc bundle and gate every pin copy (#29384)
