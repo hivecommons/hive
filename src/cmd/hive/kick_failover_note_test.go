@@ -39,6 +39,10 @@ func TestKickDeliveryFailoverReason(t *testing.T) {
 // both a real failure and an occupied lane, and must route nothing for an
 // occupied lane: the offer is the down-lane trigger's, not the busy pool's.
 func TestOfferFailedKickWork(t *testing.T) {
+	// vacuous: nil-dashboard no-panic smoke check; the observable offer (the
+	// standby task handed to a clanker) needs a live dashboard Server and is
+	// asserted in pkg/dashboard's contribute_kick_failover_test.go, and the
+	// occupied-lane decision itself in TestKickDeliveryFailoverReason above.
 	msg := scheduler.KickMessage{Agent: "scanner", IssueRefs: []string{"hivecommons/hive#1"}}
 	offerFailedKickWork(nil, msg, errors.New("send failed: pane closed"))
 	offerFailedKickWork(nil, msg, errors.New("shared session pool is busy"))
