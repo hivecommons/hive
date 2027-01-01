@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.531.1)
+
+### Changed
+
+- Rewrote the Activity monitor settings modal copy in short plain sentences and explained lane, head, soak, and sentinel on first use (#28843).
+
+### Fixed
+
+- In the simple workflow, a worker that failed an issue no longer gets it again while another worker is free to take it, and a hand-out the hive itself refused no longer counts as a worker's turn. The question to the owner counts different workers and gives the reason of the last failure ([#29157](https://github.com/hivecommons/hive/issues/29157)).
+
 ## 2027-01-01 (v6.531.0)
 
 ### Added
