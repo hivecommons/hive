@@ -48,7 +48,10 @@ and only while every guard holds: an editable fork, a PR diff that
 publishes no fenced-file change (no CI workflow / action file, workflow
 boundary guard rule file, or pinned workflow golden file — the
 workflow-file fence's list, [#28724](https://github.com/hivecommons/hive/issues/28724)), no sentinel alert, hold (including
-`hive-pause/<id>`) or reviewer hand-off to a person (or a red check only the fork guard explains), and any test-deleting
+`hive-pause/<id>`; a gate label `ready-for-review`/`decision-needed` counts only when a person applied it — the hive's own
+gate does not hold its takeover, which only opens a copy PR that still goes through review,
+[#29441](https://github.com/hivecommons/hive/issues/29441)) or reviewer hand-off to a person (or a red check only the
+fork guard explains), and any test-deleting
 diff fence carried so the merge stays a person's. The trade-off is
 deliberate (owner decision, hivecommons/hive#25415): the same-repository copy
 runs the fork's code with repository secrets, and the recorded diff fence plus

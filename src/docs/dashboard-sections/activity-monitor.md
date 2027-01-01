@@ -204,7 +204,10 @@ and its text says it is not adopted in place, never that the hive adopts it in p
 next sweep. An idle head the hive can move itself is taken over onto `hive/adopt-<n>`
 (a base-repo branch and its own PR) instead of waiting on a person; one a guard holds
 (a locked fork, a `.github/workflows/` change in its own diff, a sentinel alert, a hold
-or `hive-pause/<id>`, a reviewer hand-off) keeps the human route with that guard named,
+or `hive-pause/<id>` — a hold-class gate label `ready-for-review`/`decision-needed`
+counting only when a person applied it, because the hive's own gate does not hold its
+takeover ([#29441](https://github.com/hivecommons/hive/issues/29441)) — a reviewer
+hand-off) keeps the human route with that guard named,
 and **Adopt now** is shown disabled on a locked fork since it cannot take that head over either.
 Operator admission never promises that outstanding review/CI findings are clear.
 Human availability is unknown: agent heartbeats do not prove that a person is
