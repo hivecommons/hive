@@ -91,10 +91,17 @@ func (s *Server) hiveAuthoredReworkItem(it StageTrackerItem) bool {
 }
 
 // hiveAuthoredLaneRow reports whether the lane carries it as hive-authored
-// rework: the setting is on, the row is the hive's own, and it sits at a
-// rework stage.
+// rework: the setting is on, the row is the hive's own, and either it sits at
+// a rework stage or it is the hive's own draft with own-draft offers on.
 func (s *Server) hiveAuthoredLaneRow(it StageTrackerItem) bool {
-	return s.hiveAuthoredReworkEnabled() && slices.Contains(stageTrackerHiveAuthoredLaneStages, it.Stage) && s.hiveAuthoredReworkItem(it)
+	if !s.hiveAuthoredReworkEnabled() || !s.hiveAuthoredReworkItem(it) {
+		return false
+	}
+	if slices.Contains(stageTrackerHiveAuthoredLaneStages, it.Stage) {
+		return true
+	}
+	_, offered := s.ownDraftIdleAfter()
+	return offered && s.simpleOwnDraft(it)
 }
 
 // reworkDefects is what a rework row asks a worker to repair, read from the
@@ -223,7 +230,9 @@ func hiveAuthoredReworkResidentWorking(it StageTrackerItem) (agent string, worki
 // re-check (authorOwnedReworkLaneVerdict routes here). In order: a head no
 // worker can push or that is not a worker's to move is not lane work; a head
 // something else has in hand is lane work the lane withholds by name; a row
-// with no defect a push repairs is not rework; the rest is offered.
+// with no defect a push repairs is not rework, unless it is the hive's own
+// draft past hub.pr_wait_own_draft_idle, which is admitted with finishDraft
+// to be finished or closed; the rest is offered.
 func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string, claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	if it.FromFork && !it.MaintainerCanModify {
 		// No worker credential pushes this fork's branch.
@@ -232,15 +241,37 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	if it.Superseded != nil {
 		return authorOwnedLaneVerdict{skip: true}
 	}
-	for _, m := range []string{modNeedsHuman, modNeedsDecision, modBlocked, modDraft, modUnauthorized} {
+	for _, m := range []string{modNeedsHuman, modNeedsDecision, modBlocked, modUnauthorized} {
 		if slices.Contains(it.Modifiers, m) {
-			// A person's gate, a dependency or an unfinished draft: nothing a
-			// worker's push settles.
+			// A person's gate or a dependency: nothing a worker's push settles.
 			return authorOwnedLaneVerdict{skip: true}
 		}
 	}
-	if claims != nil && claims.settledFor(role, it.Repo, it.Number, it.Head) {
+	finishDraft := slices.Contains(it.Modifiers, modDraft)
+	var draftOfferAt time.Time
+	if finishDraft {
+		if stageTrackerSentinelHeld(it) || it.OnHold || stageTrackerOnHold(it) {
+			return authorOwnedLaneVerdict{skip: true}
+		}
+		var own bool
+		draftOfferAt, own = s.simpleOwnDraftOfferAt(it)
+		if !own {
+			return authorOwnedLaneVerdict{skip: true}
+		}
+	}
+	settled := false
+	if claims != nil {
+		if finishDraft && role == "" {
+			settled = claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head)
+		} else {
+			settled = claims.settledFor(role, it.Repo, it.Number, it.Head)
+		}
+	}
+	if settled {
 		return authorOwnedLaneVerdict{skip: true}
+	}
+	if finishDraft && simpleLaneNow(claims).Before(draftOfferAt) {
+		return authorOwnedLaneVerdict{skip: true, draftOfferAt: draftOfferAt}
 	}
 	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
 		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
@@ -272,13 +303,20 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail}
 	}
 	defects := stageTrackerReworkDefects(it)
-	if !defects.any() {
+	if !finishDraft && !defects.any() {
 		return authorOwnedLaneVerdict{skip: true}
 	}
 	if hold := reworkTrainWithhold(it, defects); hold != "" {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
 	}
-	if rec, exhausted, _ := claims.noProgressAt(role, it.Repo, it.Number, it.Head); exhausted {
+	var noProgressRec clankerLaneNoProgress
+	var noProgressExhausted bool
+	if finishDraft && role == "" {
+		noProgressRec, noProgressExhausted = claims.noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head)
+	} else {
+		noProgressRec, noProgressExhausted, _ = claims.noProgressAt(role, it.Repo, it.Number, it.Head)
+	}
+	if noProgressExhausted {
 		// The lane already spent its turns on this head and none of them
 		// pushed (hivecommons/hive#25999). The release answer reports the
 		// bound for every issue role's lane, this one included, so the
@@ -286,17 +324,25 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 		// without this leg a hive-authored rework row kept being handed to
 		// worker after worker on the same head while the answer claimed
 		// the lane had stopped offering it.
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(noProgressRec)}
 	}
-	return authorOwnedLaneVerdict{admitted: true}
+	if finishDraft && s.simpleOwnDraftSpent(it) {
+		v := authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: simpleUnmovedFinding("push or a close")}
+		if _, on := s.prTakeoverLimit(); on {
+			v.takeover, v.retryAt = takeoverPaused, s.simpleOwnDraftRetryAt(it)
+		}
+		return v
+	}
+	return authorOwnedLaneVerdict{admitted: true, finishDraft: finishDraft}
 }
 
 // hiveAuthoredReworkLaneHold is stageTrackerAuthorOwnedLaneHold for the hive's
-// own PR, with one difference: a "pushed" head that conflicts with its base
+// own PR, except that a "pushed" head that conflicts with its base
 // does not hold the row. At 070 the push pill reads "pushed" until the head
 // changes (stageTrackerPushSettling), and no CI run or re-review ends a
 // conflict, so holding on it kept a conflicting PR from every worker for as
-// long as nobody pushed (hivecommons/hive#26533). Checks still running on
+// long as nobody pushed (hivecommons/hive#26533). A green draft is not held
+// for review either, because nobody reviews a draft. Checks still running on
 // the head, same-head checks running again (push state "checking"), a rework
 // its lane holds and a maintainer's hold apply as before.
 func hiveAuthoredReworkLaneHold(it StageTrackerItem) string {
@@ -304,7 +350,12 @@ func hiveAuthoredReworkLaneHold(it StageTrackerItem) string {
 		// it is a copy: the caller's row keeps its push.
 		it.Push = nil
 	}
-	return stageTrackerAuthorOwnedLaneHold(it)
+	hold := stageTrackerAuthorOwnedLaneHold(it)
+	if hold == stageTrackerLaneHeldPushReview && slices.Contains(it.Modifiers, modDraft) {
+		it.Push = nil
+		return stageTrackerAuthorOwnedLaneHold(it)
+	}
+	return hold
 }
 
 // hiveAuthoredReworkPushRefusal says why login may not be handed a

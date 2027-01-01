@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +92,55 @@ func TestRelayDraftIsNotLentAKey(t *testing.T) {
 	it.Cause.Signature = finishDraftReason
 	if got := lp.hub.takeableFixes(lp.reader, []fixqueue.Item{it}); len(got) != 0 {
 		t.Fatalf("draft = %v, want it kept for a relay that can finish it", got)
+	}
+}
+
+// Detailed mode also offers the hive's own stale draft to an idle relay, and
+// stops offering it when hub.pr_wait_own_draft_idle is off (hivecommons/hive#29304).
+func TestDetailedModeRelayIsHandedTheHivesOwnStaleDraft(t *testing.T) {
+	s, hub := relayDraftServer(t, relayDraftLive(true))
+	simpleMode(s, false)
+	s.deps.Config.Hub.PRWaitOwnDraftIdle = config.PRWaitOff
+	if msg, _ := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkAuthor), time.Now()); msg != nil {
+		t.Fatalf("with hub.pr_wait_own_draft_idle=off, relay got %+v, want nil", msg)
+	}
+
+	s.deps.Config.Hub.PRWaitOwnDraftIdle = ""
+	s.laneSnapshots().invalidate()
+	msg, filtered := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkAuthor), time.Now())
+	if msg == nil || msg.Kind != taskKindFixPR || msg.Number != relayDraftPR {
+		t.Fatalf("detailed mode relay got %+v (filtered %v), want the draft", msg, filtered)
+	}
+	if len(msg.FixPRs) != 1 || len(msg.FixPRs[0].ReviewAsks) != 1 || msg.FixPRs[0].ReviewAsks[0] != finishDraftAsk || !strings.Contains(msg.Prompt, finishDraftAsk) {
+		t.Fatalf("the task must say what the job is: %+v", msg.FixPRs)
+	}
+	turn, ok := s.ownDraftTurns().last(s.canonicalLaneRepo(oneFixerRepo), relayDraftPR, "ddd")
+	if !ok || turn.Count != 1 {
+		t.Fatalf("turn = %+v %v, want one booked", turn, ok)
+	}
+}
+
+// A REST lane claim of the hive's own stale draft in detailed mode also books
+// an own-draft turn, restarting its idle clock so releasing without pushing
+// does not immediately re-offer the same head (hivecommons/hive#29304).
+func TestDetailedModeRESTClaimBooksOwnDraftTurn(t *testing.T) {
+	s, _ := relayDraftServer(t, relayDraftLive(true))
+	simpleMode(s, false)
+	if code, body := oneFixerLaneClaim(t, s, oneFixerWorker, relayDraftPR); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("detailed mode REST claim = %d %v, want claimed", code, body)
+	}
+	turn, ok := s.ownDraftTurns().last(s.canonicalLaneRepo(oneFixerRepo), relayDraftPR, "ddd")
+	if !ok || turn.Count != 1 || turn.At.IsZero() {
+		t.Fatalf("turn = %+v %v, want one booked with timestamp", turn, ok)
+	}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/release", oneFixerFarm, map[string]any{
+		"role": "scanner", "repo": oneFixerRepo, "number": relayDraftPR, "instance": oneFixerWorker,
+		"outcome": "completed", "reason": clankerLaneReleaseNoHead,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	s.laneSnapshots().invalidate()
+	if code, body := oneFixerLaneClaim(t, s, oneFixerWorker, relayDraftPR); code == http.StatusOK {
+		t.Fatalf("re-offered immediately after REST claim release: %d %v", code, body)
 	}
 }

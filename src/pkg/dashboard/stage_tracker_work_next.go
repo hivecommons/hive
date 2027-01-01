@@ -125,7 +125,7 @@ func (s *Server) stageTrackerHeldDraftNext(it StageTrackerItem, now time.Time) s
 		return ""
 	}
 	clock := s.stageTrackerAdoptionClock()
-	if !clock.Enabled || !s.deps.Config.HubView().DraftTakeoverEnabled() || s.stageTrackerOwnAuthored(it) ||
+	if !clock.Enabled || !s.deps.Config.DraftTakeoverEnabled() || s.stageTrackerOwnAuthored(it) ||
 		it.OnHold || stageTrackerOnHold(it) || slices.Contains(it.Modifiers, modNeedsHuman) || stageTrackerSentinelHeld(it) {
 		return ""
 	}

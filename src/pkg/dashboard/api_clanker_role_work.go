@@ -3370,7 +3370,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	claim, status, blocked, running, fleetCapped := s.takeLaneClaim(r.Context(), claims, lane, role, canonicalRepo, req.Number, holder, limit, username, fleetLimit)
 	if rotated && status == "claimed" {
 		s.laneRotationGranted(role, username, holder, req.Model, req.Number, turnItem, turn.Continuity, time.Now())
-		if s.simpleWorkflow() {
+		if s.laneClaimBooksSimpleTurn(canonicalRepo, req.Number, reworkRotated) {
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
