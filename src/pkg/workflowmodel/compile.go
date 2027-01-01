@@ -57,7 +57,6 @@ const (
 	// catch-all branch pattern, a merge method outside the neutral
 	// vocabulary, a gate the model does not declare, an empty or duplicate
 	// stream id, or one branch claimed by two streams refuse the compile;
-	// the not-enforced warning says the evaluator does not read streams yet.
 	CodeStreamNoBranches    = "stream-no-branches"
 	CodeStreamBadBranch     = "stream-bad-branch"
 	CodeStreamBadMethod     = "stream-bad-merge-method"
@@ -748,8 +747,7 @@ func (c *compiler) streams() {
 		}
 	}
 	// The declared order is kept and each stream's gates are deduplicated,
-	// so StreamFor's strictest union is stable for the same model. An error
-	// above refuses the compile, so the copy only runs on a valid model.
+	// so StreamFor's strictest union is stable for the same model.
 	out := make([]Stream, 0, len(m.Spec.Streams))
 	for _, s := range m.Spec.Streams {
 		s.Gates = dedupStreamGates(s.Gates)
