@@ -8879,6 +8879,29 @@ test('the /tmp cleanup find scopes its -o group (N20: no cross-owner *.html dele
     !line.includes('-user dev'),
     'the hardcoded `-user dev` scope is back:\n' + line
   );
+
+  // #29413 (review): find applies its predicates to the /tmp start point at
+  // depth 0 too, and reports its basename as `tmp`, never `.` — so the old
+  // `-not -name '.'` guard never matched it, and under -uid a relay running
+  // as the UID that owns /tmp would rm -rf /tmp itself once it went an hour
+  // without a write. -mindepth 1 is the guard that actually holds.
+  assert.ok(
+    line.includes('find /tmp -mindepth 1 -maxdepth 1 -type d'),
+    'the directory arm must skip the /tmp start point itself (-mindepth 1):\n' + line
+  );
+  assert.ok(
+    !line.includes("-not -name '.'"),
+    'the dead `-not -name \'.\'` guard is back — it never matched the start point:\n' + line
+  );
+
+  // #29413 (review): the relay's claim-ask directory (PR_ASK_DIR) matches no
+  // other exclusion, its relay.json marker is written once at startup and
+  // never recreated, and the gh wrapper fails open without it — letting the
+  // sweep delete it would silently disable the claim-ask gate until restart.
+  assert.ok(
+    line.includes("-not -name 'hive-contributor-pr-ask-*'"),
+    'the sweep must exclude the relay\'s claim-ask directory:\n' + line
+  );
 });
 
 // #29403: the /tmp sweep used to exist only inside tmuxSendKeys(), so headless

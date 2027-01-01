@@ -13056,7 +13056,7 @@ function runHeadlessTask(task, admittedModel) {
   // task prompt; headless mode never goes through that function, so nothing
   // swept between tasks and temporary files accumulated without end. Run the
   // same sweep here, at the same boundary — before the one-shot child (local
-  // or remote) starts, while no task of this relay is mid-flight.
+  // or remote) starts.
   sweepTmp();
 
   if (REMOTE_TASKS) {
@@ -14691,19 +14691,30 @@ function checkContextUsage() {
 function sweepTmp() {
   try {
     // SECURITY (N20, CWE-20): the second find MUST parenthesize the -o group.
-    // `-type f -user dev -name '*.out' -o -name '*.html' -mmin +60 -exec rm`
-    // parses as (-type f AND -user dev AND -name '*.out') OR (-name '*.html'
+    // `-type f -uid N -name '*.out' -o -name '*.html' -mmin +60 -exec rm`
+    // parses as (-type f AND -uid N AND -name '*.out') OR (-name '*.html'
     // AND -mmin +60 AND -exec rm) because -o binds looser than the implicit
-    // -a. The right branch therefore drops BOTH -type f and -user dev, so ANY
-    // owner's /tmp/*.html older than 60min was deleted — including root's, and
-    // including directories. The left branch had no -exec, so the *.out
+    // -a. The right branch therefore drops BOTH -type f and the UID scope, so
+    // ANY owner's /tmp/*.html older than 60min was deleted — including root's,
+    // and including directories. The left branch had no -exec, so the *.out
     // cleanup this line exists to perform never actually ran.
     //
     // #29403: ownership is matched by the relay's own numeric UID, not the
     // hardcoded user name `dev` — isolated contributor containers can run the
     // relay under other UIDs/usernames, and `-user dev` matched nothing there,
     // silently disabling the sweep for every entry it should have owned.
-    execSync(`find /tmp -maxdepth 1 -type d -uid ${process.getuid()} -not -name 'tmux-*' -not -name 'claude-*' -not -name 'node-*' -not -name '.' -mmin +60 -exec rm -rf {} + 2>/dev/null; find /tmp -maxdepth 1 -type f -uid ${process.getuid()} \\( -name '*.out' -o -name '*.html' \\) -mmin +60 -exec rm -f {} + 2>/dev/null`, { timeout: 15000 });
+    //
+    // #29413 (review): -mindepth 1 keeps the /tmp start point itself out of
+    // the directory arm — find applies its predicates at depth 0 too and
+    // reports the start point's basename as `tmp`, never `.`, so the
+    // `-not -name '.'` this replaces never matched anything; under -uid a
+    // relay running as the UID that owns /tmp would rm -rf /tmp itself once
+    // it went an hour without a write. The pr-ask exclusion keeps the relay's
+    // claim-ask directory (PR_ASK_DIR) safe: its relay.json marker is written
+    // once at startup and never recreated, and the gh wrapper fails open
+    // without it, so sweeping it would silently disable the claim-ask gate
+    // until the relay restarts.
+    execSync(`find /tmp -mindepth 1 -maxdepth 1 -type d -uid ${process.getuid()} -not -name 'tmux-*' -not -name 'claude-*' -not -name 'node-*' -not -name 'hive-contributor-pr-ask-*' -mmin +60 -exec rm -rf {} + 2>/dev/null; find /tmp -maxdepth 1 -type f -uid ${process.getuid()} \\( -name '*.out' -o -name '*.html' \\) -mmin +60 -exec rm -f {} + 2>/dev/null`, { timeout: 15000 });
   } catch (_) {}
 }
 
