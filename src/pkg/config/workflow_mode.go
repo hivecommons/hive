@@ -77,7 +77,7 @@ const (
 	// DefaultPRWaitRecheck is hub.pr_wait_recheck.
 	DefaultPRWaitRecheck = time.Hour
 	// PRWaitOff is the value that switches hub.pr_wait_own_draft_idle,
-	// hub.pr_copy_after or hub.pr_stuck_after off.
+	// hub.pr_copy_after, hub.pr_stuck_after or hub.blocked_recheck off.
 	PRWaitOff = "off"
 )
 
@@ -108,6 +108,19 @@ func (h HubConfig) EffectivePRWaitOfferLimit() time.Duration {
 // EffectivePRWaitRecheck resolves hub.pr_wait_recheck.
 func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
 	return parseDurationOr(h.PRWaitRecheck, DefaultPRWaitRecheck)
+}
+
+// DefaultBlockedRecheck is hub.blocked_recheck.
+const DefaultBlockedRecheck = 72 * time.Hour
+
+// EffectiveBlockedRecheck resolves hub.blocked_recheck: the longest an issue
+// that waits for an outside event stays blocked before a worker looks at it
+// again. 0 when it is "off": then only the marker's own date counts.
+func (h HubConfig) EffectiveBlockedRecheck() time.Duration {
+	if strings.EqualFold(strings.TrimSpace(h.BlockedRecheck), PRWaitOff) {
+		return 0
+	}
+	return parseDurationOr(h.BlockedRecheck, DefaultBlockedRecheck)
 }
 
 const (

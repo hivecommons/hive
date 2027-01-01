@@ -249,8 +249,8 @@ type clankerRoleWorkItem struct {
 	PriorityRank  int  `json:"priority_rank,omitempty"`
 	// Priority marks a priority item (hub.priority_items,
 	// hivecommons/hive#26224): starred by a user whose role counts, an
-	// end-user customer's issue, or carrying a high-priority label.
-	// PriorityReasons names which ("starred", "end_user", "high_priority").
+	// end-user customer's issue, a high-priority label, or one a blocked
+	// item waits for. Which: "starred", "end_user", "high_priority", "unblocks".
 	// The lane lists priority items first (priority_items.go); the mark moves
 	// an item up the list and never makes a withheld item offerable.
 	Priority        bool     `json:"priority,omitempty"`

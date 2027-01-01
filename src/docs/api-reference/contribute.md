@@ -243,7 +243,7 @@ a live claim keeps the item listed for its holder, so `offerable_total` is 0 or 
 `limit` defaults to 50 and caps at 200 (the `withheld` page caps at 200 rows).
 A role with no work lane is refused 409 with the reason ([#25060](https://github.com/hivecommons/hive/issues/25060)) The `reviewer` listing reuses the parsed verdict and dispatch files until they change on disk,
 as the claim does ([#26188](https://github.com/hivecommons/hive/issues/26188)) On the issue lanes and the `reviewer` lane every row that is a priority item carries `priority: true` and `priority_reasons` (`starred`,
-`end_user`, `high_priority`) and is listed first, each class in its earlier order, with one ordinary row after every `hub.priority_items.ordinary_after` priority rows,
+`end_user`, `high_priority`, `unblocks`) and is listed first, each class in its earlier order, with one ordinary row after every `hub.priority_items.ordinary_after` priority rows,
 and the page is cut after that ordering.
 The one exception that does not follow `hub.priority_items`: an author-owned rework row on offer past `hub.pr_wait_offer_limit` has `offer_past_limit` added to its `priority_reasons` and is listed first even with `hub.priority_items` disabled; the `ci_queue` lane stamps neither field.
 The mark never moves a withheld item into `items` ([#26224](https://github.com/hivecommons/hive/issues/26224)).
