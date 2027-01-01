@@ -109,3 +109,55 @@ func ValidateHubSettings(h HubConfig) error {
 	}
 	return nil
 }
+
+// Lent push key modes and tiers (hivecommons/hive#25022).
+const (
+	FixLentPushOff      = "off"
+	FixLentPushFallback = "fallback"
+	FixLentPushAlways   = "always"
+
+	DefaultFixLentPushMode = FixLentPushOff
+	// trusted by default: a lent installation key covers the whole repository
+	// (only the relay's push command keeps it to the PR's branch), so it goes
+	// only to tiers a maintainer grants unless an owner lowers this.
+	DefaultFixLentPushMinTier = "trusted"
+)
+
+// FixLentPushModes and FixLentPushMinTiers are the accepted values of
+// hub.contribute_fix_lent_push and hub.contribute_fix_lent_push_min_tier,
+// in order.
+var (
+	FixLentPushModes    = []string{FixLentPushOff, FixLentPushFallback, FixLentPushAlways}
+	FixLentPushMinTiers = []string{"contributor", "trusted", "merger"}
+)
+
+// FixLentPushMode resolves hub.contribute_fix_lent_push: trimmed and
+// lower-cased; empty or unknown is off.
+func (h HubConfig) FixLentPushMode() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPush)); slices.Contains(FixLentPushModes, v) {
+		return v
+	}
+	return DefaultFixLentPushMode
+}
+
+// FixLentPushMinTier resolves hub.contribute_fix_lent_push_min_tier:
+// trimmed and lower-cased; empty or unknown is trusted.
+func (h HubConfig) FixLentPushMinTier() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); slices.Contains(FixLentPushMinTiers, v) {
+		return v
+	}
+	return DefaultFixLentPushMinTier
+}
+
+// ValidateHubKeysAtLoad bundles the hub-key checks Config.Validate runs at
+// boot and on every reload: the heartbeat omit classes (hub.heartbeat_omit)
+// and the per-task push-token repository scope
+// (hub.contribute_token_repo_scope, hivecommons/hive#29468 follow-on). One
+// bundled call keeps the check sites in validate.go from multiplying as hub
+// keys gain load-time shape rules.
+func (h HubConfig) ValidateHubKeysAtLoad() error {
+	if _, err := HeartbeatOmitClasses(h.HeartbeatOmit); err != nil {
+		return err
+	}
+	return h.ValidateTokenRepoScope()
+}

@@ -3266,37 +3266,6 @@ func (h *ContributeWSHub) setLeaseFixTarget(identity, taskID, fixRepo, fixForge 
 	}
 }
 
-// taskCredentialTarget reports the repository and forge a task's credential
-// must be scoped to: the declared fix repository when the assignment carries
-// one, the issue's own repository otherwise. It is the one reader every mint
-// path (assignment, heartbeat refresh, resume) resolves through, so all
-// three advertise credentials scoped the same way for one task. It names the
-// PRIMARY target: hub.contribute_token_repo_scope may widen the mint around
-// it (ContributeWSHub.scopedTokenRepoNames), but the primary is what the
-// credential fences on and what the task(=default) mode mints for alone.
-func (t *WSTaskAssign) taskCredentialTarget() (repo, forge string) {
-	if t == nil {
-		return "", ""
-	}
-	if t.FixRepo != "" {
-		return t.FixRepo, t.FixForge
-	}
-	return t.Repo, t.Forge
-}
-
-// leaseCredentialTarget is taskCredentialTarget for a lease: the persisted
-// fix-repository target when the task carries one, the lease's issue
-// repository otherwise.
-func (l *taskLease) leaseCredentialTarget() (repo, forge string) {
-	if l == nil {
-		return "", ""
-	}
-	if l.fixRepo != "" {
-		return l.fixRepo, l.fixForge
-	}
-	return l.repo, l.forge
-}
-
 // runStageWorktreePrompt tells a run-stage-capable relay to put the task's
 // writes in a per-stage git worktree instead of the shared checkout.
 func runStageWorktreePrompt(repoFull, runKey, stage string, gen uint64) string {

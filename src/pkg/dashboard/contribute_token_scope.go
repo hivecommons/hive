@@ -1,0 +1,136 @@
+package dashboard
+
+import (
+	"slices"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// taskCredentialTarget reports the repository and forge a task's credential
+// must be scoped to: the declared fix repository when the assignment carries
+// one, the issue's own repository otherwise. It is the one reader every mint
+// path (assignment, heartbeat refresh, resume) resolves through, so all
+// three advertise credentials scoped the same way for one task. It names the
+// PRIMARY target: hub.contribute_token_repo_scope may widen the mint around
+// it (ContributeWSHub.scopedTokenRepoNames), but the primary is what the
+// credential fences on and what the task(=default) mode mints for alone.
+func (t *WSTaskAssign) taskCredentialTarget() (repo, forge string) {
+	if t == nil {
+		return "", ""
+	}
+	if t.FixRepo != "" {
+		return t.FixRepo, t.FixForge
+	}
+	return t.Repo, t.Forge
+}
+
+// leaseCredentialTarget is taskCredentialTarget for a lease: the persisted
+// fix-repository target when the task carries one, the lease's issue
+// repository otherwise.
+func (l *taskLease) leaseCredentialTarget() (repo, forge string) {
+	if l == nil {
+		return "", ""
+	}
+	if l.fixRepo != "" {
+		return l.fixRepo, l.fixForge
+	}
+	return l.repo, l.forge
+}
+
+// tokenRepoScopeMode resolves hub.contribute_token_repo_scope nil-safely: a
+// hub without a Config (direct-in-test construction) or an unset key resolves
+// to task — the C4 single-repo default — so existing deployments and tests
+// keep minting exactly as before.
+func (h *ContributeWSHub) tokenRepoScopeMode() string {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.DefaultTokenRepoScope
+	}
+	return h.server.deps.Config.HubView().TokenRepoScopeMode()
+}
+
+// managedTokenRepoNames lists the bare GitHub repository names of the hive's
+// contribution-eligible managed set — the same source GET /api/contribute/
+// repositories serves (contributeEligibleRepositories) — for the all_managed
+// scope mode. Non-GitHub repositories are skipped: ScopedTokenForRepos mints a
+// GitHub App installation token, which can only name repositories on GitHub.
+func (h *ContributeWSHub) managedTokenRepoNames() []string {
+	if h == nil || h.server == nil {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, r := range h.server.contributeEligibleRepositories() {
+		if r.Forge != repoScopeDefaultForge {
+			continue
+		}
+		name := repoNameOnly(r.FullName)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+// scopedTokenRepoNames resolves the bare repository names a task credential is
+// minted for, under hub.contribute_token_repo_scope:
+//
+//   - task (default, C4): [primary] alone.
+//   - task_and_fix_repo: primary plus every non-empty extra (the issue's
+//     repository when primary is the declared fix repository), deduplicated.
+//   - all_managed: the managed set above, with primary appended when the
+//     managed list does not already name it (a task may legitimately target a
+//     repository that is momentarily absent from the eligible list, and the
+//     credential must always cover the repository the work happens in).
+//
+// The result is never empty when primary names a repository, so a widened mode
+// can never degrade to the installation-wide token.
+func (h *ContributeWSHub) scopedTokenRepoNames(primary string, extras ...string) []string {
+	name := repoNameOnly(primary)
+	if name == "" {
+		return nil
+	}
+	switch h.tokenRepoScopeMode() {
+	case config.TokenRepoScopeAllManaged:
+		names := h.managedTokenRepoNames()
+		if len(names) == 0 {
+			return []string{name}
+		}
+		for _, n := range names {
+			if n == name {
+				return names
+			}
+		}
+		return append(names, name)
+	case config.TokenRepoScopeTaskAndFixRepo:
+		names := []string{name}
+		for _, extra := range extras {
+			if n := repoNameOnly(extra); n != "" && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+		return names
+	default:
+		return []string{name}
+	}
+}
+
+// taskTokenRepoNames is scopedTokenRepoNames for a task's assignment: the
+// credential target plus, under task_and_fix_repo, the issue's own repository
+// when the credential targets a declared fix repository. It is what the audit
+// row counts, and what every mint path for an assigned task resolves through.
+func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign) []string {
+	if t == nil {
+		return nil
+	}
+	repo, _ := t.taskCredentialTarget()
+	if repo == "" {
+		return nil
+	}
+	extra := ""
+	if t.FixRepo != "" {
+		extra = t.Repo
+	}
+	return h.scopedTokenRepoNames(repo, extra)
+}
