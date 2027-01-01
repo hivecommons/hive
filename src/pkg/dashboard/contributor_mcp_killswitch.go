@@ -130,9 +130,10 @@ func contributorKillField(name, v string, max int) (string, error) {
 func (s *Server) registerExternalAgentKillRoutes(enabled func(http.ResponseWriter) bool) {
 	kill := s.externalAgentJoin.tools.policy.Kill
 	s.mux.HandleFunc("GET /api/contributors/mcp/kill", func(w http.ResponseWriter, r *http.Request) {
-		if enabled(w) && requireOwnerRole(w, r) {
-			jsonResponse(w, kill.List())
+		if !enabled(w) || !requireOwnerRole(w, r) {
+			return
 		}
+		jsonResponse(w, kill.List())
 	})
 	s.mux.HandleFunc("POST /api/contributors/mcp/kill/{decision}", func(w http.ResponseWriter, r *http.Request) {
 		if !enabled(w) || !requireOwnerRole(w, r) {
@@ -159,8 +160,13 @@ func (s *Server) registerExternalAgentKillRoutes(enabled func(http.ResponseWrite
 		if err == nil {
 			repo, err = contributorKillField("repo", body.Repo, contributorKillMaxField)
 		}
-		if err == nil && repo != "" && strings.Count(repo, "/") != 1 {
-			err = errors.New("repo must be owner/name")
+		// Both segments must be non-empty: the switch key is an exact
+		// owner/name match, so "myorg/" or "/repo1" would throw a switch no
+		// granted repository can ever match.
+		if err == nil && repo != "" {
+			if owner, name, found := strings.Cut(repo, "/"); !found || owner == "" || name == "" || strings.Contains(name, "/") {
+				err = errors.New("repo must be owner/name")
+			}
 		}
 		if err == nil {
 			reason, err = contributorKillField("reason", body.Reason, contributorKillMaxReason)

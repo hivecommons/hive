@@ -26668,7 +26668,7 @@
           "Contributors"
         ],
         "summary": "List the contributor MCP kill switches that stand",
-        "description": "Owner-only. Every switch an owner threw, most recent first. The set is saved on the hive's data volume and survives a restart.",
+        "description": "Owner-only. Every switch that stands, most recent first, including a fail-closed start-up switch thrown by the hive itself. The set is saved on the hive's data volume and survives a restart.",
         "responses": {
           "200": {
             "description": "Standing switches",

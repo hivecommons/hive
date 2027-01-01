@@ -51,6 +51,8 @@ func TestContributorMCPKillSwitchIsOwnerOnly(t *testing.T) {
 		{http.MethodGet, "/api/contributors/mcp/kill", ``, false, http.StatusForbidden},
 		{http.MethodPost, stop, `{"agent":"sponsor/muse"}`, true, http.StatusBadRequest},
 		{http.MethodPost, stop, `{"repo":"not-a-repo","reason":"x"}`, true, http.StatusBadRequest},
+		{http.MethodPost, stop, `{"agent":"sponsor/muse","repo":"myorg/","reason":"x"}`, true, http.StatusBadRequest},
+		{http.MethodPost, stop, `{"repo":"/repo1","reason":"x"}`, true, http.StatusBadRequest},
 		{http.MethodPost, stop, `{"agent":"sponsor/muse","reason":"x","tier":"all"}`, true, http.StatusBadRequest},
 		{http.MethodPost, stop, `{"agent":"sponsor/muse","reason":"a\nb"}`, true, http.StatusBadRequest},
 		{http.MethodPost, "/api/contributors/mcp/kill/pause", `{"reason":"x"}`, true, http.StatusBadRequest},
