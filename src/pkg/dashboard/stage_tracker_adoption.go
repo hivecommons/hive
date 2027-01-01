@@ -330,6 +330,11 @@ func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec b
 		// nothing for the adopt machinery to take over.
 		return false
 	}
+	if it.WorkflowPath || stageTrackerWorkflowPathHeld(it.Reason, rec, hasRec) {
+		// Adoption refuses to publish a fenced file on a hive branch. Do
+		// not offer an operator action that cannot take this head over.
+		return false
+	}
 	if it.FromFork && !it.MaintainerCanModify {
 		return false
 	}

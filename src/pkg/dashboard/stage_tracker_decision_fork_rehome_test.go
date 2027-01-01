@@ -69,6 +69,16 @@ func TestForkRehomeRefusedDecisionSaysHiveTakesItOver(t *testing.T) {
 			if d == nil {
 				t.Fatal("no decision")
 			}
+			if tc.fence == stageengineprstage.ContributorLaneReasonWorkflowPath {
+				if it.Adoptable {
+					t.Fatal("workflow-fenced PR is adoptable")
+				}
+				for _, option := range d.Options {
+					if (option.Action == decisionActionAdopt || option.Action == decisionActionAdoptNow) && option.Enabled {
+						t.Fatalf("workflow-fenced PR offers %s: %+v", option.Action, d.Options)
+					}
+				}
+			}
 			supersedes := strings.Contains(d.Question, "taking the work over")
 			if supersedes != tc.hiveCan {
 				t.Fatalf("question = %q, want hiveCan=%v (blocker %q)", d.Question, tc.hiveCan, d.Blocker)

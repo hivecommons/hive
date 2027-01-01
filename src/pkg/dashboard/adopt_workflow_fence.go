@@ -114,6 +114,9 @@ func (s *Server) stageTrackerAdoptWorkflowFenced(it StageTrackerItem, rec stagel
 	if it.Kind != "pr" || it.Head == "" {
 		return false
 	}
+	if it.WorkflowPath || stageTrackerWorkflowPathHeld(it.Reason, rec, hasRec) {
+		return true
+	}
 	if hasRec && rec.AdoptionEscalated(it.Head) && rec.AdoptEscalatedReason == adoptWorkflowRefusedReason {
 		return true
 	}
