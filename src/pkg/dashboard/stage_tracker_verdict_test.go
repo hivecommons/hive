@@ -26,7 +26,7 @@ func TestBoardVerdictLegacyDefaultChangesNothing(t *testing.T) {
 	it := askedIssueRow(simpleStageOpen, func(it *StageTrackerItem) { it.triageWaiting = true })
 	why, approve, asked := it.Simple.Why, it.Simple.Approve, it.Simple.NeedsDecision
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
-	s.stageTrackerVerdictPass(resp)
+	stageTrackerVerdictPass(s, resp)
 	row := resp.Items[0].Simple
 	if row.Verdict != nil {
 		t.Fatalf("a legacy board computed a verdict: %+v", row.Verdict)
@@ -47,7 +47,7 @@ func TestBoardVerdictEvaluateAnswersTriageRow(t *testing.T) {
 		Stage: stagelabels.TriageNeeded.Number(), triageWaiting: true,
 		Simple: &StageTrackerSimple{Stage: simpleStageOpen}}
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
-	s.stageTrackerVerdictPass(resp)
+	stageTrackerVerdictPass(s, resp)
 	row := resp.Items[0].Simple
 	if row.Verdict == nil || row.Verdict.Ask == nil || row.Verdict.Ask.Kind != string(askpolicy.AskIssueTriage) {
 		t.Fatalf("triage verdict = %+v", row.Verdict)
@@ -74,7 +74,7 @@ func TestBoardVerdictNamesRepositoryACMMCap(t *testing.T) {
 	s := newTestServer()
 	s.deps = &Dependencies{Config: boardVerdictConfig(5)}
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{readyPRRow(nil)}}
-	s.stageTrackerVerdictPass(resp)
+	stageTrackerVerdictPass(s, resp)
 	row := resp.Items[0].Simple
 	if row.Verdict == nil || row.Verdict.Ask == nil || row.Verdict.Ask.Kind != string(askpolicy.AskPRHiveMayNotMerge) {
 		t.Fatalf("cap verdict = %+v", row.Verdict)
@@ -96,7 +96,7 @@ func TestBoardVerdictUntrustedOpenerAsk(t *testing.T) {
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{
 		readyPRRow(func(it *StageTrackerItem) { it.hiveAuthored, it.AuthorKind = false, "human" }),
 	}}
-	s.stageTrackerVerdictPass(resp)
+	stageTrackerVerdictPass(s, resp)
 	row := resp.Items[0].Simple
 	if row.Verdict == nil || row.Verdict.Ask == nil || row.Verdict.Ask.Kind != string(askpolicy.AskPRUntrustedAuthor) {
 		t.Fatalf("untrusted verdict = %+v", row.Verdict)
@@ -119,7 +119,7 @@ func TestBoardVerdictHeldRowKeepsItsColumn(t *testing.T) {
 		Labels: []string{"hold"}, Hold: &StageTrackerHold{By: "person", Reason: "waiting for the owner"},
 		Simple: &StageTrackerSimple{Stage: simpleStageClaimed}}
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
-	s.stageTrackerVerdictPass(resp)
+	stageTrackerVerdictPass(s, resp)
 	row := resp.Items[0].Simple
 	if row.Verdict == nil || row.Verdict.Hold == nil || row.Verdict.Hold.By != "person" {
 		t.Fatalf("hold verdict = %+v", row.Verdict)
@@ -141,7 +141,7 @@ func TestBoardVerdictAutomaticRow(t *testing.T) {
 	s := newTestServer()
 	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{readyPRRow(nil)}}
-	s.stageTrackerVerdictPass(resp)
+	stageTrackerVerdictPass(s, resp)
 	row := resp.Items[0].Simple
 	if row.Verdict == nil || row.Verdict.Ask != nil {
 		t.Fatalf("automatic verdict = %+v", row.Verdict)
@@ -167,7 +167,7 @@ func TestApproveRefusalReadsTheVerdict(t *testing.T) {
 		it.hiveAuthored, it.AuthorKind, it.Number = false, "human", 8
 	})
 	items := []StageTrackerItem{readyPRRow(nil), asking}
-	s.stageTrackerVerdictPass(&StageTrackerResponse{Items: items})
+	stageTrackerVerdictPass(s, &StageTrackerResponse{Items: items})
 	s.stageTrackerCacheMu.Lock()
 	s.stageTrackerCache.items = items
 	s.stageTrackerCacheMu.Unlock()

@@ -111,11 +111,11 @@ func stageTrackerVerdictWire(v stageengine.Verdict) *StageTrackerVerdict {
 // hold, readiness and words from the verdict. In legacy mode nothing is
 // computed and no row changes, so the payload is byte-identical to the one
 // the row pipeline built.
-func (s *Server) stageTrackerVerdictPass(resp *StageTrackerResponse) {
-	if s.boardVerdictMode() != config.BoardVerdictEvaluate {
+func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
+	if boardVerdictMode(s) != config.BoardVerdictEvaluate {
 		return
 	}
-	cfg := s.trackerConfig()
+	cfg := trackerConfig(s)
 	if cfg == nil {
 		return
 	}
@@ -148,7 +148,7 @@ func (s *Server) stageTrackerVerdictPass(resp *StageTrackerResponse) {
 }
 
 // trackerConfig is the server's configuration, nil when there is none.
-func (s *Server) trackerConfig() *config.Config {
+func trackerConfig(s *Server) *config.Config {
 	if s == nil || s.deps == nil {
 		return nil
 	}
@@ -156,8 +156,8 @@ func (s *Server) trackerConfig() *config.Config {
 }
 
 // boardVerdictMode is the effective decisions.board_verdict.
-func (s *Server) boardVerdictMode() string {
-	if cfg := s.trackerConfig(); cfg != nil {
+func boardVerdictMode(s *Server) string {
+	if cfg := trackerConfig(s); cfg != nil {
 		return cfg.Decisions.BoardVerdictMode()
 	}
 	return config.BoardVerdictLegacy
@@ -474,6 +474,7 @@ func stageTrackerVerdictPRFacts(it StageTrackerItem) *stageengine.EvalPRFacts {
 	pr.AdoptionLive = it.Stage == stagelabels.AdoptedByHive.Number()
 	pr.FixExhausted = it.hiveFixStalled != ""
 	if pr.Conflicting != stageengine.TriYes && it.MergeBlocker == nil && pr.Checks == stageengine.ChecksPassed {
+		pr.Conflicting = stageengine.TriNo
 		pr.Mergeable = stageengine.TriYes
 	}
 	if reason := strings.TrimSpace(it.filedForHelpStuckReason); reason != "" {

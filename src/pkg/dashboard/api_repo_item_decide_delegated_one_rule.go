@@ -49,7 +49,7 @@ func (s *Server) trackerRowOutcome(repoFull string, number int, kind string) *St
 // repo#number's row (hivecommons/hive#28657); nil when the board has no such
 // row or decisions.board_verdict kept the legacy answer, in which case the
 // dialog reads the one rule's outcome as before.
-func (s *Server) trackerRowVerdict(repoFull string, number int, kind string) *StageTrackerVerdict {
+func trackerRowVerdict(s *Server, repoFull string, number int, kind string) *StageTrackerVerdict {
 	if s == nil {
 		return nil
 	}
@@ -68,8 +68,8 @@ func (s *Server) trackerRowVerdict(repoFull string, number int, kind string) *St
 // ask a person about: there is then nothing to decide, and the dialog says
 // what the verdict says the hive is doing. nil when the verdict asks, or the
 // row carries none.
-func (s *Server) delegatedPlanFromVerdict(repoFull string, number int, itemType string) *delegatedDecisionPlan {
-	v := s.trackerRowVerdict(repoFull, number, itemType)
+func delegatedPlanFromVerdict(s *Server, repoFull string, number int, itemType string) *delegatedDecisionPlan {
+	v := trackerRowVerdict(s, repoFull, number, itemType)
 	if v == nil || v.Ask != nil || v.Stage == "" && v.AbstainReason != "" {
 		return nil
 	}
@@ -144,7 +144,7 @@ func (s *Server) delegatedPlanFromOutcome(repoFull string, number int, itemType 
 // carries the one verdict, that is what is read (hivecommons/hive#28657):
 // the same answer the page renders.
 func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType string) (string, bool) {
-	if plan := s.delegatedPlanFromVerdict(repoFull, number, itemType); plan != nil {
+	if plan := delegatedPlanFromVerdict(s, repoFull, number, itemType); plan != nil {
 		return plan.Summary, true
 	}
 	plan := s.delegatedPlanFromOutcome(repoFull, number, itemType)
@@ -159,7 +159,7 @@ func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType st
 // step the hive is on. A blocked, stuck or waiting item is not refused: there a
 // person's approval is how it moves again.
 func (s *Server) approveRefusal(repoFull string, number int, itemType string) (string, bool) {
-	if v := s.trackerRowVerdict(repoFull, number, itemType); v != nil {
+	if v := trackerRowVerdict(s, repoFull, number, itemType); v != nil {
 		// The one verdict has the answer: an item it does not ask about is
 		// not approved while the hive moves it by itself. A blocked, stuck
 		// or waiting item is not refused: there a person's approval is how
@@ -167,7 +167,7 @@ func (s *Server) approveRefusal(repoFull string, number int, itemType string) (s
 		if v.Ask != nil || v.Next.Kind == string(stageengine.ActionStuck) || v.Next.Kind == string(stageengine.ActionWait) {
 			return "", false
 		}
-		if plan := s.delegatedPlanFromVerdict(repoFull, number, itemType); plan != nil {
+		if plan := delegatedPlanFromVerdict(s, repoFull, number, itemType); plan != nil {
 			return plan.Summary, true
 		}
 		return "", false
