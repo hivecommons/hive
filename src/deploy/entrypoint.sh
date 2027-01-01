@@ -483,9 +483,9 @@ hive_ensure_agent_user() {
 # pre-created token file: the manager runs it as a bare <uid>:<gid> and the
 # token write creates the cache dev:node 0600, which the replica cannot read,
 # so every gh call is blocked with token_cache_unavailable. The naming and the
-# 2..MaxAgentReplicas (5) bound mirror config.replicaAgentName and
-# ExpandAgentReplicas; an out-of-range count is left for config validation to
-# reject and expands to nothing here.
+# 2..fleet-replica-cap (max_agent_replicas, default 5) bound mirror
+# config.replicaAgentName and ExpandAgentReplicas; an out-of-range count is
+# left for config validation to reject and expands to nothing here.
 #
 # Review heads (#13542): agents.<base>.review_heads derives
 # <base>-<alias>-<n> per head and replica the same way, with alias the head's
@@ -499,8 +499,9 @@ hive_ensure_agent_user() {
 # review.reviewer_agents[0]); scanner_autoscale_lane mirrors
 # config.ScannerAutoscaleAgent.
 #
-# Both lanes are provisioned up to MaxAgentReplicas whether or not autoscale
-# is enabled at boot, and whatever `max` says (#21682). The Settings switch,
+# Both lanes are provisioned up to the fleet replica cap (max_agent_replicas,
+# default 5) whether or not autoscale is enabled at boot, and whatever `max`
+# says (#21682). The Settings switch,
 # PUT /api/config/scanner and the admin MCP can turn autoscale on and raise
 # `max` without a restart (#21297, #21375), and only this script, running as
 # root at container start, can create the replicas' identities. Gating on the
@@ -512,7 +513,8 @@ hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
 
-MAX_REPLICAS = 5  # config.MaxAgentReplicas
+DEFAULT_MAX_REPLICAS = 5  # config.DefaultMaxAgentReplicas
+MAX_REPLICAS = DEFAULT_MAX_REPLICAS  # config.MaxAgentReplicasCap: raised below from the config's max_agent_replicas
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -528,7 +530,7 @@ def replica_names(name, spec, floor=0):
 
 def scanner_autoscale_lane(cfg, agent_specs):
     # #21236: mirror config.ScannerAutoscaleAgent. #21682: no gate on
-    # `enabled` and the cap is always MaxAgentReplicas (see above).
+    # `enabled` and the cap is always the fleet replica cap (see above).
     mx = MAX_REPLICAS
     if 'scanner' in agent_specs:
         return 'scanner', mx
@@ -542,7 +544,7 @@ def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
-    # #21682: no gate on `enabled` and the cap is always MaxAgentReplicas.
+    # #21682: no gate on `enabled` and the cap is always the fleet replica cap.
     mx = MAX_REPLICAS
     lane = str(auto.get('agent') or '').strip()
     if lane:
@@ -612,6 +614,20 @@ def acmm_level_set(cfg):
 names = set()
 with open(os.environ['HIVE_COLLECT_CONFIG']) as f:
     cfg = yaml.safe_load(f) or {}
+
+# Mirrors config.MaxAgentReplicasCap: max_agent_replicas raises the
+# provisioning cap; unset, malformed or non-positive keeps the default, and
+# config validation rejects what it must. Without this, a raised cap left
+# replicas 6..N without a pre-created user, group and token cache file, so
+# every gh call from them failed with token_cache_unavailable (#13166
+# shape).
+try:
+    configured_cap = int(cfg.get('max_agent_replicas') or 0)
+except (TypeError, ValueError):
+    configured_cap = 0
+if configured_cap > 0:
+    MAX_REPLICAS = configured_cap
+
 agents = cfg.get('agents', {})
 agent_specs = {}
 if isinstance(agents, dict):

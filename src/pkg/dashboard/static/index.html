@@ -27154,6 +27154,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (mods.indexOf('blocked') >= 0 || lower.indexOf('blocked') === 0) return 'blocked';
       if (item.umbrella) return 'umbrella';
       if (item.is_tracker) return 'tracker';
+      if (item.withheld) return 'withheld from agents';
       if (lower.indexOf('standing meta issue') === 0) return 'tracker';
       if (lower.indexOf('decided; remaining work held for a person') === 0) return 'held for a person';
       if (lower.indexOf('open for discussion') === 0) return 'open for discussion';
@@ -28197,13 +28198,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Open work reads "Open · <qualifier>" through the one shared helper.
       // A stage/005 row is no exception: held → Open · hold, blocked →
       // Open · blocked, a tracker/umbrella/filtered issue names its reason
-      // there too (operator directive, 2026-12-21). The literal branches
-      // below are fallbacks for harnesses that lift this function alone.
-      if ((n === 0 || n === 5) && typeof stageTrackerOpenQualifier === 'function') {
+      // there too (operator directive, 2026-12-21). A withheld issue is the
+      // same kind of open work the admission ladder refused: it keeps its
+      // native 010 stage label while its resolved Simple state presents in
+      // Open (hivecommons/hive#29424), so the headline reads the row word
+      // and never "Waiting for a worker", which would promise a claim the
+      // ladder withholds. The literal branches below are fallbacks for
+      // harnesses that lift this function alone.
+      const withheldOpen = item.kind === 'issue' && !!item.withheld && item.simple && item.simple.stage === 'Open';
+      if ((n === 0 || n === 5 || withheldOpen) && typeof stageTrackerOpenQualifier === 'function') {
         const q = stageTrackerOpenQualifier(item);
         // A stage-0 row keeps its old two qualifiers; the wider vocabulary
         // (tracker, filtered, RFC) is the excluded bucket's.
-        if (q && (n === 5 || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+        if (q && (n === 5 || withheldOpen || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       }
       if ((n === 0 || n === 5) && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       if ((n === 0 || n === 5) && mods.indexOf('blocked') >= 0) return 'Open · blocked';
@@ -29595,6 +29602,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerAnchor(stage, stages, kind, item, presentation) {
       const cur = Number(stage) || 0;
       if (cur >= STAGE_TRACKER_TERMINAL) return STAGE_TRACKER_TERMINAL;
+      // A native 010 stage can survive after the ONE admission ladder refuses
+      // the issue. The resolved Simple state is the worker-availability
+      // projection: it moves a structurally withheld row to Open without
+      // rewriting its GitHub stage label.
+      if (presentation !== false && kind === 'issue' && item && item.withheld &&
+          item.simple && item.simple.stage === 'Open') return 0;
       // Backend evidence owns this presentation mapping, never a label or
       // client-side interpretation of a CI failure. Native stages stay intact.
       const displayHeadMatches = item && item.code_activity && String(item.code_activity.head || '') === String(item.head || '');
@@ -29700,7 +29713,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // hover must say "Needs human decision", not borrow the column's
         // "Awaiting merge admission" text (hivecommons/hive#14821, #14822
         // read as 080 with "Next move: human").
-        const tipStage = (state === 'active' && curStage.label) ? curStage : st;
+        const withheldOpen = state === 'active' && n === 0 && item && item.kind === 'issue' &&
+          item.withheld && item.simple && item.simple.stage === 'Open';
+        const tipStage = (state === 'active' && curStage.label && !withheldOpen) ? curStage : st;
         let word = state === 'active' && STAGE_TRACKER_ACTIVE_WORD[cur] ? STAGE_TRACKER_ACTIVE_WORD[cur] : (st.short || st.label || String(n));
         if (state === 'active' && n === 50) word = 'CI + Review';
         if (state === 'active' && n === 10 && cur === 10 && typeof stageTrackerTrackingWord === 'function') { const tw = stageTrackerTrackingWord(item); if (tw) word = tw; }
@@ -34278,6 +34293,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // combined branch to look for (hivecommons/hive#28786).
         const behind = place > 1 && opts.behind ? [stageTrackerOrdinal(place) + ', behind #' + opts.behind + '.'] : [];
         return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : [], behind) };
+      }
+      if (stage === STAGE_TRACKER_SIMPLE_COLUMNS[0].name && subject && subject.withheld &&
+          typeof stageTrackerOpenWord === 'function') {
+        return { words: stageTrackerOpenWord(subject), parked: '', reasons: why ? [why] : [] };
       }
       const seat = place ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
@@ -99553,6 +99572,11 @@ function burnAreaChart() {
       // no author and should render "—", not a stale personal value.
       window._aiAuthor = cfg.ai_author_effective || '';
       renderPRAuthorInMenu();
+      // The resolved fleet replica cap (max_agent_replicas, default 5) from
+      // the same payload: the agent Replicas clamp and the autoscale Max
+      // hints read it through maxAgentReplicas(), which falls back to the
+      // default until this lands.
+      window._maxAgentReplicas = cfg.max_agent_replicas || 0;
       // Hub My Hives page for the user-menu shortcut (#9696). Empty on a
       // standalone hive, which keeps the entry hidden. The paused breaker
       // chip links there too (#19778), so repaint it now the URL is known.
@@ -100073,7 +100097,17 @@ function burnAreaChart() {
       { value: 'brief', label: 'brief — one line per tool call' },
       { value: 'full', label: 'full — brief + end-of-turn rationale' },
     ];
-    const MAX_AGENT_REPLICAS = 5;
+    // The fleet-wide replica cap (top-level max_agent_replicas, default 5).
+    // The boot /api/config fetch stores the server-resolved cap on
+    // window._maxAgentReplicas; until it answers (or if it fails) the
+    // historical default keeps every clamp and hint true for an unconfigured
+    // hive. A function, not a const, so a cap changed on the server is what
+    // the next render shows without a reload.
+    const MAX_AGENT_REPLICAS_DEFAULT = 5;
+    function maxAgentReplicas() {
+      const n = typeof window !== 'undefined' ? Number(window._maxAgentReplicas) : 0;
+      return n > 0 ? n : MAX_AGENT_REPLICAS_DEFAULT;
+    }
 
     // Hand-written index hints for groups of controls. `tab` is a hint only —
     // the result list and "Open tab" land on wherever `key` actually renders
@@ -107335,8 +107369,8 @@ function burnAreaChart() {
             <input type="number" id="cfg-agent-sort" value="${g.sortOrder || 50}" data-change-action="gh33">
           </div>
           <div class="config-field">
-            <label>Replicas ${settingHelpMark('agent-configuration', 'replicated-agents', 'Replicas', `Run multiple isolated copies of this agent. Replica 1 keeps this name; extra replicas appear as name-2, name-3, etc. Cap ${MAX_AGENT_REPLICAS}.`)}</label>
-            <input type="number" id="cfg-agent-replicas" min="1" max="${MAX_AGENT_REPLICAS}" value="${g.replicas || 1}" data-change-action="gh34">
+            <label>Replicas ${settingHelpMark('agent-configuration', 'replicated-agents', 'Replicas', `Run multiple isolated copies of this agent. Replica 1 keeps this name; extra replicas appear as name-2, name-3, etc. Cap ${maxAgentReplicas()} (max_agent_replicas).`)}</label>
+            <input type="number" id="cfg-agent-replicas" min="1" max="${maxAgentReplicas()}" value="${g.replicas || 1}" data-change-action="gh34">
           </div>
           <div class="config-field">
             <label>Bead Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Bead Role', `A bead is a record in Hive's work ledger. Worker agents do the tasks. Supervisor agents watch the other agents.`)}</label>
@@ -125334,7 +125368,7 @@ function burnAreaChart() {
       const fields = a.enabled ? `
             <div class="config-field-row mt-3">
               ${num('min', 'review.reviewers.autoscale.min', 'Min reviewers', 'The floor of active reviewer replicas. The base reviewer agent is never retired.')}
-              ${num('max', 'review.reviewers.autoscale.max', 'Max reviewers', 'The ceiling of active reviewer replicas; capped at the fleet replica limit (5). Each replica is an ordinary reviewer-N agent with its own pane, token and cadence.')}
+              ${num('max', 'review.reviewers.autoscale.max', 'Max reviewers', `The ceiling of active reviewer replicas; capped at the fleet replica limit (${maxAgentReplicas()}, max_agent_replicas). Each replica is an ordinary reviewer-N agent with its own pane, token and cadence.`)}
               ${num('target_backlog_per_reviewer', 'review.reviewers.autoscale.target_backlog_per_reviewer', 'Target backlog per reviewer', 'How many PRs may wait for a reviewer, per active reviewer, before the lane is behind. A PR counts as waiting when it has perspectives to review and every eligible reviewer is busy.')}
             </div>
             <div class="config-field-row mt-3">
@@ -125406,7 +125440,7 @@ function burnAreaChart() {
       const fields = a.enabled ? `
             <div class="config-field-row mt-3">
               ${num('min', 'scanner.autoscale.min', 'Min scanners', 'The floor of active scanner replicas. The base scanner agent is never retired.')}
-              ${num('max', 'scanner.autoscale.max', 'Max scanners', 'The ceiling of active scanner replicas; capped at the fleet replica limit (5). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.')}
+              ${num('max', 'scanner.autoscale.max', 'Max scanners', `The ceiling of active scanner replicas; capped at the fleet replica limit (${maxAgentReplicas()}, max_agent_replicas). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.`)}
               ${num('target_backlog_per_scanner', 'scanner.autoscale.target_backlog_per_scanner', 'Target backlog per scanner', 'How many unclaimed stage/010-actionable issues may wait per active scanner before the lane is behind.')}
             </div>
             <div class="config-field-row mt-3">
@@ -132190,7 +132224,7 @@ function burnAreaChart() {
       gh31: function (event, A) { markDirty('hub','contribute_cooldown_hours',parseInt(this.value,10)||168); },
       gh32: function (event, A) { updateConfigAgentName(this.value);markDirty('general','displayName',this.value); },
       gh33: function (event, A) { markDirty('general','sortOrder',parseInt(this.value,10)); },
-      gh34: function (event, A) { markDirty('general','replicas',Math.max(1,Math.min(MAX_AGENT_REPLICAS,parseInt(this.value,10)||1)));this.value=Math.max(1,Math.min(MAX_AGENT_REPLICAS,parseInt(this.value,10)||1)); },
+      gh34: function (event, A) { markDirty('general','replicas',Math.max(1,Math.min(maxAgentReplicas(),parseInt(this.value,10)||1)));this.value=Math.max(1,Math.min(maxAgentReplicas(),parseInt(this.value,10)||1)); },
       gh35: function (event, A) { markDirty('general','staleTimeout',cadenceFromHuman(this.value));this.value=cadenceToHuman(cadenceFromHuman(this.value)); },
       // GitHub API hourly cap (agents.<key>.github_api_hourly_cap): blank saves null, which inherits the fleet default; 0 = no cap.
       githubApiCapChanged: function (event, A) { const raw=this.value.trim(); if(raw===''){markDirty('general','githubApiHourlyCap',null);return;} const n=Number(raw); if(!Number.isInteger(n)||n<0){showToast('GitHub API hourly cap must be a whole number of at least 0, or blank to inherit','error');return;} markDirty('general','githubApiHourlyCap',n); },

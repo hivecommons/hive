@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.534.2)
+
+### Security
+
+- ioscan now withholds four more kinds of malicious change requests from agents, covering credential persistence, checksum bypass, remote startup scripts, and unrestricted passwordless sudo ([#28936](https://github.com/hivecommons/hive/issues/28936)).
+
 ## 2027-01-01 (v6.534.1)
 
 ### Fixed

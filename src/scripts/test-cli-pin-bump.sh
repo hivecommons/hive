@@ -90,13 +90,16 @@ GO
   printf '{"name":"hive-pi-lock","dependencies":{"@earendil-works/pi-coding-agent":"0.84.1"}}\n' > "$TMP/pi-lock/package.json"
   printf '{"packages":{"node_modules/@earendil-works/pi-coding-agent":{"version":"0.84.1"}}}\n' > "$TMP/pi-lock/package-lock.json"
   # Stands in for `npm install --package-lock-only`: records the arguments and
-  # writes a lockfile for whatever package.json pins (or STUB_NPM_LOCKS).
+  # writes a lockfile for whatever single dependency package.json pins (or
+  # STUB_NPM_LOCKS). Both relock_pi and relock_image_tool rebuild through it,
+  # so it may not hardcode pi's package any more.
   cat > "$TMP/npm-stub.sh" <<'NPM'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > npm-stub.args
 [ -z "${STUB_NPM_FAIL:-}" ] || exit 1
-v="${STUB_NPM_LOCKS:-$(jq -r '.dependencies["@earendil-works/pi-coding-agent"]' package.json)}"
-printf '{"packages":{"node_modules/@earendil-works/pi-coding-agent":{"version":"%s"}}}\n' "$v" > package-lock.json
+pkg="$(jq -r '.dependencies | keys_unsorted[0]' package.json)"
+v="${STUB_NPM_LOCKS:-$(jq -r --arg pkg "$pkg" '.dependencies[$pkg]' package.json)}"
+printf '{"packages":{"node_modules/%s":{"version":"%s"}}}\n' "$pkg" "$v" > package-lock.json
 NPM
   chmod +x "$TMP/npm-stub.sh"
   # A miniature of the pin lines bin/hive.sh's auto-install block carries
@@ -109,14 +112,38 @@ CLAUDE_CODE_VERSION="2.1.226"
 GEMINI_CLI_VERSION="0.70.0"
 LITELLM_VERSION="1.102.1"
 HS
+  # Miniatures of the per-CLI image lock directories relock_image_tool
+  # rewrites when bump moves an npm-installed CLI's pin (#29421): versions
+  # mirror the fixture Dockerfiles above. HIVE_PIN_ROOT below points the
+  # script at this tree so the self-test never rewrites the committed
+  # src/deploy lockfiles.
+  while read -r dir pkg version; do
+    mkdir -p "$TMP/root/src/deploy/$dir"
+    printf '{"name":"hive-image-%s","private":true,"dependencies":{"%s":"%s"}}\n' \
+      "$dir" "$pkg" "$version" > "$TMP/root/src/deploy/$dir/package.json"
+    printf '{"packages":{"node_modules/%s":{"version":"%s"}}}\n' \
+      "$pkg" "$version" > "$TMP/root/src/deploy/$dir/package-lock.json"
+  done <<'TOOLS'
+claude-code @anthropic-ai/claude-code 2.1.226
+codex @openai/codex 0.153.4
+copilot @github/copilot 1.0.78
+pluk @hivecommons/pluk 0.8.0
+TOOLS
+  mkdir -p "$TMP/root/src/deploy/bobshell"
+  printf '{"name":"hive-image-bobshell","private":true,"dependencies":{"bobshell":"file:./bobshell.tgz"}}\n' \
+    > "$TMP/root/src/deploy/bobshell/package.json"
+  printf '{"packages":{"node_modules/bobshell":{"version":"1.0.6"}}}\n' \
+    > "$TMP/root/src/deploy/bobshell/package-lock.json"
 }
 
 pi_pkg_pin() { jq -r '.dependencies["@earendil-works/pi-coding-agent"]' "$TMP/pi-lock/package.json"; }
 pi_lock_pin() { jq -r '.packages["node_modules/@earendil-works/pi-coding-agent"].version' "$TMP/pi-lock/package-lock.json"; }
+image_pkg_pin() { jq -r --arg pkg "$2" '.dependencies[$pkg]' "$TMP/root/src/deploy/$1/package.json"; }
+image_lock_pin() { jq -r --arg pkg "$2" '.packages["node_modules/" + $pkg].version' "$TMP/root/src/deploy/$1/package-lock.json"; }
 
 run() {
   # run <args...>: the script against the fixtures; stdout to $OUT, rc in $RC
-  OUT="$(HIVE_PIN_DOCKERFILE="$TMP/Dockerfile" HIVE_PIN_CONTRIB_DOCKERFILE="$TMP/Dockerfile.contributor" \
+  OUT="$(HIVE_PIN_ROOT="$TMP/root" HIVE_PIN_DOCKERFILE="$TMP/Dockerfile" HIVE_PIN_CONTRIB_DOCKERFILE="$TMP/Dockerfile.contributor" \
          HIVE_PIN_HIVE_SH="$TMP/hive.sh" \
          HIVE_PIN_PI_TEST="$TMP/pi_test.go" HIVE_PIN_PI_LOCK_DIR="$TMP/pi-lock" HIVE_PIN_NPM="$TMP/npm-stub.sh" \
          STUB_NPM_FAIL="${STUB_NPM_FAIL:-}" STUB_NPM_LOCKS="${STUB_NPM_LOCKS:-}" STUB_PI_VERSION="${STUB_PI_VERSION:-}" \
@@ -283,6 +310,9 @@ run bump claude
   && [ "$(arg Dockerfile CLAUDE_CODE_VERSION)" = "2.1.280" ] \
   && [ "$(hive_sh_pin CLAUDE_CODE_VERSION)" = "2.1.280" ] \
   && pass "claude is patch-eligible: a patch-only bump applies by default (Dockerfiles and bin/hive.sh)" || fail "claude patch-eligible" "$OUT $ERR"
+[ "$(image_pkg_pin claude-code @anthropic-ai/claude-code)" = "2.1.280" ] \
+  && [ "$(image_lock_pin claude-code @anthropic-ai/claude-code)" = "2.1.280" ] \
+  && pass "a claude bump rebuilds the claude-code image lockfile for the new pin (#29421)" || fail "claude relock" "$ERR"
 make_fixtures
 STUB_CLAUDE_VERSION=2.2.0 run bump claude
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=2.1.226\nNEW=2.2.0\nMAJOR=false\nCHANGED=true')" ] \
@@ -310,6 +340,9 @@ run bump pluk
   && [ "$(arg Dockerfile PLUK_VERSION)" = "0.14.0" ] \
   && ! grep -q PLUK_VERSION "$TMP/Dockerfile.contributor" \
   && pass "pluk minor bump applies to the hub Dockerfile only" || fail "bump pluk" "$OUT $ERR"
+[ "$(image_pkg_pin pluk @hivecommons/pluk)" = "0.14.0" ] \
+  && [ "$(image_lock_pin pluk @hivecommons/pluk)" = "0.14.0" ] \
+  && pass "a pluk bump rebuilds the pluk image lockfile for the new pin (#29421)" || fail "pluk relock" "$ERR"
 make_fixtures
 HIVE_PIN_PATCH_ELIGIBLE= STUB_PLUK_VERSION=0.8.1 run bump pluk
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=0.8.0\nNEW=0.8.1\nMAJOR=false\nCHANGED=false\nSKIPPED=patch')" ] \

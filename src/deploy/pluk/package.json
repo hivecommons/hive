@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-pluk",
+  "private": true,
+  "dependencies": {
+    "@hivecommons/pluk": "0.15.0"
+  }
+}

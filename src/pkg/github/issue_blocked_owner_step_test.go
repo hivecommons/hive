@@ -343,6 +343,33 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 	}
 }
 
+func TestTakeBlockedOwnerStepKeepsCloseRedispatchBlocked(t *testing.T) {
+	// A relay may send either the current structured marker or a legacy
+	// wording from a prompt predating the permission argument.
+	for _, tc := range []struct {
+		name, reason string
+		args         map[string]string
+	}{
+		{name: "explicit permission", reason: "redispatch", args: map[string]string{"permission": "close-issue"}},
+		{name: "prompt-taught verdict", reason: "redispatch to a worker with permission to close the issue"},
+		{name: "legacy verdict", reason: "hand the issue to a worker that has the permission to close it"},
+		{name: "reworded verdict", reason: "give this to a worker who is able to close the issue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &ownerStepServer{}
+			c := newOwnerStepClient(t, s.start(t))
+			res := BlockedIssueResult{}
+			ask := &blockedStepAsk{step: itemblocker.HiveStepRedispatch, args: tc.args}
+			took := c.takeBlockedOwnerStep(context.Background(),
+				blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
+				tc.reason, ask, &res, nil)
+			if took || res.OwnerSteps != 0 || s.joined() != "" {
+				t.Fatalf("close request attempted a generic redispatch: took=%v result=%+v requests=%q", took, res, s.joined())
+			}
+		})
+	}
+}
+
 // "The branch must be rebased and I may not push" is the hive's own
 // update-branch, not a person's.
 func TestTakeBlockedOwnerStepRebases(t *testing.T) {

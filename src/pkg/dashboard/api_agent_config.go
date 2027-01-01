@@ -477,7 +477,7 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		jsonError(w, "unknown agent setting "+strings.Join(unknown, ", ")+": nothing was saved", http.StatusBadRequest)
 		return
 	}
-	if err := validateAgentGeneralInput(body); err != nil {
+	if err := validateAgentGeneralInput(body, s.deps.Config.MaxAgentReplicasCap()); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
