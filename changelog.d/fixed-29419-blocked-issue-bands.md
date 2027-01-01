@@ -1,0 +1,1 @@
+- The activity monitor preserves the Open · blocked and Actionable · blocked chevrons and their wait reasons when the board uses the evaluated verdict ([#29419](https://github.com/hivecommons/hive/issues/29419)).
