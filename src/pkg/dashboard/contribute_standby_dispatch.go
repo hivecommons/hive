@@ -77,21 +77,91 @@ func jsonDecode(r interface{ Read([]byte) (int, error) }, v any) error {
 }
 
 func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) {
+	return h.dispatchStandby(lane, lane, key, "", false)
+}
+
+// DispatchKickFailover routes one rendered native-agent kick to the first
+// dispatchable item among refs. It reuses the standby dispatcher; the only
+// guard this path bypasses is the lane-paused/degraded trigger, and only after
+// the lane's explicit kick_failover switch opts in.
+func DispatchKickFailover(s *Server, agent, renderedKick string, refs []string) (*WSMessage, error) {
+	if s == nil || s.contributeHub == nil || s.deps == nil || s.deps.Config == nil {
+		return nil, fmt.Errorf("standby kick failover unavailable")
+	}
+	cfg := s.deps.Config
+	lane := cfg.BaseAgentName(agent)
+	agentCfg, ok := cfg.Agents[lane]
+	if !ok {
+		return nil, fmt.Errorf("standby kick failover lane %q is unknown", lane)
+	}
+	if agentCfg.Standby == nil || !agentCfg.Standby.IsStandbyEnabled() {
+		return nil, fmt.Errorf("%s", standbypkg.ReasonStandbyDisabled)
+	}
+	if !agentCfg.Standby.StandbyKickFailover() {
+		return nil, fmt.Errorf("standby kick failover is not configured for lane %q", lane)
+	}
+	role := normalizeAgentRole(agentCfg.Role)
+	if role == "" {
+		role = normalizeAgentRole(lane)
+	}
+	if role == "" {
+		return nil, fmt.Errorf("standby kick failover role is empty for lane %q", lane)
+	}
+	if len(refs) == 0 {
+		return nil, fmt.Errorf("kick has no dispatchable issue references for lane %q", lane)
+	}
+	checkedRepos := map[string]bool{}
+	for _, ref := range refs {
+		separator := strings.IndexAny(ref, "#!")
+		if separator <= 0 {
+			continue
+		}
+		repo := strings.TrimSpace(ref[:separator])
+		if repo == "" || checkedRepos[repo] {
+			continue
+		}
+		checkedRepos[repo] = true
+		if err := s.contributeHub.requireStandbyRepoVisibility(cfg, repo); err != nil {
+			return nil, fmt.Errorf("kick failover reference %q: %w", ref, err)
+		}
+	}
+	var lastErr error
+	for _, ref := range refs {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			continue
+		}
+		msg, err := s.contributeHub.dispatchStandby(lane, role, ref, renderedKick, true)
+		if err == nil {
+			return msg, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("kick has no dispatchable issue references for lane %q", lane)
+	}
+	return nil, lastErr
+}
+
+func (h *ContributeWSHub) dispatchStandby(configLane, role, key, renderedKick string, kickFailover bool) (*WSMessage, error) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return nil, fmt.Errorf("standby dispatch unavailable")
 	}
 	cfg := h.server.deps.Config
-	item, err := h.standbyDispatchItem(lane, key)
+	item, err := h.standbyDispatchItem(role, key)
 	if err != nil {
 		return nil, err
 	}
-	if lane == "" {
-		lane = strings.ToLower(strings.TrimSpace(item.Lane))
+	if role == "" {
+		role = strings.ToLower(strings.TrimSpace(item.Lane))
 	}
-	if lane == "" {
+	if role == "" {
 		return nil, fmt.Errorf("standby lane required")
 	}
-	agentCfg, ok := cfg.Agents[lane]
+	if configLane == "" {
+		configLane = role
+	}
+	agentCfg, ok := cfg.Agents[configLane]
 	if !ok {
 		return nil, fmt.Errorf("%s", standbypkg.ReasonLaneUnknown)
 	}
@@ -104,10 +174,10 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	// (hivecommons/hive#29294). Everything downstream — qualification,
 	// floors, caps, suspension, hold-gated completion — is the same path
 	// either way.
-	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) {
-		return nil, fmt.Errorf("%s: lane %q is not paused by the governor and not degraded for failover", taskUnavailableLanePaused, lane)
+	if !kickFailover && !h.standbyLaneCurrentlyPaused(configLane) && !h.standbyLaneFailoverEligible(configLane) {
+		return nil, fmt.Errorf("%s: lane %q is not paused by the governor and not degraded for failover", taskUnavailableLanePaused, configLane)
 	}
-	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
+	if reason := standbyModeCeilingReason(cfg, configLane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
 	}
 	if err := h.requireStandbyRepoVisibility(cfg, item.Repo); err != nil {
@@ -116,11 +186,11 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
 	standbyItem := standbypkg.Item{Repo: item.Repo, Labels: item.Labels}
 	itemMatch := itemTiers.Match(standbyItem, standbyProposeItemTier(standbyItem))
-	cand, err := h.pickStandbyCandidate(cfg, lane, item.Repo, itemMatch)
+	cand, err := h.pickStandbyCandidateForRole(cfg, configLane, role, item.Repo, itemMatch)
 	if err != nil {
 		return nil, err
 	}
-	return h.assignStandbyTask(cand.conn, item, lane, cand.tier, cand.state)
+	return h.assignStandbyTaskWithKick(cand.conn, item, role, cand.tier, cand.state, renderedKick)
 }
 
 func (h *ContributeWSHub) standbyLaneCurrentlyPaused(lane string) bool {
@@ -249,7 +319,11 @@ func (h *ContributeWSHub) standbyDispatchItem(lane, key string) (ReadyQueueItem,
 }
 
 func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo string, itemMatch standbypkg.ItemMatch) (standbyDispatchCandidate, error) {
-	agentCfg := cfg.Agents[lane]
+	return h.pickStandbyCandidateForRole(cfg, lane, lane, repo, itemMatch)
+}
+
+func (h *ContributeWSHub) pickStandbyCandidateForRole(cfg *config.Config, configLane, role, repo string, itemMatch standbypkg.ItemMatch) (standbyDispatchCandidate, error) {
+	agentCfg := cfg.Agents[configLane]
 	policy := standbypkg.LanePolicy{
 		Floor:    standbypkg.NormalizeTier(agentCfg.Standby.StandbyFloor()),
 		DailyCap: agentCfg.Standby.StandbyDailyCap(),
@@ -269,7 +343,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			conn.mu.Unlock()
 			continue
 		}
-		state, ok := conn.standby[lane]
+		state, ok := conn.standby[role]
 		if !ok {
 			state, ok = conn.standby["all"]
 		}
@@ -283,7 +357,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 		// so it is not a candidate either; the scan falls through to
 		// the next one.
 		if reason := h.contributorHoldReason(conn, repo, now); reason != "" {
-			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", lane, "username", conn.profile.GitHubUsername, "reason", reason)
+			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", role, "username", conn.profile.GitHubUsername, "reason", reason)
 			continue
 		}
 		candidateConfig := standbyConfigFromState(state)
@@ -292,19 +366,23 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			Contributor: conn.profile.GitHubUsername,
 			Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
 			Suspended:   suspended,
-			Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
+			Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, role, now),
 			Config:      candidateConfig,
 		}
 		if ok, reason := standbypkg.Qualifies(c, policy, itemMatch, tiers, now); ok {
 			return standbyDispatchCandidate{conn: conn, state: state, tier: tiers.Tier(c.Config)}, nil
 		} else {
-			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", lane, "username", conn.profile.GitHubUsername, "reason", reason)
+			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", role, "username", conn.profile.GitHubUsername, "reason", reason)
 		}
 	}
-	return standbyDispatchCandidate{}, fmt.Errorf("no qualified standby contributor for lane %q", lane)
+	return standbyDispatchCandidate{}, fmt.Errorf("no qualified standby contributor for lane %q", role)
 }
 
 func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item ReadyQueueItem, lane string, tier standbypkg.Tier, state StandbyConnectionState) (*WSMessage, error) {
+	return h.assignStandbyTaskWithKick(c, item, lane, tier, state, "")
+}
+
+func (h *ContributeWSHub) assignStandbyTaskWithKick(c *ContributorConnection, item ReadyQueueItem, lane string, tier standbypkg.Tier, state StandbyConnectionState, renderedKick string) (*WSMessage, error) {
 	if c == nil || c.profile == nil {
 		return nil, fmt.Errorf("standby contributor unavailable")
 	}
@@ -386,12 +464,15 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	hints := h.taskPromptRepoHints(item.Repo)
 	hints.UnparkDecision = item.UnparkDecision
 	hints.RemainderAsk = item.RemainderAsk
-	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, item.Labels, canPush, h.writingGuideSection(), hints)
-	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
-	if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {
-		prompt = buildStandbyTaskPrompt(prompt, lane, policy)
-	} else {
-		prompt = buildStandbyTaskPrompt(prompt, lane, "")
+	prompt := renderedKick
+	if strings.TrimSpace(prompt) == "" {
+		prompt = buildTaskPromptForContributorWithHints(ref, item.Title, item.Labels, canPush, h.writingGuideSection(), hints)
+		task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
+		if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {
+			prompt = buildStandbyTaskPrompt(prompt, lane, policy)
+		} else {
+			prompt = buildStandbyTaskPrompt(prompt, lane, "")
+		}
 	}
 	prompt += attributionPromptInstruction(promptInvocationMeta(c))
 	c.mu.Lock()

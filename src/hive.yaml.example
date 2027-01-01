@@ -465,7 +465,9 @@ agents:
     # offer its queue to approved standby contributors whose model
     # configuration clears the lane's floor. Manual dispatch uses this block;
     # auto_dispatch additionally opts the lane into automatic attempts while
-    # it is paused. See src/docs/design/standby-contributors.md.
+    # it is paused. kick_failover separately opts in to routing a rendered kick
+    # to same-role standby clankers when the native agent's quota hold withholds
+    # it or delivery fails. See src/docs/design/standby-contributors.md.
     #
     #   min_model_capability  T1 | T2 | T3, defaulting to T1 — the STRONGEST
     #                         floor, so adopting the block without thinking
@@ -487,9 +489,13 @@ agents:
     #   auto_dispatch: false  default off; when true, Hive may dispatch from
     #                         this lane automatically while the governor has
     #                         paused it for budget.
+    #   kick_failover: false  default off; when true, route an already-rendered
+    #                         native kick to a qualified same-role standby
+    #                         clanker when that kick is withheld or undelivered.
     # standby:
     #   enabled: false
     #   auto_dispatch: false
+    #   kick_failover: false
     #   min_model_capability: T1
     #   daily_cap_per_contributor: 0
     # Contributor-first lane: make a connected contributor relay that is

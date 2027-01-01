@@ -84,11 +84,20 @@ func (s *agentQuotaHoldState) quotaExhaustedAgents(statuses map[string]*crux.Pro
 // returns messages unchanged when no agent is held or there is nothing to
 // gate; otherwise it defers to gateKickMessagesForAgentQuota.
 func (s *agentQuotaHoldState) gate(messages []scheduler.KickMessage, statuses map[string]*crux.Process, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []string, probes []string) {
+	kept, withheld, probes, _ = s.gateWithMessages(messages, statuses, now, probeInterval)
+	return kept, withheld, probes
+}
+
+// gateWithMessages is gate plus the rendered messages the quota hold removed.
+// The eval cycle holds those until the fresh admission queue is published,
+// then offers their issue refs to same-role standby clankers when the lane opts
+// into kick failover.
+func (s *agentQuotaHoldState) gateWithMessages(messages []scheduler.KickMessage, statuses map[string]*crux.Process, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []string, probes []string, withheldMessages []scheduler.KickMessage) {
 	exhausted := s.quotaExhaustedAgents(statuses)
 	if len(exhausted) == 0 || len(messages) == 0 {
-		return messages, nil, nil
+		return messages, nil, nil, nil
 	}
-	return gateKickMessagesForAgentQuota(messages, func(agent string) bool { return exhausted[agent] }, s.LastProbe, now, probeInterval)
+	return gateKickMessagesForAgentQuotaWithMessages(messages, func(agent string) bool { return exhausted[agent] }, s.LastProbe, now, probeInterval)
 }
 
 // gateKickMessagesForAgentQuota withholds kicks for agents whose provider
@@ -101,6 +110,11 @@ func (s *agentQuotaHoldState) gate(messages []scheduler.KickMessage, statuses ma
 // withheld and probes name agents in message order; an agent appears in
 // withheld once per withheld message, and in probes at most once.
 func gateKickMessagesForAgentQuota(messages []scheduler.KickMessage, quotaExhausted func(agent string) bool, lastProbe func(agent string) time.Time, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []string, probes []string) {
+	kept, withheld, probes, _ = gateKickMessagesForAgentQuotaWithMessages(messages, quotaExhausted, lastProbe, now, probeInterval)
+	return kept, withheld, probes
+}
+
+func gateKickMessagesForAgentQuotaWithMessages(messages []scheduler.KickMessage, quotaExhausted func(agent string) bool, lastProbe func(agent string) time.Time, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []string, probes []string, withheldMessages []scheduler.KickMessage) {
 	decided := map[string]bool{}
 	for _, msg := range messages {
 		if !quotaExhausted(msg.Agent) {
@@ -116,8 +130,9 @@ func gateKickMessagesForAgentQuota(messages []scheduler.KickMessage, quotaExhaus
 			}
 		}
 		withheld = append(withheld, msg.Agent)
+		withheldMessages = append(withheldMessages, msg)
 	}
-	return kept, withheld, probes
+	return kept, withheld, probes, withheldMessages
 }
 
 // compactDuration renders an operator-facing interval without the zero tails

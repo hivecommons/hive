@@ -265,6 +265,7 @@ agents:
   quality:
     standby:
       enabled: false                 # default
+      kick_failover: false           # default
       min_model_capability: T1       # default T1
       daily_cap_per_contributor: 0   # default 0 — nothing dispatches
 
@@ -711,6 +712,16 @@ Since [#29294](https://github.com/hivecommons/hive/issues/29294) the same
 control also serves a lane the lane-health latch marked degraded whose standby
 block set `failover_on_degraded` — the trigger widened, the path and its
 guards did not.
+
+`kick_failover` is a separate, default-off trigger for an already-rendered
+kick. When the per-agent provider-quota hold withholds that kick, or its
+native delivery fails, Hive matches the kick's issue refs against the same
+admission queue and offers the first dispatchable match to a qualified standby
+contributor of the lane's role. The `task_assign` carries the rendered kick
+unchanged; the normal standby capability, floor, daily cap, visibility,
+suspension, in-flight and one-issue-one-worker guards still apply. A delivered
+native kick, a missing queue match and a lane without a qualified standby make
+no assignment.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 

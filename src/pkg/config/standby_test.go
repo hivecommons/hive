@@ -228,6 +228,23 @@ func TestStandby_AutoDispatchDefaultsOffAndParsesOptIn(t *testing.T) {
 	}
 }
 
+func TestStandby_KickFailoverDefaultsOffAndParsesOptIn(t *testing.T) {
+	cfg := mustLoadStandby(t, `    standby:
+      min_model_capability: T2
+`, "")
+	standby := cfg.Agents["quality"].Standby
+	if standby.StandbyKickFailover() {
+		t.Error("KickFailover = true, want false by default")
+	}
+	cfg = mustLoadStandby(t, `    standby:
+      kick_failover: true
+      min_model_capability: T2
+`, "")
+	if !cfg.Agents["quality"].Standby.StandbyKickFailover() {
+		t.Error("KickFailover = false, want true when explicitly configured")
+	}
+}
+
 func TestStandby_NegativeDailyCapIsLoadError(t *testing.T) {
 	_, err := loadStandby(t, `    standby:
       daily_cap_per_contributor: -1

@@ -120,6 +120,50 @@ func TestStandbyAutoDispatchOffByDefault(t *testing.T) {
 	}
 }
 
+func TestStandbyKickFailoverDispatchesUnpausedLaneWithRenderedKick(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(false, "T2", 1)
+	cfg.Agents["quality"].Standby.KickFailover = true
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	s.statusMu.Lock()
+	s.status.Governor.SuppressedLanes = nil
+	s.statusMu.Unlock()
+
+	const rendered = "rendered scanner work list\nalice/repo#1\n"
+	msg, err := DispatchKickFailover(s, "quality", rendered, []string{"alice/repo#99", "alice/repo#1"})
+	if err != nil {
+		t.Fatalf("DispatchKickFailover: %v", err)
+	}
+	wire := readMsg(t, conn)
+	if wire.Type != "task_assign" || wire.Number != 1 || wire.Role != "quality" {
+		t.Fatalf("kick failover msg = %+v", wire)
+	}
+	if msg.TaskID != wire.TaskID || !strings.HasPrefix(wire.Prompt, rendered) {
+		t.Fatalf("kick content was rewritten: prompt %q", wire.Prompt)
+	}
+}
+
+func TestStandbyKickFailoverOffOrNoMatchingQueueItemDoesNothing(t *testing.T) {
+	t.Run("off by default", func(t *testing.T) {
+		s, _ := standbyAutoDispatchHarness(t, standbyAutoDispatchConfig(false, "T2", 1))
+		if _, err := DispatchKickFailover(s, "quality", "kick", []string{"alice/repo#1"}); err == nil ||
+			!strings.Contains(err.Error(), "not configured") {
+			t.Fatalf("DispatchKickFailover off err = %v", err)
+		}
+	})
+	t.Run("no kick ref is dispatchable", func(t *testing.T) {
+		cfg := standbyAutoDispatchConfig(false, "T2", 1)
+		cfg.Agents["quality"].Standby.KickFailover = true
+		s, _ := standbyAutoDispatchHarness(t, cfg)
+		s.statusMu.Lock()
+		s.status.Governor.SuppressedLanes = nil
+		s.statusMu.Unlock()
+		if _, err := DispatchKickFailover(s, "quality", "kick", []string{"alice/repo#99"}); err == nil ||
+			!strings.Contains(err.Error(), "not dispatchable") {
+			t.Fatalf("DispatchKickFailover missing ref err = %v", err)
+		}
+	})
+}
+
 func TestStandbyAutoDispatchAssignsThroughHoldMarkedPath(t *testing.T) {
 	cfg := standbyAutoDispatchConfig(true, "T2", 1)
 	s, conn := standbyAutoDispatchHarness(t, cfg)

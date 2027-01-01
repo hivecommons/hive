@@ -180,12 +180,15 @@ func TestQuotaHoldState_GateShortCircuitsAndGates(t *testing.T) {
 	t.Run("one held agent is gated", func(t *testing.T) {
 		var s agentQuotaHoldState
 		s.MarkProbeDelivered("held", quotaHoldNow.Add(-time.Minute))
-		kept, withheld, probes := s.gate(msgs, map[string]*crux.Process{"held": {QuotaExhausted: true}, "ok": {}}, quotaHoldNow, 30*time.Minute)
+		kept, withheld, probes, withheldMessages := s.gateWithMessages(msgs, map[string]*crux.Process{"held": {QuotaExhausted: true}, "ok": {}}, quotaHoldNow, 30*time.Minute)
 		if got := kickAgents(kept); !reflect.DeepEqual(got, []string{"ok:2"}) {
 			t.Fatalf("kept = %v, want only ok:2", got)
 		}
 		if !reflect.DeepEqual(withheld, []string{"held", "held"}) || len(probes) != 0 {
 			t.Fatalf("withheld=%v probes=%v, want held twice and no probe", withheld, probes)
+		}
+		if got := kickAgents(withheldMessages); !reflect.DeepEqual(got, []string{"held:1", "held:3"}) {
+			t.Fatalf("withheld messages = %v, want the full renders withheld by quota", got)
 		}
 	})
 }

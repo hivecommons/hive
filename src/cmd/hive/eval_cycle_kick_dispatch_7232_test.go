@@ -181,6 +181,29 @@ func TestDispatchAgentKicks_FailedSendPerformsNoDeliveredEffects(t *testing.T) {
 	}
 }
 
+func TestDispatchAgentKicks_KickFailoverOnlySeesFailedDelivery(t *testing.T) {
+	r := newKickDispatchRecorder()
+	r.sendErr["beta"] = errors.New("tmux pane gone")
+	deps := r.deps()
+	var delivered, failed []string
+	innerDelivered := deps.onDelivered
+	deps.onDelivered = func(msg scheduler.KickMessage, kickID string, at time.Time) {
+		innerDelivered(msg, kickID, at)
+		delivered = append(delivered, msg.Agent)
+	}
+	deps.onFailed = func(msg scheduler.KickMessage, err error) {
+		failed = append(failed, msg.Agent)
+	}
+
+	dispatchAgentKicks(kickMsgs("alpha", "beta"), false, deps, discardLogger())
+	if !equalStrings(delivered, []string{"alpha"}) {
+		t.Fatalf("delivered = %v, want alpha only", delivered)
+	}
+	if !equalStrings(failed, []string{"beta"}) {
+		t.Fatalf("failover candidates = %v, want beta only", failed)
+	}
+}
+
 func TestDispatchAgentKicks_StartsStoppedAgentBeforeSend(t *testing.T) {
 	r := newKickDispatchRecorder()
 

@@ -1,0 +1,1 @@
+- Add the opt-in `agents.<lane>.standby.kick_failover` switch so a rendered kick withheld by per-agent provider quota or failed native delivery can route one admission-queue task to a qualified standby clanker of the same role ([#29406](https://github.com/hivecommons/hive/issues/29406)).

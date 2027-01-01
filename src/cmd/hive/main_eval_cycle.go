@@ -168,6 +168,25 @@ func (k agentKicker) Kick(agent, message string) error {
 	return k.mgr.SendKick(agent, message)
 }
 
+func routeKickFailover(dashSrv *dashboard.Server, msg scheduler.KickMessage, trigger string, cause error, logger *slog.Logger) {
+	assigned, err := dashboard.DispatchKickFailover(dashSrv, msg.Agent, msg.Message, msg.IssueRefs)
+	attrs := []any{"agent", msg.Agent, "trigger", trigger, "issue_refs", len(msg.IssueRefs)}
+	if cause != nil {
+		attrs = append(attrs, "cause", cause.Error())
+	}
+	if err != nil {
+		logger.Info("kick failover skipped", append(attrs, "reason", err.Error())...)
+		return
+	}
+	logger.Info("kick failover dispatched",
+		"agent", msg.Agent,
+		"trigger", trigger,
+		"role", assigned.Role,
+		"task", assigned.TaskID,
+		"repo", assigned.Repo,
+		"number", assigned.Number)
+}
+
 // planFromLabeledIssues is Phase 4 Part B: for each actionable issue carrying a
 // `plan`/`epic` label, mint an epic (idempotent) and hand it to the architect,
 // RESPECTING the architect's pause. It is a plain synchronous call on the eval
@@ -1503,8 +1522,9 @@ func runEvalCycle(
 	// agent, from the QuotaExhausted flag every backend reports. Review-swarm
 	// kicks are in this list too, so a held reviewer gets no review work.
 	quotaProbeNow := map[string]bool{}
+	var quotaWithheldKickMessages []scheduler.KickMessage
 	{
-		kept, quotaWithheld, quotaProbes := agentQuotaHold.gate(messages, agentMgr.AllStatuses(), time.Now(), providerBudgetProbeInterval)
+		kept, quotaWithheld, quotaProbes, withheldMessages := agentQuotaHold.gateWithMessages(messages, agentMgr.AllStatuses(), time.Now(), providerBudgetProbeInterval)
 		if len(quotaWithheld) > 0 || len(quotaProbes) > 0 {
 			logger.Warn("provider quota exhausted: withholding agent kicks",
 				"withheld", quotaWithheld, "probe", quotaProbes, "probe_interval", providerBudgetProbeInterval)
@@ -1513,6 +1533,7 @@ func runEvalCycle(
 			quotaProbeNow[agent] = true
 		}
 		messages = kept
+		quotaWithheldKickMessages = withheldMessages
 	}
 	// Self-upgrade drain (#11876): a hub-instructed upgrade is waiting for
 	// in-flight kicks to end, so starting new turns would only feed the
@@ -1649,6 +1670,11 @@ func runEvalCycle(
 		statusPayload.AdvisoryDigest = d
 	}
 	statusPublished := dashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)
+	if statusPublished {
+		for _, msg := range quotaWithheldKickMessages {
+			routeKickFailover(dashSrv, msg, "provider-quota", nil, logger)
+		}
+	}
 
 	// Advisory digest: build from beads (the source of truth).
 	primaryRepo := primaryAdvisoryRepo(cfg)
@@ -2028,6 +2054,7 @@ func runEvalCycle(
 				if k, ok := reviewKickByMessage[reviewKickKey(msg)]; ok {
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
+				routeKickFailover(dashSrv, msg, "delivery-failed", err, logger)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)

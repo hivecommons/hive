@@ -75,6 +75,14 @@ type StandbyConfig struct {
 	// control and auto_dispatch both honour it; auto dispatch additionally
 	// requires AutoDispatch.
 	FailoverOnDegraded bool `yaml:"failover_on_degraded,omitempty" json:"failover_on_degraded,omitempty"`
+	// KickFailover lets a rendered kick whose native delivery is withheld by
+	// the per-agent quota gate, or whose delivery fails, hand one of that
+	// kick's dispatchable items to a qualified same-role standby contributor.
+	// It is independent of AutoDispatch and FailoverOnDegraded: those switches
+	// govern queue hand-off while the lane is paused or degraded; this switch
+	// governs only an already-rendered kick that did not reach its native
+	// agent. Default off.
+	KickFailover bool `yaml:"kick_failover,omitempty" json:"kick_failover,omitempty"`
 }
 
 // StandbyFailoverOnDegraded resolves the lane's failover-on-degraded
@@ -83,6 +91,12 @@ type StandbyConfig struct {
 // lane-health monitor's verdict, not the config's.
 func (s *StandbyConfig) StandbyFailoverOnDegraded() bool {
 	return s != nil && s.FailoverOnDegraded
+}
+
+// StandbyKickFailover resolves the lane's kick-failover switch. A nil block
+// is off.
+func (s *StandbyConfig) StandbyKickFailover() bool {
+	return s != nil && s.KickFailover
 }
 
 // IsStandbyEnabled resolves the lane's standby switch. A nil block is off.
