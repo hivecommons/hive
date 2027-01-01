@@ -522,7 +522,7 @@ Go callers keep reading `cfg.Agents`, `cfg.Governor.Gateways` and so on through 
 | `github.mentions.*` | Disabled unless `github.mentions.enabled: true`. | Polls GitHub issue/PR comments for `@<app bot>` summons. Summoners must hold `read-write` (or `min_role`) in `dashboard.authorized_users` or be listed in `summoners`; agents opt in with both `kick` and `mention` channels plus `converse: true` so #5591's dormant-channel guard still fails fast. |
 | `dashboard.public_url` | Empty means OAuth redirect URIs (Linear agent install, OpenRouter funding) fall back to `hub.dashboard_url`, then the request's forwarded/`Host` origin. | Set to this dashboard's externally reachable origin (`https://hive.example.com`, no path/query) on a standalone hive whose callback is published on a different hostname or whose ingress rewrites `Host`. Must be an absolute `http(s)://` origin; a trailing slash is trimmed and anything else fails config load. See [linear-agent.md](../linear-agent.md#setup). With `task_mcp.remote_enabled` it is also the address remote contributors are given for the task MCP; a hive with neither this nor a hub-assigned `hub.dashboard_url` hands out none ([task-mcp.md](../design/task-mcp.md#phase-2-lease-scoped-remote-contributors)). |
 | `dashboard.experiment_lab` | Off by default. | Hides the Experiment Lab (formerly Strategy Lab) while that surface is being reworked. Set `dashboard.experiment_lab: true` to show the Experiment Lab section, sidebar nav entry, and Nous status controls. |
-| `dashboard.forager_launch` | Off by default. | Shows the alpha **Use Forager in your browser** section (a Launch in browser button and the Forager install steps) on the contributor page's Onboarding tab. Off, the page is unchanged. Owner only: Settings → Dashboard or admin MCP `dashboard.forager_launch`. Do not turn it on before a full Forager release with `forager-web` is out; until then its install command cannot install anything. See [Settings](../settings.md#dashboard). |
+| `dashboard.forager_launch` | Off by default. | Shows the alpha **Use Forager in your browser** section (a Launch in browser button and the Forager install steps) on the contributor page's Onboarding tab. Off, the page is unchanged. Owner only: Settings → Dashboard or admin MCP `dashboard.forager_launch`. Keep it off until a full Forager release with `forager-web` is published. The installer skips pre-releases. See [Settings](../settings.md#dashboard). |
 | `dashboard.subscription_gauge_header` | Off by default. | Also shows the write-tier usage fuel gauge as a chip in the dashboard header on every page, with the needle on the limit closest to empty across the providers the agents use. The gauge is on the Overview by default whenever the agents spend a measured plan (Claude, Copilot and others) and needs no setting; this key only adds the header chip. Display only: it reads the existing usage readings and changes nothing about measurement or rotation. See [Usage gauge](../dashboard.md#usage-gauge). |
 | `dashboard.attribute_label_actions` | On by default. | When the dashboard changes labels for a person — hold added or released, triage accepted, `needs-human` or the sentinel label lifted by an approval — GitHub records the Hive App as the actor. With this on, the hive also leaves one comment per item and kind (hidden `<!-- hive:dashboard-actor kind=… -->` marker) naming the signed-in dashboard user, edited in place on the next action instead of repeated. The audit-log entry is written either way. Set `false` to stop the comments ([#19852](https://github.com/hivecommons/hive/issues/19852)). |
 | `dashboard.strategy_lab` | Off by default. **Deprecated** alias of `dashboard.experiment_lab`, kept for one release (#11695). | `true` still enables the Experiment Lab and logs a one-line deprecation at config load; the value is folded into `dashboard.experiment_lab` so the next config save writes the documented key. |
@@ -1239,15 +1239,15 @@ session agent sat `dirty` with nobody kicked to fix it. Now:
   bot's), it merges the base tip into the head through the repository's own
   `.github/scripts/derived-conflict-merge.sh` (the resolver step,
   hivecommons/hive#29021), which resolves only conflicts with a known
-  deterministic step — the generated dashboard index, number-only API
-  reference citations, the line-break docs pages — and declines anything
-  else, leaving the tree untouched. The script and the Go generator it calls
-  run from a trusted checkout of the base tip, never from the PR's tree, in
-  a step whose environment carries no git credential and has every
-  token-shaped variable stripped; only the fetch and the push run with the
-  credential, and the push is a fast-forward of the head the classification
-  saw, so a branch that moved in the meantime is rejected by git itself. The
-  merge commit is authored and signed off under the App bot's noreply
+  deterministic step — the generated dashboard index and the line-break
+  docs pages — and declines anything else, leaving the tree untouched. The
+  script and the Go generator it calls run from a trusted checkout of the
+  base tip, never from the PR's tree, in a step whose environment carries
+  no git credential and has every token-shaped variable stripped; only the
+  fetch and the push run with the credential, and the push is a
+  fast-forward of the head the classification saw, so a branch that moved
+  in the meantime is rejected by git itself. The merge commit is authored
+  and signed off under the App bot's noreply
   address where one is linked (else the lane's own address), so it is
   self-signed for DCO and read as hive-authored, which keeps a person's
   change request standing across it. A resolved conflict lists no fix row:

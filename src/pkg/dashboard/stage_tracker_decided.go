@@ -564,10 +564,10 @@ func stageTrackerProjectDeferred(it *StageTrackerItem, d *StageTrackerDecided) {
 // (config.RepoAutoMergeEnabled), as the build path's 000-new caption reads
 // it; false without a config, the projection before this check.
 func (s *Server) stageTrackerHumanMerges(repo string) bool {
-	if s == nil || s.deps == nil || s.deps.Config == nil {
+	if s == nil || s.deps == nil {
 		return false
 	}
-	return !s.deps.Config.RepoAutoMergeEnabled(repo)
+	return stageTrackerRepoHumanMerges(s.deps.Config, repo)
 }
 
 // applyDecidedProjection stamps `decided` on every PR with a recorded

@@ -82,12 +82,15 @@ func TestAskFactsStateTheHeldMergeKinds(t *testing.T) {
 // repository's own switch, keeps every merge lane away, so the row must not
 // promise a queue that never takes it.
 func TestAskFactsSayWhoMergesOnARepoTheHiveDoesNotMerge(t *testing.T) {
-	row := readyPRRow(func(it *StageTrackerItem) { it.personMerges = true })
+	row := readyPRRow(func(it *StageTrackerItem) {
+		it.personMerges = true
+		it.personMergesACMMLevel = 5
+	})
 	o := askpolicy.Resolve(stageTrackerAskFacts(row), stageTrackerAskTried(row))
 	if o.State != askpolicy.StateAsks || o.Ask == nil || o.Ask.Kind != askpolicy.AskPRHiveMayNotMerge {
 		t.Fatalf("state = %q (%s), want the merge asked of a person", o.State, o.Line())
 	}
-	if !strings.Contains(o.Line(), "a person merges it") || !strings.Contains(o.Line(), "ACMM L6") {
+	if !strings.Contains(o.Line(), "a person merges it") || !strings.Contains(o.Line(), "this repository is at L5") {
 		t.Fatalf("the line must say who merges it and why: %q", o.Line())
 	}
 }
@@ -125,11 +128,20 @@ func TestBuildStatesWhoMergesOnTheRepository(t *testing.T) {
 	if it := build(level(6, nil)); it.personMerges {
 		t.Fatal("at L6 with the switch on the facts must say nothing, as before")
 	}
-	if it := build(level(3, nil)); !it.personMerges {
-		t.Fatal("below the level where the hive merges, the facts must say a person merges it")
+	if it := build(level(3, nil)); !it.personMerges || it.personMergesACMMLevel != 0 {
+		t.Fatalf("hive at L3: person merges = %t, cap level = %d", it.personMerges, it.personMergesACMMLevel)
 	}
-	if it := build(level(6, &off)); !it.personMerges {
-		t.Fatal("at L6 with the repository's switch off, the facts must say a person merges it")
+	if it := build(&config.Config{}); !it.personMerges || it.personMergesACMMLevel != 0 {
+		t.Fatalf("hive level unset: person merges = %t, cap level = %d", it.personMerges, it.personMergesACMMLevel)
+	}
+	five := 5
+	held := level(6, nil)
+	held.Project.RepoPolicies = []config.RepoPolicy{{Repo: "acme/console", ACMMLevel: &five}}
+	if it := build(held); !it.personMerges || it.personMergesACMMLevel != five {
+		t.Fatalf("repository held at L5: person merges = %t, cap level = %d", it.personMerges, it.personMergesACMMLevel)
+	}
+	if it := build(level(6, &off)); !it.personMerges || it.personMergesACMMLevel != 0 {
+		t.Fatalf("auto-merge switched off at L6: person merges = %t, cap level = %d", it.personMerges, it.personMergesACMMLevel)
 	}
 }
 

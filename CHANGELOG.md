@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.528.3)
+
+### Fixed
+
+- The self-satisfy merge gate now treats an open change request that refuses its `lgtm`/`approved` label write as an expected skip, noted once per head as `human-changes-requested`, instead of warning "could not apply labels" on every pass and raising a repeated runtime-error self-report; a failed review read is still warned (#29322).
+
+## 2027-01-01 (v6.528.2)
+
+### Changed
+
+- The API reference pages cite route files without line numbers and keep long route descriptions in per-route sections, one sentence per line, so adding a route no longer renumbers other rows and branches editing different sentences merge cleanly; `check-api-reference-citations.sh` now checks that each cited file registers its route and fails on a line-number citation or an over-long row ([#28954](https://github.com/hivecommons/hive/issues/28954)).
+
 ## 2027-01-01 (v6.528.1)
 
 ### Fixed

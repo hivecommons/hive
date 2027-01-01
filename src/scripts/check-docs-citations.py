@@ -17,8 +17,8 @@ anchor when the citing line names a backticked symbol near the citation: after
 it with a cue word (`where`, `contains`, ...), or directly before it as in
 "`Foo` are in `pkg/x.go:10-20`" / "`Foo` (`pkg/x.go:10-20`)".
 
---fix first delegates api-reference.md and api-reference/*.md to check-api-reference-citations.sh
---fix (route-registration aware), then re-anchors drifted generic citations by
+--fix also runs check-api-reference-citations.sh --fix, which is a no-op now
+that the API reference cites files without line numbers; it then re-anchors drifted generic citations by
 their backticked symbol anchors (#14713). A drifted citation is rewritten only
 when the cited file is a .go file, the citing line carries at least one
 backticked symbol anchor, and one of these places it:
@@ -388,7 +388,7 @@ def apply_spec_rewrites(rewrites: list[tuple[Citation, str]]) -> None:
         doc.write_text("".join(lines), encoding="utf-8")
 
 
-def run_api_reference_fix(script_dir: Path, docs_dir: Path) -> int:
+def run_api_reference_fix_noop(script_dir: Path, docs_dir: Path) -> int:
     api_doc = docs_dir / "api-reference.md"
     api_dir = docs_dir / "api-reference"
     checker = script_dir / "check-api-reference-citations.sh"
@@ -460,7 +460,7 @@ def verify_citations(
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Verify repo-local file:line citations in src/docs Markdown.")
     parser.add_argument("docs_dir", nargs="?", default=None)
-    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (api-reference.md routes; Go declarations; a struct field, qualified name or call that exactly one line matches; a bare name placed by its only call site, or its only one near the cited range)")
+    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (Go declarations; a struct field, qualified name or call that exactly one line matches; a bare name placed by its only call site, or its only one near the cited range)")
     args = parser.parse_args(argv)
 
     script_dir = Path(__file__).resolve().parent
@@ -474,7 +474,7 @@ def main(argv: list[str]) -> int:
         print(f"cannot find docs directory at {docs_dir}", file=sys.stderr)
         return 2
 
-    fix_rc = run_api_reference_fix(script_dir, docs_dir) if args.fix else 0
+    fix_rc = run_api_reference_fix_noop(script_dir, docs_dir) if args.fix else 0
 
     resolver = Resolver(repo_root, src_root)
     if args.fix:

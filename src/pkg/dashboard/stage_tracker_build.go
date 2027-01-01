@@ -718,12 +718,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
 		}
 		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
-		// The rule's facts cannot read the repository's own level or
-		// auto-merge switch, and below the level where the hive merges no
-		// merge lane runs to state one: said here, a ready row asks for its
-		// merge instead of promising a queue that never takes it
-		// (hivecommons/hive#28678).
-		it.personMerges = s.stageTrackerHumanMerges(repoName)
+		stageTrackerSetRepoMergePolicy(&it, cfg, repoName)
 		it.laneTakesAuthor = it.laneTakesAuthor || s.mergeLaneTrustsAuthor(activityPR.Repo, pr.Author)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {

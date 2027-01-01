@@ -157,7 +157,7 @@
 1390 pkg/github/automerge/automerge_merge_train.go
 806 pkg/github/automerge/automerge_merge_train_front.go
 973 pkg/github/automerge/automerge_native_queue.go
-1111 pkg/github/automerge/automerge_self_satisfy.go
+1087 pkg/github/automerge/automerge_self_satisfy.go
 1583 pkg/github/automerge/automerge_stage_human.go
 3249 pkg/github/automerge/automerge_stage_labels.go
 1473 pkg/github/automerge/automerge_sweep.go

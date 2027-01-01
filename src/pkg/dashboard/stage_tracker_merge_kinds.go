@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -92,6 +93,7 @@ func stageTrackerLevelGateOnly(labels []string, hiveID string) bool {
 // stageTrackerHeldKinds folds those records into a pull request's facts.
 func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Facts {
 	f.PersonMerges = it.personMerges
+	f.PersonMergesACMMLevel = it.personMergesACMMLevel
 	if it.forwardMerge {
 		if it.signOffRed {
 			// A forward-merge carries other people's commits, which no fix
@@ -121,4 +123,22 @@ func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Fac
 		}
 	}
 	return f
+}
+
+// stageTrackerRepoHumanMerges reports a repository whose auto-merge is off.
+func stageTrackerRepoHumanMerges(cfg *config.Config, repo string) bool {
+	return cfg != nil && !cfg.RepoAutoMergeEnabled(repo)
+}
+
+// stageTrackerSetRepoMergePolicy records who merges when the repository's
+// level or auto-merge switch keeps the merge lane from taking a ready PR.
+func stageTrackerSetRepoMergePolicy(it *StageTrackerItem, cfg *config.Config, repo string) {
+	it.personMerges = stageTrackerRepoHumanMerges(cfg, repo)
+	it.personMergesACMMLevel = 0
+	if it.personMerges && cfg.ACMMLevelOrZero() >= config.SelfMergeMinACMMLevel {
+		level := cfg.EffectiveACMMLevelForRepo(repo)
+		if level < config.SelfMergeMinACMMLevel {
+			it.personMergesACMMLevel = level
+		}
+	}
 }

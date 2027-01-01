@@ -144,6 +144,12 @@ func TestAPersonMergesItBelowTheMergeLevel(t *testing.T) {
 	if !strings.Contains(ask.Reason, "a person merges it") || !strings.Contains(ask.Reason, "ACMM L6") {
 		t.Fatalf("the ask must say a person merges it and why: %q", ask.Reason)
 	}
+	capped := f
+	capped.PersonMergesACMMLevel = 5
+	want := Ask{Kind: AskPRHiveMayNotMerge, MergeKind: MergeKindAutoMergeOff, Reason: "Ready: a person merges it because this repository is at L5."}
+	if got := Decide(capped); got == nil || *got != want {
+		t.Fatalf("ask for repository capped at L5 = %+v, want %+v", got, want)
+	}
 	if o := Resolve(f, nil); o.State != StateAsks {
 		t.Fatalf("state = %q (%s), want asks", o.State, o.Line())
 	}
