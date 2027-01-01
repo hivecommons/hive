@@ -575,7 +575,8 @@ type StageTrackerItem struct {
 	// that level no merge lane runs to say it, so the build states it and a
 	// ready row asks for its merge instead of joining a merge queue that
 	// never takes it (hivecommons/hive#28678). Server-side only.
-	personMerges bool
+	personMerges          bool
+	personMergesACMMLevel int
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:

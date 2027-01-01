@@ -92,6 +92,7 @@ func stageTrackerLevelGateOnly(labels []string, hiveID string) bool {
 // stageTrackerHeldKinds folds those records into a pull request's facts.
 func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Facts {
 	f.PersonMerges = it.personMerges
+	f.PersonMergesACMMLevel = it.personMergesACMMLevel
 	if it.forwardMerge {
 		if it.signOffRed {
 			// A forward-merge carries other people's commits, which no fix

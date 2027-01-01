@@ -724,6 +724,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// merge instead of promising a queue that never takes it
 		// (hivecommons/hive#28678).
 		it.personMerges = s.stageTrackerHumanMerges(repoName)
+		if it.personMerges {
+			level := cfg.EffectiveACMMLevelForRepo(repoName)
+			if level < config.SelfMergeMinACMMLevel {
+				it.personMergesACMMLevel = level
+			}
+		}
 		it.laneTakesAuthor = it.laneTakesAuthor || s.mergeLaneTrustsAuthor(activityPR.Repo, pr.Author)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
