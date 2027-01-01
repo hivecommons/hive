@@ -665,7 +665,7 @@ func TestOneIssueOneWorker_StandbyDispatchRespectsALaneClaim(t *testing.T) {
 	}
 	relay := oneWorkerRelay(hub, "worker", "conn-worker")
 	item := ReadyQueueItem{Repo: oneWorkerRepo, Number: 1, Key: oneWorkerRepo + "#1", Title: "ordinary bug 1"}
-	_, err := hub.assignStandbyTask(relay, item, "scanner", standbypkg.Tier(""), StandbyConnectionState{})
+	_, err := hub.assignStandbyTask(relay, item, "scanner", standbypkg.Tier(""), StandbyConnectionState{}, "", "")
 	if err == nil || !strings.Contains(err.Error(), issueHoldLaneClaim+"alice#farm-w1") {
 		t.Fatalf("standby dispatch of a lane-held issue: err = %v, want it refused naming the lane holder", err)
 	}
