@@ -322,6 +322,17 @@ type StageTrackerSimple struct {
 	// asks, and the same three-entry menu on every row
 	// (askpolicy.RowActions). The page draws this and nothing of its own.
 	Surface *askpolicy.RowActionSet `json:"surface,omitempty"`
+	// Verdict is the one evaluator's answer for the row
+	// (hivecommons/hive#28657, stageengine.Evaluate), set while
+	// decisions.board_verdict picks the new answer: the ask, the buttons,
+	// the hold, readiness, the next action and the row's forge-neutral
+	// words, from the same answer the decision endpoint reads. The decision
+	// endpoint and the page read it; neither works anything out.
+	Verdict *StageTrackerVerdict `json:"verdict,omitempty"`
+	// Ready is the verdict's readiness: every technical gate is green, the
+	// review is done, and only a person's answer (or the repository's cap)
+	// can keep it from merging. Set only from the verdict.
+	Ready bool `json:"ready,omitempty"`
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 	// Own is true when the decision or the marker is the issue's, not PR's:

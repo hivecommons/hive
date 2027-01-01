@@ -102,6 +102,13 @@
     function stageTrackerHumanGateReasons(item) {
       if (!item || item.state === 'closed' || item.superseded || item.superseded_by || item.adopted_by) return [];
       if (Number(item.stage) >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110)) return [];
+      // While the row carries the one verdict (decisions.board_verdict:
+      // evaluate, hivecommons/hive#28657), the pill reads it and works
+      // nothing out: the ask is the verdict's ask, the hold its hold, and a
+      // row it does not ask about draws no gate at all. Without a verdict
+      // the row's own fields are read as before.
+      const verdict = item.simple && item.simple.verdict;
+      if (verdict) return stageTrackerVerdictGateReasons(verdict);
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       if (mods.indexOf('merged') >= 0 || mods.indexOf('draft') >= 0) return [];
       const out = [];
@@ -194,7 +201,37 @@
     // state (hivecommons/hive#17620, RFC phase 4): they follow the built-in
     // verbs as `wf:<verb>`, each posting "/hive <verb>", skipping any whose
     // label a built-in verb already reads.
+    // Pure: the gate reasons as the one verdict states them
+    // (hivecommons/hive#28657). The ask's kind picks the reason the pill's
+    // verb tables key on, and the ask's own question is the tip; a verdict
+    // that asks nobody and holds nothing draws no gate.
+    function stageTrackerVerdictGateReasons(verdict) {
+      const ask = verdict && verdict.ask;
+      if (!ask) {
+        if (verdict && verdict.hold && String(verdict.hold.by || '') === 'person') {
+          const why = String(verdict.hold.reason || '').trim();
+          return [{ key: 'hold', tip: why || 'A hold label keeps the hive off this item until a person releases it.' }];
+        }
+        return [];
+      }
+      const tip = String(ask.question || '').trim() || "A person's decision is owed.";
+      switch (String(ask.kind || '')) {
+        case 'pr-security': return [{ key: 'sentinel', tip: tip }];
+        case 'pr-hive-may-not-merge': return [{ key: 'merge', tip: tip }];
+        default: return [{ key: 'decision', tip: tip }];
+      }
+    }
     function stageTrackerHumanGateVerbs(reasons, item, modelVerbs) {
+      // While the row carries the one verdict, its buttons are the pill's
+      // verbs (hivecommons/hive#28657): the server mapped the verdict's word
+      // buttons onto the same action ids the row menu runs, so the page
+      // renders them and works nothing out.
+      const vd = item && item.simple && item.simple.verdict;
+      if (vd && vd.ask && item.simple.surface && Array.isArray(item.simple.surface.buttons) && item.simple.surface.buttons.length) {
+        return item.simple.surface.buttons.map(function (b) {
+          return { id: String(b && b.verb), label: String((b && b.label) || (b && b.verb) || ''), posts: '' };
+        });
+      }
       const ids = [];
       // A row with no PR has no head to approve or send back; those verbs
       // belong to PR rows (or an issue drawn through its covering PR).

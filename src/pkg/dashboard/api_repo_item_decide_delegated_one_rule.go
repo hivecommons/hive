@@ -6,6 +6,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/stageengine"
 )
 
 // The "Let hive decide" dialog and the row are built from one answer
@@ -43,6 +44,56 @@ func (s *Server) trackerRowOutcome(repoFull string, number int, kind string) *St
 	}
 	return nil
 }
+
+// trackerRowVerdict is the one verdict the last tracker build left on
+// repo#number's row (hivecommons/hive#28657); nil when the board has no such
+// row or decisions.board_verdict kept the legacy answer, in which case the
+// dialog reads the one rule's outcome as before.
+func (s *Server) trackerRowVerdict(repoFull string, number int, kind string) *StageTrackerVerdict {
+	if s == nil {
+		return nil
+	}
+	s.stageTrackerCacheMu.Lock()
+	defer s.stageTrackerCacheMu.Unlock()
+	for i := range s.stageTrackerCache.items {
+		it := &s.stageTrackerCache.items[i]
+		if it.Number == number && it.Kind == kind && strings.EqualFold(it.Repo, repoFull) && it.Simple != nil && it.Simple.Verdict != nil {
+			return it.Simple.Verdict
+		}
+	}
+	return nil
+}
+
+// delegatedPlanFromVerdict is the plan for an item the one verdict does not
+// ask a person about: there is then nothing to decide, and the dialog says
+// what the verdict says the hive is doing. nil when the verdict asks, or the
+// row carries none.
+func (s *Server) delegatedPlanFromVerdict(repoFull string, number int, itemType string) *delegatedDecisionPlan {
+	v := s.trackerRowVerdict(repoFull, number, itemType)
+	if v == nil || v.Ask != nil || v.Stage == "" && v.AbstainReason != "" {
+		return nil
+	}
+	switch stageengine.ActionKind(v.Next.Kind) {
+	case stageengine.ActionDone, stageengine.ActionLabel, stageengine.ActionMerge,
+		stageengine.ActionHandToWorker, stageengine.ActionWait, stageengine.ActionStuck:
+	default:
+		return nil
+	}
+	return &delegatedDecisionPlan{
+		Repo: repoFull, Number: number, Type: itemType,
+		Would: delegatedWouldNothing, Rule: delegatedRuleVerdict,
+		Summary: askpolicy.PlainLogins(delegatedNothingLead + v.Next.Reason),
+		Why:     delegatedNothingWhy,
+		// Nothing for the hive to do on a press: the dialog offers no
+		// "Let hive do that".
+		Cannot:       true,
+		Consequences: []string{},
+		Alternatives: []StageTrackerDecisionOption{},
+	}
+}
+
+// delegatedRuleVerdict names the evaluator behind a nothing-to-decide plan.
+const delegatedRuleVerdict = "verdict"
 
 // delegatedPlanFromOutcome is the plan for an item the one rule does not ask
 // a person about: the hive is taking a step, waits on something named, waits
@@ -89,8 +140,13 @@ func (s *Server) delegatedPlanFromOutcome(repoFull string, number int, itemType 
 
 // delegatedDecideRefusal is why "Let hive decide" is not run on an item: the
 // one rule does not ask a person about it, so there is nothing to decide. The
-// sentence is the preview's, naming the step the hive is on.
+// sentence is the preview's, naming the step the hive is on. While the row
+// carries the one verdict, that is what is read (hivecommons/hive#28657):
+// the same answer the page renders.
 func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType string) (string, bool) {
+	if plan := s.delegatedPlanFromVerdict(repoFull, number, itemType); plan != nil {
+		return plan.Summary, true
+	}
 	plan := s.delegatedPlanFromOutcome(repoFull, number, itemType)
 	if plan == nil || plan.Would == delegatedWouldRerun {
 		return "", false
@@ -103,6 +159,19 @@ func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType st
 // step the hive is on. A blocked, stuck or waiting item is not refused: there a
 // person's approval is how it moves again.
 func (s *Server) approveRefusal(repoFull string, number int, itemType string) (string, bool) {
+	if v := s.trackerRowVerdict(repoFull, number, itemType); v != nil {
+		// The one verdict has the answer: an item it does not ask about is
+		// not approved while the hive moves it by itself. A blocked, stuck
+		// or waiting item is not refused: there a person's approval is how
+		// it moves again.
+		if v.Ask != nil || v.Next.Kind == string(stageengine.ActionStuck) || v.Next.Kind == string(stageengine.ActionWait) {
+			return "", false
+		}
+		if plan := s.delegatedPlanFromVerdict(repoFull, number, itemType); plan != nil {
+			return plan.Summary, true
+		}
+		return "", false
+	}
 	row := s.trackerRowOutcome(repoFull, number, itemType)
 	if row == nil || row.NeedsDecision || row.Outcome.State != string(askpolicy.StateMoving) {
 		return "", false
