@@ -95,9 +95,16 @@ def check_file(root, file):
         ):
             # The check may lead the very RUN that installs (check first, then
             # npm ci) — src/Dockerfile keeps them in one layer to stay under
-            # the daemon's 127-layer chain limit — so match a prefix, not the
-            # whole body; the check still has to start the RUN.
-            helper = re.match(rf"node {re.escape(HELPER)} check (\S+) (\w+)", body)
+            # the daemon's 127-layer chain limit. The check still has to start
+            # the RUN, and a folded check must be tied to its install with `&&`
+            # so the RUN fails when the check does: a standalone check RUN
+            # fullmatches, and a check followed by anything else (`|| echo`,
+            # `; npm ci`) registers nothing, so a check whose failure only
+            # warns can never stand in for the pin check (review note on
+            # #29438: fullmatch or an anchored pattern, not a bare prefix).
+            helper = re.fullmatch(
+                rf"node {re.escape(HELPER)} check (\S+) (\w+)", body
+            ) or re.match(rf"node {re.escape(HELPER)} check (\S+) (\w+)\s*&&", body)
             legacy = re.match(
                 r"""node -e 'const lock=require\("([^"]+)/package-lock.json"\); const pinned=lock.packages\["node_modules/([^"]+)"\].version; if\(pinned!==process.env\.(\w+)\)""",
                 body,
