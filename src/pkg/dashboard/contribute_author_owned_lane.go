@@ -397,6 +397,9 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
 	}
+	if s.hiveAuthoredLaneRow(it) && s.simpleOwnDraft(it) {
+		return s.hiveAuthoredReworkLaneVerdict(it, "", s.clankerLaneClaims()).admitted
+	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return false
 	}

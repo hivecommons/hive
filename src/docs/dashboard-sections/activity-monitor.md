@@ -639,7 +639,7 @@ a row counted here is one the hive should already have acted on.
 Overdue is never a resting state ([#27710](https://github.com/hivecommons/hive/issues/27710)): a wait whose time has passed says the step that is due instead of the time — a takeover past its deadline reads that the hive takes it over on its next sweep, an offer past its limit reads that it is on offer now and is handed out first — and an `outside` recheck restates its time in the pass that reads it (the look runs in every pass), so no row rests on a time already past.
 The one wait that may show a past time is the hive's own close of a replaced pull request, whose lateness the supersession sweep owns.
 A contributor wait on a hive with adoption switched off has no deadline and is not counted.
-The same holds for a contributor's draft where the hive takes no draft over (the detailed workflow, or `hub.pr_wait_own_draft_idle: off`), and for a person's or an owner's own pull request, which no automatic takeover touches (`then` says so) unless the repository opted into the [person takeover timer](https://github.com/hivecommons/hive/issues/19395), whose time it then names.
+The same holds for a contributor's draft where the hive takes no draft over (`hub.pr_wait_own_draft_idle: off`), and for a person's or an owner's own pull request, which no automatic takeover touches (`then` says so) unless the repository opted into the [person takeover timer](https://github.com/hivecommons/hive/issues/19395), whose time it then names.
 A pull request a repository workflow opened under an owner's login is not that owner's own ([#17450](https://github.com/hivecommons/hive/issues/17450)): the hive takes it over like a contributor's.
 
 **What happens next, and is it moving?**

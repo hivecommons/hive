@@ -1,0 +1,1 @@
+- Fixed draft takeover and own-draft finishing in detailed workflow mode so idle contributor drafts run the bounded adoption clock and the hive's own stale drafts are offered to workers to finish or close unless `hub.pr_wait_own_draft_idle` is `off` (https://github.com/hivecommons/hive/issues/29304).

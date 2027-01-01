@@ -93,3 +93,28 @@ func TestRelayDraftIsNotLentAKey(t *testing.T) {
 		t.Fatalf("draft = %v, want it kept for a relay that can finish it", got)
 	}
 }
+
+// Detailed mode also offers the hive's own stale draft to an idle relay, and
+// stops offering it when hub.pr_wait_own_draft_idle is off (hivecommons/hive#29304).
+func TestDetailedModeRelayIsHandedTheHivesOwnStaleDraft(t *testing.T) {
+	s, hub := relayDraftServer(t, relayDraftLive(true))
+	simpleMode(s, false)
+	s.deps.Config.Hub.PRWaitOwnDraftIdle = config.PRWaitOff
+	if msg, _ := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkAuthor), time.Now()); msg != nil {
+		t.Fatalf("with hub.pr_wait_own_draft_idle=off, relay got %+v, want nil", msg)
+	}
+
+	s.deps.Config.Hub.PRWaitOwnDraftIdle = ""
+	s.laneSnapshots().invalidate()
+	msg, filtered := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkAuthor), time.Now())
+	if msg == nil || msg.Kind != taskKindFixPR || msg.Number != relayDraftPR {
+		t.Fatalf("detailed mode relay got %+v (filtered %v), want the draft", msg, filtered)
+	}
+	if len(msg.FixPRs) != 1 || len(msg.FixPRs[0].ReviewAsks) != 1 || msg.FixPRs[0].ReviewAsks[0] != finishDraftAsk || !strings.Contains(msg.Prompt, finishDraftAsk) {
+		t.Fatalf("the task must say what the job is: %+v", msg.FixPRs)
+	}
+	turn, ok := s.ownDraftTurns().last(s.canonicalLaneRepo(oneFixerRepo), relayDraftPR, "ddd")
+	if !ok || turn.Count != 1 {
+		t.Fatalf("turn = %+v %v, want one booked", turn, ok)
+	}
+}

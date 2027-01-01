@@ -12,7 +12,8 @@ func TestDraftTakeoverFollowsTheOwnDraftOffer(t *testing.T) {
 	}{
 		{"simple workflow", HubConfig{WorkflowMode: WorkflowModeSimple}, true},
 		{"simple workflow, offer off", HubConfig{WorkflowMode: WorkflowModeSimple, PRWaitOwnDraftIdle: PRWaitOff}, false},
-		{"detailed workflow", HubConfig{WorkflowMode: WorkflowModeDetailed}, false},
+		{"detailed workflow", HubConfig{WorkflowMode: WorkflowModeDetailed}, true},
+		{"detailed workflow, offer off", HubConfig{WorkflowMode: WorkflowModeDetailed, PRWaitOwnDraftIdle: PRWaitOff}, false},
 	} {
 		if got := tc.hub.DraftTakeoverEnabled(); got != tc.want {
 			t.Errorf("%s: DraftTakeoverEnabled = %v, want %v", tc.name, got, tc.want)
