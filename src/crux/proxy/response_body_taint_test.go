@@ -28,6 +28,8 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		"/repos/o/r/commits/deadbeef/check-runs",
 		"/repos/o/r/check-runs/12345",
 		"/repos/o/r/check-runs/12345/annotations",
+		// Single review read: carries the review body text (#29307).
+		"/repos/o/r/pulls/7/reviews/9",
 	}
 	for _, p := range yes {
 		if !isUntrustedBodyRESTRead("GET", p) {
@@ -41,12 +43,41 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		{"GET", "/repos/o/r/issues/7/reactions"},
 		{"GET", "/repos/o/r/issues/comments/123/reactions"},
 		{"GET", "/repos/o/r/pulls/7/files/README.md"},
+		{"GET", "/repos/o/r/pulls/7/reviews/9/reactions"},
+		// GraphQL has its own class (isUntrustedBodyGraphQLRead); the REST
+		// class stays REST GET only.
+		{"POST", "/graphql"},
+		{"GET", "/graphql"},
 		{"GET", "/repos/o/r/repos/other"},
 		{"GET", "/user"},
 	}
 	for _, c := range no {
 		if isUntrustedBodyRESTRead(c.method, c.path) {
 			t.Errorf("%s %s = true, want false", c.method, c.path)
+		}
+	}
+}
+
+func TestIsUntrustedBodyGraphQLRead(t *testing.T) {
+	if !isUntrustedBodyGraphQLRead("POST", "/graphql", false) {
+		t.Error("POST /graphql query = false, want true")
+	}
+	if !isUntrustedBodyGraphQLRead("POST", "/graphql?x=1", false) {
+		t.Error("POST /graphql?x=1 query = false, want true")
+	}
+	no := []struct {
+		method, path string
+		mutation     bool
+	}{
+		{"POST", "/graphql", true},
+		{"GET", "/graphql", false},
+		{"POST", "/api/graphql", false},
+		{"POST", "/repos/o/r/issues/7", false},
+		{"GET", "/repos/o/r/issues/7", false},
+	}
+	for _, c := range no {
+		if isUntrustedBodyGraphQLRead(c.method, c.path, c.mutation) {
+			t.Errorf("%s %s mutation=%v = true, want false", c.method, c.path, c.mutation)
 		}
 	}
 }
