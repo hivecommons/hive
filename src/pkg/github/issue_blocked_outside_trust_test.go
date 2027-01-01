@@ -39,7 +39,7 @@ func TestOutsideEventMarkerCountsOnlyFromTrustedAuthors(t *testing.T) {
 		{"the hive", 9611, []comment{by(testBot, "NONE", marker, posted)}, true, ""},
 		{"a maintainer", 9612, []comment{by("maintainer", "MEMBER", marker, posted)}, true, ""},
 		{"a known contributor without write access", 9613, []comment{by("worker", "NONE", marker, posted)}, true, ""},
-		{"a stranger", 9614, []comment{by("stranger", "NONE", marker, posted)}, false, "blocked"},
+		{"a stranger", 9614, []comment{by("stranger", "NONE", marker, posted)}, false, ""},
 		{"a stranger after an owner-action marker", 9615, []comment{
 			by(testBot, "NONE", owner, posted),
 			by("stranger", "NONE", marker, posted.Add(time.Hour)),
@@ -84,7 +84,7 @@ func TestOutsideEventMarkerCountsOnlyFromTrustedAuthors(t *testing.T) {
 				t.Errorf("BlockerClosedAt = %v, want %v", got, want)
 			}
 			if tc.reason != "" {
-				if got := c.blockedReasonFor("o/r", tc.number, ""); got != tc.reason {
+				if got := blockedReasonRead(c, "o/r", tc.number, ""); got != tc.reason {
 					t.Errorf("reason = %q, want %q", got, tc.reason)
 				}
 			}

@@ -12,8 +12,10 @@ import (
 
 // hardSuppressReconcileGate throttles the hard-suppress reconcile
 // (hivecommons/hive#12002) to issues.hard_suppress_reconcile_interval: each
-// pass reads label events and timelines for every open hold/blocked issue,
-// which is too much to repeat every eval cycle.
+// pass reads label events and timelines for every open issue carrying one of
+// the reconciled labels (the hive's own SHA `hold`; `blocked` is answered by
+// blockedNow and the blocked sweep), which is too much to repeat every eval
+// cycle.
 type hardSuppressReconcileGate struct {
 	mu   sync.Mutex
 	last time.Time
