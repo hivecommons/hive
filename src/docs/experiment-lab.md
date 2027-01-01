@@ -585,8 +585,10 @@ agent (nous-hive-gate.py)              hive (pkg/dashboard + pkg/nousstore)     
         ▼ approve | reject | abort
 ```
 
-**Files** (all under `<nous_dir>/gates/`, written atomically via `.tmp` +
-rename, included in the owner spoke backup):
+**Files** (all under `<nous_dir>/gates/`, included in the owner spoke backup).
+The agent writes `pending.json` by replacing its fixed `.tmp` staging file.
+The hive writes `decision.json` and `notified` atomically via unique staging
+files with data and directory fsync plus rename; `history.jsonl` is append-only.
 
 | File | Written by | Contents |
 |---|---|---|
