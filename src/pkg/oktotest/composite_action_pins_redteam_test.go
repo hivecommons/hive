@@ -153,11 +153,11 @@ func unpinnedActionRefFindings(path string, doc map[string]any) []string {
 				name = fmt.Sprintf("step %d", i+1)
 			}
 			findings = append(findings, fmt.Sprintf(
-				"%s [%s]: uses %s, which is not a local path or a digest pin: a moving "+
+				"%s [%s] step %q: uses %s, which is not a local path or a digest pin: a moving "+
 					"tag or branch serves whatever its repository points at on the day the "+
 					"job runs, inside every job that calls this composite action with its "+
 					"own credentials. Pin it to a full commit SHA (or a sha256 digest for "+
-					"docker://) — the S04 boundary this test pins.", path, owner, uses))
+					"docker://) — the S04 boundary this test pins.", path, owner, name, uses))
 		}
 	}
 	if runs, ok := doc["runs"].(map[string]any); ok {
