@@ -940,6 +940,14 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	if pr && !terminal && out.Stage == simpleStagePR && slices.Contains(it.Modifiers, modDraft) {
 		out.Checks = simpleCount(ci.ChecksPassed, ci.ChecksTotal)
 	}
+	// A refused Actionable row is not available to a worker, even while its
+	// native stage label remains 010. Keep the stage and admission facts
+	// intact, but present it in Open until the reason no longer withholds it.
+	// Rows already resolved as Claimed or driven by a covering PR keep that
+	// more specific state.
+	if it.Kind == "issue" && it.Withheld != nil && it.nextStepMoved == nil && out.Stage == simpleStageActionable {
+		out.Stage = simpleStageOpen
+	}
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string

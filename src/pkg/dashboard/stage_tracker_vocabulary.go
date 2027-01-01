@@ -73,6 +73,9 @@ func stageTrackerItemColumn(it *StageTrackerItem) int {
 	if it.Stage >= trackerColumnMerged {
 		return trackerColumnMerged
 	}
+	if it.Kind == "issue" && it.Withheld != nil && it.Simple != nil && it.Simple.Stage == simpleStageOpen {
+		return trackerColumnOpen
+	}
 	st := stageByNumber(it.Stage)
 	if it.Kind == "pr" && it.Stage > trackerColumnPR && st != stagelabels.NeedsDecision && stageTrackerTrainUnderRepair(it.Stage, it.Reason) != "" {
 		return trackerColumnReview

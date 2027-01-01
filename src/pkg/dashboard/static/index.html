@@ -27147,6 +27147,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (mods.indexOf('blocked') >= 0 || lower.indexOf('blocked') === 0) return 'blocked';
       if (item.umbrella) return 'umbrella';
       if (item.is_tracker) return 'tracker';
+      if (item.withheld) return 'withheld from agents';
       if (lower.indexOf('standing meta issue') === 0) return 'tracker';
       if (lower.indexOf('decided; remaining work held for a person') === 0) return 'held for a person';
       if (lower.indexOf('open for discussion') === 0) return 'open for discussion';
@@ -29588,6 +29589,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerAnchor(stage, stages, kind, item, presentation) {
       const cur = Number(stage) || 0;
       if (cur >= STAGE_TRACKER_TERMINAL) return STAGE_TRACKER_TERMINAL;
+      // A native 010 stage can survive after the ONE admission ladder refuses
+      // the issue. The resolved Simple state is the worker-availability
+      // projection: it moves a structurally withheld row to Open without
+      // rewriting its GitHub stage label.
+      if (presentation !== false && kind === 'issue' && item && item.withheld &&
+          item.simple && item.simple.stage === 'Open') return 0;
       // Backend evidence owns this presentation mapping, never a label or
       // client-side interpretation of a CI failure. Native stages stay intact.
       const displayHeadMatches = item && item.code_activity && String(item.code_activity.head || '') === String(item.head || '');
@@ -29693,7 +29700,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // hover must say "Needs human decision", not borrow the column's
         // "Awaiting merge admission" text (hivecommons/hive#14821, #14822
         // read as 080 with "Next move: human").
-        const tipStage = (state === 'active' && curStage.label) ? curStage : st;
+        const withheldOpen = state === 'active' && n === 0 && item && item.kind === 'issue' &&
+          item.withheld && item.simple && item.simple.stage === 'Open';
+        const tipStage = (state === 'active' && curStage.label && !withheldOpen) ? curStage : st;
         let word = state === 'active' && STAGE_TRACKER_ACTIVE_WORD[cur] ? STAGE_TRACKER_ACTIVE_WORD[cur] : (st.short || st.label || String(n));
         if (state === 'active' && n === 50) word = 'CI + Review';
         if (state === 'active' && n === 10 && cur === 10 && typeof stageTrackerTrackingWord === 'function') { const tw = stageTrackerTrackingWord(item); if (tw) word = tw; }
@@ -34271,6 +34280,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // combined branch to look for (hivecommons/hive#28786).
         const behind = place > 1 && opts.behind ? [stageTrackerOrdinal(place) + ', behind #' + opts.behind + '.'] : [];
         return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : [], behind) };
+      }
+      if (stage === STAGE_TRACKER_SIMPLE_COLUMNS[0].name && subject && subject.withheld &&
+          typeof stageTrackerOpenWord === 'function') {
+        return { words: stageTrackerOpenWord(subject), parked: '', reasons: why ? [why] : [] };
       }
       const seat = place ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };

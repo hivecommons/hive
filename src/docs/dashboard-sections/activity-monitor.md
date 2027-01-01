@@ -11,6 +11,7 @@ A progress strip per open issue and pull request showing which step of the pipel
 
 Fed by `GET /api/stage-tracker`.
 Every issue and pull request follows the same pipeline, named once in the column header above the list: `Open → Actionable (010) → Claimed (020) → PR in progress (030/040) → CI / Review (050) → Merge gate (060/080/095/100) → ✓ merged`.
+The native stage label remains visible in the payload, but an issue the admission ladder withholds from workers is drawn in `Open · <reason>` rather than `Actionable` unless a more specific state already shows a live claim or covering pull request.
 Each entry is a title line over a thin chevron strip.
 Only the current step is coloured: it is filled amber and carries the step name in words;
 once the PR is merged the final ✓ chevron is the lit one, in green.
