@@ -62,7 +62,7 @@ func (c *Client) notifyReviewSettled(repo string, number int, recorded []review.
 		return
 	}
 	last := recorded[len(recorded)-1]
-	onFile := verdictReportsOnFile(dir, last.Repo, number, last.HeadSHA, c.perspectives.List())
+	onFile := verdictReportsOnFile(dir, last.Repo, number, last.HeadSHA, c.perspectivesForRepo(last.Repo).List())
 	if !externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(last.Repo, number, last.HeadSHA)) {
 		return
 	}

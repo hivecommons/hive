@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.0)
+
+### Added
+
+- Review perspectives and their focus text can now be declared per workflow bundle (`spec.review.perspectives`), with `hive-default` shipping the five built-in perspectives while preserving the hive's `review.perspectives` setting for repositories on `hive-default` or workflows with an empty list (#28661).
+
+## 2027-01-01 (v6.528.5)
+
+### Fixed
+
+- A maintainer's PR held under `maintainer_policy: ask` with `adoption.ask_wait: "0"` no longer sits pinned to an offline relay with no clock: the question waits without a deadline only while the author's relay is connected, an offline or push-held relay gets the offline wait (`adoption.after_offline`), and the tracker row shows that takeover countdown ([#29304](https://github.com/hivecommons/hive/issues/29304)).
+- The Forager launch setting now explains that the installer skips pre-releases, including those that carry forager-web ([#29325](https://github.com/hivecommons/hive/issues/29325)).
+
+## 2027-01-01 (v6.528.4)
+
+### Changed
+
+- Ready rows that ask a person to merge because of a repository-level ACMM cap now name the repository's effective level, so operators can see why the hive is waiting ([#28657](https://github.com/hivecommons/hive/issues/28657)).
+
 ## 2027-01-01 (v6.528.3)
 
 ### Fixed

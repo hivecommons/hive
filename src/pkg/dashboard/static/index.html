@@ -31995,6 +31995,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return g ? `<span class="ham-badge ham-badge-wf-gap" title="${esc(g.tip)}">${esc(g.word)}</span>` : '';
     }
 
+    function stageTrackerForgeWarningsHtml(item) {
+      return (item.forge_warnings || []).map(warning => `<p class="ham-simple-why ham-simple-why-you">${esc(warning)}</p>`).join('');
+    }
+
     // Pure: the ⋯ menu entry for that hand-off — owner only, since it
     // kicks an agent with a prompt.
     function stageTrackerWorkflowDispatchAction(item, workflows, ctx) {
@@ -33570,6 +33574,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // with the phone row, so a phone render keeps every panel the strip
       // layout has. The phone row itself is built by tracker-row-phone.js.
       const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
+        + (typeof stageTrackerForgeWarningsHtml === 'function' ? stageTrackerForgeWarningsHtml(item) : '')
         + humanNote
         + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
@@ -34552,6 +34557,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
         ${stageTrackerSimpleWhyHtml(state.own ? item : subject, state)}
+        ${!open && typeof stageTrackerForgeWarningsHtml === 'function' ? stageTrackerForgeWarningsHtml(item) : ''}
         ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;

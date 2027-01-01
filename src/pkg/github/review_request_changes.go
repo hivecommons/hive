@@ -195,7 +195,7 @@ func (c *Client) requestChangesCommit(ctx context.Context, req ReviewRequest, ap
 	if !c.reviewRequestChangesOn(req.Repo) || c.client == nil || strings.TrimSpace(req.Report) == "" {
 		return "", nil
 	}
-	reports, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo))
 	if err != nil {
 		return "", nil
 	}

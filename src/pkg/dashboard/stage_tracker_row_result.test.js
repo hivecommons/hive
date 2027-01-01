@@ -154,7 +154,7 @@ test('row result expire: removes only lines whose window has passed', () => {
 });
 
 test('row result wiring: rowTail leads with it, the clock expires it, the CSS ships', () => {
-  assert.ok(renderSrc.includes("const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')\n        + humanNote\n"), 'rowTail must start with the row result');
+  assert.ok(renderSrc.includes("const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')\n        + (typeof stageTrackerForgeWarningsHtml === 'function' ? stageTrackerForgeWarningsHtml(item) : '')\n        + humanNote\n"), 'rowTail must start with the row result');
   assert.ok(clockSrc.includes("    function stageTrackerTickClock() {\n      if (typeof stageTrackerRowResultExpire === 'function') stageTrackerRowResultExpire(document, Date.now());\n"), 'the tracker clock must expire row results first');
   assert.ok(html.includes('const STAGE_TRACKER_ROW_RESULT_WINDOW_MS = 10 * 60 * 1000;'), 'index.html regenerated with the window');
   assert.ok(html.includes('.ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }'), 'index.html carries the row result CSS');

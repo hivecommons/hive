@@ -1452,6 +1452,30 @@
     "coverage": {
       "files": 0,
       "parsed": 0
+    },
+    "review": {
+      "perspectives": [
+        {
+          "name": "correctness",
+          "focus": "correctness, regressions, edge cases, data races, and test adequacy"
+        },
+        {
+          "name": "security",
+          "focus": "exploitable vulnerabilities, unsafe permissions, injection, secrets, and trust-boundary regressions"
+        },
+        {
+          "name": "intent-alignment",
+          "focus": "whether the diff solves the linked issue without unrelated scope creep"
+        },
+        {
+          "name": "style",
+          "focus": "maintainability, conventions, readability, and repository idioms"
+        },
+        {
+          "name": "docs-currency",
+          "focus": "documentation, examples, generated docs, and operator-facing text that must change with behavior"
+        }
+      ]
     }
   }
 }
