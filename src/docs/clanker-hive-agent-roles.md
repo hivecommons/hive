@@ -848,7 +848,9 @@ an open issue or pull request of a repository this hive manages
 and is offered again when it closes. A `blocked` report that names nothing the
 hive can check — no item, no person, no outside event, no hive step — is
 refused instead ([#29179](https://github.com/hivecommons/hive/issues/29179)):
-a self-reference, or a closed, missing or cyclic blocker, is refused too.
+a self-reference, an own-fix pull request, or a closed, missing or cyclic
+blocker, is refused too, unless the reason also names a person's or owner's
+action; that exception keeps the ordinary owner-question routing.
 Nothing is written and no verdict withholds the issue, so it stays workable,
 and the release answer says what to name instead; the turn is still booked as
 an idle one, so the row is not instantly re-offered to the same phrasing. Two

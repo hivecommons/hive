@@ -28,8 +28,10 @@ type blockedOnForge struct {
 	// blockerState is what a read of the named blocker myorg/repo1#8 answers
 	// ("" is open). blockerStatus, when set, answers that read with a bare
 	// status instead: the blocker is unreadable.
-	blockerState  string
-	blockerStatus int
+	blockerState       string
+	blockerStatus      int
+	blockerPullRequest bool
+	blockerBody        string
 	// failKind makes the forge answer 500 to that write on #7 ("comment" or
 	// "label") and record nothing for it.
 	failKind string
@@ -48,7 +50,13 @@ func (f *blockedOnForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if state == "" {
 			state = "open"
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": 2, "number": 8, "state": state})
+		blocker := map[string]any{"id": 2, "number": 8, "state": state}
+		if f.blockerPullRequest {
+			blocker["title"] = "fix"
+			blocker["body"] = f.blockerBody
+			blocker["pull_request"] = map[string]any{"url": "https://api.github.com/repos/myorg/repo1/pulls/8"}
+		}
+		_ = json.NewEncoder(w).Encode(blocker)
 		return
 	}
 	var answer any = map[string]any{"id": 1, "number": 7, "name": "blocked", "state": "open"}
@@ -182,7 +190,12 @@ func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 		{"no checkable target", "tests fail and I cannot fix them", nil},
 		{"empty reason", "", nil},
 		{"missing blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusNotFound }},
+		{"gone blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusGone }},
 		{"closed blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerState = "closed" }},
+		{"issue's own fix", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) {
+			f.blockerPullRequest = true
+			f.blockerBody = "Fixes #7"
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, forge, it := blockedOnServer(t)
@@ -207,6 +220,26 @@ func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 				t.Errorf("writes = %v, want none", writes)
 			}
 		})
+	}
+}
+
+func TestALaneRefusedBlockerThatNamesAnOwnerActionKeepsOwnerRouting(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	forge.blockerStatus = http.StatusNotFound
+	reason := "myorg/repo1#8 is missing; the owner must restore it"
+	got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1")
+	if got["refused"] == true || got["withheld"] != true {
+		t.Fatalf("answer = %v, want the owner-action report booked rather than refused", got)
+	}
+	if writes := forge.all(); len(writes) != 0 {
+		t.Fatalf("writes = %v, want none before the owner is asked", writes)
+	}
+	if _, ok := s.contributeHub.noWorkVerdictRecordKey(worksource.Ref{Repo: it.Repo, Number: it.Number}.Key()); !ok {
+		t.Fatal("owner-action override lost the blocked report")
+	}
+	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now().Add(2*verdictSettleTimeout))
+	if writes := forge.all(); len(writes) != 2 {
+		t.Fatalf("writes = %v, want one owner question", writes)
 	}
 }
 

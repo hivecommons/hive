@@ -29,6 +29,8 @@ func TestARelayReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 		{"blocker already closed", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerClosed, false, false},
 		{"blocker does not exist", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerMissing, false, false},
 		{"blocker is a parent or child", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerRelatedIssue, false, false},
+		{"blocker is the issue's own fix", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerOwnFix, false, false},
+		{"closed blocker also names an owner action", "waiting on myorg/repo1#8 to merge; the owner must choose a replacement", ghpkg.VerdictBlockerClosed, false, true},
 		{"only mentions an item", "the owner must choose a name, see myorg/repo1#8", ghpkg.VerdictBlockerLinked, false, true},
 		{"opens with the task issue", "#7: the owner must pick a name, see myorg/repo1#8", ghpkg.VerdictBlockerMarked, false, true},
 		{"repository this hive does not manage", "waiting on elsewhere/tool#8 to be released", ghpkg.VerdictBlockerMarked, false, true},
@@ -57,6 +59,48 @@ func TestARelayReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestARefusedRecordingDoesNotClearANewerBlockedVerdict(t *testing.T) {
+	_, hub, it := issueFindingServer(t, &stallFallbackGH{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	hub.verdictBlockerRecorder = func(context.Context, string, int, ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error) {
+		close(entered)
+		<-release
+		return ghpkg.VerdictBlockerClosed, nil
+	}
+	task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+	hub.markTaskCompletedVerdict(it.Repo, it.Number, "", completionVerdictBlocked, "alice", "waiting on myorg/repo1#8")
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		hub.recordVerdictBlocker(task, "waiting on myorg/repo1#8")
+	}()
+	<-entered
+	key := task.identityKey()
+	newer := time.Now().Add(time.Second)
+	hub.completedMu.Lock()
+	hub.noWorkVerdicts[key] = noWorkVerdictRecord{
+		RecordedAt:    newer,
+		SuppressHours: completedTaskCooldownHours,
+		Reporter:      "carol",
+		Reason:        "waiting on myorg/repo1#9",
+		Blocked:       true,
+	}
+	hub.completedTaskCooldown[key] = completedTaskCooldownHours * time.Hour
+	hub.completedMu.Unlock()
+	close(release)
+	<-first
+	rec, ok := hub.noWorkVerdictRecordKey(key)
+	if !ok || !rec.Blocked || rec.Reporter != "carol" || !rec.RecordedAt.Equal(newer) {
+		t.Fatalf("newer blocked verdict was cleared: record=%+v ok=%v", rec, ok)
+	}
+	hub.completedMu.Lock()
+	cooldown := hub.completedTaskCooldown[key]
+	hub.completedMu.Unlock()
+	if cooldown != completedTaskCooldownHours*time.Hour {
+		t.Fatalf("newer verdict cooldown = %s, want %s", cooldown, completedTaskCooldownHours*time.Hour)
 	}
 }
 
