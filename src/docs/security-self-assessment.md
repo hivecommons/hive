@@ -126,7 +126,7 @@ This document provides the CNCF TAG-Security with an initial understanding of Hi
 * **Token budget.** A rolling budget (default seven days) stops new tasks when exhausted.
 * **Log scrubbing.** Redacts token prefixes, web tokens, cloud key IDs, bearer headers, private-key blocks and canaries from Hive's own logs. This protects pasted logs and support bundles; it is not an exfiltration control and does not see agent traffic.
 * **Key rotation.** The hub master key rotates by generation with a seven-day window in which both generations are accepted.
-* **Supply chain.** Base images pinned by digest; GitHub Actions pinned by commit SHA; `npm install --ignore-scripts`; checksum-verified downloads for tmux, ttyd, `gh`, goose and `su-exec`. Image attestations are turned off because they forced a multi-architecture image index that crashed the binary under some runtimes ([#3760](https://github.com/hivecommons/hive/issues/3760)); SBOMs ship as release files instead.
+* **Supply chain.** Base images pinned by digest; GitHub Actions pinned by commit SHA; `npm ci --ignore-scripts` from committed lockfiles in image builds; checksum-verified downloads for tmux, ttyd, `gh`, goose and `su-exec`. Image attestations are turned off because they forced a multi-architecture image index that crashed the binary under some runtimes ([#3760](https://github.com/hivecommons/hive/issues/3760)); SBOMs ship as release files instead.
 * **One image, every backend.** The spoke image bundles all supported CLIs so an operator can switch backends by configuration. The cost is a large image surface. A slimmer `Dockerfile.contributor` exists for the relay path.
 
 ## Project compliance

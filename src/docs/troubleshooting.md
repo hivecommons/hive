@@ -88,7 +88,7 @@ Hive reads `/etc/hive/hive.yaml` by default, or `HIVE_CONFIG`/`--config` when se
 - `at least one agent must be configured`
 - `github.token, github.app_id or github.forge is required`
 - `agent <name>: invalid caveman_mode ...`
-- `agent <name>: replicas must be between 1 and 5`
+- `agent <name>: replicas must be between 1 and <max_agent_replicas>` (the fleet replica cap, default 5)
 - `governor mode <mode> cadence for <agent>: ...`
 
 In Kubernetes, edit the ConfigMap/Secret source and restart the pod; dashboard edits are stored in the `/data` PVC overlay. In Docker Compose, edit the bind-mounted `src/hive.yaml` or the dashboard overlay and restart `hive`.

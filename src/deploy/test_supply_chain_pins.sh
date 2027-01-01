@@ -532,6 +532,14 @@ for rel in bin/hive-setup.sh bin/hive-prereq-check.sh src/deploy/bootstrap-lxc.s
   fi
 done
 
+# Sweep every Dockerfile for fresh npm resolution, including tools outside
+# the named cline, pi and proxy checks above.
+if python3 "$V2_DIR/deploy/test_dockerfile_npm_pins.py" "$REPO_ROOT"; then
+  pass "Dockerfile npm installs use reviewed lockfiles"
+else
+  fail "Dockerfile npm installs use reviewed lockfiles"
+fi
+
 echo
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ] || exit 1

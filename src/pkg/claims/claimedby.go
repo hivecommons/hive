@@ -61,9 +61,12 @@ func IsBackendName(s string) bool {
 	return backendNames[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s), "@"))]
 }
 
-// MaxReplicaSuffix is the highest derived-replica index: config caps an
-// agent's replicas at config.MaxAgentReplicas (5), so a name ending in "-2" …
-// "-5" can be a materialized replica.
+// MaxReplicaSuffix is the highest derived-replica index this fallback
+// recognises: config caps an agent's replicas at max_agent_replicas
+// (default 5, config.DefaultMaxAgentReplicas), so at the default cap a name
+// ending in "-2" … "-5" can be a materialized replica. A hive that raises
+// the cap derives higher indexes; callers that know the config should
+// prefer Config.BaseAgentName, which resolves them exactly.
 const MaxReplicaSuffix = 5
 
 // ReplicaBase maps a materialized replica name to its lane base: the derived
