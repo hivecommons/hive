@@ -17988,7 +17988,7 @@ function namesCheckableBlockedTarget(task, reason) {
 }
 
 const OUTSIDE_EVENT_REASON_RE = /\b(?:upstream|release[sd]?|publish(?:es|ed|ing)?|recheck|until\s+\d{4}-\d{2}-\d{2}|artifact=)\b/i;
-const OWNER_SETTINGS_REASON_RE = /\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?)\s+(?:settings?|config(?:uration)?)\b/i;
+const OWNER_SETTINGS_REASON_RE = /\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b/i;
 const CHECKABLE_BLOCKED_MARKER_RE = /<!--\s*hive:(?:blocked-on\s+(?:kind=outside-event|artifact=)|recheck-after\b)/;
 
 function commentsCarryCheckableBlockedMarker(task, env) {
