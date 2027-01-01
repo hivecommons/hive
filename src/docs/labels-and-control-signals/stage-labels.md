@@ -1403,9 +1403,11 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    15:10 (in 38m)"), a **hollow ring** when no contributor agent is registered here
    (a human's PR: "no clanker registered — waiting for a human reply", pill
    `waiting on @zoe (human · no clanker)`; another hive's PR: the
-   unregistered clock). A held adoption (`ask` / `never`, or
-   `adoption.enabled: false`) keeps `next: wait` with no `adopt_at`, so the
-   indicator never promises an adoption the pill text denies.
+   unregistered clock). A held adoption (`never`, `adoption.enabled: false`,
+   or `ask` while the question has no deadline — `ask_wait: "0"` with a
+   connected relay) keeps `next: wait` with no `adopt_at`, so the indicator
+   never promises an adoption the pill text denies; once an open `ask`
+   question has a deadline, `next` becomes `adopt` with that `adopt_at`.
    An operator can end the wait early from the activity monitor
    row (hivecommons/hive#15038): **Adopt now** (decision API `adopt` with
    `force: true`) posts `<!-- hive:adoption-requested by=<login>

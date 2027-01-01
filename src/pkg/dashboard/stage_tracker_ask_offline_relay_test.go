@@ -58,3 +58,22 @@ func TestStageTrackerAskForeverConnectedRelayWaits(t *testing.T) {
 		t.Fatalf("presence = %+v", p)
 	}
 }
+
+// Under maintainer_policy: never, an open ask record from an earlier ask
+// policy must not show a countdown on either the adoption or presence line.
+func TestStageTrackerAskNeverPolicyHidesTakeoverClock(t *testing.T) {
+	now := time.Date(2026, 12, 31, 19, 0, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyNever, offlinePresence(now.Add(-3*time.Hour)))
+	s.deps.Config.Governor.Labels.Stage.Adoption.AskWait = "0"
+	key := stagelabels.Key("hivecommons/hive", 14524)
+	store.NoteAdoptionBlocked(key, "feed", stagelabels.AdoptBlockedAuthorMaintainer, now.Add(-10*time.Minute))
+	store.NoteAdoptionAsked(key, "feed", now.Add(-10*time.Minute))
+
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	if a := it.Adoption; a == nil || a.AutoAdoptAt != nil || a.AutoDue {
+		t.Fatalf("adoption = %+v", a)
+	}
+	if p := it.Presence; p == nil || p.Next != presenceNextWait || p.AdoptAt != nil {
+		t.Fatalf("presence = %+v", p)
+	}
+}

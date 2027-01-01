@@ -175,8 +175,9 @@ func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time
 // maintainer_policy: ask because the owner did not answer: the question gets
 // clock.AskWait, or when that is zero the same wait the author got, counted
 // from when it was put. ok is false when no unanswered question stands on head
-// or the question has no deadline (hivecommons/hive#27329, #27407). The sweep
-// and the tracker read this one function.
+// or the question has no deadline (negative AskWait with a connected,
+// non-push-held relay; hivecommons/hive#27329, #27407). The sweep and the
+// tracker read this one function.
 //
 // A question with no deadline (ask_wait "0") waits for an answer only while
 // the author's relay is connected. A registered relay that is offline cannot
@@ -198,7 +199,7 @@ func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, pre
 			return time.Time{}, false
 		}
 		since := asked
-		if presence.LastSeen.After(since) {
+		if !presence.PushHeld && presence.LastSeen.After(since) {
 			since = presence.LastSeen
 		}
 		return since.Add(clock.afterOffline()), true

@@ -34,14 +34,13 @@ func TestMaintainerPolicyAskForeverTakesOverAnOfflineRelay(t *testing.T) {
 func TestMaintainerPolicyAskForeverWaitsForAConnectedRelay(t *testing.T) {
 	policy := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
 	policy.AdoptAskWait = config.AdoptionAskWaitForever
-	presence := &ContributorPresence{Registered: true, Online: true}
-	h, pass := askHarness(t, policy, presence)
+	h, pass := askHarness(t, policy, &ContributorPresence{Registered: true, Online: true})
 	if rec := pass(30 * 24 * time.Hour); rec.AdoptedHead != "" {
 		t.Fatalf("adopted a connected relay's PR with no deadline: %+v", rec)
 	}
 	// It goes away now: the wait counts from its last heartbeat, not from the
 	// month-old question.
-	*presence = ContributorPresence{Registered: true, Online: false, LastSeen: h.clock.now()}
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false, LastSeen: h.clock.now()}
 	if rec := pass(defaultAdoptAfterOffline - time.Minute); rec.AdoptedHead != "" {
 		t.Fatalf("adopted the moment the relay went offline: %+v", rec)
 	}
@@ -67,6 +66,7 @@ func TestAskTakeoverAtForeverFollowsTheRelay(t *testing.T) {
 		"offline, seen after":     {p: ContributorPresence{Registered: true, LastSeen: asked.Add(2 * time.Hour)}, has: true, at: asked.Add(150 * time.Minute), wantOK: true},
 		"offline, seen before":    {p: ContributorPresence{Registered: true, LastSeen: asked.Add(-time.Hour)}, has: true, at: asked.Add(30 * time.Minute), wantOK: true},
 		"push-held from the repo": {p: ContributorPresence{Registered: true, PushHeld: true}, has: true, at: asked.Add(30 * time.Minute), wantOK: true},
+		"push-held, heartbeating": {p: ContributorPresence{Registered: true, PushHeld: true, LastSeen: asked.Add(2 * time.Hour)}, has: true, at: asked.Add(30 * time.Minute), wantOK: true},
 	} {
 		at, ok := AskTakeoverAt(rec, "aaa", clock, tc.p, tc.has)
 		if ok != tc.wantOK || !at.Equal(tc.at) {

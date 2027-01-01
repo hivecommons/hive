@@ -62,20 +62,21 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 
 // AdoptionAskComment is that comment. takeover is when the hive acts with no
 // answer, as it stands now. wait is AdoptionClock.AskWait: zero follows the
-// author's relay, negative means there is no takeover time.
+// author's relay, negative waits without a deadline while the relay is
+// connected and falls back to the offline wait when it is offline or push-held.
 func AdoptionAskComment(obs stageObservation, takeover time.Time, wait time.Duration) string {
 	deadline := fmt.Sprintf("**With no answer, the hive adopts it after %s.**", takeover.UTC().Format(markerHistoryTimeLayout))
 	keep := "push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again."
 	switch {
 	case wait < 0:
-		// No deadline while the relay is connected; an offline relay gets the
-		// offline wait (AskTakeoverAt, hivecommons/hive#29304).
-		deadline = "**The hive waits for your answer while your relay is connected: `adoption.ask_wait` is `0`.** If your relay is offline, the hive adopts this head once it stays offline for the offline wait (`adoption.after_offline`)"
+		// No deadline while the relay is connected; an offline or push-held
+		// relay gets the offline wait (AskTakeoverAt, hivecommons/hive#29304).
+		deadline = "**The hive waits for your answer while your relay is connected and can push: `adoption.ask_wait` is `0`.** If your relay is offline or push-held from this repository, the hive adopts this head after the offline wait (`adoption.after_offline`)"
 		if !takeover.IsZero() {
 			deadline += fmt.Sprintf(", which as things stand is after %s", takeover.UTC().Format(markerHistoryTimeLayout))
 		}
 		deadline += "."
-		keep = "do nothing while your relay is connected, push a new head, or add the `hold` label."
+		keep = "do nothing while your relay is connected and can push, push a new head, or add the `hold` label."
 	case wait == 0:
 		deadline += " That time can move if your relay connects or disconnects."
 	}

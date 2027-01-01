@@ -898,7 +898,7 @@ func (c StageAdoptionConfig) EffectiveAfterUnregistered() time.Duration {
 const AdoptionAskWaitForever time.Duration = -1
 
 // EffectiveAskWait parses AskWait: 0 means the author's own waits,
-// AdoptionAskWaitForever means the question has no deadline.
+// AdoptionAskWaitForever means no deadline while the relay is connected.
 func (c StageAdoptionConfig) EffectiveAskWait() time.Duration {
 	d, err := time.ParseDuration(strings.TrimSpace(c.AskWait))
 	switch {
