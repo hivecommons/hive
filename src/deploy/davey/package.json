@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-davey",
+  "private": true,
+  "dependencies": {
+    "@snazzah/davey": "0.1.12"
+  }
+}

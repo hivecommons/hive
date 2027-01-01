@@ -2753,8 +2753,57 @@ if verdict_stub ok; then
     bad "the phase after the verdict command is '$(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)', want reviewing"
   fi
   rm -f "$tmp/vlog.jsonl.phase"
+  # The review model (hivecommons/hive#29378) is set in every report, over a
+  # name the agent wrote; with none configured the report is sent as written.
+  if jq -es 'all(.[]; .body.report | has("review_model") | not)' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "a verdict with no review model configured is sent as written"
+  else
+    bad "a review model appeared from nowhere: $(cat "$tmp/vlog.jsonl")"
+  fi
+  rm -f "$tmp/vlog.jsonl"
+  jq -c '.review_model = "what-the-agent-thinks"' "$vfd" >"$tmp/verdict-named.json"
+  run_verdict "$tmp/verdict-named.json" HIVE_REVIEW_MODEL=glm-5.3
+  if [[ "$vrc" == "0" ]] && jq -e '.body.report.review_model == "glm-5.3" and .body.report.summary == "looks good"' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "the configured review model is sent in the report"
+  else
+    bad "review model in one report: rc=$vrc $(cat "$tmp/vlog.jsonl" 2>/dev/null) $(cat "$tmp/vstderr")"
+  fi
+  rm -f "$tmp/vlog.jsonl"
+  jq -cs '[.[0], (.[0] | .perspective = "security")]' "$vfd" >"$tmp/verdicts-two.json"
+  env HIVE_URL="http://127.0.0.1:$vport" HIVE_REVIEWER_TOKEN=verdict-token HIVE_WORKER_PRESENCE=0 \
+    HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_MODEL=glm-5.3 \
+    "$VERDICT_SH" --repo acme/widget --number 9 --head abc --verdicts-file "$tmp/verdicts-two.json" >"$tmp/vstdout" 2>"$tmp/vstderr" || true
+  if jq -e '[.body.report[].review_model] == ["glm-5.3", "glm-5.3"]' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "the configured review model is sent in every report of an array"
+  else
+    bad "review model in an array: $(cat "$tmp/vlog.jsonl" 2>/dev/null) $(cat "$tmp/vstderr")"
+  fi
   verdict_stub_stop
 fi
+
+# 9a-2. Which model a review turn reports (hivecommons/hive#29378): the
+# configured name, or the full id ANTHROPIC_MODEL pins for the default claude
+# launch. Anything less certain is no name.
+turn_model() {
+  local bin="$1" cmd="$2"
+  shift 2
+  env -u HIVE_REVIEW_MODEL -u ANTHROPIC_MODEL -u CLAUDE_CODE_SUBAGENT_MODEL "$@" \
+    bash -c 'set -euo pipefail; source "$1"; review_turn_model "$2" "$3"' _ "$TEST_DIR/lib/review-turn-env.sh" "$bin" "$cmd"
+}
+turn_model_is() {
+  local want="$1" what="$2" got
+  shift 2
+  got="$(turn_model "$@")" || got="failed"
+  if [[ "$got" == "$want" ]]; then ok "review model: $what"; else bad "review model: $what: got '$got', want '$want'"; fi
+}
+turn_model_is "" "none when nothing names it" claude ""
+turn_model_is glm-5.3 "the configured name, also for a custom command" claude /x/run HIVE_REVIEW_MODEL=glm-5.3 ANTHROPIC_MODEL=claude-opus-5-5
+turn_model_is claude-opus-5-5 "the id ANTHROPIC_MODEL pins" /usr/bin/claude "" 'ANTHROPIC_MODEL=claude-opus-5-5[1m]'
+turn_model_is "" "none for an alias" claude "" ANTHROPIC_MODEL=opus
+turn_model_is "" "none for an ARN" claude "" ANTHROPIC_MODEL=arn:aws:bedrock:us-east-1:123456789012:inference-profile/x
+turn_model_is "" "none for a custom command" claude /x/run ANTHROPIC_MODEL=claude-opus-5-5
+turn_model_is "" "none for another binary" codex "" ANTHROPIC_MODEL=claude-opus-5-5
+turn_model_is "" "none when sub-agents run another model" claude "" ANTHROPIC_MODEL=claude-opus-5-5 CLAUDE_CODE_SUBAGENT_MODEL=claude-haiku-5-5
 
 # 9b. A 409 duplicate at the same head is success: already recorded.
 if verdict_stub duplicate; then
@@ -4552,6 +4601,7 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         with open(log_file, "a") as f: f.write(self.path + " " + str(self._auth()) + " " + str(body.get("outcome", "")) + "\n")
         if self.path.endswith("/review-verdict"):
+            with open(log_file, "a") as f: f.write("review-model " + str(body["report"].get("review_model")) + "\n")
             self._send(OK_ANSWER if self._auth() else {"ok": False, "status": "unauthorized"}, 200 if self._auth() else 401)
         elif self.path.endswith("/claim"):
             self._send({"status": "claimed", "claim_ttl_s": 60, "claim": {"holder": "tester#" + body.get("instance", "")}})
@@ -4606,13 +4656,18 @@ for tok_case in mounted-file environment read-only; do
     HIVE_BROKER_GITHUB_API_URL="http://127.0.0.1:$(cat "$tok_home/port")/gh" \
     HIVE_BROKER_GITHUB_GIT_URL="http://127.0.0.1:$(cat "$tok_home/port")/gh" \
     HIVE_REVIEWER_FARM_STATE="$tok_home/state" \
-    HIVE_REVIEWER_FARM_AGENT_CMD="$tok_dir/deliver.sh" TOK_MARK="$tok_home/agent" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$tok_dir/deliver.sh" TOK_MARK="$tok_home/agent" HIVE_REVIEW_MODEL=glm-5.3 \
     "$FARM" worker tok1 --once >"$tok_home/out.log" 2>&1 || true
   if grep -q 'review-verdict True' "$tok_home/requests" && grep -q 'role-work/release True completed' "$tok_home/requests" &&
     [[ ! -e "$tok_home/agent.leak" && ! -e "$tok_home/state/turn-token-tok1" ]]; then
     ok "$tok_case token: the review turn delivers its verdict, without the token in its environment"
   else
     bad "$tok_case token: the review was not recorded: $(tail -3 "$tok_home/out.log" | tr '\n' ' ') $(tail -1 "$tok_home/agent.out" 2>/dev/null)"
+  fi
+  if grep -qx 'review-model glm-5.3' "$tok_home/requests"; then
+    ok "$tok_case token: the delivered review names the worker's model"
+  else
+    bad "$tok_case token: model sent: $(grep '^review-model' "$tok_home/requests" | tr '\n' ' ')"
   fi
   if [[ "$tok_case" == read-only ]]; then
     if [[ "$(cat "$tok_home/agent.told")" == github_pat_read ]] &&

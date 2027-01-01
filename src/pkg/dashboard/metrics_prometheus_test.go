@@ -106,7 +106,11 @@ func TestHandleMetricsPRsByModelExposition(t *testing.T) {
 func TestHandleMetricsReviewModelPairExposition(t *testing.T) {
 	dir := t.TempDir()
 	t.Cleanup(review.SetVerdictsPathForTest(dir + "/review-verdicts.json"))
-	if err := review.WriteArtifact("", review.Artifact{Items: []review.Aggregate{{AuthorModel: "gpt-5.6-terra", ReviewModel: "gemini-3.7-flash", Verdict: review.VerdictApprove}}}); err != nil {
+	if err := review.WriteArtifact("", review.Artifact{Items: []review.Aggregate{
+		{AuthorModel: "gpt-5.6-terra", ReviewModel: "gemini-3.7-flash", Verdict: review.VerdictApprove},
+		// An outside review that named no model (#29378) is no model pair.
+		{AuthorModel: "gpt-5.6-terra", ReviewModel: "unknown", Verdict: review.VerdictApprove},
+	}}); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
 	s := covApiServer(t)
@@ -120,6 +124,9 @@ func TestHandleMetricsReviewModelPairExposition(t *testing.T) {
 	want := `hive_reviews_by_model_pair_total{hive_id="test-hive",author_model="gpt-5.6-terra",review_model="gemini-3.7-flash",verdict="approve"} 1`
 	if !strings.Contains(body, want) {
 		t.Fatalf("metrics missing %q\n---\n%s", want, body)
+	}
+	if strings.Contains(body, `review_model="unknown"`) {
+		t.Fatalf("an unnamed review model was counted as a model pair:\n%s", body)
 	}
 }
 

@@ -151,11 +151,34 @@ func (h HubConfig) StandbyContributorSet() map[string]bool {
 	return out
 }
 
-// IsStandbyContributorApproved reports whether login is on the hive's approved
-// standby list. It makes no tier, cap, suspension or repository decision.
+// IsStandbyContributorApproved reports whether login may be offered standby
+// work. Two owner-authored sources answer yes (hivecommons/hive#29386):
+// the hive's approved standby list names it, OR the contributor section
+// already registered it as a Clanker-run hive agent — a
+// hub.clanker_agent_grants entry, which the loader admits only for a role
+// hub.clanker_agent_roles lists. Registered IS approved: a second manual
+// list for the same people is a gate an operator can silently fail (the
+// standby.enabled-with-empty-list load error was exactly that trap), not a
+// second layer of control — the grant is per login AND per role, and every
+// other standby rule (floors, caps, suspension, item tiers, hold-gated
+// completion) still applies to the donated work either way. Volunteering —
+// a relay declaring standby — still grants nothing: both sources are
+// durable config an owner wrote. It makes no tier, cap, suspension or
+// repository decision.
 func (h HubConfig) IsStandbyContributorApproved(login string) bool {
 	login = normalizeGitHubLogin(login)
-	return login != "" && h.StandbyContributorSet()[login]
+	if login == "" {
+		return false
+	}
+	if h.StandbyContributorSet()[login] {
+		return true
+	}
+	for _, grant := range h.ClankerAgentGrants {
+		if normalizeClankerLogin(grant.Login) == login {
+			return true
+		}
+	}
+	return false
 }
 
 // IsStandbyPrivateReposAllowed resolves the private-repository opt-in.
@@ -281,7 +304,12 @@ func (c *Config) validateStandby() error {
 		return err
 	}
 
-	approved := len(c.Hub.StandbyContributors)
+	// Approval can come from either owner-authored source: the standby
+	// list, or a Clanker-run agent registration (#29386). A lane that is
+	// on with NOBODY approvable through either can never offer work to
+	// anyone — failing the load is the point: the alternative is a setting
+	// that looks active on the tile and is inert forever.
+	approved := len(c.Hub.StandbyContributors) > 0 || len(c.Hub.ClankerAgentGrants) > 0
 	for _, name := range sortedAgentNames(c.Agents) {
 		agent := c.Agents[name]
 		if agent.Standby == nil {
@@ -295,11 +323,11 @@ func (c *Config) validateStandby() error {
 			return fmt.Errorf("agent %s: standby.daily_cap_per_contributor must not be negative (got %d; 0 means nothing is dispatched)",
 				label, agent.Standby.DailyCapPerContributor)
 		}
-		// A lane that is on with nobody approved can never offer work to
+		// A lane that is on with nobody approvable can never offer work to
 		// anyone. Failing the load is the point: the alternative is a setting
 		// that looks active on the tile and is inert forever.
-		if agent.Standby.Enabled && approved == 0 {
-			return fmt.Errorf("agent %s: standby.enabled is true but hub.standby_contributors is empty — approve at least one contributor (volunteering is not approval)", label)
+		if agent.Standby.Enabled && !approved {
+			return fmt.Errorf("agent %s: standby.enabled is true but no contributor can be approved — hub.standby_contributors is empty and hub.clanker_agent_grants is empty; approve at least one contributor, or register one as a Clanker-run agent (volunteering is not approval)", label)
 		}
 	}
 	return nil

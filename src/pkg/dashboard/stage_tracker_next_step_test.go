@@ -17,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const nextStepClaimStallTest = 2 * time.Hour
@@ -130,6 +131,32 @@ func TestStageTrackerNextStepStuck(t *testing.T) {
 	}
 }
 
+func TestStageTrackerWithheldActionableUsesOpenColumn(t *testing.T) {
+	for _, reason := range []string{
+		withheldReasonTracker,
+		withheldReasonUmbrella,
+		withheldReasonHumanOnly,
+		withheldReasonCooldown,
+		contributorAdmissionReasonMergedClaimStale,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			resp := consistencyApply(nextStepIssue(func(it *StageTrackerItem) {
+				it.Withheld = &StageTrackerWithheld{Reason: reason, Short: reason}
+			}))
+			row := resp.Items[0]
+			if row.Stage != stagelabels.Actionable.Number() {
+				t.Fatalf("native stage = %d, want %d", row.Stage, stagelabels.Actionable.Number())
+			}
+			if row.Simple == nil || row.Simple.Stage != simpleStageOpen {
+				t.Fatalf("simple row = %+v, want Open", row.Simple)
+			}
+			if got := stageTrackerItemColumn(&row); got != trackerColumnOpen {
+				t.Fatalf("presentation column = %d, want Open (%d)", got, trackerColumnOpen)
+			}
+		})
+	}
+}
+
 // The consistency rule counts a stuck row that lost its control.
 func TestStageTrackerNextStepUncontrolled(t *testing.T) {
 	it := nextStepIssue(func(it *StageTrackerItem) { it.Stage = 18 })
@@ -190,7 +217,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "blocked, and nobody recorded why", column: simpleStageOpen},
 		{name: "a tracker that names no children", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonTracker, Short: "tracker"}
-		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "names no child issues", column: simpleStageActionable},
+		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "names no child issues", column: simpleStageOpen},
 		{name: "a dependency GitHub still lists, past the age limit", edit: func(it *StageTrackerItem) {
 			it.Stage, it.BlockedOn, it.StageSince = 5, []string{"testorg/testrepo#42"}, nextStepAgo(2*blockedWaitAskAfter)
 		}, rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
@@ -207,10 +234,10 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			rule: delegatedecision.CannotDecideRule(nextStepFiltered), says: "leave it out (meta-tracker)", column: simpleStageOpen},
 		{name: "worked on before", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueChurn, Short: "churn"}
-		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, approve it to hand it out as it is, or close it", column: simpleStageActionable},
+		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, approve it to hand it out as it is, or close it", column: simpleStageOpen},
 		{name: "withheld for a person", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
-		}, rule: delegatedecision.CannotDecideRule(nextStepWithheld), says: "only a person can do", column: simpleStageActionable},
+		}, rule: delegatedecision.CannotDecideRule(nextStepWithheld), says: "only a person can do", column: simpleStageOpen},
 		{name: "waits for its author", edit: func(it *StageTrackerItem) { it.Stage = 17 },
 			rule: delegatedecision.CannotDecideRule(nextStepAuthor), says: "its author has not said", column: simpleStageActionable},
 		{name: "waits for triage", edit: func(it *StageTrackerItem) { it.Stage = 15 },

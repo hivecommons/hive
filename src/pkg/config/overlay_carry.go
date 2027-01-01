@@ -455,7 +455,7 @@ func adoptOverlayBlocksGeneric(cfg *Config, path string, primaryData []byte, ov 
 		if loaded, ok := orig.Interface().(DashboardConfig); ok && key == "dashboard" && cfg.Dashboard.AuthToken == "" {
 			cfg.Dashboard.AuthToken = loaded.AuthToken
 		}
-		if err := cfg.validateWithOptions(opts); err != nil {
+		if err := cfg.ValidateWithOptions(opts); err != nil {
 			field.Set(orig)
 			logOverlayOnce("invalid:"+key, content, slog.LevelWarn, "[config] WARNING: dashboard overlay %s block %q is not adopted: it does not validate (%v); the config file's version is kept and the next save writes it to the overlay", DashboardOverlayFile, key, err)
 			continue

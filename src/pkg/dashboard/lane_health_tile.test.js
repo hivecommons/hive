@@ -63,3 +63,43 @@ test('a degraded row with no detail falls back to the lane name, never a blank t
   ] });
   assert.match(out, /reviewer degraded/);
 });
+
+// hivecommons/hive#29386: a healthy parity lane must be visible as
+// "healthy; queued work is shared with standby clankers (parity)" with its
+// native/clanker split, so "clankers used as equals" is a sentence on the
+// board rather than an assertion in a config file. Like the degraded rows,
+// the sentence is the server's (LaneHealthRow.detail); this side adds only
+// the lane name. A parity-only hive renders the plain (non-alert) tile;
+// a degraded lane alongside it keeps the alert styling.
+test('a healthy parity lane renders its split sentence', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'healthy', parity: true, nativeInFlight: 2, standbyInFlight: 1,
+      detail: 'healthy; queued work is shared with standby clankers (parity): 2 native / 1 clanker in flight' },
+  ] }, 'stat');
+  assert.match(out, /reviewer healthy; queued work is shared with standby clankers \(parity\): 2 native \/ 1 clanker in flight/);
+  assert.match(out, /id="gov-lane-health-tile"/);
+  assert.doesNotMatch(out, /gm-alert/);
+});
+
+test('a parity row with no detail falls back to the lane name, never a blank tile', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'healthy', parity: true },
+  ] });
+  assert.match(out, /reviewer parity/);
+});
+
+test('a degraded lane alongside a parity lane keeps the alert styling and renders both', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'healthy', parity: true, nativeInFlight: 0, standbyInFlight: 0,
+      detail: 'healthy; queued work is shared with standby clankers (parity): 0 native / 0 clanker in flight' },
+    { lane: 'scanner', state: 'degraded', reason: 'agents-down', failover: true,
+      detail: 'degraded (agents-down) since 22:02 UTC; its queued work is offered to standby clankers' },
+  ] }, 'stat');
+  assert.match(out, /gm-alert/);
+  assert.match(out, /reviewer healthy; queued work is shared/);
+  assert.match(out, /scanner degraded \(agents-down\)/);
+});
+
+test('a healthy lane without parity renders no tile', () => {
+  assert.strictEqual(renderTile({ laneHealth: [{ lane: 'reviewer', state: 'healthy' }] }), '');
+});

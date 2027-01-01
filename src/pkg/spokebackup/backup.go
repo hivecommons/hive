@@ -248,12 +248,20 @@ func nousSkip(rel string) bool {
 	if parts[0] == nousstore.SnapshotsSubdir || parts[0] == nousstore.TrashSubdir {
 		return true
 	}
-	return strings.HasSuffix(rel, nousTmpSuffix)
+	name := filepath.Base(rel)
+	// Keep excluding legacy <base>.tmp files left by older versions.
+	if strings.HasSuffix(name, ".tmp") {
+		return true
+	}
+	// atomicfile.WriteFile stages through .<base>.tmp-<random>, where
+	// os.CreateTemp supplies a decimal suffix.
+	marker := strings.LastIndex(name, ".tmp-")
+	if !strings.HasPrefix(name, ".") || marker < 2 {
+		return false
+	}
+	suffix := name[marker+len(".tmp-"):]
+	return suffix != "" && strings.Trim(suffix, "0123456789") == ""
 }
-
-// nousTmpSuffix matches the temporary file nousstore writes before its atomic
-// rename; a backup racing that write must not capture a half-written file.
-const nousTmpSuffix = ".tmp"
 
 // Build assembles and seals a backup of this spoke.
 //

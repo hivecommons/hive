@@ -37,6 +37,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 // Layout constants. Exported so cmd/hive, pkg/dashboard and pkg/spokebackup
@@ -78,10 +80,6 @@ const (
 	dirMode  fs.FileMode = 0o755
 	fileMode fs.FileMode = 0o644
 )
-
-// tmpSuffix is appended to a file while a new version is being written; the
-// rename onto the final name is atomic.
-const tmpSuffix = ".tmp"
 
 // migratedFiles are the governor-scope files MigrateLegacy carries forward.
 var migratedFiles = []string{LedgerFile, PrinciplesFile}
@@ -277,14 +275,10 @@ func appendLine(path, what string, line []byte) error {
 	return nil
 }
 
+// atomicWrite is atomicfile.WriteFile, replaceable by tests to inject a
+// write failure.
+var atomicWrite = atomicfile.WriteFile
+
 func writeAtomic(path string, data []byte) error {
-	tmp := path + tmpSuffix
-	if err := os.WriteFile(tmp, data, fileMode); err != nil { // #nosec G703 -- path comes from the store Layout under the hive's own data root, never from request input
-		return fmt.Errorf("write %s: %w", tmp, err)
-	}
-	if err := rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-	return nil
+	return atomicWrite(path, data, fileMode)
 }

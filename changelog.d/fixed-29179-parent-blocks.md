@@ -1,1 +1,0 @@
-- Contributor verdicts no longer record a block between a parent issue and its child, and existing parent blocks clear without waiting for a related pull request to merge ([#29179](https://github.com/hivecommons/hive/issues/29179)).

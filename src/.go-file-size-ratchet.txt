@@ -101,7 +101,7 @@
 828 pkg/dashboard/contribute_repo_push_hold.go
 3390 pkg/dashboard/contribute_select.go
 913 pkg/dashboard/contribute_sse.go
-1136 pkg/dashboard/contribute_task_prompt.go
+1076 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
 823 pkg/dashboard/contribute_withheld.go
 8674 pkg/dashboard/contribute_ws.go
@@ -136,7 +136,6 @@
 845 pkg/dashboard/task_run_log.go
 876 pkg/dashboard/theme/theme.go
 1029 pkg/dashboard/webhook_tracker_refresh.go
-828 pkg/dashboard/worker_finding.go
 1723 pkg/delegatedecision/policy.go
 1758 pkg/escalation/escalation.go
 1259 pkg/extwork/managedagents/adapter.go

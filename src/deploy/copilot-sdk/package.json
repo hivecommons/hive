@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-copilot-sdk",
+  "private": true,
+  "dependencies": {
+    "@github/copilot-sdk": "1.0.8"
+  }
+}

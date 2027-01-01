@@ -5,18 +5,17 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
 // Red team S01 (merge gates and approval): standingTrustedHumanReviews feeds
 // both the trusted-approval stand-in (trustedApprovalStandsInForVerdict) and
 // the human change-request hold (latestTrustedHumanChangesRequested), and it
-// trusts a login's standing review only after standingGitHubReviews maps each
+// trusts a login's standing review only after hgithub.StandingGitHubReviews maps each
 // review back to the login that wrote it. The listing a forge returns is
 // untrusted data, and the loop already defends against null entries (the nil
-// skip): a null must simply be no one's review, never a position shift that
-// hands one author's review to the next login. The map-back keeps the
-// ORIGINAL slice index (ID: int64(i)), so attribution survives null entries
-// wherever the forge puts them.
+// skip): a null must simply be no one's review. The map-back keeps each
+// index from the ID-ordered slice, including any gaps left by null entries.
 //
 // If that index discipline were lost in a refactor — the compressed position
 // of the non-nil reviews standing in for the listing position, as the
@@ -50,7 +49,7 @@ func TestStandingGitHubReviewsKeepsAttributionAcrossNullListingEntries(t *testin
 		"no null at all":           {sockPuppet, maintainer},
 	} {
 		t.Run(name, func(t *testing.T) {
-			out := standingGitHubReviews(listing)
+			out := hgithub.StandingGitHubReviews(listing)
 			if len(out) != 2 {
 				t.Fatalf("standing reviews = %d logins, want 2 (a null entry is no login's review)", len(out))
 			}
@@ -63,7 +62,7 @@ func TestStandingGitHubReviewsKeepsAttributionAcrossNullListingEntries(t *testin
 		})
 	}
 	// A listing of nothing but nulls is no one's opinion: no panic, no entry.
-	if out := standingGitHubReviews([]*gh.PullRequestReview{nil, nil}); len(out) != 0 {
+	if out := hgithub.StandingGitHubReviews([]*gh.PullRequestReview{nil, nil}); len(out) != 0 {
 		t.Fatalf("standing reviews = %d logins, want 0 for a listing of only null entries", len(out))
 	}
 }

@@ -3229,7 +3229,8 @@ function readRelayControlDirective() {
 // headless child's) process and every descendant, leaves first, leaving out
 // the pane's login shell so the pane itself stays usable. Empty when the
 // agent cannot be found.
-function childPids(pid) {
+// A `let` binding so tests can seam the tree walk (setAgentProcessSeams).
+let childPids = function childPids(pid) {
   const out = [];
   try {
     for (const tid of fs.readdirSync(`/proc/${pid}/task`)) {
@@ -3244,7 +3245,7 @@ function childPids(pid) {
     for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
   } catch (_) {}
   return out;
-}
+};
 
 function processComm(pid) {
   try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (_) {}
@@ -3304,6 +3305,49 @@ function signalAgentProcesses(pids, signal) {
     try { signalAgentProcess(pid, signal); delivered++; } catch (_) {}
   }
   return delivered;
+}
+
+// agentKillSignal is the signal that ends a backend session: cline shuts down
+// gracefully on SIGTERM, every other backend is killed outright.
+function agentKillSignal() {
+  return BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL';
+}
+
+// #29402: killing only the direct child PID orphaned every descendant —
+// SIGKILL gives the agent no chance to stop its own subprocesses, and the
+// survivors were reparented to PID 1 (podman-init) and kept running, still
+// eating the container's memory and disk, while the relay sat idle waiting
+// for its next task. killChildTree terminates a spawned agent child together
+// with its whole process tree: the root is frozen first so it cannot spawn
+// further descendants while the tree is walked, the tree is snapshotted while
+// the PPID links are still intact (leaves first, so parents die after their
+// children), and every PID in it is signalled. A SIGTERM tree (cline) is
+// continued so the signal can be delivered, and whatever is still alive once
+// the grace period expires is force-killed.
+const CHILD_TREE_TERM_GRACE_MS = Number(process.env.HIVE_CHILD_TERM_GRACE_MS || 1500);
+
+function killChildTree(child, signal) {
+  if (!child || child.killed) return;
+  const root = child.pid;
+  if (!root || root === process.pid) {
+    // No tree to walk (the spawn failed before a pid existed): the direct
+    // kill is all there is.
+    try { child.kill(signal); } catch (_) { /* already gone */ }
+    return;
+  }
+  try { signalAgentProcess(root, 'SIGSTOP'); } catch (_) { /* already gone */ }
+  const pids = processTreeOf(root);
+  signalAgentProcesses(pids, signal);
+  try { child.kill(signal); } catch (_) { /* already gone */ }
+  if (signal !== 'SIGTERM') return; // SIGKILL reaches a stopped process too.
+  // A stopped process holds a pending SIGTERM until it is continued.
+  signalAgentProcesses(pids, 'SIGCONT');
+  const force = setTimeout(() => {
+    for (const pid of pids) {
+      try { signalAgentProcess(pid, 'SIGKILL'); } catch (_) { /* already gone */ }
+    }
+  }, CHILD_TREE_TERM_GRACE_MS);
+  if (force.unref) force.unref();
 }
 
 function hubAdvertises(hub, capability) {
@@ -3523,7 +3567,7 @@ function handBackParallelFix(entry) {
   parallelFixes.delete(entry.task.task_id);
   writeRelayStatus();
   sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen, reason: 'contributor_hand_back' });
-  if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  killChildTree(entry.child, agentKillSignal());
   console.log(`Handed ${taskKey(entry.task)} (parallel session) back to the hive.`);
   if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
   return 'sent';
@@ -3673,9 +3717,7 @@ function dropParkedTask(taskID, why) {
   const pids = new Set([...record.held.pids, ...(record.child && record.child.pid ? processTreeOf(record.child.pid) : [])]);
   signalAgentProcesses([...pids].reverse(), 'SIGCONT');
   for (const timer of record.timers) timer.clear();
-  if (record.child && !record.child.killed) {
-    try { record.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
-  }
+  killChildTree(record.child, agentKillSignal());
   preserveTaskLeftovers(record.task, `parked task dropped: ${why}`, record.workspace);
   console.log(`Dropped parked ${taskKey(record.task)}: ${why}.`);
   writeRelayStatus();
@@ -10723,7 +10765,7 @@ function installRepoToolchain(task, then) {
   child.stderr.on('data', (d) => { output += d.toString(); });
   const timer = setTimeout(() => {
     console.error(`repo-toolchain did not finish within ${REPO_TOOLCHAIN_TIMEOUT_MS} ms — continuing without the declared tools`);
-    try { child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) { /* already gone */ }
+    killChildTree(child, agentKillSignal());
     finish();
   }, REPO_TOOLCHAIN_TIMEOUT_MS);
   child.on('error', (e) => {
@@ -10982,7 +11024,7 @@ function stopLentFixBesidePrimary(assignment, notice) {
     parallel.timer?.clear();
     parallelFixes.delete(task.task_id);
     writeRelayStatus();
-    parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(parallel.child, agentKillSignal());
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
     return true;
   }
@@ -11185,7 +11227,7 @@ function spawnParallelFix(msg, hub) {
   };
   // pausable, so a per-task pause leaves the frozen session's budget alone (#24846 H13).
   timeout = pausableTimer(() => {
-    if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(entry.child, agentKillSignal());
     finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`, { kind: 'environment', failureReason: 'idle_timeout' });
   }, FIX_PR_CHILD_TIMEOUT_MS);
   entry.timer = timeout;
@@ -11892,7 +11934,7 @@ function runEvalTask(task, hub) {
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
-    if (evalChild && !evalChild.killed) evalChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(evalChild, agentKillSignal());
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
   evalChild = spawn(bin, args, {
@@ -12191,7 +12233,7 @@ async function runClankerReviewTask(task, hub) {
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
-    if (clankerReviewChild && !clankerReviewChild.killed) clankerReviewChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(clankerReviewChild, agentKillSignal());
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
   // Start outside the checkout: CLIs load project settings and hooks from
@@ -12868,7 +12910,7 @@ function runHeadlessTask(task, admittedModel) {
     // must not be failed because this assignment-based clock ran out first.
     if (REMOTE_TASKS) return;
     timedOut = true;
-    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(headlessChild, agentKillSignal());
   }, HEADLESS_TASK_TIMEOUT_MS);
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
@@ -12880,7 +12922,7 @@ function runHeadlessTask(task, admittedModel) {
     // the same guard).
     if (REMOTE_TASKS) return;
     startupTimedOut = true;
-    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(headlessChild, agentKillSignal());
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
   const clearStartupTimer = () => { if (startupTimer) startupTimer.clear(); };
   headlessTaskTimers = startupTimer ? [timeout, startupTimer] : [timeout];
@@ -12947,7 +12989,8 @@ function runHeadlessTask(task, admittedModel) {
       // for an unattended run and must reach Hive as an actionable failure,
       // rather than being flattened to an opaque exit code.
       const diagnostic = outTail.map(line => line.trim()).filter(Boolean).slice(-1)[0];
-      const diagnosticSuffix = diagnostic ? `: ${diagnostic.slice(0, 500)}` : '';
+      const named = headlessErrorLine(outTail) || diagnostic;
+      const diagnosticSuffix = named ? `: ${named.slice(0, 500)}` : '';
       const reason = startupTimedOut
         ? `headless ${BACKEND} child printed no output within ${formatDuration(HEADLESS_STARTUP_DEADLINE_MS)} and was killed; likely a bad credential or an unreachable provider route`
         : wasTimedOut
@@ -12999,6 +13042,10 @@ function runHeadlessTask(task, admittedModel) {
       // the claim with "shipped" anyway). #6662: only a PR THIS TASK OPENED
       // does; see resolveTaskPR.
       const noWork = prFinding.suppressesVerdict ? null : detectNoWorkVerdict(outTail);
+      // A blocked report that stands beside a pull request is not refused
+      // (#29179; see finishCurrentTask for the reasoning): the PR is itself
+      // checkable, and the hub's beside-PR booking decides the report.
+      if (noWork && noWork.nothingCheckable && prURL) noWork.nothingCheckable = false;
       if (noWork) console.log(`Detected ${noWork.verdict} verdict for ${task.task_id}: ${noWork.reason || '(no reason)'}`);
       // #14940: exit 0 only means the CLI exited cleanly. A verdict about
       // its broken runtime must be failed just as it is in finishCurrentTask.
@@ -13022,7 +13069,7 @@ function runHeadlessTask(task, admittedModel) {
       writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL, head_sha: headSha, release_reason: releaseReason });
       // #7924: the label goes on with the task credential, so it must be
       // applied BEFORE stopAgentForTaskExit drops it below.
-      if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(task, noWork.reason);
+      if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(task, noWork.reason, !!prURL);
       if (noWork && noWork.needsDecision) markIssueNeedsDecision(task, noWork.reason);
       if (isAlreadyDoneNoWork(noWork)) markIssueAlreadyDone(task, noWork.reason);
       // #5353: the one-shot child has already exited (this callback is its
@@ -13030,7 +13077,7 @@ function runHeadlessTask(task, admittedModel) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0${noWork && noWork.nothingCheckable ? '\n\nBlocked report refused: it named nothing the hive can check; the issue stays workable (hivecommons/hive#29179). A blocked report must name what it waits on: an issue or pull request, a person\'s action, an outside event or a date' : ''}\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -13046,6 +13093,13 @@ function runHeadlessTask(task, admittedModel) {
       }
     });
   };
+
+  // #29403: the interactive path sweeps /tmp inside tmuxSendKeys() at every
+  // task prompt; headless mode never goes through that function, so nothing
+  // swept between tasks and temporary files accumulated without end. Run the
+  // same sweep here, at the same boundary — before the one-shot child (local
+  // or remote) starts.
+  sweepTmp();
 
   if (REMOTE_TASKS) {
     // The trusted half of the split (#26330): hand the one-shot CLI to a task
@@ -14667,6 +14721,45 @@ function checkContextUsage() {
   }
 }
 
+// sweepTmp is the /tmp cleanup every task boundary runs (hivecommons/hive#29403).
+// It used to live inline in tmuxSendKeys() only, so headless mode — which never
+// types a prompt — never swept: task temporary files accumulated unbounded on
+// the contributor container's overlayfs (12 GB observed after five days of
+// headless operation). runHeadlessTask() now runs it at the same boundary. The
+// sweep only touches entries the relay's own UID owns (see the -uid note below)
+// and only entries idle for over an hour, so a task in flight younger than that
+// is never disturbed. Best-effort by design: a failed find is swallowed, the
+// next task boundary retries it.
+function sweepTmp() {
+  try {
+    // SECURITY (N20, CWE-20): the second find MUST parenthesize the -o group.
+    // `-type f -uid N -name '*.out' -o -name '*.html' -mmin +60 -exec rm`
+    // parses as (-type f AND -uid N AND -name '*.out') OR (-name '*.html'
+    // AND -mmin +60 AND -exec rm) because -o binds looser than the implicit
+    // -a. The right branch therefore drops BOTH -type f and the UID scope, so
+    // ANY owner's /tmp/*.html older than 60min was deleted — including root's,
+    // and including directories. The left branch had no -exec, so the *.out
+    // cleanup this line exists to perform never actually ran.
+    //
+    // #29403: ownership is matched by the relay's own numeric UID, not the
+    // hardcoded user name `dev` — isolated contributor containers can run the
+    // relay under other UIDs/usernames, and `-user dev` matched nothing there,
+    // silently disabling the sweep for every entry it should have owned.
+    //
+    // #29413 (review): -mindepth 1 keeps the /tmp start point itself out of
+    // the directory arm — find applies its predicates at depth 0 too and
+    // reports the start point's basename as `tmp`, never `.`, so the
+    // `-not -name '.'` this replaces never matched anything; under -uid a
+    // relay running as the UID that owns /tmp would rm -rf /tmp itself once
+    // it went an hour without a write. The pr-ask exclusion keeps the relay's
+    // claim-ask directory (PR_ASK_DIR) safe: its relay.json marker is written
+    // once at startup and never recreated, and the gh wrapper fails open
+    // without it, so sweeping it would silently disable the claim-ask gate
+    // until the relay restarts.
+    execSync(`find /tmp -mindepth 1 -maxdepth 1 -type d -uid ${process.getuid()} -not -name 'tmux-*' -not -name 'claude-*' -not -name 'node-*' -not -name 'hive-contributor-pr-ask-*' -mmin +60 -exec rm -rf {} + 2>/dev/null; find /tmp -maxdepth 1 -type f -uid ${process.getuid()} \\( -name '*.out' -o -name '*.html' \\) -mmin +60 -exec rm -f {} + 2>/dev/null`, { timeout: 15000 });
+  } catch (_) {}
+}
+
 function tmuxSendKeys(text) {
   // Cleared up front and set again only by a send that actually happened: every
   // early return below leaves the agent WITHOUT this prompt, and progressTick()
@@ -14710,17 +14803,7 @@ function tmuxSendKeys(text) {
     return;
   }
   try {
-    try {
-      // SECURITY (N20, CWE-20): the second find MUST parenthesize the -o group.
-      // `-type f -user dev -name '*.out' -o -name '*.html' -mmin +60 -exec rm`
-      // parses as (-type f AND -user dev AND -name '*.out') OR (-name '*.html'
-      // AND -mmin +60 AND -exec rm) because -o binds looser than the implicit
-      // -a. The right branch therefore drops BOTH -type f and -user dev, so ANY
-      // owner's /tmp/*.html older than 60min was deleted — including root's, and
-      // including directories. The left branch had no -exec, so the *.out
-      // cleanup this line exists to perform never actually ran.
-      execSync(`find /tmp -maxdepth 1 -type d -user dev -not -name 'tmux-*' -not -name 'claude-*' -not -name 'node-*' -not -name '.' -mmin +60 -exec rm -rf {} + 2>/dev/null; find /tmp -maxdepth 1 -type f -user dev \\( -name '*.out' -o -name '*.html' \\) -mmin +60 -exec rm -f {} + 2>/dev/null`, { timeout: 15000 });
-    } catch (_) {}
+    sweepTmp();
     const ctxPct = checkContextUsage();
     const RESET_EVERY_N = 3;
     const needsClaudeClear = BACKEND === 'claude' && ctxPct >= CLEAR_CONTEXT_THRESHOLD_PCT;
@@ -15589,8 +15672,7 @@ const BLOCKED_ON_ITEM_RE = /\b[\w.-]+\/[\w.-]+#\d+\b|(?:^|[\s(])#\d+\b|\bupstrea
 // the hub's same-named isPersonBlockedReason in
 // src/pkg/dashboard/worker_finding_blocked_on.go: this one excludes a reason
 // that also names an item, upstream or release (BLOCKED_ON_ITEM_RE wins, so
-// needs-human routing never wins over a named item) and leaves owner-settings
-// prose to OWNER_SETTINGS_REASON_RE at the call site, while the hub's includes
+// needs-human routing never wins over a named item), while the hub's includes
 // owner-settings prose and does not exclude item-naming reasons. Do not sync
 // one onto the other.
 function isPersonBlockedReason(reason) {
@@ -15701,6 +15783,53 @@ const ALREADY_DONE_AWAITS_NEXT_RUN_RE = /\b(?:(?:will\s+)?(?:self[- ]?close[sd]?
 const COMMIT_SHA_RE = /\b[0-9a-f]{7,40}\b/i;
 const ALREADY_DONE_WORKFLOW_LABEL = process.env.HIVE_ALREADY_DONE_LABEL || 'hive/already-done';
 
+// BLOCKED_CHECKABLE_* (hivecommons/hive#29179, rule 3): a worker's blocked
+// report is refused when its reason names nothing the hive can check — no
+// issue or pull request, no person whose action it waits on, no upstream,
+// release or other outside event, no date, no ask (including the owner-action
+// vocabulary: grant, permission, approve, settings), no hive step and no CI.
+// Such a report parks an issue behind an owner-action marker nothing can lift
+// while naming nothing to wait for; refused, the issue stays workable and is
+// re-offered to a contributor who can either do the work or name what it
+// waits on. Every regex below names something CHECKABLE, so a reason matching
+// none of them is the refusal set: "cannot proceed", "too complex", "out of
+// scope", a bare giving-up. Keep in sync with
+// isBlockedVerdictNothingCheckable in
+// src/pkg/dashboard/contribute_blocked_tooling.go, the hub's own defence for
+// relays older than this one.
+const BLOCKED_CHECKABLE_ITEM_RE = /\b[\w.-]+\/[\w.-]+#\d+|(?:^|[\s(])#\d+|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b/i;
+const BLOCKED_CHECKABLE_PERSON_RE = /\b(?:persons?|people|humans?|owners?|maintainers?|admins?(?:istrators?)?|operators?)\b/i;
+const BLOCKED_CHECKABLE_DATE_RE = /\b(?:[12][0-9]{3}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+[0-9]{1,2}|[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:in|after|within)\s+[0-9]+\s+(?:day|week|month|year)s?|next\s+(?:week|month|quarter|year)|end\s+of\s+(?:the\s+)?(?:week|month|quarter|year)|q[1-4](?:\s+[12][0-9]{3})?)\b/i;
+const BLOCKED_CHECKABLE_WAIT_RE = /\b(?:wait(?:s|ing|ed)?\s+(?:on|for|until)|depend(?:s|ent|ed)?\s+on|await(?:s|ing|ed)?|rel(?:y|ies|ied)\s+on|block(?:s|ed|ing)?\s+(?:on|by|until)|held\s+until|not\s+before|no\s+sooner\s+than|pending)\b/i;
+const BLOCKED_CHECKABLE_ASK_RE = /\b(?:need(?:s|ed|ing)?|requir(?:e|es|ed|ing)|must|missing|lack(?:s|ed|ing)?|without|has\s+no|have\s+no|there\s+is\s+no|not\s+(?:possible|supported|available|implemented|written|documented|ready)|cannot\s+be|can'?t\s+be|no\s+way\s+to|grant(?:s|ed|ing)?|permissions?|access|approv(?:e|es|al|als|ed|ing)|enable(?:d|s)?|allow(?:s|ed|ing)?|configur(?:e|ed|ation|ations)|settings?|instal(?:l|led|ls)|secrets?|credentials?|reject(?:s|ed|ion|ions)?|refus(?:e|es|ed|al)|deni(?:ed|es)|fail(?:s|ed|ure|ures)?|errors?|expired|unavailable|disabled)\b/i;
+const BLOCKED_CHECKABLE_OUTSIDE_RE = /\b(?:outside|external|vendor(?:s|ed)?|third[-\s]party)\b/i;
+const BLOCKED_CHECKABLE_STEP_RE = /\bre-?run|rebas(?:e|es|ed|ing)|\/retest|merge\s+the\s+base|open\s+(?:the|a)\s+pull\s+request/i;
+const BLOCKED_CHECKABLE_CI_RE = /\b(?:ci|checks?|workflows?|jobs?|builds?|pipelines?)\b/i;
+
+// isNothingCheckableBlockedReason says whether a blocked verdict's reason
+// names nothing the hive can check (see BLOCKED_CHECKABLE_* above). A blocked
+// verdict about the contributor's own tooling or environment is classified
+// before this and never reaches it. An empty reason returns true here, but it
+// never decides anything on its own: the hub's synced Go copy
+// (isBlockedVerdictNothingCheckable) leaves empty to the reasonless ground,
+// which is checked first and carries its own marker (kind=no-reason) and
+// release note — both book the completion idle with the label released, so
+// only the release marker differs.
+function isNothingCheckableBlockedReason(reason) {
+  reason = String(reason || '').trim();
+  if (!reason) return true;
+  if (BLOCKED_CHECKABLE_ITEM_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_PERSON_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_DATE_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_WAIT_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_ASK_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_OUTSIDE_RE.test(reason)) return false;
+  if (isHiveStepBlockedReason(reason)) return false;
+  if (BLOCKED_CHECKABLE_STEP_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_CI_RE.test(reason)) return false;
+  return true;
+}
+
 // isNoWorkVerdict says whether a verdict object is one of the "nothing this
 // dispatch can ship" family. A confirmed PR overrides all three in the same
 // way, while the hub gives each outcome different routing/cooldown semantics.
@@ -15730,8 +15859,10 @@ function verdictWireFields(noWork) {
   }
   // A tooling-failure blocked verdict goes out with its reason but NO verdict
   // (hivecommons/hive#11775): the hub books it idle on the short cooldown, and
-  // the reason still reaches its log and run record.
-  if (noWork.toolingFailure) return { verdict_reason: noWork.reason };
+  // the reason still reaches its log and run record. So does a blocked verdict
+  // that named nothing the hive can check (hivecommons/hive#29179): the report
+  // is refused, the issue stays workable and is re-offered.
+  if (noWork.toolingFailure || noWork.nothingCheckable) return { verdict_reason: noWork.reason };
   const alreadyDone = alreadyDoneVerdictFields(noWork.reason);
   return {
     verdict: HIVE_VERDICT_NO_WORK,
@@ -15892,6 +16023,7 @@ function withoutPaneIndex(v) {
   if (v.needsDecision) out.needsDecision = true;
   if (v.toolingFailure) out.toolingFailure = true;
   if (v.environmentFailure) out.environmentFailure = true;
+  if (v.nothingCheckable) out.nothingCheckable = true;
   if (v.targetBranch) out.targetBranch = v.targetBranch;
   return out;
 }
@@ -15958,8 +16090,14 @@ function detectHiveVerdicts(lines, wanted) {
       environmentFailure = true;
     }
     const toolingFailure = verdict === HIVE_VERDICT_BLOCKED && (environmentFailure || isToolingFailureBlockedReason(reason));
+    // hivecommons/hive#29179, rule 3: a blocked verdict whose reason names
+    // nothing the hive can check is refused — no label, no marker on the wire
+    // — so the hub books it idle on the short cooldown and the issue stays
+    // workable. Classified here, beside the tooling failure, so every caller
+    // (the wire, markIssueBlocked, the summaries) sees the same flag.
+    const nothingCheckable = verdict === HIVE_VERDICT_BLOCKED && !toolingFailure && isNothingCheckableBlockedReason(reason);
     const targetBranch = verdict === HIVE_VERDICT_WRONG_BASE ? wrongBaseTarget(reason) : undefined;
-    found.push({ verdict, reason, line: lines[i], index: i, needsDecision, toolingFailure, environmentFailure, targetBranch });
+    found.push({ verdict, reason, line: lines[i], index: i, needsDecision, toolingFailure, environmentFailure, nothingCheckable, targetBranch });
   }
   return found;
 }
@@ -16756,7 +16894,7 @@ function stopAgentForTaskExitInner(opts) {
   }
   if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
     if (headlessChild) {
-      try { headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
+      killChildTree(headlessChild, agentKillSignal());
       headlessChild = null;
       writeHeadlessStatus(HEADLESS_STATE_WAITING);
     }
@@ -17756,6 +17894,24 @@ function restartBackoffMs(attempt) {
 // failure of the work: it will repeat on every task until the CLI is upgraded.
 // How many trailing CLI output lines failCurrentTask prints to the local log.
 const FAILURE_TAIL_LOCAL_LINES = 8;
+// A CLI can print its error first and end on advice ("If other sessions work and
+// this one keeps failing, start a new session."). The last line alone then says
+// nothing about what failed (hivecommons/hive#29157).
+const HEADLESS_ADVICE_RE = /^(?:if|try|please|see|for more|for help|run|check|hint|tip|note)\b/i;
+const HEADLESS_ERROR_RE = /\b(?:error|errors|failed|failure|exception|denied|invalid|refused|unauthorized|forbidden|unsupported|exceeded|unable|cannot|could not|not found|not supported)\b/i;
+
+// headlessErrorLine is the line of a failed CLI's output that names the error:
+// the last one, or, where that is advice, the nearest line above it that names
+// an error, with the advice after it. '' when no line above says more.
+function headlessErrorLine(lines) {
+  const said = (lines || []).map(line => String(line).trim()).filter(Boolean);
+  const last = said[said.length - 1] || '';
+  if (!HEADLESS_ADVICE_RE.test(last)) return last;
+  const above = said.slice(0, -1).filter(line => !HEADLESS_ADVICE_RE.test(line) && !line.startsWith('[relay:'));
+  const error = above.filter(line => HEADLESS_ERROR_RE.test(line)).pop() || above.pop();
+  return error ? `${error.slice(0, 350)} (${last.slice(0, 140)})` : '';
+}
+
 const CLI_USAGE_ERROR_RE = /\b(unrecognized|unknown|invalid) (flag|option|argument)s?\b/i;
 
 // classifyFailureAttribution (#22321, part of hivecommons/hive#22313) resolves
@@ -17931,6 +18087,18 @@ function hubGrantsIssuesWrite(hub) {
 // a gh that is missing, offline or refused costs a log line, never the
 // completion. gh refuses to add a label the repository does not define, so a
 // first failure creates the label and retries exactly once.
+
+// taskCredentialEnv is process.env with the task's cached GitHub token, the
+// same credential markIssueLabel labels with: the one read the relay does of
+// the task issue's comments before refusing a blocked report that names
+// nothing checkable (commentsCarryOutsideEventMarker,
+// hivecommons/hive#29179).
+function taskCredentialEnv() {
+  let token = null;
+  try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
+  return token ? { ...process.env, GH_TOKEN: token } : process.env;
+}
+
 function markIssueLabel(task, reason, label, description, issueTag, beforeLabel) {
   label = String(label || '').trim();
   if (!label) {
@@ -17948,9 +18116,7 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
     console.log(`Task ${task.task_id}: ${issueTag} verdict on ${task.repo}#${task.number}, but a Forgejo task credential carries no write:issue scope, so the relay leaves the '${label}' label to a human; the hub's cooldown holds the issue`);
     return;
   }
-  let token = null;
-  try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
-  const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
+  const env = taskCredentialEnv();
   const issueURL = `https://github.com/${task.repo}/issues/${task.number}`;
   const addLabel = () => execSync(
     `gh issue edit ${shellQuote(issueURL)} --add-label ${shellQuote(label)} 2>&1`,
@@ -17979,73 +18145,7 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
   console.log(`Applied the '${label}' label to ${task.repo}#${task.number}: ${reason || '(no reason given)'} — a human lifts it when the condition clears`);
 }
 
-// namesCheckableBlockedTarget reports whether reason names an issue or pull
-// request (by URL, owner/repo#N, or #N) other than the task issue itself.
-function namesCheckableBlockedTarget(task, reason) {
-  const s = String(reason || '');
-  const selfRepo = task && task.repo ? String(task.repo).toLowerCase() : '';
-  const selfNum = task && task.number > 0 ? Number(task.number) : 0;
-  const re = /https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/(\d+)|(?:^|[^A-Za-z0-9_./#&-])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b|(?:^|[^A-Za-z0-9_./#&-])#(\d+)\b/g;
-  let m;
-  while ((m = re.exec(s)) !== null) {
-    const repo = (m[1] || m[3] || selfRepo).toLowerCase();
-    const num = Number(m[2] || m[4] || m[5]);
-    if (!(num > 0)) continue;
-    if (selfNum > 0 && num === selfNum && (!repo || repo === selfRepo)) continue;
-    return true;
-  }
-  return false;
-}
-
-// OUTSIDE_EVENT_REASON_RE matches prose naming an outside event, recheck
-// date, or missing artifact that the hive can track or re-check.
-// Keep in sync with blockedOutsideOrDatedRE in src/pkg/dashboard/worker_finding_blocked_on.go.
-const OUTSIDE_EVENT_REASON_RE = /\b(?:upstream|release[sd]?|publish(?:es|ed|ing)?|recheck|until\s+\d{4}-\d{2}-\d{2}|artifact=)\b/i;
-
-// OWNER_SETTINGS_REASON_RE matches prose naming repository or organization
-// settings/configuration that only an owner can change.
-// Keep in sync with blockedOwnerSettingsRE in src/pkg/dashboard/worker_finding_blocked_on.go.
-const OWNER_SETTINGS_REASON_RE = /\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b/i;
-
-// CHECKABLE_BLOCKED_MARKER_RE matches hive-written blocked-on markers on the
-// issue that the blocked sweep can track without a #N target reference.
-const CHECKABLE_BLOCKED_MARKER_RE = /<!--\s*hive:(?:blocked-on\s+(?:kind=outside-event|artifact=)|recheck-after\b)/;
-
-// commentsCarryCheckableBlockedMarker reports whether any existing comment on
-// the task issue carries a checkable outside-event, artifact, or recheck-after
-// marker. Best-effort: a failed GitHub read returns false.
-function commentsCarryCheckableBlockedMarker(task, env) {
-  if (!task || !task.repo || !(task.number > 0)) return false;
-  try {
-    const out = execSync(
-      `gh api ${shellQuote(`repos/${task.repo}/issues/${task.number}/comments`)} --jq '.[].body' 2>&1`,
-      { encoding: 'utf8', timeout: 20000, env });
-    return CHECKABLE_BLOCKED_MARKER_RE.test(out);
-  } catch (_) {
-    return false;
-  }
-}
-
-// isCheckableBlockedReason reports whether a blocked verdict's reason (or an
-// existing marker comment on the task issue) names something the hive can
-// check (hivecommons/hive#29179). It is not the same check as the hub's
-// isCheckableBlockedReport in src/pkg/dashboard/worker_finding_blocked_on.go:
-// the reason-string checks are shared, but this one also accepts a managed
-// sibling repository named without #N and a checkable blocked-on or recheck
-// marker already on the issue, which the hub's reason-string refusal does not
-// read. Keep the shared reason-string patterns in sync with it.
-function isCheckableBlockedReason(task, reason, env) {
-  const text = String(reason || '').trim();
-  if (!text) return false;
-  if (isHiveStepBlockedReason(text) || isPersonBlockedReason(text) || OWNER_SETTINGS_REASON_RE.test(text)) return true;
-  if (namesCheckableBlockedTarget(task, text)) return true;
-  const hub = (task && task._hub) || hubs[activeHubIndex];
-  if (managedSiblingRepo(task, text, hub)) return true;
-  if (OUTSIDE_EVENT_REASON_RE.test(text)) return true;
-  return commentsCarryCheckableBlockedMarker(task, env);
-}
-
-function markIssueBlocked(task, reason) {
+function markIssueBlocked(task, reason, prBesideReport) {
   if (isToolingFailureBlockedReason(reason) || isEnvironmentFailureReason(reason)) {
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict describes this contributor's own tooling (${String(reason).trim().slice(0, 160)}) — not applying the '${BLOCKED_WORKFLOW_LABEL}' label; the hub re-offers the issue on the short cooldown (hivecommons/hive#11775)`);
     return;
@@ -18059,14 +18159,27 @@ function markIssueBlocked(task, reason) {
     }
     return;
   }
-  if (task && task.kind === 'issue' && task.repo && task.number > 0 && !task.external_id) {
-    let token = null;
-    try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
-    const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
-    if (!isCheckableBlockedReason(task, reason, env)) {
-      console.log(`Task ${task.task_id ? task.task_id : '(unknown)'}: blocked verdict on ${task.repo}#${task.number} refused — reason names nothing the hive can check (${String(reason).trim().slice(0, 160)}); leaving the issue workable (hivecommons/hive#29179)`);
+  // hivecommons/hive#29179, rule 3: a blocked report that names nothing the
+  // hive can check is refused. No label, no marker: the issue stays workable
+  // and the hub re-offers it on the short cooldown, exactly as for a
+  // tooling failure. Two exceptions: the issue may already carry the
+  // outside-event marker (#26504; the prompt asks the agent to leave it on
+  // its own comment, and the best-effort read below is of ANY comment on
+  // the issue, so whoever left the marker, it names the event) — the report
+  // stands and the label goes on as before — and the report may stand
+  // beside a pull request
+  // (prBesideReport, hivecommons/hive#27874/#27909): that pull request is
+  // itself something the hive can check, so the report stands. The comment
+  // read is best-effort; a failed read cannot verify a marker, and a reason
+  // that names nothing gives nothing to keep, so it is refused.
+  if (!prBesideReport && isNothingCheckableBlockedReason(reason)) {
+    const labelable = task && task.kind === 'issue' && task.repo && task.number > 0 && !task.external_id &&
+      task.forge !== 'forgejo' && hubGrantsIssuesWrite(task._hub || hubs[activeHubIndex]);
+    if (!labelable || !commentsCarryOutsideEventMarker(task, taskCredentialEnv())) {
+      console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing the hive can check (${String(reason).trim().slice(0, 160) || '(no reason)'}) — report refused, no label and no marker; the issue stays workable and is re-offered. A blocked report must name what it waits on: an issue or pull request, a person's action, an outside event or a date (hivecommons/hive#29179)`);
       return;
     }
+    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing checkable in its reason, but a comment on the issue carries the outside-event marker — keeping that marker (hivecommons/hive#26504)`);
   }
   // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
   markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',
@@ -18291,6 +18404,13 @@ function markIssueAlreadyDone(task, reason) {
 
 function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork, verdict = null, unaddressedNotes = [], headSha = '', releaseReason = '' }) {
   if (!currentTask) return;
+  // hivecommons/hive#29179, rule 3: a blocked report that names nothing the
+  // hive can check is refused — but never one that stands beside a pull
+  // request (hivecommons/hive#27874, #27909): that pull request is itself
+  // something the hive can check, and the hub's beside-PR booking decides
+  // what the report becomes. Mirror of the reportedPR guard in
+  // reclassifyToolingBlockedVerdict (src/pkg/dashboard/contribute_blocked_tooling.go).
+  if (noWork && noWork.nothingCheckable && prURL) noWork.nothingCheckable = false;
   // hivecommons/hive#14832: the agent ended the task because its own runtime
   // cannot run commands. That is not a completion: hand it back as an
   // `environment` failure so the hub books outcome=failed and keeps this
@@ -18305,7 +18425,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   if (prURL && unaddressedNotes.length) postUnaddressedNotesComment(prURL, unaddressedNotes);
   // #7924: same ordering for the blocked label — it is applied with the task
   // credential, which is about to be dropped.
-  if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(currentTask, noWork.reason);
+  if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(currentTask, noWork.reason, !!prURL);
   if (noWork && noWork.needsDecision) markIssueNeedsDecision(currentTask, noWork.reason);
   if (isAlreadyDoneNoWork(noWork)) markIssueAlreadyDone(currentTask, noWork.reason);
   // Cause B (#5353). "Idle" here is a verdict read off the pane's rendering
@@ -19441,6 +19561,10 @@ function progressTick() {
     const noWork = prFinding.suppressesVerdict || !completionVerdict || !isNoWorkVerdict(completionVerdict)
       ? null
       : completionVerdict;
+    // A blocked report that stands beside a pull request is not refused
+    // (#29179; see finishCurrentTask for the reasoning): the PR is itself
+    // checkable, and the hub's beside-PR booking decides the report.
+    if (noWork && noWork.nothingCheckable && prURL) noWork.nothingCheckable = false;
     if (noWork) console.log(`Detected ${noWork.verdict} verdict for ${currentTask.task_id}: ${noWork.reason || '(no reason)'}`);
     // Cause B (#5353). "Idle" here is a verdict read off the pane's rendering
     // chrome, and it is wrong often enough to have produced thirteen separate
@@ -19456,7 +19580,7 @@ function progressTick() {
     // receives is still the agent's own output and not launch chrome.
     //
     let completionSummary = noWork
-      ? `Agent returned to idle (reported ${noWork.verdict})`
+      ? `Agent returned to idle (reported ${noWork.verdict}${noWork.nothingCheckable ? '; the report named nothing the hive can check, so it was refused and the issue stays workable (hivecommons/hive#29179). A blocked report must name what it waits on: an issue or pull request, a person\'s action, an outside event or a date' : ''})`
       : (verdictCompletes
         ? 'Agent reported the task complete (HIVE_VERDICT)'
         : `Agent returned to idle (no verdict emitted; pane idle for ${chromeIdleLimit} consecutive checks)`);
@@ -21183,6 +21307,7 @@ if (CHECK_ADMISSION) {
   checkAdmission().then(allowed => { process.exitCode = allowed ? 0 : 1; });
 } else if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   module.exports = {
+    headlessErrorLine,
     __batch: () => batch,
     __batchConfig: () => BATCH_CONFIG,
     __batchCheck: batchCheck,
@@ -21373,7 +21498,7 @@ if (CHECK_ADMISSION) {
     RELAY_TASK_CONTROL_SCHEMA,
     relayTaskTable,
     getRelayHandBack: () => relayHandBack,
-    setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
+    setAgentProcessSeams: (root, signal, children) => { agentRootPid = root; signalAgentProcess = signal; if (children) childPids = children; },
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,
@@ -21458,6 +21583,7 @@ if (CHECK_ADMISSION) {
     isToolingFailureBlockedReason,
     isPersonBlockedReason,
     isHiveStepBlockedReason,
+    isNothingCheckableBlockedReason,
     NEEDS_HUMAN_LABEL,
     isEnvironmentFailureReason,
     ENVIRONMENT_FAILURE_REASON_PATTERNS,

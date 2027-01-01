@@ -131,80 +131,6 @@ func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 	return at
 }
 
-// simpleDecidedAtKey is when the state workers report on last changed, for a
-// stage-record or work-item key: a person's decision, the merge of a pull
-// request that did part of the issue, or an agent's finished change whose pull
-// request has to wait for an open one (hivecommons/forager#441). What workers
-// reported before it no longer counts, so each partial merge puts the rest on
-// offer once.
-func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
-	ref, ok := worksource.ParseKey(key)
-	if !ok || !ref.IsGitHubIssue() {
-		return time.Time{}
-	}
-	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
-	if merged := h.partialMergedAt(ref); merged.After(at) {
-		at = merged
-	}
-	if finished := h.claimsLedger().LastPRBlocked(ref.Repo, ref.Number); finished.After(at) {
-		at = finished
-	}
-	return at
-}
-
-// simpleCountSinceDecision is rq without the turns a person's decision ended.
-func (h *ContributeWSHub) simpleCountSinceDecision(key string, rq stagelabels.ReworkRequeue) stagelabels.ReworkRequeue {
-	if rq.Count > 0 && rq.At.Before(h.simpleDecidedAtKey(key)) {
-		return stagelabels.ReworkRequeue{}
-	}
-	return rq
-}
-
-// simpleDropDecidedTurns forgets an issue's streak and verdict when a person
-// decided after them, so only later turns count (hivecommons/quorum#205 was
-// sent back and parked again on a verdict the owner had just answered).
-func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
-	if !h.simpleWorkflow() {
-		return
-	}
-	decided := h.simpleDecidedAtKey(itemKey)
-	if decided.IsZero() {
-		return
-	}
-	h.completedMu.Lock()
-	streak, hasStreak := h.noPRStreaks[itemKey]
-	if hasStreak = hasStreak && streak.LastAt.Before(decided); hasStreak {
-		delete(h.noPRStreaks, itemKey)
-	}
-	verdict, hasVerdict := h.noWorkVerdicts[itemKey]
-	if hasVerdict = hasVerdict && verdict.RecordedAt.Before(decided); hasVerdict {
-		delete(h.noWorkVerdicts, itemKey)
-	}
-	h.completedMu.Unlock()
-	if hasStreak {
-		h.saveNoPRStreaks()
-	}
-	if hasVerdict {
-		h.saveNoWorkVerdicts()
-	}
-}
-
-// simpleBookVanishedTurn counts a turn whose worker went away with the claim
-// and left nothing. Only the turn that still held the claim counts, so one
-// vanished worker is one turn. Without it hivecommons/forager#335 was taken
-// and dropped for hours and nothing said so. A disconnect or lease-expiry
-// release no longer reaches here (hivecommons/hive#28632): a worker that went
-// away never reported it could not finish, so its claim release puts the
-// issue back on offer without spending a turn, and only this path — an agent
-// that held its claim past the no-evidence window with no sign of work —
-// still books one.
-func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) time.Time {
-	if h.simpleWorkflow() {
-		return h.simpleBookIssueTurn(itemKey, now)
-	}
-	return time.Time{}
-}
-
 // simpleIssueFinding is the last worker's conclusion on an issue, while it
 // still stands: nothing left to do, blocked, or a person has to decide.
 func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noWorkVerdictRecord, bool) {
@@ -310,6 +236,8 @@ func ownerAnswered(asked bool, parkedAt time.Time, labelled bool, now time.Time)
 // same ledger, the same already-done check and the same close. A "nothing left"
 // that reports the worker's own failure is booked as an idle turn instead. nil
 // when the release is not one of the two or the item is no actionable issue.
+// The blocked booking itself is recordLaneIssueBlockedOutcome
+// (worker_finding_blocked_on.go).
 func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	if (outcome != completionVerdictNoWorkNeeded && outcome != completionVerdictBlocked) || s.contributeHub == nil || !s.laneItemIsActionableIssue(repo, req.Number) {
@@ -327,7 +255,7 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		return map[string]any{"outcome": completionVerdictIdle}
 	}
 	if outcome == completionVerdictBlocked {
-		return recordLaneIssueBlockedOutcome(s, repo, req.Number, login, reason)
+		return s.recordLaneIssueBlockedOutcome(repo, req.Number, login, reason)
 	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
@@ -495,8 +423,9 @@ func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now t
 	return rec, standing
 }
 
-// simpleIssueUnmovedFinding says how many workers could not finish an issue,
-// with the last one's own words when the hive has them. Since a claim
+// simpleIssueUnmovedFinding says how many different workers could not finish an
+// issue (hivecommons/hive#29157), with the last one's own words, or why its run
+// failed, when the hive has them. Since a claim
 // released on disconnect no longer counts (hivecommons/hive#28632), every
 // turn the sentence counts is a worker that had the issue and did not finish
 // it, so the question names that reason.
@@ -504,7 +433,23 @@ func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 	h.completedMu.Lock()
 	last := workerFindingText(h.idleCompletions[itemKey].Reason)
 	h.completedMu.Unlock()
-	text := fmt.Sprintf("%d workers in a row could not finish this.", config.SimpleWorkflowMaxIssueTurns)
+	turns := h.simpleTurns.since(itemKey, h.simpleDecidedAtKey(itemKey))
+	workers := map[string]bool{}
+	for _, t := range turns {
+		workers[t.worker] = true
+	}
+	const n = config.SimpleWorkflowMaxIssueTurns
+	text := fmt.Sprintf("%d turns in a row did not finish this.", n)
+	switch {
+	case len(turns) < n: // before a restart, or on a lane that names no worker
+	case len(workers) == 1:
+		text = fmt.Sprintf("One worker tried this %d times in a row and could not finish it. No other worker was free to try.", n)
+	case len(workers) == n:
+		text = fmt.Sprintf("%d workers in a row could not finish this.", n)
+	}
+	if len(turns) > 0 && turns[len(turns)-1].why != "" {
+		last = turns[len(turns)-1].why // it failed after any report on record
+	}
 	if last != "" {
 		text += " The last one said: " + last + "."
 	}

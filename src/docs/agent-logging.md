@@ -13,9 +13,9 @@ parts of its output that Hive code and scripts actually consume.
 
 ## What pluk is
 
-Pluk is installed in the container image as an npm global package
-(`@hivecommons/pluk`, pinned by `PLUK_VERSION` in `Dockerfile`). It is not a
-Hive-authored component; Hive only shells out to it.
+The hub image installs `@hivecommons/pluk` from the committed lockfile in
+`src/deploy/pluk` and checks it against `PLUK_VERSION`. Hive invokes the
+installed `pluk` executable on `PATH`.
 
 When the agent manager creates a tmux session for an agent
 (`crux/agent/manager.go`), it looks up `pluk` on `PATH` and, if found, attaches

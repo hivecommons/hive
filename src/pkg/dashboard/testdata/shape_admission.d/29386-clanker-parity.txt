@@ -1,0 +1,10 @@
+methods +1
+laneNativeInFlight (#29386): the lane's native half of the parity split
+reads the agent runtime's own AllStatuses snapshots (the same mid-turn
+signal the board's busy flag reads) against the config's lane and replica
+names, so it belongs on Server beside laneHealthObservations, which reads
+the same snapshots for the agent-liveness guard in the same status pass;
+the pure halves (laneAgentsDown, laneNativeInFlightFor,
+laneFleetMembers) and the hub-side parity gate, split and balance live in
+lane_health.go and contribute_standby_dispatch.go without new Server
+state, like the #29294 growth this extends.
