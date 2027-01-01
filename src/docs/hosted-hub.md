@@ -7,8 +7,10 @@ hives, and provisions spoke dashboards for approved requests. The legacy
 `https://hive.hivecommons.dev` for new bookmarks and configuration.
 
 The public `/contribute` join funnel is checked every six hours from a GitHub-hosted runner by
-`.github/workflows/contribute-funnel-canary.yml` (`src/scripts/contribute-funnel-canary.sh`); a listed hive
-that does not answer opens or updates an issue labelled `contribute-canary`.
+`.github/workflows/contribute-funnel-canary.yml` (`src/scripts/contribute-funnel-canary.sh`); when the
+landing page is unreachable, lists no hives, or a listed hive does not answer — including a canary run
+cancelled by its own timeout — an issue labelled `contribute-canary` is opened or updated with the
+failing check and its output.
 
 This guide follows the current hub and dashboard UI:
 
