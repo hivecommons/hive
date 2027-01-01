@@ -41,12 +41,12 @@ func TestMaintainerPolicyAskIdleRestartsOnTheAuthorsComment(t *testing.T) {
 		t.Fatalf("adopted early: %+v", rec)
 	}
 	said := h.clock.now()
-	h.api.mu.Lock()
-	h.api.issueComments = map[int][]map[string]any{7: {
+	h.adopt.mu.Lock()
+	h.adopt.issueComments = map[int][]map[string]any{7: {
 		{"id": 1, "body": "looking at it", "user": map[string]any{"login": "Mallory", "type": "User"}, "created_at": said.UTC().Format(time.RFC3339)},
 		{"id": 2, "body": "bump", "user": map[string]any{"login": "someone-else", "type": "User"}, "created_at": said.Add(time.Minute).UTC().Format(time.RFC3339)},
 	}}
-	h.api.mu.Unlock()
+	h.adopt.mu.Unlock()
 	rec := pass(2 * time.Minute)
 	if rec.AdoptedHead != "" || !rec.AdoptAskAuthorActiveAt.Equal(said.UTC().Truncate(time.Second)) {
 		t.Fatalf("the author's comment did not restart the idle bound: %+v", rec)
@@ -58,9 +58,9 @@ func TestMaintainerPolicyAskIdleRestartsOnTheAuthorsComment(t *testing.T) {
 		t.Fatalf("adopted before the restarted bound ran out: %+v", rec)
 	}
 	// Only another person's comment is left: it does not speak for the author.
-	h.api.mu.Lock()
-	h.api.issueComments[7] = h.api.issueComments[7][1:]
-	h.api.mu.Unlock()
+	h.adopt.mu.Lock()
+	h.adopt.issueComments[7] = h.adopt.issueComments[7][1:]
+	h.adopt.mu.Unlock()
 	if rec := pass(3 * time.Minute); rec.AdoptedHead != "aaa" {
 		t.Fatalf("not taken over once the author went quiet again: %+v", rec)
 	}

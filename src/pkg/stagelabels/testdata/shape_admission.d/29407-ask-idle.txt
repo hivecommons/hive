@@ -1,0 +1,9 @@
+Record.fields +1
+Record.methods +1
+Store.methods +1
+root-files +1
+The maintainer ask's idle deadline must retain the author's latest comment or
+review across sweeps and expose the resulting start time to both the takeover
+clock and dashboard. The field, state-recording method, and Record accessor stay
+beside the persisted adoption-ask fields; the new ask helpers are one focused
+root file, offset by consolidating the existing orphan-loop helpers.
