@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.522.1)
+
+### Fixed
+
+- Fleet review-stall reports now count green PRs as held by disabled review dispatch only in repositories eligible for auto-merge. This prevents false reports from hives below ACMM level 6 ([#29254](https://github.com/hivecommons/hive/issues/29254)).
+
 ## 2026-12-31 (v6.522.0)
 
 ### Added
