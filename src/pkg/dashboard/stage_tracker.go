@@ -713,6 +713,13 @@ type StageTrackerItem struct {
 	// contributor is gone while somebody else takes it over: it asks nobody
 	// (simple_takeover.go).
 	takeoverDue bool
+	// forkTakeoverHeld is the fork takeover rule's held fact
+	// (stageTrackerForkTakeoverHeld): a hold a person stands behind, with
+	// the hive's own gate labels left out when the store proves the hive
+	// itself applied them (hivecommons/hive#29441). It is not the row's
+	// merge hold: a gate label still parks the row while the engine takes
+	// the fork over through it.
+	forkTakeoverHeld bool
 	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
 	// hive takes itself on its next sweep (lone_ask.go).
 	// retryAt is when, zero for at once.

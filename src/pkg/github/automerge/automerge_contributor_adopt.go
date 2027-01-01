@@ -861,8 +861,9 @@ type forkUpdateBlock struct {
 	// TakeoverGuard names the guard that, besides the fork's own limits,
 	// stopped the hive's takeover onto hive/adopt-<n> (a hold or pause, a
 	// sentinel alert, a reviewer hand-off, a fork-guarded check, or the head's
-	// own workflow-file change), or "". When set the general ask names it
-	// instead of the categorical secrets rule.
+	// own workflow-file change), or "". When set the note names it beside
+	// the fork's own limits (hivecommons/hive#29441) instead of letting
+	// them mask it with the categorical secrets rule.
 	TakeoverGuard string
 }
 
@@ -889,7 +890,7 @@ func (c *Engine) forkUpdateBlockFor(ctx context.Context, obs stageObservation) f
 // (the fork's own limits are then the blocker).
 func (c *Engine) forkTakeoverGuardName(ctx context.Context, obs stageObservation) string {
 	fence, err := c.adoptionDiffRefusal(ctx, obs)
-	return c.forkTakeoverFacts(obs, err == nil && fence == contributorLaneReasonWorkflowPath).Refusal().Words()
+	return c.forkTakeoverFacts(ctx, obs, err == nil && fence == contributorLaneReasonWorkflowPath).Refusal().Words()
 }
 
 // forkRehomeBlockerText is the maintainer ask for a fork PR the hive cannot
@@ -901,7 +902,11 @@ func forkRehomeBlockerText(obs stageObservation) string {
 // forkRehomeBlockerTextFor is forkRehomeBlockerText naming the block the
 // hive read: a base-side workflow change the App cannot carry into the fork
 // (the one action is a person's branch update), or a fork that allows no
-// maintainer edits (the author's). With neither, the general ask stands.
+// maintainer edits (the author's). A takeover guard names itself beside
+// them (hivecommons/hive#29441): the workflow-file case used to mask it, so
+// the note read as a categorical "the hive does not move a fork's commits
+// into this repository" while the takeover was held by one liftable guard
+// an owner request answers at once. With neither, the general ask stands.
 func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) string {
 	fork := nonEmpty(obs.HeadRepo, "unknown")
 	base := nonEmpty(obs.BaseRef, "the base branch")
@@ -914,6 +919,13 @@ func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) strin
 		conflict = " This PR also conflicts with `" + base + "`, so **Update branch** cannot do it alone: merge `" + base + "` into the branch locally, resolve the conflicts and push."
 	}
 	update := fmt.Sprintf("**Update branch** on this PR, or `gh pr update-branch %d -R %s/%s`", obs.Number, obs.Owner, obs.Repo)
+	// takeover names the guard that holds the hive's own takeover besides
+	// the fork's limits, and the one ask that answers it at once: an owner's
+	// adopt request rehomes the head immediately, whatever the guard is.
+	takeover := ""
+	if block.TakeoverGuard != "" {
+		takeover = fmt.Sprintf(" The hive's own takeover onto `%s%d` is held besides that: %s. An owner's adopt request (the dashboard row's Adopt) rehomes this pull request at once; with the guard clear the hive takes it over on its own.", adoptBranchPrefix, obs.Number, block.TakeoverGuard)
+	}
 	switch {
 	case block.WorkflowFile != "":
 		var b strings.Builder
@@ -922,6 +934,7 @@ func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) strin
 			"The change is inherited from `%s`, not part of this PR's own diff. "+
 			"Moving the commits to `%s%d` in this repository instead would run code no maintainer has reviewed with the repository's trusted CI, so the hive did not. ",
 			fork, base, block.WorkflowFile, base, adoptBranchPrefix, obs.Number)
+		b.WriteString(takeover)
 		if block.NoMaintainerEdits {
 			fmt.Fprintf(&b, "**Ask (maintainer):** the fork does not allow edits by maintainers, so ask %s to bring the branch up to date with `%s` (%s), or to turn on \"Allow edits by maintainers\" so you can.", author, base, update)
 		} else {
@@ -2668,8 +2681,10 @@ func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObserva
 //   - the fork must allow maintainer edits (the author let the hive carry
 //     the head; a locked fork keeps its human route);
 //   - no sentinel alert, hold (a `hold`-class label, a configured hold or a
-//     per-hive `hive-pause/<id>` pause), fork-guarded check or reviewer
-//     hand-off to a person may stand on the head.
+//     per-hive `hive-pause/<id>` pause; the hive's own gate labels count
+//     only when a person applied them, forkTakeoverHeld,
+//     hivecommons/hive#29441), fork-guarded check or reviewer hand-off to
+//     a person may stand on the head.
 //
 // The author's turn is the caller's: escalateUnadoptableFork asks this only
 // once the head has waited out its dwell or its relay is away, so an author
@@ -2688,7 +2703,7 @@ func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObser
 	if err != nil || adoptionFenceDefers(fence) {
 		return "", false, false
 	}
-	facts := c.forkTakeoverFacts(obs, fence == contributorLaneReasonWorkflowPath)
+	facts := c.forkTakeoverFacts(ctx, obs, fence == contributorLaneReasonWorkflowPath)
 	if facts.Refusal() == "" {
 		facts.NoMaintainerEdits = !c.forkAllowsMaintainerEdits(ctx, obs)
 	}

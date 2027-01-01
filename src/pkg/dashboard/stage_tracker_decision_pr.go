@@ -213,7 +213,7 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Question = "The hive adopted this PR, but the commit it pushed to fix CI undoes most of the PR's own change, so the hive will not merge it. Wait for what the PR depends on, revert the hive's commit, give direction, or close it?"
 	case lower == stagelabels.LaneReasonAdoptionCopyFailed:
 		d.Question = "The hive's copy of this PR (#" + strconv.Itoa(it.AdoptedBy) + ") failed, so this PR was reopened. Ask the hive to supersede it again, give direction, or close it?"
-	case adoptionStalled && adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused && forkTakeoverOpen(it, held):
+	case adoptionStalled && adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused && forkTakeoverOpen(it, it.forkTakeoverHeld):
 		// The refusal was terminal only while nobody could move the fork's
 		// branch. With the author gone and every guard clear, the hive takes
 		// the work over itself (a base-repo branch and its own PR), so the
@@ -228,8 +228,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 			// A guard the tracker row can see keeps the head a person's: the
 			// fork allows no maintainer edits, the head publishes a workflow
 			// change, a sentinel alert stands, or a step the App is not
-			// permitted to take is open.
-			d.Blocker = forkRehomeStillHumanBlocker(it, held)
+			// permitted to take is open. The hold the rule reads is a
+			// person's (it.forkTakeoverHeld), not the row's merge hold: the
+			// hive's own gate label does not keep the head a person's
+			// (hivecommons/hive#29441).
+			d.Blocker = forkRehomeStillHumanBlocker(it, it.forkTakeoverHeld)
 		}
 	case runsHeld:
 		// GitHub holds the head's workflow runs and the hive's approval

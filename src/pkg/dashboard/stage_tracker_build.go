@@ -178,6 +178,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.LabelsSuppressed = nonEmpty(rec.LabelsSuppressedReason, "write-back gate")
 		}
 		it.Hold = stageTrackerHoldFrom(rec, hasRec, labels)
+		// The fork takeover rule reads a person's hold, not the row's merge
+		// hold: the hive's own gate label does not block its own takeover
+		// (hivecommons/hive#29441), so the row cannot ask a person to clear
+		// what the engine takes the fork over through.
+		it.forkTakeoverHeld = stageTrackerForkTakeoverHeld(labels, status.HiveID, rec, hasRec)
 		var attempt github.MergeAttempt
 		var hasAttempt bool
 		if it.Kind == "pr" {
