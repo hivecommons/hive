@@ -1,0 +1,1 @@
+- Persist Nous durable state through the shared atomic writer so concurrent writes and crash recovery cannot leave truncated files (https://github.com/hivecommons/hive/issues/29401).
