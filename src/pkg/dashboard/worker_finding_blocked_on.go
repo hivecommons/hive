@@ -118,7 +118,14 @@ var (
 )
 
 // isPersonBlockedReason reports whether reason describes a block waiting on a
-// person or owner action.
+// person or owner action. It includes owner-settings prose
+// (blockedOwnerSettingsRE) and does not exclude a reason that also names an
+// item. The relay's same-named isPersonBlockedReason in
+// bin/contributor-relay.js is a different table by design, not a copy: it
+// excludes a reason that also names an item, upstream or release
+// (BLOCKED_ON_ITEM_RE wins there, so its needs-human routing never wins over
+// a named item) and leaves owner-settings prose to OWNER_SETTINGS_REASON_RE
+// at its call site. Do not sync one onto the other.
 func isPersonBlockedReason(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -161,8 +168,14 @@ func isCheckableNonRefBlockedReason(reason string) bool {
 
 // isCheckableBlockedReport reports whether a worker's blocked reason names a
 // condition the hive can check (a blocker item reference, a person/owner
-// action, an outside event or dated recheck, or a hive step).
-// Keep in sync with isCheckableBlockedReason in bin/contributor-relay.js.
+// action, an outside event or dated recheck, or a hive step). It judges the
+// reason string alone. The relay's isCheckableBlockedReason in
+// bin/contributor-relay.js is not the same check: it builds on these
+// reason-string checks but also accepts a managed sibling repository named
+// without #N and a checkable blocked-on or recheck marker already on the
+// issue, which only the relay's labelling gate reads. Keep the shared
+// reason-string patterns (the item-reference, person, owner-settings,
+// outside-event and hive-step checks above) in sync with it.
 func isCheckableBlockedReport(reason, taskRepo string, taskNumber int) bool {
 	if _, ok := ghpkg.ParseVerdictBlocker(reason, taskRepo, taskNumber); ok {
 		return true

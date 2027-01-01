@@ -15585,7 +15585,14 @@ const BLOCKED_ON_ITEM_RE = /\b[\w.-]+\/[\w.-]+#\d+\b|(?:^|[\s(])#\d+\b|\bupstrea
 
 // isPersonBlockedReason says whether a blocked verdict's reason waits on a
 // person rather than on another item. Tooling failures are classified first
-// (isToolingFailureBlockedReason) and never reach this.
+// (isToolingFailureBlockedReason) and never reach this. It is not a copy of
+// the hub's same-named isPersonBlockedReason in
+// src/pkg/dashboard/worker_finding_blocked_on.go: this one excludes a reason
+// that also names an item, upstream or release (BLOCKED_ON_ITEM_RE wins, so
+// needs-human routing never wins over a named item) and leaves owner-settings
+// prose to OWNER_SETTINGS_REASON_RE at the call site, while the hub's includes
+// owner-settings prose and does not exclude item-naming reasons. Do not sync
+// one onto the other.
 function isPersonBlockedReason(reason) {
   reason = String(reason || '').trim();
   return !!reason && BLOCKED_ON_PERSON_RE.test(reason) && !BLOCKED_ON_ITEM_RE.test(reason);
@@ -18021,8 +18028,12 @@ function commentsCarryCheckableBlockedMarker(task, env) {
 
 // isCheckableBlockedReason reports whether a blocked verdict's reason (or an
 // existing marker comment on the task issue) names something the hive can
-// check (hivecommons/hive#29179).
-// Keep in sync with isCheckableBlockedReport in src/pkg/dashboard/worker_finding_blocked_on.go.
+// check (hivecommons/hive#29179). It is not the same check as the hub's
+// isCheckableBlockedReport in src/pkg/dashboard/worker_finding_blocked_on.go:
+// the reason-string checks are shared, but this one also accepts a managed
+// sibling repository named without #N and a checkable blocked-on or recheck
+// marker already on the issue, which the hub's reason-string refusal does not
+// read. Keep the shared reason-string patterns in sync with it.
 function isCheckableBlockedReason(task, reason, env) {
   const text = String(reason || '').trim();
   if (!text) return false;
