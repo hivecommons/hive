@@ -642,3 +642,53 @@ func TestStageTrackerReadSummaryKeepsSentinelNotice(t *testing.T) {
 		t.Fatalf("a labelled alert gains sentinel_notice: %#v", alert)
 	}
 }
+
+// fencedBoardProvider serves a board whose PR row 1473 carries adopt_fenced,
+// as the dashboard marks a head the hive knows edits workflow files
+// (hivecommons/hive#28704).
+type fencedBoardProvider struct{ t *testing.T }
+
+func (p *fencedBoardProvider) Read(_ context.Context, tool string, args map[string]any) (any, error) {
+	if tool != ToolStageTrackerRead {
+		p.t.Fatalf("preview read %q", tool)
+	}
+	raw := `{
+	  "generated_at": "2026-12-30T15:30:00Z", "source": "fresh",
+	  "items": [
+	    {"repo": "projectbluefin/utah-packages", "number": 1473, "kind": "pr", "title": "Workflow edit", "stage": 85, "head": "7766ead2",
+	     "reason": "contributor-lane:workflow-path", "adoptable": true, "adopt_fenced": true},
+	    {"repo": "projectbluefin/utah-packages", "number": 1500, "kind": "pr", "title": "Plain change", "stage": 85, "head": "abc999"}
+	  ]
+	}`
+	var board map[string]any
+	if err := json.Unmarshal([]byte(raw), &board); err != nil {
+		p.t.Fatal(err)
+	}
+	return StageTrackerReadResult(board, args)
+}
+
+// hivecommons/hive#28704: the admin MCP preview must not promise an adoption
+// the hive will refuse — a row known workflow-fenced refuses adopt and
+// adopt-now with the reason, while the release (the answer that works there)
+// and an unfenced PR's adopt keep previewing. The confirm re-run reads no
+// board, so it never hits the fence check (#28705).
+func TestItemDecisionAdoptRefusesWorkflowFencedPR(t *testing.T) {
+	p := &fencedBoardProvider{t: t}
+	for _, decision := range []string{"adopt", "adopt-now"} {
+		if _, err := previewOp(t, WriteOpRepositoryItemDecision, itemArgs("projectbluefin/utah-packages", 1473, map[string]any{"decision": decision}), p); err == nil || !strings.Contains(err.Error(), "will refuse to adopt") {
+			t.Fatalf("%s on a fenced head: err = %v", decision, err)
+		}
+	}
+	for _, args := range []map[string]any{
+		itemArgs("projectbluefin/utah-packages", 1473, map[string]any{"decision": "release-queue"}),
+		itemArgs("projectbluefin/utah-packages", 1500, map[string]any{"decision": "adopt-now"}),
+	} {
+		if _, err := previewOp(t, WriteOpRepositoryItemDecision, args, p); err != nil {
+			t.Fatalf("args %v: err = %v", args, err)
+		}
+	}
+	op, _ := DefaultWriteRegistry().Get(WriteOpRepositoryItemDecision)
+	if _, err := op.Preview(context.Background(), itemArgs("projectbluefin/utah-packages", 1473, map[string]any{"decision": "adopt-now", "type": "pr"})); err != nil {
+		t.Fatalf("confirm re-check refused an adopt it cannot know is fenced: %v", err)
+	}
+}

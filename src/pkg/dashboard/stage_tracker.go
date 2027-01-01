@@ -530,10 +530,11 @@ type StageTrackerItem struct {
 	// those upstream, so the head cannot be superseded and its human route
 	// stands.
 	WorkflowPath bool `json:"workflow_path,omitempty"`
-	// AdoptFenced marks an Adoptable head the hive already knows edits a
-	// fenced file (stageTrackerAdoptWorkflowFenced): adoption would refuse
-	// it, so Adopt now is offered disabled with the reason, while the
-	// takeover-free "Release to the fix queue" that rides Adoptable stays
+	// AdoptFenced marks a head the hive already knows edits a fenced file
+	// (stageTrackerAdoptWorkflowFenced): adoption would refuse it, so Adopt
+	// now is offered disabled with the reason — on an Adoptable park row and
+	// on the 090 card's adopt-signed answer — while the takeover-free
+	// "Release to the fix queue" that rides Adoptable stays
 	// (hivecommons/hive#28704).
 	AdoptFenced bool `json:"adopt_fenced,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an

@@ -102,3 +102,61 @@ func TestForkRehomeRefusedDecisionSaysHiveTakesItOver(t *testing.T) {
 		})
 	}
 }
+
+// humanMergeRowAt090 builds a 090 row with unsigned commits through the
+// production derivation (buildStageTracker), the shape the #28704 incident
+// parks a workflow-fenced head in: the card's adopt-signed answer reads the
+// fence off the record exactly as it does on a live dashboard.
+func humanMergeRowAt090(t *testing.T, fence string) StageTrackerItem {
+	t.Helper()
+	now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, offlinePresence(now.Add(-26*time.Hour)))
+	key := stagelabels.Key("hivecommons/hive", 14524)
+	store.ObserveHead(key, "feed", stagelabels.ReadyForHumanMerge, stageengineprstage.ContributorLaneReasonAuthorAssociation)
+	store.NoteDCO(key, "feed", 3, 2, 0, 0, false)
+	if fence != "" {
+		store.NoteAdoptDiffFence(key, fence)
+	}
+	pr := github.PullRequest{
+		Number: 14524, Title: "Workflow edit", Author: "hive[bot]", HeadSHA: "feed",
+		Labels: []string{stagelabels.ReadyForHumanMerge.Label(), "author/clanker", "role/contributor"},
+	}
+	status.Repos[0].OpenPrs[0] = FrontendPR{PullRequest: pr}
+	s.UpdateStatus(status)
+	return trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+}
+
+// hivecommons/hive#28704: a 090 human-merge row with unsigned commits whose
+// head edits workflow files used to offer an enabled adopt-signed answer —
+// the one adoption the hive refuses on such a head. The row is marked
+// adopt_fenced and the answer is disabled with the fence's reason; the merge
+// answers the card asks for stay enabled.
+func TestHumanMergeWorkflowFencedRowDisablesAdoptSigned(t *testing.T) {
+	it := humanMergeRowAt090(t, stageengineprstage.ContributorLaneReasonWorkflowPath)
+	if it.DCOUnsigned != 2 {
+		t.Fatalf("dco_unsigned = %d, want the record's commit check", it.DCOUnsigned)
+	}
+	if !it.AdoptFenced {
+		t.Fatalf("a workflow-fenced 090 row is not marked adopt_fenced: %+v", it)
+	}
+	d := it.DecisionNeeded
+	if d == nil {
+		t.Fatal("no decision")
+	}
+	adopt := decisionOptionByAction(t, d, decisionActionAdopt)
+	if adopt.Enabled || adopt.ReasonIfDisabled != takeoverAdoptNowDisabledWorkflowPath {
+		t.Fatalf("fenced 090 adopt-signed = %+v, want disabled with the workflow fence reason", adopt)
+	}
+	for _, a := range []string{decisionActionQueueMerge, decisionActionMergeNow} {
+		if o := decisionOptionByAction(t, d, a); !o.Enabled {
+			t.Fatalf("%s must stay available on a fenced 090 row: %+v", a, o)
+		}
+	}
+	clean := humanMergeRowAt090(t, "")
+	if clean.AdoptFenced {
+		t.Fatalf("an unfenced 090 row is marked adopt_fenced: %+v", clean)
+	}
+	if o := decisionOptionByAction(t, clean.DecisionNeeded, decisionActionAdopt); !o.Enabled {
+		t.Fatalf("an unfenced 090 row must keep the enabled adopt-signed answer: %+v", o)
+	}
+}
