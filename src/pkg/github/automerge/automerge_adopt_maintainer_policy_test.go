@@ -369,9 +369,11 @@ func TestMaintainerPolicyAskDefersOnUnreadablePermission(t *testing.T) {
 }
 
 // adoption.ask_wait replaces the author's waits with its own deadline, and
-// "0" removes it while the author's relay is connected (hivecommons/hive#27407,
-// #29304: an offline relay gets the offline wait, covered below and in
-// automerge_adopt_ask_offline_relay_test.go).
+// "0" removes it while the author's relay is connected and making progress
+// (hivecommons/hive#27407, #29304: an offline relay gets the offline wait,
+// covered below and in automerge_adopt_ask_offline_relay_test.go; a connected
+// relay that pushes and says nothing gets the idle bound, #29407, in
+// automerge_adopt_ask_idle_relay_test.go).
 func TestMaintainerPolicyAskWait(t *testing.T) {
 	policy := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
 	policy.AdoptAskWait = 24 * time.Hour
@@ -388,6 +390,7 @@ func TestMaintainerPolicyAskWait(t *testing.T) {
 	}
 
 	policy.AdoptAskWait = config.AdoptionAskWaitForever
+	policy.AdoptAskIdle = config.AdoptionAskIdleOff
 	h, pass = askHarness(t, policy, &ContributorPresence{Registered: true, Online: true})
 	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], "waits for your answer") {
 		t.Fatalf("question promises a deadline: %v", asks)
@@ -403,6 +406,18 @@ func TestAdoptionAskWaitSetting(t *testing.T) {
 	} {
 		if got := (config.StageAdoptionConfig{AskWait: in}).EffectiveAskWait(); got != want {
 			t.Errorf("EffectiveAskWait(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// adoption.ask_idle (hivecommons/hive#29407): unset follows the online grace,
+// "0" switches the idle bound off, a duration wins.
+func TestAdoptionAskIdleSetting(t *testing.T) {
+	for in, want := range map[string]time.Duration{
+		"": 0, "soon": 0, "-1h": 0, "6h": 6 * time.Hour, "0": config.AdoptionAskIdleOff, " 0s ": config.AdoptionAskIdleOff,
+	} {
+		if got := (config.StageAdoptionConfig{AskIdle: in}).EffectiveAskIdle(); got != want {
+			t.Errorf("EffectiveAskIdle(%q) = %s, want %s", in, got, want)
 		}
 	}
 }

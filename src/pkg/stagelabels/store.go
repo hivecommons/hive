@@ -803,6 +803,12 @@ type Record struct {
 	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
 	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
 	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
+	// AdoptAskProgressAt is the author's last word on the pull request while
+	// the question stands (a comment, a review or a review-thread comment):
+	// an ask_wait "0" question whose relay is connected but idle counts its
+	// bounded wait from the later of it and the question
+	// (adoption_ask.go, hivecommons/hive#29407).
+	AdoptAskProgressAt time.Time `json:"adopt_ask_progress_at,omitzero"`
 	// DraftTakeoverHead is the head of a contributor's draft the takeover
 	// clock ran out on (draft_takeover.go, hivecommons/hive#27329).
 	// DraftMovedAt is when that draft last moved, and DraftAuthorOnline

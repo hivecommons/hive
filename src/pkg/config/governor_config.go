@@ -776,8 +776,18 @@ type StageAdoptionConfig struct {
 	// before the hive adopts, counted from when it was asked
 	// (hivecommons/hive#27407). Unset or invalid reads as the wait the author
 	// got (after_offline, after_unregistered or contributor_grace_*); "0" sets
-	// no deadline while the author's relay is connected (offline: after_offline, #29304).
+	// no deadline while the author's relay is connected and making progress
+	// (offline: after_offline, #29304; connected but idle: ask_idle, #29407).
 	AskWait string `yaml:"ask_wait,omitempty"`
+	// AskIdle bounds an ask_wait "0" question whose author's relay is
+	// connected but pushes and says nothing (hivecommons/hive#29407: four
+	// returned-to-contributor rows sat claim-pinned for 17h on relays that
+	// heartbeated the whole time). Counted from the question or the author's
+	// last word on the pull request, whichever is later; a push or a comment
+	// from the author moves it. Unset or invalid reads as the online grace
+	// (contributor_grace_online); an explicit "0" waits while the relay is
+	// connected however long it pushes nothing (the pre-#29407 behaviour).
+	AskIdle string `yaml:"ask_idle,omitempty"`
 	// CloseSuperseded says when a supersede adoption closes a clanker- or
 	// hive-authored original once the hive's copy carries its commits
 	// (hivecommons/hive#15526 sat open as "Adopted → #15574 · superseded"
@@ -906,6 +916,26 @@ func (c StageAdoptionConfig) EffectiveAskWait() time.Duration {
 		return 0
 	case d == 0:
 		return AdoptionAskWaitForever
+	}
+	return d
+}
+
+// AdoptionAskIdleOff is EffectiveAskIdle's value for ask_idle "0": an
+// ask_wait "0" question waits while the relay is connected however long it
+// pushes and says nothing (the pre-hivecommons/hive#29407 behaviour).
+const AdoptionAskIdleOff time.Duration = -1
+
+// EffectiveAskIdle parses AskIdle: 0 means the online grace
+// (contributor_grace_online) the author's own wait gives,
+// AdoptionAskIdleOff means an ask_wait "0" question waits while the relay
+// is connected however long it pushes and says nothing.
+func (c StageAdoptionConfig) EffectiveAskIdle() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.AskIdle))
+	switch {
+	case err != nil || d < 0:
+		return 0
+	case d == 0:
+		return AdoptionAskIdleOff
 	}
 	return d
 }

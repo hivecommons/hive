@@ -1291,7 +1291,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedHumanClaim, now)
 		c.info("stage labels: adoption due but a person holds a claim on the issue; not adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "claim", claim, "requested", requested)
 		return 0, nil
-	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(obs, rec, policy, presence, hasPresence, now) {
+	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(ctx, store, key, obs, rec, policy, presence, hasPresence, now) {
 		if held && !deferred {
 			// Recorded so the activity monitor says why (hivecommons/hive#14524):
 			// under ask the row offers Adopt, under never it names the policy.
@@ -2511,7 +2511,13 @@ func (c *Engine) maintainerHoldsAdoption(ctx context.Context, obs stageObservati
 // question stood on this head for its whole wait with no answer: ask means
 // "tell me first", not "wait for me forever", so the hive adopts it as it
 // would any contributor's (hivecommons/hive#27329).
-func (c *Engine) askWentUnanswered(obs stageObservation, rec stagelabels.Record, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) bool {
+//
+// When the ask_wait "0" idle bound is what ran out — the author's relay is
+// connected but has pushed nothing — the author's words on the PR are read
+// first: a comment or review newer than the question (or than the last word
+// noted) is progress the bound counts from instead
+// (askAuthorProgressNotes, hivecommons/hive#29407).
+func (c *Engine) askWentUnanswered(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, rec stagelabels.Record, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) bool {
 	if policy.maintainerPolicy() != config.AdoptionMaintainerPolicyAsk {
 		return false
 	}
@@ -2519,7 +2525,39 @@ func (c *Engine) askWentUnanswered(obs stageObservation, rec stagelabels.Record,
 	if !ok || now.Before(at) {
 		return false
 	}
+	if policy.AdoptAskWait < 0 && askRelayConnected(presence, hasPresence) && policy.AdoptionClock().askIdle() > 0 {
+		if c.askAuthorProgressNotes(ctx, store, key, obs, rec) {
+			return false
+		}
+	}
 	c.info("stage labels: the owner did not answer whether to adopt a maintainer's PR; adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "asked_at", rec.AdoptAskedAt)
+	return true
+}
+
+// askAuthorProgressNotes records the author's last word on obs's pull request
+// while the ask question stands, when it is newer than the word the record
+// carries: a comment, a review or a review-thread comment by the author
+// (authorReplyAfter) is progress an ask_wait "0" question's idle bound counts
+// from (hivecommons/hive#29407). The words are read only once the bound ran
+// out, the same shape as the reply read before an adoption
+// (adoptionAwaitsAuthorReply). true when the author said something the record
+// did not know, or the words could not be read: the adoption waits — it
+// cannot be undone, and a read that failed must not read as silence.
+func (c *Engine) askAuthorProgressNotes(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, rec stagelabels.Record) bool {
+	since, ok := rec.AdoptionAskSince(obs.HeadSHA)
+	if !ok || since.IsZero() {
+		return false
+	}
+	at, _, replied, err := c.authorReplyAfter(ctx, obs, since, rec.AdoptAskProgressAt, true)
+	if err != nil {
+		c.warn("stage labels: reading the author's words on an asked maintainer's PR failed; not adopting this pass", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "error", err)
+		return true
+	}
+	if !replied {
+		return false
+	}
+	store.NoteAdoptionAskProgress(key, at)
+	c.info("stage labels: the author spoke on an asked maintainer's PR; the idle takeover clock counts from that word", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "at", at)
 	return true
 }
 

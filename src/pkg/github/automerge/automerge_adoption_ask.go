@@ -63,20 +63,24 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 // AdoptionAskComment is that comment. takeover is when the hive acts with no
 // answer, as it stands now. wait is AdoptionClock.AskWait: zero follows the
 // author's relay, negative waits without a deadline while the relay is
-// connected and falls back to the offline wait when it is offline or push-held.
+// connected and making progress, and falls back to the offline wait when it
+// is offline or push-held and to the idle wait when it is connected but idle
+// (AskTakeoverAt, hivecommons/hive#29304, #29407).
 func AdoptionAskComment(obs stageObservation, takeover time.Time, wait time.Duration) string {
 	deadline := fmt.Sprintf("**With no answer, the hive adopts it after %s.**", takeover.UTC().Format(markerHistoryTimeLayout))
 	keep := "push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again."
 	switch {
 	case wait < 0:
-		// No deadline while the relay is connected; an offline or push-held
-		// relay gets the offline wait (AskTakeoverAt, hivecommons/hive#29304).
-		deadline = "**The hive waits for your answer while your relay is connected and can push: `adoption.ask_wait` is `0`.** If your relay is offline or push-held from this repository, the hive adopts this head after the offline wait (`adoption.after_offline`)"
+		// No deadline while the relay is connected and the author is making
+		// progress; an offline or push-held relay gets the offline wait, and
+		// a connected relay that pushes and says nothing gets the idle wait
+		// (AskTakeoverAt, hivecommons/hive#29304, #29407).
+		deadline = "**The hive waits for your answer while your relay is connected and you are making progress: `adoption.ask_wait` is `0`.** If your relay is offline or push-held from this repository, the hive adopts this head after the offline wait (`adoption.after_offline`); a connected relay that pushes nothing and says nothing here is not progress, and the hive adopts this head after the idle wait (`adoption.ask_idle`, the online grace by default)"
 		if !takeover.IsZero() {
 			deadline += fmt.Sprintf(", which as things stand is after %s", takeover.UTC().Format(markerHistoryTimeLayout))
 		}
 		deadline += "."
-		keep = "do nothing while your relay is connected and can push, push a new head, or add the `hold` label."
+		keep = "keep pushing or keep the conversation here, push a new head, or add the `hold` label."
 	case wait == 0:
 		deadline += " That time can move if your relay connects or disconnects."
 	}
