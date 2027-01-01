@@ -9,7 +9,6 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/reviewgate"
 )
 
 // latestTrustedHumanChangesRequested finds a trusted maintainer's standing
@@ -72,27 +71,18 @@ func (c *Engine) standingTrustedHumanReviewsRead(ctx context.Context, owner, rep
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	opts := &gh.ListOptions{PerPage: 100}
-	var seen []*gh.PullRequestReview
-	for {
-		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, owner, repo, number, opts)
-		if err != nil {
-			if reviewReadDeferred(err) {
-				c.debug("automerge self lane: PR review read deferred by api pacing, retrying next sweep", "owner", owner, "repo", repo, "pr", number, "error", err)
-			} else {
-				c.warn("automerge self lane could not read PR reviews for human changes_requested", "owner", owner, "repo", repo, "pr", number, "error", err)
-			}
-			return nil, false
+	seen, err := hgithub.ListPullRequestReviews(ctx, c.gh, owner, repo, number, 0)
+	if err != nil {
+		if reviewReadDeferred(err) {
+			c.debug("automerge self lane: PR review read deferred by api pacing, retrying next sweep", "owner", owner, "repo", repo, "pr", number, "error", err)
+		} else {
+			c.warn("automerge self lane could not read PR reviews for human changes_requested", "owner", owner, "repo", repo, "pr", number, "error", err)
 		}
-		seen = append(seen, reviews...)
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+		return nil, false
 	}
 	c.noteStageReviews(owner, repo, number, seen)
 	var out []*gh.PullRequestReview
-	for login, rv := range standingGitHubReviews(seen) {
+	for login, rv := range hgithub.StandingGitHubReviews(seen) {
 		if c.isHiveAppReviewAuthor(rv) || strings.HasSuffix(login, "[bot]") {
 			continue
 		}
@@ -128,32 +118,6 @@ func reviewReadDeferred(err error) bool {
 	}
 	var abuse *gh.AbuseRateLimitError
 	return errors.As(err, &abuse)
-}
-
-// standingGitHubReviews applies reviewgate.Standing, the one definition of
-// a reviewer's standing review that the merge-time gate also uses, to a
-// go-github listing and returns the original reviews keyed by lower-cased
-// login. Each review's listing position stands in for its ID, so reviews
-// with the same submission time keep the forge's order and the answer maps
-// back to the review it came from.
-func standingGitHubReviews(reviews []*gh.PullRequestReview) map[string]*gh.PullRequestReview {
-	in := make([]reviewgate.Review, 0, len(reviews))
-	for i, rv := range reviews {
-		if rv == nil {
-			continue
-		}
-		in = append(in, reviewgate.Review{
-			ID:          int64(i),
-			Reviewer:    hgithub.SafeGetLogin(rv.GetUser()),
-			State:       rv.GetState(),
-			SubmittedAt: rv.GetSubmittedAt().Time,
-		})
-	}
-	out := make(map[string]*gh.PullRequestReview, len(in))
-	for login, rv := range reviewgate.Standing(in) {
-		out[login] = reviews[rv.ID]
-	}
-	return out
 }
 
 // newestReviewOnHead picks the most recently submitted review in state whose

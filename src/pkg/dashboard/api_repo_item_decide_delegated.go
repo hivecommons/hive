@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/intent"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -1217,30 +1218,13 @@ func delegatedHeadCIOf(labels []string, summary ghpkg.CommitChecksSummary) deleg
 // onOlder is the part of by whose change request names a commit that is not
 // head.
 func (s *Server) delegatedChangesRequestedBy(ctx context.Context, api *gh.Client, owner, repoName string, number int, head string) (by, onOlder []string, err error) {
-	latest := map[string]*gh.PullRequestReview{}
-	opts := &gh.ListOptions{PerPage: 100}
-	for {
-		reviews, resp, err := api.PullRequests.ListReviews(ctx, owner, repoName, number, opts)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, rv := range reviews {
-			login := strings.TrimSpace(rv.GetUser().GetLogin())
-			switch strings.ToUpper(strings.TrimSpace(rv.GetState())) {
-			case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
-				if login != "" {
-					latest[strings.ToLower(login)] = rv
-				}
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	reviews, err := ghpkg.ListPullRequestReviews(ctx, api, owner, repoName, number, 0)
+	if err != nil {
+		return nil, nil, err
 	}
-	for _, rv := range latest {
+	for _, rv := range ghpkg.StandingGitHubReviews(reviews) {
 		login := rv.GetUser().GetLogin()
-		if !strings.EqualFold(rv.GetState(), "CHANGES_REQUESTED") || s.deps.GHClient.IsHiveAuthorLogin(login) {
+		if reviewgate.NormalizeState(rv.GetState(), false) != reviewgate.StateChangesRequested || s.deps.GHClient.IsHiveAuthorLogin(login) {
 			continue
 		}
 		switch strings.ToUpper(rv.GetAuthorAssociation()) {

@@ -19,9 +19,10 @@ import (
 func TestClearApprovedDecisionPark(t *testing.T) {
 	for _, tc := range []struct {
 		name, parkedBy, reviewer, state, commit, submitted, extraLabel string
-		wantClear                                                      bool
+		wantClear, olderRequest                                        bool
 	}{
 		{name: "trusted approval of this head after the park", wantClear: true},
+		{name: "older change request listed after approval", wantClear: true, olderRequest: true},
 		{name: "approval before the park", submitted: "2026-12-28T09:00:00Z"},
 		{name: "approval of another head", commit: "oldhead"},
 		{name: "untrusted reviewer", reviewer: "mallory"},
@@ -45,9 +46,16 @@ func TestClearApprovedDecisionPark(t *testing.T) {
 						{"event": "labeled", "label": map[string]string{"name": "needs-human"}, "actor": map[string]string{"login": or(tc.parkedBy, testHiveAppBotLogin)}, "created_at": "2026-12-28T10:36:48Z"},
 					})
 				case r.URL.Path == "/repos/o/r/pulls/399/reviews":
-					json.NewEncoder(w).Encode([]map[string]any{
+					reviews := []map[string]any{
 						{"state": or(tc.state, "APPROVED"), "commit_id": or(tc.commit, "head1"), "submitted_at": or(tc.submitted, "2026-12-28T12:30:00Z"), "user": map[string]string{"login": or(tc.reviewer, "bob"), "type": "User"}},
-					})
+					}
+					if tc.olderRequest {
+						reviews = append(reviews, map[string]any{
+							"state": "CHANGES_REQUESTED", "commit_id": "head1", "submitted_at": "2026-12-28T11:00:00Z",
+							"user": map[string]string{"login": "bob", "type": "User"},
+						})
+					}
+					json.NewEncoder(w).Encode(reviews)
 				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/399/labels/"):
 					removes++
 					fmt.Fprint(w, "[]")

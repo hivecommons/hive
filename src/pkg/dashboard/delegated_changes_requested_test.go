@@ -26,11 +26,11 @@ func TestGatherDelegatedStandingChangeRequests(t *testing.T) {
 		return map[string]any{"user": map[string]string{"login": login}, "state": state, "author_association": assoc, "commit_id": "887f0dd", "submitted_at": at}
 	}
 	reviews := []map[string]any{
-		review("hive[bot]", "CHANGES_REQUESTED", "MEMBER", old),           // the swarm's own: read from the artifact instead
-		review("drive-by", "CHANGES_REQUESTED", "NONE", old),              // no maintainer: GitHub does not block on it
-		review("cleared-by-approval", "CHANGES_REQUESTED", "MEMBER", old), // later approved
+		review("hive[bot]", "CHANGES_REQUESTED", "MEMBER", old), // the swarm's own: read from the artifact instead
+		review("drive-by", "CHANGES_REQUESTED", "NONE", old),    // no maintainer: GitHub does not block on it
 		review("cleared-by-approval", "APPROVED", "MEMBER", old.Add(time.Minute)),
-		review("dismissed", "CHANGES_REQUESTED", "COLLABORATOR", old), // later dismissed
+		review("cleared-by-approval", "CHANGES_REQUESTED", "MEMBER", old), // older request listed after approval
+		review("dismissed", "CHANGES_REQUESTED", "COLLABORATOR", old),     // later dismissed
 		review("dismissed", "DISMISSED", "COLLABORATOR", old.Add(time.Minute)),
 		review("Danathar", "CHANGES_REQUESTED", "MEMBER", old.Add(2*time.Minute)),
 		review("Danathar", "COMMENTED", "MEMBER", old.Add(3*time.Minute)), // a comment does not clear it
