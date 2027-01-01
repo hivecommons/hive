@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.531.2)
+
+### Fixed
+
+- The dashboard and automerge now agree on which reviews still stand, even when GitHub lists reviews out of submission order. ([#29383](https://github.com/hivecommons/hive/issues/29383))
+
 ## 2027-01-01 (v6.531.1)
 
 ### Changed
