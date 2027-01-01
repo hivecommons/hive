@@ -7,6 +7,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const src = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'config-helpers.js'), 'utf8');
+// #29398: the autoscale Max hints read the fleet replica cap through
+// maxAgentReplicas(), which the page bundle defines in config-state.js before
+// config-helpers.js. The eval below has to provide the same function or the
+// hints throw ReferenceError — the harness mirrors the bundle, not just one
+// file.
+const stateSrc = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'config-state.js'), 'utf8');
 
 // Pull a top-level `function name(...) {...}` out of a source by brace matching.
 function fn(s, name) {
@@ -20,17 +26,22 @@ function fn(s, name) {
   }
   throw new Error('unbalanced ' + name);
 }
-const consts = names => names.map(n => src.match(new RegExp('const ' + n + ' = [^;]+;'))[0]).join('\n');
+const consts = (s, names) => names.map(n => s.match(new RegExp('const ' + n + ' = [^;]+;'))[0]).join('\n');
 
 const win = {};
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const yamlHint = p => `[${p}]`;
-const settingHelpMark = h => `?${h}`;
+// The real mark carries the help text; the harness only renders the ?, so the
+// strings are collected for the hint assertions below.
+const helpTexts = [];
+const settingHelpMark = (topic, key, label, help) => { helpTexts.push(String(help)); return `?${topic}`; };
 const formatDashboardTime = () => '12:00 UTC';
 const dashboardRoleAtLeast = (role, need) => role === need || role === 'owner';
 
 const body = [
-  consts(['SCANNER_AUTOSCALE_DEFAULTS']),
+  consts(stateSrc, ['MAX_AGENT_REPLICAS_DEFAULT']),
+  fn(stateSrc, 'maxAgentReplicas'),
+  consts(src, ['SCANNER_AUTOSCALE_DEFAULTS']),
   fn(src, 'renderScannerAutoscale'),
   fn(src, 'scannerAutoscaleDecisionText'),
   'return { renderScannerAutoscale };',
@@ -88,4 +99,17 @@ test('live line reflects current, target, draining and last decision', () => {
   assert.match(h, /draining scanner-3/);
   assert.match(h, /2→3 scale-up scanner-3/);
   assert.match(h, /backlog 7/);
+});
+
+test('Max hint names the live fleet replica cap, and falls back to 5 before the boot fetch answers', () => {
+  win._hiveRole = 'owner';
+  win._lastStatus = {};
+  win._maxAgentReplicas = 7;
+  api.renderScannerAutoscale(scannerCfg);
+  assert.ok(helpTexts.some(t => t.includes('capped at the fleet replica limit (7, max_agent_replicas)')),
+    'the Max scanners help text should name the live cap');
+  delete win._maxAgentReplicas;
+  api.renderScannerAutoscale(scannerCfg);
+  assert.ok(helpTexts.some(t => t.includes('capped at the fleet replica limit (5, max_agent_replicas)')),
+    'the Max scanners help text should fall back to the default cap');
 });
