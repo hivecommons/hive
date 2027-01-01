@@ -1,1 +1,0 @@
-- Path ignore lists no longer let a character class cross a directory boundary: `[^...]` classes and classes naming `/` (such as `[x/]` or `[.-0]`) now never match the separator, like `[!...]` already did, and a `**` not followed by `/` is translated once instead of leaving a stray `[^/]*` ([#29327](https://github.com/hivecommons/hive/issues/29327)).
