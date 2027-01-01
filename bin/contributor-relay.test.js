@@ -23399,14 +23399,33 @@ test('#26504 a blocked verdict on an issue whose comments carry the outside-even
     assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
     assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, 'no sibling follow-up for a wait nobody can work');
     assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied');
-    // A read that fails is best-effort: the owner-action marker stands.
+    // A read that fails leaves nothing checkable for this reason, so the report is refused.
     const failing = loadRelay({ issueComments: new Error('Command failed: gh api') });
     failing.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
     const beforeFail = failing.__commands.length;
     failing.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
     const failCmds = failing.__commands.slice(beforeFail);
-    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes('kind=owner-action')), 'a failed read falls back to the owner-action marker');
+    assert.strictEqual(failCmds.filter(c => /gh issue (?:comment|edit)/.test(c)).length, 0, 'a failed read with no other checkable target refuses the report');
     teardown(failing);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 markIssueBlocked refuses an uncheckable blocked report and leaves the issue workable', () => {
+  const relay = loadRelay({});
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    for (const reason of [
+      'tests fail and I cannot figure out why',
+      'foo/bar#7 cannot be done',
+      '#7 is stuck',
+      '',
+    ]) {
+      const before = relay.__commands.length;
+      relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, reason);
+      const writes = relay.__commands.slice(before).filter(c => /gh issue (?:comment|edit|create)/.test(c));
+      assert.strictEqual(writes.length, 0, `expected no writes for uncheckable reason ${JSON.stringify(reason)}, got ${JSON.stringify(writes)}`);
+    }
   } finally { console.log = log; teardown(relay); }
 });
 

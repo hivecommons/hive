@@ -182,8 +182,8 @@ func TestRecordVerdictBlocker_ClosedOrMissingWritesNothing(t *testing.T) {
 	if err != nil || got != VerdictBlockerClosed {
 		t.Fatalf("closed blocker: want closed, got %q err=%v", got, err)
 	}
-	if _, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, VerdictBlocker{Repo: "o/r", Number: 404}); err == nil {
-		t.Fatal("a 404 on the blocker read must be reported")
+	if got, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, VerdictBlocker{Repo: "o/r", Number: 404}); err != nil || got != VerdictBlockerMissing {
+		t.Fatalf("missing blocker: want %q, got %q err=%v", VerdictBlockerMissing, got, err)
 	}
 	if len(f.links) != 0 || len(f.posted) != 0 {
 		t.Fatalf("closed or missing blockers must write nothing, links=%v posted=%v", f.links, f.posted)

@@ -93,12 +93,42 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 			"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "error", err)
 		return
 	}
-	if outcome != ghpkg.VerdictBlockerClosed && outcome != ghpkg.VerdictBlockerRelatedIssue {
+	switch outcome {
+	case ghpkg.VerdictBlockerClosed, ghpkg.VerdictBlockerMissing, ghpkg.VerdictBlockerRelatedIssue, ghpkg.VerdictBlockerOwnFix:
+		if !isPersonBlockedReason(reason) {
+			h.clearRefusedBlockedVerdict(task.identityKey())
+		}
+	default:
 		rec.recorded = true
 		h.noteWaitsOnBlocker(task, reason, blocker)
 	}
 	h.logger.Info("[contribute-ws] blocked verdict: checked the named blocker",
 		"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "outcome", string(outcome))
+}
+
+// clearRefusedBlockedVerdict drops a standing Blocked no-work verdict and
+// shortens its cooldown when the named blocker turns out to be closed,
+// missing, related, or a cycle, leaving the item workable (hivecommons/hive#29179).
+func (h *ContributeWSHub) clearRefusedBlockedVerdict(key string) {
+	if h == nil || key == "" {
+		return
+	}
+	h.completedMu.Lock()
+	dirty := false
+	if rec, ok := h.noWorkVerdicts[key]; ok && rec.Blocked {
+		delete(h.noWorkVerdicts, key)
+		dirty = true
+	}
+	if h.completedTaskCooldown != nil {
+		short := completedNoPRCooldownHours * time.Hour
+		if cur, ok := h.completedTaskCooldown[key]; ok && cur > short {
+			h.completedTaskCooldown[key] = short
+		}
+	}
+	h.completedMu.Unlock()
+	if dirty {
+		h.saveNoWorkVerdicts()
+	}
 }
 
 // noteRecordedBlocker is the re-delivered verdict's path. The cache outlives
@@ -177,6 +207,9 @@ func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, 
 	// and record that key.
 	blockerKey := worksource.Ref{Repo: h.server.canonicalLaneRepo(blocker.Repo), Number: blocker.Number}.Key()
 	if h.blockerChainReaches(blockerKey, task.identityKey()) {
+		if !isPersonBlockedReason(reason) {
+			h.clearRefusedBlockedVerdict(task.identityKey())
+		}
 		return
 	}
 	// The item the reason OPENS with is the one waited on; an item named

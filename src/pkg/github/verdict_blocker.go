@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -100,6 +101,8 @@ const (
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
 	// VerdictBlockerClosed: the blocker is already closed; nothing recorded.
 	VerdictBlockerClosed VerdictBlockerOutcome = "closed"
+	// VerdictBlockerMissing: the blocker does not exist (404/410); nothing recorded.
+	VerdictBlockerMissing VerdictBlockerOutcome = "missing"
 	// VerdictBlockerRelatedIssue: the blocker is the issue itself, its parent
 	// or its child. No link or marker is written.
 	VerdictBlockerRelatedIssue VerdictBlockerOutcome = "related_issue"
@@ -143,6 +146,9 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 	bOwner, bRepo := c.splitRepo(blocker.Repo)
 	issue, _, err := c.client.Issues.Get(ctx, bOwner, bRepo, blocker.Number)
 	if err != nil {
+		if githubStatusError(err, http.StatusNotFound) || githubStatusError(err, http.StatusGone) {
+			return VerdictBlockerMissing, nil
+		}
 		return "", fmt.Errorf("reading blocker %s/%s#%d: %w", bOwner, bRepo, blocker.Number, err)
 	}
 	if !strings.EqualFold(issue.GetState(), "open") {

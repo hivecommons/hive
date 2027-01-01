@@ -144,13 +144,12 @@ func TestALaneReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 }
 
 // Only a report that starts with another item of a managed repository waits for
-// it. Every other one goes to the owner.
+// it. Owner-action and outside-event reports go to the owner.
 func TestALaneReportWithoutABlockerStillAsksTheOwner(t *testing.T) {
 	for _, reason := range []string{
 		"needs the owner's signing key",
 		"the owner must choose, see myorg/repo1#8",
 		"elsewhere/tool#8 has to be released first",
-		"myorg/repo1#7 cannot be done",
 	} {
 		t.Run(reason, func(t *testing.T) {
 			s, forge, it := blockedOnServer(t)
@@ -166,31 +165,52 @@ func TestALaneReportWithoutABlockerStillAsksTheOwner(t *testing.T) {
 	}
 }
 
-// A blocker that cannot be read as an open item must not park the issue: the
-// sweep keeps a missing one as waitUnknown with an error on every pass, and a
-// `blocked` label nothing can lift takes the row out of the stage that asks
-// the owner. The owner is asked as for any other report.
-func TestALaneReportWhoseBlockerIsNotReadableAsksTheOwner(t *testing.T) {
+// A lane blocked report that names nothing the hive can check (including a
+// self-reference, a closed blocker, or a missing blocker) is refused: nothing
+// is booked, nothing is written, and the item stays workable.
+func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		set  func(*blockedOnForge)
+		name   string
+		reason string
+		set    func(*blockedOnForge)
 	}{
-		{"missing", func(f *blockedOnForge) { f.blockerStatus = http.StatusNotFound }},
-		{"closed", func(f *blockedOnForge) { f.blockerState = "closed" }},
-		{"unreadable", func(f *blockedOnForge) { f.blockerStatus = http.StatusInternalServerError }},
+		{"self reference", "myorg/repo1#7 cannot be done", nil},
+		{"no checkable target", "tests fail and I cannot fix them", nil},
+		{"empty reason", "", nil},
+		{"missing blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusNotFound }},
+		{"closed blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerState = "closed" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, forge, it := blockedOnServer(t)
-			tc.set(forge)
-			s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: "myorg/repo1#8 carries the change and is waiting for review"}, "bob#1")
-			if writes := forge.all(); len(writes) != 0 {
-				t.Errorf("writes = %v, want none: nothing is parked on a blocker that cannot be read", writes)
+			if tc.set != nil {
+				tc.set(forge)
 			}
-			s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now().Add(2*verdictSettleTimeout))
-			if writes := forge.all(); len(writes) != 2 || !strings.Contains(writes[0], "needs-human") {
-				t.Errorf("writes = %v, want the owner asked once", writes)
+			got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: tc.reason}, "bob#1")
+			if got["withheld"] != false || got["refused"] != true {
+				t.Fatalf("answer = %v, want withheld=false refused=true", got)
+			}
+			if _, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: it.Repo, Number: it.Number}.Key(), time.Now()); ok {
+				t.Fatal("refused report booked a no-work verdict")
+			}
+			if writes := forge.all(); len(writes) != 0 {
+				t.Errorf("writes = %v, want none", writes)
 			}
 		})
+	}
+}
+
+// A blocker that cannot be read due to a transient error must not park the
+// issue or silently drop the report: the owner is asked instead.
+func TestALaneReportWhoseBlockerIsNotReadableAsksTheOwner(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	forge.blockerStatus = http.StatusInternalServerError
+	s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: "myorg/repo1#8 carries the change and is waiting for review"}, "bob#1")
+	if writes := forge.all(); len(writes) != 0 {
+		t.Errorf("writes = %v, want none: nothing is parked on a blocker that cannot be read", writes)
+	}
+	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now().Add(2*verdictSettleTimeout))
+	if writes := forge.all(); len(writes) != 2 || !strings.Contains(writes[0], "needs-human") {
+		t.Errorf("writes = %v, want the owner asked once", writes)
 	}
 }
 

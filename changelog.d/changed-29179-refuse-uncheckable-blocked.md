@@ -1,0 +1,1 @@
+- Refuse worker `blocked` reports that name no checkable open issue or PR, owner action, outside event, date, or artifact (or that point to a closed or missing item), leaving the issue workable instead of parking it ([#29179](https://github.com/hivecommons/hive/issues/29179)).

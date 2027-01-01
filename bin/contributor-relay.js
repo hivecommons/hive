@@ -17971,6 +17971,49 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
   console.log(`Applied the '${label}' label to ${task.repo}#${task.number}: ${reason || '(no reason given)'} — a human lifts it when the condition clears`);
 }
 
+function namesCheckableBlockedTarget(task, reason) {
+  const s = String(reason || '');
+  const selfRepo = task && task.repo ? String(task.repo).toLowerCase() : '';
+  const selfNum = task && task.number > 0 ? Number(task.number) : 0;
+  const re = /https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/(\d+)|(?:^|[^A-Za-z0-9_./#&-])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b|(?:^|[^A-Za-z0-9_./#&-])#(\d+)\b/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const repo = (m[1] || m[3] || selfRepo).toLowerCase();
+    const num = Number(m[2] || m[4] || m[5]);
+    if (!(num > 0)) continue;
+    if (selfNum > 0 && num === selfNum && (!repo || repo === selfRepo)) continue;
+    return true;
+  }
+  return false;
+}
+
+const OUTSIDE_EVENT_REASON_RE = /\b(?:upstream|release[sd]?|publish(?:es|ed|ing)?|recheck|until\s+\d{4}-\d{2}-\d{2}|artifact=)\b/i;
+const OWNER_SETTINGS_REASON_RE = /\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?)\s+(?:settings?|config(?:uration)?)\b/i;
+const CHECKABLE_BLOCKED_MARKER_RE = /<!--\s*hive:(?:blocked-on\s+(?:kind=outside-event|artifact=)|recheck-after\b)/;
+
+function commentsCarryCheckableBlockedMarker(task, env) {
+  if (!task || !task.repo || !(task.number > 0)) return false;
+  try {
+    const out = execSync(
+      `gh api ${shellQuote(`repos/${task.repo}/issues/${task.number}/comments`)} --jq '.[].body' 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env });
+    return CHECKABLE_BLOCKED_MARKER_RE.test(out);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isCheckableBlockedReason(task, reason, env) {
+  const text = String(reason || '').trim();
+  if (!text) return false;
+  if (isHiveStepBlockedReason(text) || isPersonBlockedReason(text) || OWNER_SETTINGS_REASON_RE.test(text)) return true;
+  if (namesCheckableBlockedTarget(task, text)) return true;
+  const hub = (task && task._hub) || hubs[activeHubIndex];
+  if (managedSiblingRepo(task, text, hub)) return true;
+  if (OUTSIDE_EVENT_REASON_RE.test(text)) return true;
+  return commentsCarryCheckableBlockedMarker(task, env);
+}
+
 function markIssueBlocked(task, reason) {
   if (isToolingFailureBlockedReason(reason) || isEnvironmentFailureReason(reason)) {
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict describes this contributor's own tooling (${String(reason).trim().slice(0, 160)}) — not applying the '${BLOCKED_WORKFLOW_LABEL}' label; the hub re-offers the issue on the short cooldown (hivecommons/hive#11775)`);
@@ -17984,6 +18027,15 @@ function markIssueBlocked(task, reason) {
       console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — not applying '${NEEDS_HUMAN_LABEL}' label; task kind is not eligible for issue labeling`);
     }
     return;
+  }
+  if (task && task.kind === 'issue' && task.repo && task.number > 0 && !task.external_id) {
+    let token = null;
+    try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
+    const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
+    if (!isCheckableBlockedReason(task, reason, env)) {
+      console.log(`Task ${task.task_id ? task.task_id : '(unknown)'}: blocked verdict on ${task.repo}#${task.number} refused — reason names nothing the hive can check (${String(reason).trim().slice(0, 160)}); leaving the issue workable (hivecommons/hive#29179)`);
+      return;
+    }
   }
   // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
   markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',

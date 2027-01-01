@@ -26,12 +26,13 @@ func TestARelayReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 		{"open pull request", "waiting on myorg/repo1#8 to merge and a tagged release", ghpkg.VerdictBlockerMarked, false, false},
 		{"open issue", "waiting on myorg/repo1#8 (the golden test) to land", ghpkg.VerdictBlockerLinked, false, false},
 		{"already recorded", "blocked on https://github.com/myorg/repo1/pull/8.", ghpkg.VerdictBlockerAlreadyMarked, false, false},
-		{"blocker already closed", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerClosed, false, true},
-		{"blocker is a parent or child", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerRelatedIssue, false, true},
+		{"blocker already closed", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerClosed, false, false},
+		{"blocker does not exist", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerMissing, false, false},
+		{"blocker is a parent or child", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerRelatedIssue, false, false},
 		{"only mentions an item", "the owner must choose a name, see myorg/repo1#8", ghpkg.VerdictBlockerLinked, false, true},
 		{"opens with the task issue", "#7: the owner must pick a name, see myorg/repo1#8", ghpkg.VerdictBlockerMarked, false, true},
 		{"repository this hive does not manage", "waiting on elsewhere/tool#8 to be released", ghpkg.VerdictBlockerMarked, false, true},
-		{"both wait for each other", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerMarked, true, true},
+		{"both wait for each other", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerMarked, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, hub, it := issueFindingServer(t, &stallFallbackGH{})
