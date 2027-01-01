@@ -1,0 +1,1 @@
+- fix: verify Prometheus alert metrics are exported (#29444)
