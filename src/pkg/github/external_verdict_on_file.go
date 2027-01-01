@@ -15,7 +15,6 @@ import (
 // The report directory is listed once, on the first call, so one test serves
 // one page of the reviewer lane.
 func (c *Client) ExternalVerdictsOnFile() func(repo string, number int, head string) bool {
-	perspectives := c.perspectives.List()
 	dir := review.ReportDir("")
 	var all []string
 	listed := false
@@ -23,6 +22,7 @@ func (c *Client) ExternalVerdictsOnFile() func(repo string, number int, head str
 		if strings.TrimSpace(head) == "" {
 			return false
 		}
+		perspectives := c.perspectivesForRepo(repo).List()
 		if !listed {
 			all, listed = externalVerdictDirNames(dir), true
 		}

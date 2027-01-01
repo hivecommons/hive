@@ -41,7 +41,7 @@ type reviewCoverage struct {
 
 // coverageFor is the coverage owed by one PR head: repo, number and head SHA.
 func (o AggregateOptions) coverageFor(repo string, number int, headSHA string) reviewCoverage {
-	c := reviewCoverage{set: o.Perspectives, maxPerPR: o.MaxPerspectivesPerPR, combined: o.CombinedPerspectives}
+	c := reviewCoverage{set: o.perspectivesForRepo(repo), maxPerPR: o.MaxPerspectivesPerPR, combined: o.CombinedPerspectives}
 	for _, a := range o.Asked {
 		if sameAskedHead(a.Repo, a.Number, a.HeadSHA, repo, number, headSHA) {
 			c.asked = append(c.asked, a.Perspective)

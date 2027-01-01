@@ -236,7 +236,7 @@ func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now t
 	if strings.TrimSpace(req.Report) == "" {
 		return nil
 	}
-	reports, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo))
 	if err != nil {
 		return nil
 	}

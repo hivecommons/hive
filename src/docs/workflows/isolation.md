@@ -13,8 +13,12 @@ engine, and what stops a change to one from moving another.
 | The engine | `src/pkg/stageengine`, `src/pkg/stagelabels`, the rest of `src/pkg/workflowmodel`, and the code that binds and dispatches | Every workflow |
 
 A workflow can change its columns, state names, derivation rules, stage label spellings, extra
-labels, comment replies, and which agent profile gets an item with which instructions. Merge rules,
-review perspectives, worker lanes, cadences and role policies are still settings of the whole hive;
+labels, comment replies, which agent profile gets an item with which instructions, and — since
+[#28661](https://github.com/hivecommons/hive/issues/28661) — which review perspectives its
+repositories are reviewed with (`spec.review.perspectives`; repositories on `hive-default` and
+workflows with an empty list keep the hive-wide `review.perspectives` setting, see
+[Review swarm](../review-swarm.md#perspectives)). Merge rules, worker lanes, cadences and role
+policies are still settings of the whole hive;
 [#28638](https://github.com/hivecommons/hive/issues/28638) tracks moving them into the workflow.
 
 ## Start from hive-default

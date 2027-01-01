@@ -448,7 +448,7 @@ func (c *Client) newReviewEvidenceBundle(repo string, number int, head string, p
 		BaseSHA:          pr.GetBase().GetSHA(),
 		HeadSHA:          head,
 		PreviousBundleID: previousReviewEvidenceID(filepath.Dir(path), head),
-		Policy:           c.reviewEvidencePolicy(policy),
+		Policy:           c.reviewEvidencePolicy(repo, policy),
 		DiffSize:         evidenceDiffSize(pr),
 		CreatedAt:        now,
 	}
@@ -928,9 +928,9 @@ func mkdirEvidenceDirs(dir string) error {
 	return nil
 }
 
-func (c *Client) reviewEvidencePolicy(p evidence.Policy) evidence.Policy {
+func (c *Client) reviewEvidencePolicy(repo string, p evidence.Policy) evidence.Policy {
 	if len(p.Perspectives) == 0 {
-		for _, name := range c.perspectives.List() {
+		for _, name := range c.perspectivesForRepo(repo).List() {
 			p.Perspectives = append(p.Perspectives, string(name))
 		}
 	}

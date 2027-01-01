@@ -294,9 +294,10 @@ type Client struct {
 	// by the self-authored auto-merge sweep. nil (the default) means the sweep
 	// behaves exactly as it did before the desk existed. Set by SetApprovalDesk
 	// during startup wiring; see automerge_desk.go.
-	approvalDesk ApprovalDeskHook
-	reviseRepos  []string
-	perspectives review.PerspectiveSet
+	approvalDesk    ApprovalDeskHook
+	reviseRepos     []string
+	perspectives    review.PerspectiveSet
+	perspectivesFor func(repo string) review.PerspectiveSet
 	// reviewerAgent reports whether a lane is a reviewer (review.ReviewCapable).
 	// Only reviewers may record a verdict that no dispatch row binds; nil falls
 	// back to the dispatcher's name-token rule.
@@ -1127,21 +1128,6 @@ func (c *Client) SetReviseRepos(repos []string) {
 		}
 	}
 	c.reviseRepos = cleaned
-}
-
-// SetPerspectives tells the relay which review perspectives this hive defines,
-// so a verdict claiming anything else is refused.
-//
-// The relay is where an agent-supplied verdict crosses into hive state, so it
-// must judge names against what this hive actually reviews with rather than a
-// compiled-in list — otherwise a hive that adds its own perspective would have
-// every verdict for it rejected as unknown, and a hive that removed one would
-// still accept verdicts nothing asked for.
-func (c *Client) SetPerspectives(set review.PerspectiveSet) {
-	if c == nil {
-		return
-	}
-	c.perspectives = set
 }
 
 // SetReviewerAgentFunc tells the relay which lanes are reviewers. A verdict

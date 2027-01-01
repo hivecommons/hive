@@ -415,7 +415,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// per-report admission a single object gets (each report one perspective,
 	// every report judging the same PR), so the array form cannot assert
 	// anything the single form could not.
-	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(repo))
 	if err != nil {
 		return result(ExternalVerdictRefusedShape, "malformed verdict: "+err.Error())
 	}
@@ -706,7 +706,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		// and footer the suppressed completer does. Any other submission keeps
 		// its own reports, exactly as before.
 		owed := c.externalVerdictHeadOwed(repo, req.Number, currentHead)
-		commentReports := externalVerdictCommentReports(repo, req.Number, currentHead, reports, owed, c.perspectives.List())
+		commentReports := externalVerdictCommentReports(repo, req.Number, currentHead, reports, owed, c.perspectivesForRepo(repo).List())
 		body := c.externalReviewBody(login, req.Body, commentReports)
 		ctxPost, cancelPost := postCtx()
 		err := post(ctxPost, repo, req.Number, &gh.PullRequestReviewRequest{
@@ -804,7 +804,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	commentPosted := postComment
 	commentDeferred := false
 	if !postComment {
-		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
+		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectivesForRepo(repo).List())
 		complete := externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead))
 		// The aggregated comment for a head is posted once. A replay or a
 		// hive restart that reaches a completer again finds the marker and
@@ -1055,7 +1055,7 @@ func externalVerdictStoredIn(dir string, names []string, perspective review.Pers
 // never planned. A dispatch state that cannot be read falls back to the
 // configured set.
 func (c *Client) externalVerdictHeadOwed(repo string, number int, head string) []review.Perspective {
-	set := c.perspectives.List()
+	set := c.perspectivesForRepo(repo).List()
 	state, err := review.LoadDispatchState("")
 	if err != nil {
 		return set

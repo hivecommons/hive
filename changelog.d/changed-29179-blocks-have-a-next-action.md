@@ -1,0 +1,1 @@
+- A blocked issue no longer only waits: the issue or pull request it waits for is handed to workers before other work, a wait for an outside event is looked at again at least every three days (`hub.blocked_recheck`) with a request to gather the evidence, and a row whose blocker is on hold says so ([#29179](https://github.com/hivecommons/hive/issues/29179)).

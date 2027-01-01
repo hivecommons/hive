@@ -38,6 +38,9 @@ const blockedWaitAskAfter = laneBlockerWaitLimit
 // blockedOutsideWaitAskAfter is the same for an outside event. Nobody in the
 // project can bring such an event about and it often takes months, so the
 // owner is asked much later than for an issue: only whether to keep waiting.
+// The wait itself is looked at again at least every hub.blocked_recheck
+// (github.outsideEventWait, hivecommons/hive#29179), so what the row rests on
+// is never older than that.
 const blockedOutsideWaitAskAfter = 60 * 24 * time.Hour
 
 // stageTrackerOutsideWaitOverdue reports a wait for an outside event that is

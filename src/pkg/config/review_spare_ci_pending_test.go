@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -95,3 +96,53 @@ func TestSpareCIPendingAllowsSpareReview(t *testing.T) {
 
 // unknownHeadroomForTest is cmd/hive's unknownProviderHeadroom.
 const unknownHeadroomForTest = -1
+
+// review.checks_max_wait and review.no_checks_wait: unset, "0" and an
+// unparsable value all mean the default; a set duration wins; a negative
+// duration means no limit (or no wait), returned as 0.
+func TestReviewWaitsEffectiveValues(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", DefaultChecksMaxWait},
+		{"0", DefaultChecksMaxWait},
+		{"not-a-duration", DefaultChecksMaxWait},
+		{"  45m  ", 45 * time.Minute},
+		{"-5m", 0},
+	} {
+		var r ReviewConfig
+		r.ChecksMaxWait = tc.raw
+		if got := r.EffectiveChecksMaxWait(); got != tc.want {
+			t.Errorf("EffectiveChecksMaxWait(%q) = %s, want %s", tc.raw, got, tc.want)
+		}
+	}
+	var r ReviewConfig
+	r.NoChecksWait = "90s"
+	if got := r.EffectiveNoChecksWait(); got != 90*time.Second {
+		t.Errorf("EffectiveNoChecksWait(90s) = %s", got)
+	}
+	r.NoChecksWait = "0"
+	if got := r.EffectiveNoChecksWait(); got != DefaultNoChecksWait {
+		t.Errorf("EffectiveNoChecksWait(0) = %s, want %s", got, DefaultNoChecksWait)
+	}
+	r.NoChecksWait = "-1m"
+	if got := r.EffectiveNoChecksWait(); got != 0 {
+		t.Errorf("EffectiveNoChecksWait(-1m) = %s, want 0", got)
+	}
+}
+
+func TestValidateChecksWaits(t *testing.T) {
+	if err := (ReviewConfig{}).ValidateChecksWaits(); err != nil {
+		t.Fatalf("empty config: %v", err)
+	}
+	if err := (ReviewConfig{ChecksMaxWait: "30m", NoChecksWait: "1m"}).ValidateChecksWaits(); err != nil {
+		t.Fatalf("valid waits: %v", err)
+	}
+	if err := (ReviewConfig{ChecksMaxWait: "soon"}).ValidateChecksWaits(); err == nil || !strings.Contains(err.Error(), "checks_max_wait") {
+		t.Fatalf("bad checks_max_wait: %v", err)
+	}
+	if err := (ReviewConfig{NoChecksWait: "later"}).ValidateChecksWaits(); err == nil || !strings.Contains(err.Error(), "no_checks_wait") {
+		t.Fatalf("bad no_checks_wait: %v", err)
+	}
+}

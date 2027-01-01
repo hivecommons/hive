@@ -100,7 +100,7 @@ func cleanReportHead(report string, set review.PerspectiveSet) (string, bool) {
 // perspective on the PR's current head (cleanReportHead). The head is read
 // fresh; a read failure never clears.
 func (c *Client) verdictClearsOnCurrentHead(ctx context.Context, repo string, number int, report string) bool {
-	head, ok := cleanReportHead(report, c.perspectives)
+	head, ok := cleanReportHead(report, c.perspectivesForRepo(repo))
 	if !ok || c == nil || c.client == nil {
 		return false
 	}

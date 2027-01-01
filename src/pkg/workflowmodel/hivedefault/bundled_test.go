@@ -69,7 +69,11 @@ func TestBundledProfileIsTheGeneratedProfile(t *testing.T) {
 	if !reflect.DeepEqual(m.Spec, Generate().Spec) {
 		t.Fatal("the shipped file decodes to a different spec than the generator builds")
 	}
-	want, _, err := workflowmodel.Compile(Generate())
+	// The lineage block is the file's own (the tables do not know it), and the
+	// compiled profile carries it, so the generated model borrows it here.
+	generated := Generate()
+	generated.Metadata.Lineage = m.Metadata.Lineage
+	want, _, err := workflowmodel.Compile(generated)
 	if err != nil {
 		t.Fatal(err)
 	}

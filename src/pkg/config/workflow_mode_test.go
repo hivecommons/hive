@@ -137,3 +137,11 @@ func TestPRCopyAndStuckWaits(t *testing.T) {
 		}
 	}
 }
+
+func TestEffectiveBlockedRecheck(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": DefaultBlockedRecheck, "24h": 24 * time.Hour, " Off ": 0, "soon": DefaultBlockedRecheck} {
+		if got := (HubConfig{BlockedRecheck: in}).EffectiveBlockedRecheck(); got != want {
+			t.Errorf("blocked_recheck %q = %s, want %s", in, got, want)
+		}
+	}
+}
