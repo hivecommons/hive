@@ -1,5 +1,7 @@
 package config
 
+import "fmt"
+
 // MaxAgentReplicasCap returns the fleet-wide ceiling on any one agent's
 // replicas: the configured max_agent_replicas, or DefaultMaxAgentReplicas
 // when it is unset (zero) or non-positive. Nil-safe, so a nil config keeps
@@ -29,4 +31,18 @@ func (c *Config) StampReplicaCaps() {
 	replicaCap := c.MaxAgentReplicasCap()
 	c.Review.Reviewers.Autoscale.replicaCap = replicaCap
 	c.Scanner.Autoscale.replicaCap = replicaCap
+}
+
+// validateMaxAgentReplicas is the load-time guard on the fleet replica cap:
+// unset (zero) means the default cap; a negative value is a typo, not a
+// choice, and is refused like the autoscale bands' own negative min/max.
+// It also stamps the resolved cap into both bands before any band read in
+// the validation pass below, so their Validate enforces the configured
+// ceiling.
+func (c *Config) validateMaxAgentReplicas() error {
+	if c.MaxAgentReplicas < 0 {
+		return fmt.Errorf("max_agent_replicas must not be negative")
+	}
+	c.StampReplicaCaps()
+	return nil
 }
