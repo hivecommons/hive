@@ -288,6 +288,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-ci-rerun-request.py
+    - name: NOTICE autofix trusted-script tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-notice-autofix-trusted-script.py
     - name: Docker base registry retry tests
       if: steps.select.outputs.run == 'true'
       working-directory: .

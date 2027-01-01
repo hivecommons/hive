@@ -231,34 +231,45 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 	}
 }
 
-// hub.pr_wait_own_draft_idle is read in the simple workflow only: the lane
-// that offers the hive's own stale draft is the simple workflow's, and in
-// detailed mode no lane offers a draft, so pr_wait must not name an offer that
-// does not exist (the #27333 review).
-func TestPRWaitOwnDraftFactsAreSimpleWorkflowOnly(t *testing.T) {
+// hub.pr_wait_own_draft_idle is read in both workflow modes: when it is on,
+// the lane offers the hive's own stale draft to workers to finish or close;
+// when it is off, neither mode offers it (hivecommons/hive#29304).
+func TestPRWaitOwnDraftFactsFollowIdleSetting(t *testing.T) {
 	s, _ := hiveReworkTestServer(t, nil)
 	at := time.Now().Add(-4 * 24 * time.Hour)
 	draft := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: 26991, Head: "ddd", Author: hiveReworkBot, AuthorKind: authorKindHive,
 		Modifiers: []string{modDraft}, UpdatedAt: &at}
 
-	simpleMode(s, true)
-	if f := s.stageTrackerPRWaitFacts(draft, time.Now()); !f.ownDraft {
-		t.Fatalf("simple mode: own-draft facts = %+v, want the hive's own stale draft on offer", f)
-	}
-
-	simpleMode(s, false)
 	defer simpleMode(s, true)
-	for _, knob := range []string{"", "200h", config.PRWaitOff} {
-		s.deps.Config.Hub.PRWaitOwnDraftIdle = knob
+	for _, simple := range []bool{true, false} {
+		simpleMode(s, simple)
+		for _, knob := range []string{"", "200h"} {
+			s.deps.Config.Hub.PRWaitOwnDraftIdle = knob
+			f := s.stageTrackerPRWaitFacts(draft, time.Now())
+			if !f.ownDraft || f.ownDraftAt.IsZero() {
+				t.Fatalf("simple=%v, hub.pr_wait_own_draft_idle %q: own-draft facts = %+v, want the hive's own stale draft on offer", simple, knob, f)
+			}
+		}
+		s.deps.Config.Hub.PRWaitOwnDraftIdle = config.PRWaitOff
 		f := s.stageTrackerPRWaitFacts(draft, time.Now())
 		if f.ownDraft || !f.ownDraftAt.IsZero() {
-			t.Fatalf("detailed mode, hub.pr_wait_own_draft_idle %q: own-draft facts = %+v, want none", knob, f)
+			t.Fatalf("simple=%v, hub.pr_wait_own_draft_idle off: own-draft facts = %+v, want none", simple, f)
 		}
 		if w := stageTrackerPRWaitOf(draft, StageTrackerSimple{Stage: simpleStagePR}, f); w != nil && w.State == prWaitOffered {
-			t.Fatalf("detailed mode, hub.pr_wait_own_draft_idle %q: pr_wait = %+v, want no offer that does not exist", knob, *w)
+			t.Fatalf("simple=%v, hub.pr_wait_own_draft_idle off: pr_wait = %+v, want no offer", simple, *w)
 		}
 	}
 	s.deps.Config.Hub.PRWaitOwnDraftIdle = ""
+	off := false
+	s.deps.Config.Contribute.HiveAuthoredRework = &off
+	if f := s.stageTrackerPRWaitFacts(draft, time.Now()); f.ownDraft || f.offered || !f.draftTakeoverOff {
+		t.Fatalf("detailed mode with hive-authored rework off: %+v, want neither offer nor takeover", f)
+	}
+	s.deps.Config.Contribute.HiveAuthoredRework = nil
+	draft.SentinelAlert = true
+	if f := s.stageTrackerPRWaitFacts(draft, time.Now()); f.ownDraft || f.offered {
+		t.Fatalf("sentinel-held draft: %+v, want no offer", f)
+	}
 }
 
 // The counter is in consistency.by_rule, and the row carries pr_wait.

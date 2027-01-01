@@ -77,7 +77,7 @@ const (
 	// DefaultPRWaitRecheck is hub.pr_wait_recheck.
 	DefaultPRWaitRecheck = time.Hour
 	// PRWaitOff is the value that switches hub.pr_wait_own_draft_idle,
-	// hub.pr_copy_after or hub.pr_stuck_after off.
+	// hub.pr_copy_after, hub.pr_stuck_after or hub.blocked_recheck off.
 	PRWaitOff = "off"
 )
 
@@ -92,12 +92,13 @@ func (h HubConfig) PRWaitOwnDraftIdleAfter() (after time.Duration, ok bool) {
 }
 
 // DraftTakeoverEnabled reports whether the hive takes over a contributor's
-// draft nobody moves. Its copy opens as a draft of the hive's own, and only the
-// simple workflow's own-draft offer hands such a draft to a worker, so without
-// that offer the copy would replace one waiting draft with another.
-func (h HubConfig) DraftTakeoverEnabled() bool {
+// draft nobody moves. The takeover opens another draft, so only take over
+// when workers can be offered the copy. Detailed mode uses the hive-authored
+// rework lane for this offer.
+func (c *Config) DraftTakeoverEnabled() bool {
+	h := c.HubView()
 	_, offered := h.PRWaitOwnDraftIdleAfter()
-	return h.SimpleWorkflow() && offered
+	return offered && (h.SimpleWorkflow() || c.Contribute.HiveAuthoredReworkEnabled())
 }
 
 // EffectivePRWaitOfferLimit resolves hub.pr_wait_offer_limit.
@@ -108,6 +109,19 @@ func (h HubConfig) EffectivePRWaitOfferLimit() time.Duration {
 // EffectivePRWaitRecheck resolves hub.pr_wait_recheck.
 func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
 	return parseDurationOr(h.PRWaitRecheck, DefaultPRWaitRecheck)
+}
+
+// DefaultBlockedRecheck is hub.blocked_recheck.
+const DefaultBlockedRecheck = 72 * time.Hour
+
+// EffectiveBlockedRecheck resolves hub.blocked_recheck: the longest an issue
+// that waits for an outside event stays blocked before a worker looks at it
+// again. 0 when it is "off": then only the marker's own date counts.
+func (h HubConfig) EffectiveBlockedRecheck() time.Duration {
+	if strings.EqualFold(strings.TrimSpace(h.BlockedRecheck), PRWaitOff) {
+		return 0
+	}
+	return parseDurationOr(h.BlockedRecheck, DefaultBlockedRecheck)
 }
 
 const (

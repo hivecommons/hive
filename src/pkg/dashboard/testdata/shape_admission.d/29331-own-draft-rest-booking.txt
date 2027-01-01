@@ -1,0 +1,9 @@
+methods +1
+Server.laneClaimBooksSimpleTurn (workflow_simple.go) is the own-draft REST
+booking gate hivecommons/hive#29331 extracted from the lane claim handler in
+api_clanker_role_work.go, whose go-file-size-ratchet baseline the inline gate
+pushed past. The gate decides whether a granted claim books the simple-lane
+turn and its fix attempt for a record-less pull request, reading the stage
+store beside simpleLaneClaimed, its only caller, so it follows the same
+split-for-the-ratchet root pattern as hold_labels.go (hivecommons/hive#29248)
+rather than a subpackage move.

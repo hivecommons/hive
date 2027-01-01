@@ -66,7 +66,7 @@ past `STAGE_TRACKER_OPEN_STALE_DAYS` (2) the chevron takes a subtle red tint.
 An Open item carrying the `blocked` label is drawn the same way as a hold — "Open · blocked" with a ⛔ glyph in the hold's yellow — but keeps the age ("Open · blocked · since 7h";
 a stale blocked item is exactly what should stand out, [#14194](https://github.com/hivecommons/hive/issues/14194)) and its chevron tooltip says why: "blocked on owner/repo#N" when the payload names the blocker (`blocked_on`), else "carries the blocked label";
 when an item is both held and blocked, hold wins — it is a human instruction.
-A draft PR — the forge's draft bit, or prow's `do-not-merge/work-in-progress` label — reads "Draft · since 18h" in the Open cell with a ✎ glyph in the muted draft tint, never turns stale (the hive's review and merge lanes skip drafts, so the wait is the author's, not a stuck pipeline — except the hive's own stale draft, which the simple workflow offers to a worker to finish or close once `hub.pr_wait_own_draft_idle` runs out, hivecommons/hive#27329), and wears a muted `draft` chip whose tooltip says the lanes skip it until the author marks it ready;
+A draft PR — the forge's draft bit, or prow's `do-not-merge/work-in-progress` label — reads "Draft · since 18h" in the Open cell with a ✎ glyph in the muted draft tint, never turns stale (the hive's review and merge lanes skip drafts, so the wait is the author's, not a stuck pipeline — except the hive's own stale draft, which either workflow can offer to a worker to finish or close once `hub.pr_wait_own_draft_idle` runs out, with `contribute.hive_authored_rework` enabled in detailed mode, hivecommons/hive#27329), and wears a muted `draft` chip whose tooltip says the lanes skip it until the author marks it ready;
 a hold or blocked label still wins the cell, with `draft` folded into the chip's `+N` ([#14572](https://github.com/hivecommons/hive/issues/14572)).
 At most one muted chip sits at the right end of the title line, directly over the strip's ✓ cap (on the last line when the title wraps;
 a hairline above each entry and a hover tint over the whole entry keep chip and `since` unambiguously with their own row — [#14640](https://github.com/hivecommons/hive/issues/14640)): the most important health modifier (`stalled`, `regressed`, `hold`, `needs-triage` — shown as "triage needed" (amber) on an issue still carrying the `needs-triage` label before the claim (010, 017, 045;
@@ -120,7 +120,7 @@ Pull requests are never issues here: when a number arrives through both the issu
 The author icon is the one coloured legend: hive hexagon in blue, clanker robot in purple, human silhouette in teal (the `author/*` kind, inferred from the snapshot when the label is absent;
 the login is in the `#N` link's tooltip).
 The right-hand `since` column, in line with the chevron strip, is how long the item has been on its step (red when `stalled`).
-A draft PR — the forge's draft bit, or prow's `do-not-merge/work-in-progress` label — reads "Draft · since 18h" in the Open cell with a ✎ glyph in the muted draft tint, never turns stale (the hive's review and merge lanes skip drafts, so the wait is the author's, not a stuck pipeline — except the hive's own stale draft, which the simple workflow offers to a worker to finish or close once `hub.pr_wait_own_draft_idle` runs out, hivecommons/hive#27329), and wears a muted `draft` chip whose tooltip says the lanes skip it until the author marks it ready;
+A draft PR — the forge's draft bit, or prow's `do-not-merge/work-in-progress` label — reads "Draft · since 18h" in the Open cell with a ✎ glyph in the muted draft tint, never turns stale (the hive's review and merge lanes skip drafts, so the wait is the author's, not a stuck pipeline — except the hive's own stale draft, which either workflow can offer to a worker to finish or close once `hub.pr_wait_own_draft_idle` runs out, with `contribute.hive_authored_rework` enabled in detailed mode, hivecommons/hive#27329), and wears a muted `draft` chip whose tooltip says the lanes skip it until the author marks it ready;
 a hold or blocked label still wins the cell, with `draft` folded into the chip's `+N` ([#14572](https://github.com/hivecommons/hive/issues/14572)).
 At most one muted chip sits at the right end of the title line, directly over the strip's ✓ cap (on the last line when the title wraps;
 a hairline above each entry and a hover tint over the whole entry keep chip and `since` unambiguously with their own row — [#14640](https://github.com/hivecommons/hive/issues/14640)): the most important health modifier (`stalled`, `regressed`, `hold`, `needs-rebase`, `blocked`, `draft`) with a `+N` for the rest.
@@ -639,7 +639,7 @@ a row counted here is one the hive should already have acted on.
 Overdue is never a resting state ([#27710](https://github.com/hivecommons/hive/issues/27710)): a wait whose time has passed says the step that is due instead of the time — a takeover past its deadline reads that the hive takes it over on its next sweep, an offer past its limit reads that it is on offer now and is handed out first — and an `outside` recheck restates its time in the pass that reads it (the look runs in every pass), so no row rests on a time already past.
 The one wait that may show a past time is the hive's own close of a replaced pull request, whose lateness the supersession sweep owns.
 A contributor wait on a hive with adoption switched off has no deadline and is not counted.
-The same holds for a contributor's draft where the hive takes no draft over (the detailed workflow, or `hub.pr_wait_own_draft_idle: off`), and for a person's or an owner's own pull request, which no automatic takeover touches (`then` says so) unless the repository opted into the [person takeover timer](https://github.com/hivecommons/hive/issues/19395), whose time it then names.
+The same holds for a contributor's draft where draft takeover is disabled by `hub.pr_wait_own_draft_idle: off` or, in detailed mode, `contribute.hive_authored_rework: false`, and for a person's or an owner's own pull request, which no automatic takeover touches (`then` says so) unless the repository opted into the [person takeover timer](https://github.com/hivecommons/hive/issues/19395), whose time it then names.
 A pull request a repository workflow opened under an owner's login is not that owner's own ([#17450](https://github.com/hivecommons/hive/issues/17450)): the hive takes it over like a contributor's.
 
 **What happens next, and is it moving?**
@@ -2038,7 +2038,7 @@ A head that is still being checked says so on its **Needs human** pill instead, 
 
 **Priority item (the priority chip).**
 A row the hive hands out before others (its `priority_reasons` payload field is not empty, see `hub.priority_items`) wears a small **priority** badge (`.ham-badge-priority`) beside the other header chips, and on the phone card's state line.
-Its hover and accessible name list the reasons in plain words: *starred by a user whose stars count*, *filed by an end-user customer*, *carries a high-priority label*.
+Its hover and accessible name list the reasons in plain words: *starred by a user whose stars count*, *filed by an end-user customer*, *carries a high-priority label*, *a blocked item waits for it*.
 An end-user issue whose only reason is `end_user` keeps its **end user** badge and gets no second one.
 The badge describes the offer order only: a held or withheld row keeps its own chip and its hold.
 
@@ -2863,7 +2863,7 @@ The button turns busy and reads **Asking the hive…** (the row caption says the
   any other shows the dialog's answers.
   Nothing is marked where the hive recommends none.
 - **A blocked row** offers no *Let hive decide* while what it waits for is on record and not done ([#27736](https://github.com/hivecommons/hive/issues/27736)): it could only answer that it is blocked.
-  The row says who works on the blocker, or since when nobody has;
+  The row says who works on the blocker, since when nobody has, or that the blocker is on hold and stays there until a person releases it;
   after an hour without work it calls it stalled.
   A direct call is refused with the same sentence.
 - **Who has been on this** (single-item plans only, omitted when `clankers` is empty): one face per contributor whose relay or resident reviewer the hive can prove touched the item, newest first, each with the role that acted;

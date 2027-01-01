@@ -583,6 +583,8 @@ type HubConfig struct {
 	// anyway (default 1h; "off" waits without limit). Resolved by
 	// PRStuckAfterWait.
 	PRStuckAfter string `yaml:"pr_stuck_after,omitempty"`
+	// BlockedRecheck: see EffectiveBlockedRecheck (default 72h; "off").
+	BlockedRecheck string `yaml:"blocked_recheck,omitempty"`
 	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
 	// it trusts reports that nothing is left and every pull request the report
 	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by

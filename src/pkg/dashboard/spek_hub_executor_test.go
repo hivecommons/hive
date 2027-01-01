@@ -384,6 +384,92 @@ func TestSpekHubExecutorCopiesPreviousArtifactsIntoSingleWorktree(t *testing.T) 
 	}
 }
 
+// A previous generation's stage worktree is executor-writable, but the copy
+// runs as the hive uid: a symlink the CLI planted there must not be followed
+// into the fresh worktree (#29344).
+func TestCopyDirSkipsPlantedSymlinks(t *testing.T) {
+	base := t.TempDir()
+	secretDir := filepath.Join(base, "secret")
+	if err := os.MkdirAll(secretDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(secretDir, "app-key.pem")
+	if err := os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(base, "stage-1", ".spektacular")
+	if err := os.MkdirAll(filepath.Join(src, "specs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "specs", "spec.md"), []byte("spec"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(src, "leak.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretDir, filepath.Join(src, "leakdir")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(base, "fresh", ".spektacular")
+	if err := copyDir(src, dst); err != nil {
+		t.Fatalf("copyDir: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dst, "specs", "spec.md")); err != nil || string(data) != "spec" {
+		t.Fatalf("regular file not copied: %q %v", data, err)
+	}
+	for _, name := range []string{"leak.pem", "leakdir", filepath.Join("leakdir", "app-key.pem")} {
+		if _, err := os.Lstat(filepath.Join(dst, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s copied through planted symlink (err=%v)", name, err)
+		}
+	}
+
+	linkedSrc := filepath.Join(base, "stage-2", ".spektacular")
+	if err := os.MkdirAll(filepath.Dir(linkedSrc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretDir, linkedSrc); err != nil {
+		t.Fatal(err)
+	}
+	linkedDst := filepath.Join(base, "fresh2", ".spektacular")
+	if err := copyDir(linkedSrc, linkedDst); err == nil {
+		t.Fatal("copyDir followed a .spektacular that is itself a symlink")
+	}
+	if _, err := os.Stat(filepath.Join(linkedDst, "app-key.pem")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("secret copied through symlinked source root (err=%v)", err)
+	}
+}
+
+func TestCopyPreviousSpektacularProjectSkipsSymlinkedRoot(t *testing.T) {
+	spekHub(t)
+	identity := config.DefaultSpektacularHubExecutorIdentity
+	runKey := "myorg/repo1#57"
+	secretDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretDir, "app-key.pem"), []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevStage := filepath.Join(currentAgentWorkspaceRoot(), identity, "runs", sanitizeRunPromptPath(runKey), "spec-1")
+	if err := os.MkdirAll(prevStage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretDir, filepath.Join(prevStage, ".spektacular")); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := copyPreviousSpektacularProject(identity, runKey, worktree)
+	if err != nil {
+		t.Fatalf("copyPreviousSpektacularProject: %v", err)
+	}
+	if copied {
+		t.Fatal("expected symlinked .spektacular candidate to be skipped")
+	}
+	if _, err := os.Lstat(filepath.Join(worktree, ".spektacular")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected .spektacular created in worktree (err=%v)", err)
+	}
+}
+
 func TestSpekHubExecutorCLIExitNonFinalRecordsBlockedTimeline(t *testing.T) {
 	_, s, _, _ := spekHub(t)
 	e := NewSpekHubExecutor(s, config.RunsConfig{Spektacular: config.SpektacularConfig{Enabled: true}}, "copilot", "", nil, nil)

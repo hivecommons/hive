@@ -120,7 +120,7 @@
 1775 pkg/dashboard/ownership.go
 850 pkg/dashboard/ownership_review_holds.go
 6914 pkg/dashboard/server.go
-2398 pkg/dashboard/spek_hub_executor.go
+2345 pkg/dashboard/spek_hub_executor.go
 1647 pkg/dashboard/stage_leases.go
 1960 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
@@ -141,7 +141,7 @@
 1758 pkg/escalation/escalation.go
 1259 pkg/extwork/managedagents/adapter.go
 1385 pkg/fixqueue/fixqueue.go
-1372 pkg/fleetreport/fleetreport.go
+1192 pkg/fleetreport/fleetreport.go
 1380 pkg/fleetreport/runtime.go
 1710 pkg/fleetreport/slogfeed/slogfeed.go
 1338 pkg/gfi/gfi.go

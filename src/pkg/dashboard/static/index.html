@@ -31458,7 +31458,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
       if (!reasons.length) return '';
       if (item.kind === 'issue' && item.end_user_issue === true && reasons.every(r => r === 'end_user')) return '';
-      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
+      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label', unblocks: 'a blocked item waits for it' };
       const label = 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
       return `<span class="ham-badge ham-badge-priority" title="${esc(label)}" aria-label="${esc(label)}">priority</span>`;
     }
@@ -118051,7 +118051,7 @@ function burnAreaChart() {
       return '<div class="twf-run-form"><h4>Retry with modified inputs</h4>' +
         '<p class="text-muted fs-sm">Resumes this run as a new linked run with the inputs below, prefilled from this attempt. Steps that already succeeded and did not use a changed input keep their results; the rest run again. This run and its attempts stay unchanged.</p>' +
         inputs +
-        `<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResumeWithParams" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" ${_twf.busy ? 'disabled' : ''}>Resume with these inputs</button></div></div>`;
+        `<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResumeWithParams" data-arg0="${esc(r.id)}" ${_twf.busy ? 'disabled' : ''}>Resume with these inputs</button></div></div>`;
     }
 
     async function twfResumeWithParams(id) {
@@ -118096,7 +118096,7 @@ function burnAreaChart() {
         const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary>${resultJson ? `<pre>${esc(resultJson)}</pre>` : `<pre>${esc(s.result)}</pre>`}</details>` : '';
         const prompt = sp.prompt ? `<details class="twf-prompt"><summary>prompt template</summary><pre>${esc(sp.prompt)}</pre><p class="text-muted fs-xs">The rendered, redacted input of each attempt is under its Kick log.</p></details>` : '';
         const failed = s.status === 'failed' ? twfFailureText(s) : '';
-        const failure = s.status === 'failed' ? `<div class="twf-failure" role="alert"><strong>Failed</strong>${failed ? ': ' + esc(failed) : ''}${canRun && !active && resumable ? ` <button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}">Resume</button>` : ''}</div>` : '';
+        const failure = s.status === 'failed' ? `<div class="twf-failure" role="alert"><strong>Failed</strong>${failed ? ': ' + esc(failed) : ''}${canRun && !active && resumable ? ` <button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-arg0="${esc(r.id)}">Resume</button>` : ''}</div>` : '';
         const badges = (s.reused ? ' <span class="text-muted fs-xs">reused</span>' : '') + (sp.run === 'always' ? ' <span class="text-muted fs-xs">always runs</span>' : '') + (sp.wait === 'callback' ? ' <span class="text-muted fs-xs">waits for callback</span>' : '');
         return `<div class="twf-node twf-node-${esc(s.status)}" id="twf-step-${esc(sp.id)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong>${badges} ${twfState(s.status)}</div>${deps}${s.reason && s.status !== 'failed' ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${failure}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${prompt}${result}${approve}</div>`;
       }).join('') + '</div>').join('');
@@ -118109,7 +118109,7 @@ function burnAreaChart() {
         `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd>${resumedFrom ? `<dt>Resumed from</dt><dd><a href="#" data-action="twfOpenRun" data-arg0="${esc(resumedFrom)}" data-prevent="1">${esc(resumedFrom)}</a></dd>` : ''}</dl>` +
         `<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRun" data-arg0="${esc(r.id)}">Refresh</button>` +
         (canRun && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
-        (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
+        (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
         (canRun && !active ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
         twfRenderRetryForm(owner, r) +
         twfGraphHtml(specSteps, state) + `<div class="twf-dag">${cols}</div></div>`;

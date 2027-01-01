@@ -927,6 +927,7 @@ the rest. The hive has one definition of such a **priority item**
 | `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
 | `end_user` | The issue was opened by a person the Customers store tags `end-user`. An issue carries it, and so does a pull request that closes such an issue (see the paragraph below the table). |
 | `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+| `unblocks` | An open item is blocked and waits for this one ([#29179](https://github.com/hivecommons/hive/issues/29179)), whatever repository of the hive it is in. A blocked item that is on hold marks nothing. |
 
 A pull request also takes the reasons of the open issues it closes
 ([#26447](https://github.com/hivecommons/hive/issues/26447)). A
@@ -937,7 +938,7 @@ keeps its name, so a pull request that closes an end-user's issue carries
 `end_user`. The hive works this out on every stage-tracker build, so a mark an
 issue gains or loses reaches its pull request with the next build. There is no
 separate switch: it follows `hub.priority_items` and the switch of each
-signal.
+signal. `unblocks` has no switch of its own either.
 
 One more reason, `offer_past_limit` (`PriorityReasonOfferPastLimit` in the same
 file), is internal to the lanes and does not follow `hub.priority_items`: an
@@ -2185,10 +2186,13 @@ a scanner: the lane admitted this hive's owners' PRs at
 works one PR at a time. With `contribute.hive_authored_rework` on (the
 default) the lane also lists a hive-authored PR at `stage/070-fixing` or
 `stage/072-returned-to-contributor` as a `rework_author_owned` row with
-`hive_authored: true`, so both hand-out paths carry it: a lane worker claims it
-on the REST endpoint and an idle relay is handed it as a `fix-pr` task. Who
-opened the PR does not decide who may rework it. Any contributor's scanner
-that holds the role (and the grant, for a Clanker) may take it; neither
+`hive_authored: true`, and, in detailed mode, the hive's own draft that
+nothing has moved for `hub.pr_wait_own_draft_idle` as one with
+`finish_draft: true` (it carries no stage of its own; the simple workflow's
+lane offers the same draft), so both hand-out paths carry it: a lane worker
+claims it on the REST endpoint and an idle relay is handed it as a `fix-pr`
+task. Who opened the PR does not decide who may rework it. Any contributor's
+scanner that holds the role (and the grant, for a Clanker) may take it; neither
 `contribute.rework_takeover` nor the author's first refusal applies to a
 hive-authored row, since there is no author relay to keep it for.
 
@@ -2203,17 +2207,25 @@ hive-authored row, since there is no author relay to keep it for.
   reason recorded on a commit the PR has since replaced is not offered: the
   author pushed past it, so it waits on the reviewer to look again, not on a
   worker ([#26470](https://github.com/hivecommons/hive/issues/26470)). A row
-  with none of these is not rework.
+  with none of these is not rework, with one exception: the hive's own draft,
+  once nothing has moved it for `hub.pr_wait_own_draft_idle`, is offered with
+  the finish-draft job in its title — finish it and mark it ready, or close it
+  naming the merged pull request that already did its work
+  ([#29304](https://github.com/hivecommons/hive/issues/29304)). It needs no
+  defect, only the idle wait.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
-  `blocked`, a draft).
+  `blocked`). Every other draft — a person's, an owner's or a contributor's —
+  stays with its author or the takeover clock; only the hive's own is offered.
 - **A pushed head follows its CI.** The row's `push` stays `pushed` until the
   head changes, so it does not mean checks are running. While they run the row
   is withheld as in CI. Once they have all finished (Prow's `tide` status is a
   merge gate, not a check) the row is offered when the pushed head is red, has
   changes requested on it, or was returned to rework after the push; otherwise
   it is withheld as waiting for the hive's review
-  ([#26558](https://github.com/hivecommons/hive/issues/26558)).
+  ([#26558](https://github.com/hivecommons/hive/issues/26558)) — except the
+  hive's own draft, which nobody reviews: its green head is not withheld for
+  review but offered through the finish-draft exception above.
 - **What is withheld, by name.** A row something else has in hand stays in the
   lane's `withheld` list as `in_flight` with the reason in `detail`: checks
   still running on the head, an operator hold, a rebase attempt a delivered
@@ -2243,7 +2255,7 @@ hive-authored row, since there is no author relay to keep it for.
   later listings move the row to `withheld` instead of offering it again. A
   relay that cannot push counts the row under `rework_cannot_push`.
 - **Order.** The operator's pin, then [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
-  a high-priority label), then age, with pull requests outside merge trains
+  a high-priority label, an item a blocked item waits for), then age, with pull requests outside merge trains
   offered before train members (see the Merge trains bullet below). Inside
   one priority class, rework whose only problem is its base (a conflict or
   `needs-rebase`, no red check, no changes requested; `base_only: true` on

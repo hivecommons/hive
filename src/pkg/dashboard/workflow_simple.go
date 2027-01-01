@@ -287,6 +287,24 @@ func simpleTurnsSpent(rec stagelabels.Record, head string) bool {
 	return rq.PushChecked && rq.Count >= config.SimpleWorkflowMaxUnmovedTurns && (head == "" || strings.EqualFold(rq.Head, head))
 }
 
+// laneClaimBooksSimpleTurn reports whether a granted REST lane hand-out books
+// the simple-lane turn (and its fix attempt) for repo#number. The simple
+// workflow always books. Detailed mode books only a rework hand-out of a pull
+// request without a stage record - the hive's own stale draft on the rework
+// lane - so a REST claim restarts its idle clock and counts toward the round
+// cap, exactly like the relay hand-out does (hivecommons/hive#29304).
+func (s *Server) laneClaimBooksSimpleTurn(repo string, number int, reworkRotated bool) bool {
+	if s.simpleWorkflow() {
+		return true
+	}
+	if !reworkRotated || s.laneItemIsActionableIssue(repo, number) {
+		return false
+	}
+	// A draft has no stage record to count its turns on.
+	_, hasRec := s.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	return !hasRec
+}
+
 // simpleLaneClaimed books the turn a REST lane claim starts.
 func (s *Server) simpleLaneClaimed(ctx context.Context, repo string, number int, now time.Time) {
 	if s.contributeHub == nil {

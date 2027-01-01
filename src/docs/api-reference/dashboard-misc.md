@@ -431,7 +431,7 @@ Reads the hive's own records and the last answer of each tool, and makes no GitH
 Stage Tracker: every open issue and pull request of the watched repos for the Hive activity monitor — actionable, held, claimed, in-progress, covered-by-PR,
 filtered (`needs-*`), draft and exempt-labelled items alike, each with `stage`, `stage_since`, `labels`, `created_at`, `author_kind`, `modifiers`, `priority_reasons` on a priority item (`starred` by a user whose role counts under `hub.priority_items.star_roles`,
 not necessarily the viewer;
-`end_user`; `high_priority`), the same reasons the role-work lanes order by, `private` (`true` on a row whose repository is outside the hive's public set — `HIVE_PUBLIC_REPOS` plus a public hive's own project repos, the same set the hub activity digest trusts;
+`end_user`; `high_priority`; `unblocks`, a blocked item waits for it), the same reasons the role-work lanes order by, `private` (`true` on a row whose repository is outside the hive's public set — `HIVE_PUBLIC_REPOS` plus a public hive's own project repos, the same set the hub activity digest trusts;
 mirrored onto the row's `linked_prs[]` and linked-issue entries — so a client knows which of the row's words belong to a private repository, [#28749](https://github.com/hivecommons/hive/issues/28749)),
 (issues) `withheld` `{reason, filtered, short, pill, detail}` on an issue the admission ladder (contribute_offerability.go) refuses for every contributor right now — a live claim,
 a covering PR, a tracker, a cooldown, a repository-level refusal — while the row's stage still reads as workable;

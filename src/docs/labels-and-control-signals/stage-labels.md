@@ -497,7 +497,7 @@ used to admit the PR:
 | Lane reason (examples) | Stage |
 |---|---|
 | merged / `closed` / `gone` | terminal: every hive-owned label removed, timing forgotten |
-| `draft` | no stage (stale stage removed). In the simple workflow, a contributor's draft that nothing moved for the adoption wait reads `072` with reason `draft-idle` and is adopted in the same pass ([#27329](https://github.com/hivecommons/hive/issues/27329)) |
+| `draft` | no stage (stale stage removed). In either workflow, a contributor's draft that nothing moved for the adoption wait reads `072` with reason `draft-idle` and is adopted in the same pass when draft takeover is enabled. It requires `hub.pr_wait_own_draft_idle` to be on and, in detailed mode, `contribute.hive_authored_rework` to be enabled ([#27329](https://github.com/hivecommons/hive/issues/27329)) |
 | `contributor-lane:no-verdict`, `review-gate:no-review-bundle`, `review-gate:awaiting-review-approval`, CI pending with no verdict | `050-review-pending` |
 | CI pending, verdict approve | `060-reviewed` |
 | CI green, verdict approve, no modifier, yet the lane stopped on a reason no stage claims or tripped on a transient error (`review-state-check`, `linked-issue-check`, a failed native merge-queue read `native-merge-queue-read` when the last good queue read did not park the head on the queue's answer, …) | `080-awaiting-merge-admission` (weak opinion: any lane's definite stage wins) |

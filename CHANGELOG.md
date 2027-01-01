@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.5)
+
+### Fixed
+
+- Keep the visibility-only `agent busy with no deliverable kick visibility condition` warning out of `unclassified_error_repeated` fleet self-reports so pre-restart busy-no-activity episodes across agents do not file duplicate unclassified issues while post-restart failures continue to report under `kick_failed_repeatedly` ([#29339](https://github.com/hivecommons/hive/issues/29339)).
+
+## 2027-01-01 (v6.529.4)
+
+### Fixed
+
+- Show the TaskWorkflow Resume and Resume-with-modified-inputs buttons on failed and cancelled runs at the default Beginner view level alongside Re-run, instead of hiding them under `data-ux-tier="intermediate"` ([hivecommons/hive#29338](https://github.com/hivecommons/hive/issues/29338)).
+
+## 2027-01-01 (v6.529.3)
+
+### Fixed
+
+- Path ignore lists no longer let a character class cross a directory boundary: `[^...]` classes and classes naming `/` (such as `[x/]` or `[.-0]`) now never match the separator, like `[!...]` already did, and a `**` not followed by `/` is translated once instead of leaving a stray `[^/]*` ([#29327](https://github.com/hivecommons/hive/issues/29327)).
+
+### Security
+
+- Deny heuristic credential shapes (`api-key`, `bearer-token`, `basic-auth`) in agent-written GitHub prose bodies at the egress proxy while preserving placeholder and named fixture exemptions (#29244)
+
+## 2027-01-01 (v6.529.2)
+
+### Changed
+
+- A blocked issue no longer only waits: the issue or pull request it waits for is handed to workers before other work, a wait for an outside event is looked at again at least every three days (`hub.blocked_recheck`) with a request to gather the evidence, and a row whose blocker is on hold says so ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
+## 2027-01-01 (v6.529.1)
+
+### Changed
+
+- The activity monitor shows which workflow assumptions a repository’s forge cannot supply, with the workflow’s fallback when one is documented ([#28657](https://github.com/hivecommons/hive/issues/28657)).
+
 ## 2027-01-01 (v6.529.0)
 
 ### Added

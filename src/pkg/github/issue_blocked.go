@@ -1626,7 +1626,7 @@ func (c *Client) postUnblockedNote(ctx context.Context, repo string, number int,
 // blockedDeadlineNote is the note posted when a recheck-after deadline
 // lifts the block.
 func blockedDeadlineNote(deadline string) string {
-	return blockedUnblockedMarker + "\nUnblocked: deadline " + deadline + " passed; re-triaging."
+	return blockedUnblockedMarker + "\nUnblocked: deadline " + deadline + " passed; re-triaging. " + blockedRecheckAsk
 }
 
 // blockedSweepScan is what one comment read tells the sweep about an issue.
@@ -1724,7 +1724,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 				}
 			}
 			if !scan.ok && !scan.owner {
-				scan.outsideReason, scan.outsideRecheck, scan.outside = ParseBlockedOutsideEventMarker(body)
+				scan.outsideReason, scan.outsideRecheck, scan.outside = c.outsideEventWait(comments, i)
 			}
 		}
 		if passed != "" && strings.Contains(body, blockedUnblockedMarker) && strings.Contains(body, passed) {
