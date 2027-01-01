@@ -16,7 +16,7 @@ import (
 // path (assignment, heartbeat refresh, resume) resolves through, so all
 // three advertise credentials scoped the same way for one task. It names the
 // PRIMARY target: hub.contribute_token_repo_scope may widen the mint around
-// it (ContributeWSHub.scopedTokenRepoNames), but the primary is what the
+// it (ContributeWSHub.scopedTokenRepoNamesUnder), but the primary is what the
 // credential fences on and what the task(=default) mode mints for alone.
 func (t *WSTaskAssign) taskCredentialTarget() (repo, forge string) {
 	if t == nil {
@@ -77,9 +77,8 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 	return out
 }
 
-// scopedTokenRepoNames resolves the bare repository names a task credential is
-// minted for, under the LIVE hub.contribute_token_repo_scope — the mode an
-// assignment is minted under and pinned with (see scopedTokenRepoNamesUnder):
+// scopedTokenRepoNamesUnder resolves the bare repository names a task
+// credential is minted for, under one explicit mode:
 //
 //   - task (default, C4): [primary] alone.
 //   - task_and_fix_repo: primary plus every non-empty extra (the issue's
@@ -91,11 +90,7 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 //
 // The result is never empty when primary names a repository, so a widened mode
 // can never degrade to the installation-wide token.
-func (h *ContributeWSHub) scopedTokenRepoNames(primary string, extras ...string) []string {
-	return h.scopedTokenRepoNamesUnder(h.tokenRepoScopeMode(), primary, extras...)
-}
-
-// scopedTokenRepoNamesUnder is scopedTokenRepoNames under one explicit mode.
+//
 // mode is the ASSIGNMENT-TIME scope mode the credential was pinned to: ""
 // reads the live config (the assignment mint, where pin and config agree). The
 // heartbeat refresh and the resume path pass the mode recorded on the
@@ -136,7 +131,7 @@ func (h *ContributeWSHub) scopedTokenRepoNamesUnder(mode, primary string, extras
 	}
 }
 
-// taskTokenRepoNames is scopedTokenRepoNames for a task's assignment: the
+// taskTokenRepoNames is scopedTokenRepoNamesUnder for a task's assignment: the
 // credential target plus, under task_and_fix_repo, the issue's own repository
 // when the credential targets a declared fix repository, resolved under the
 // mode the assignment PINNED (TokenRepoScope; the live config when the

@@ -1016,6 +1016,9 @@ func TestMaybeRefreshToken_TokenRepoScopeTaskAndFixRepo(t *testing.T) {
 func TestSelectTask_PinsTokenRepoScopeOnAssignmentAndLease(t *testing.T) {
 	hub, s := covK2Hub(t)
 	fixRepoTestConfig(s)
+	// Without a status snapshot selectTask cannot see the queue and answers
+	// task_unavailable/hub_not_ready before the scope mode is ever read.
+	fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
 	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeTaskAndFixRepo
 	auth, asked := recordingAppAuth(t)
 	s.deps.GHAppAuth = auth

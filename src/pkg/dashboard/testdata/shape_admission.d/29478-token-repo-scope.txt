@@ -7,7 +7,7 @@ heartbeat refresh, resume, standby dispatch) resolves through
 on taskLease), the scope-mode reader over the hub config the server already
 holds (tokenRepoScopeMode), the repository-name resolvers around it
 (managedTokenRepoNames over contributeEligibleRepositories,
-scopedTokenRepoNames, taskTokenRepoNames), the standby queue row's
+scopedTokenRepoNamesUnder, taskTokenRepoNames), the standby queue row's
 credential-target resolution (standbyItemCredentialTarget), and the lease
 setters that persist what a resume must re-mint (setLeaseFixTarget,
 setLeaseTokenScopeMode). It owns no Server state and adds no Server method,
