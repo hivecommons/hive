@@ -1,1 +1,1 @@
-- Persist Nous durable state through the shared atomic writer so concurrent writes and crash recovery cannot leave truncated files (https://github.com/hivecommons/hive/issues/29401).
+- Persist Nous durable state through the shared atomic writer so concurrent writes and crash recovery cannot leave truncated files. Spoke backups exclude the writer’s temporary files (https://github.com/hivecommons/hive/issues/29401).
