@@ -18,8 +18,8 @@ const (
 	foragerLaunchKey              = "dashboard.forager_launch"
 	foragerLaunchField            = "forager_launch"
 	// foragerLaunchReleaseLimit is the limit every surface of the setting
-	// states, as the maintainer asked on #28307.
-	foragerLaunchReleaseLimit = "Do not turn it on yet: Forager's install command downloads only from a full Forager release, and the only release so far, v0.1.0-rc1, is a pre-release without the forager-web program, so the install command the section shows cannot install anything until a full Forager release with forager-web is out."
+	// states, as the maintainer asked on #28307. Cutover: #29325.
+	foragerLaunchReleaseLimit = "Keep it off until a full Forager release with forager-web is published. Forager pre-releases now carry forager-web, but the installer skips pre-releases."
 )
 
 func foragerLaunchWriteOps() []WriteOp { return []WriteOp{foragerLaunchOp{}} }
