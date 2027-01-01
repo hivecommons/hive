@@ -199,7 +199,11 @@ func TestPartialRemainderRefusals(t *testing.T) {
 		{name: "detailed workflow, with a direction", labels: []string{partial}, detailed: true, direction: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, store := ownerDirectionLaneServer(t, remainderRow(5, tc.labels...))
+			row := remainderRow(5, tc.labels...)
+			if tc.direction {
+				row["unpark_decision"] = "finish the remaining work"
+			}
+			s, store := ownerDirectionLaneServer(t, row)
 			simpleMode(s, !tc.detailed)
 			s.deps.IssueChurn = tc.churn
 			if tc.direction {

@@ -941,6 +941,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandQueued, code, reason)
 	case contributorAdmissionReasonOwnerGrace:
 		return cardBand(cardBandQueued, code, "An owner or maintainer filed it moments ago and gets the first claim.")
+	case withheldReasonClosePermission:
+		return cardBand(cardBandQueued, code, "It is waiting for a worker with verified permission to close issues in this repository.")
 	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
 		return cardBand(cardBandWorking, code, "Someone is already on it.")
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:

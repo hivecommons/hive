@@ -270,6 +270,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonNeedsHuman:                    cardBandReview,
 		withheldReasonMetaTracker:                   cardBandNotWork,
 		withheldReasonPartiallyAddressed:            cardBandDecide,
+		withheldReasonClosePermission:               cardBandQueued,
 		filterRoleMismatch:                          cardBandNotWork,
 		withheldReasonSettledAfterPush:              cardBandWorking,
 		withheldReasonClosedRow:                     cardBandNotWork,

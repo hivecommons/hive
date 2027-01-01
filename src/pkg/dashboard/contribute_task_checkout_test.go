@@ -218,6 +218,7 @@ func TestIssueRequiresCloseCapability(t *testing.T) {
 		{name: "likely done", labels: []string{ghpkg.LikelyDoneLabel}, want: true},
 		{name: "explicit close", direction: "Close this issue as completed", want: true},
 		{name: "close checklist", direction: "close the checklist", want: true},
+		{name: "work direction supersedes close label", labels: []string{ghpkg.VerifyCloseLabel}, direction: "finish the remaining work", want: false},
 		{name: "work remains", direction: "Do not close this issue; work remains", want: false},
 		{name: "ordinary work", labels: []string{"bug"}, direction: "add a regression test", want: false},
 	} {
