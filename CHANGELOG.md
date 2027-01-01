@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.6)
+
+### Security
+
+- security: pin the hub API docs Redoc bundle and gate every pin copy (#29384)
+
 ## 2027-01-01 (v6.530.5)
 
 ### Fixed
