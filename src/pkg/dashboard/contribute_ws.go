@@ -7047,9 +7047,6 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
 				}
 			}
-			// A worker's blocked verdict that names nothing the hive can check
-			// is refused so the item stays workable (hivecommons/hive#29179).
-			verdict, blockedRefused := h.refuseUncheckableBlockedVerdict(verdict, verdictReason, completedTask, s.contributor.profile.GitHubUsername, msg.TaskID)
 			// "Nothing left to do" whose reason is that the worker's claim,
 			// push or pull request failed says nothing about the issue: book
 			// the idle it is, never an offer to close (hivecommons/hive#27695).
@@ -7311,8 +7308,6 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				if _, alreadyDone := alreadyDoneVerdictRefs("", 0, verdictReason, msg.VerdictReasonKind, msg.Evidence); alreadyDone {
 					runRec.VerdictDisposition = verdictDispositionAlreadyDoneUnverified
 				}
-			} else if blockedRefused {
-				runRec.VerdictDisposition = verdictDispositionBlockedRefused
 			}
 			if completedTask != nil {
 				runRec.Repo = completedTask.Repo

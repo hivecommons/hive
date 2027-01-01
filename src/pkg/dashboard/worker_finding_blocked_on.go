@@ -8,9 +8,7 @@ import (
 	"strings"
 	"time"
 
-	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
-	"github.com/hivecommons/hive/pkg/gfi"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -111,10 +109,6 @@ var (
 	// settings/configuration that only an owner can change.
 	// Keep in sync with OWNER_SETTINGS_REASON_RE in bin/contributor-relay.js.
 	blockedOwnerSettingsRE = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b`)
-	// blockedOutsideOrDatedRE matches prose naming an outside event, recheck
-	// date, or missing artifact that the hive can track or re-check.
-	// Keep in sync with OUTSIDE_EVENT_REASON_RE in bin/contributor-relay.js.
-	blockedOutsideOrDatedRE = regexp.MustCompile(`(?i)\b(?:upstream|release[sd]?|publish(?:es|ed|ing)?|recheck|until\s+\d{4}-\d{2}-\d{2}|artifact=)\b`)
 )
 
 // isPersonBlockedReason reports whether reason describes a block waiting on a
@@ -132,55 +126,6 @@ func isPersonBlockedReason(reason string) bool {
 		return false
 	}
 	return decisionpolicy.IsOwnerAction(reason) || blockedOnPersonRE.MatchString(reason) || blockedOwnerSettingsRE.MatchString(reason)
-}
-
-// isOutsideOrDatedBlockedReason reports whether reason carries or names an
-// outside-event marker, artifact marker, recheck deadline, or outside/dated
-// wait condition.
-func isOutsideOrDatedBlockedReason(reason string) bool {
-	if _, _, ok := ghpkg.ParseBlockedOutsideEventMarker(reason); ok {
-		return true
-	}
-	if _, ok := ghpkg.ParseBlockedArtifactMarker(reason); ok {
-		return true
-	}
-	if _, ok := gfi.ParseRecheckAfter(reason); ok {
-		return true
-	}
-	return blockedOutsideOrDatedRE.MatchString(reason)
-}
-
-// isHiveStepBlockedReason reports whether reason names one of the hive's own
-// automatic steps that the blocked sweep can execute itself.
-func isHiveStepBlockedReason(reason string) bool {
-	if _, ok := itemblocker.HiveStepFor(reason); ok {
-		return true
-	}
-	return itemblocker.HasStepRequest(reason)
-}
-
-// isCheckableNonRefBlockedReason reports whether reason names a checkable
-// condition other than an issue or PR reference (a person/owner action, an
-// outside event or dated recheck, or a hive automatic step).
-func isCheckableNonRefBlockedReason(reason string) bool {
-	return isPersonBlockedReason(reason) || isOutsideOrDatedBlockedReason(reason) || isHiveStepBlockedReason(reason)
-}
-
-// isCheckableBlockedReport reports whether a worker's blocked reason names a
-// condition the hive can check (a blocker item reference, a person/owner
-// action, an outside event or dated recheck, or a hive step). It judges the
-// reason string alone. The relay's isCheckableBlockedReason in
-// bin/contributor-relay.js is not the same check: it builds on these
-// reason-string checks but also accepts a managed sibling repository named
-// without #N and a checkable blocked-on or recheck marker already on the
-// issue, which only the relay's labelling gate reads. Keep the shared
-// reason-string patterns (the item-reference, person, owner-settings,
-// outside-event and hive-step checks above) in sync with it.
-func isCheckableBlockedReport(reason, taskRepo string, taskNumber int) bool {
-	if _, ok := ghpkg.ParseVerdictBlocker(reason, taskRepo, taskNumber); ok {
-		return true
-	}
-	return isCheckableNonRefBlockedReason(reason)
 }
 
 // laneBlockerParkStatus describes why parkLaneIssueOnBlocker did or did not
@@ -281,41 +226,6 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	}
 	s.logger.Info("lane blocked report: issue waits for its blocker", "repo", full, "number", number, "blocker", blockerKey)
 	return blockerKey, laneBlockerParkParked
-}
-
-// recordLaneIssueBlockedOutcome books a lane worker's "blocked" report on an
-// issue: it parks the issue on the blocker the reason names when there is
-// one, and refuses the report when it names nothing the hive can check — a
-// self-reference, a closed or missing blocker — so the item stays workable
-// (hivecommons/hive#29179). A reason that names its blocker anywhere, not
-// only at the front, is judged by the same check the websocket and relay
-// paths judge theirs by (isCheckableBlockedReport), so a worker using the
-// `blocked <why>` release form is not refused for naming the blocker
-// mid-sentence. A refused report is booked as an idle turn, exactly as the
-// lane books a worker's own failure to finish (hivecommons/hive#27695): no
-// no-work verdict is recorded — the item stays workable — but the reporting
-// worker is kept off it for the reclaim cooldown and the turn counts, so a
-// worker that keeps the phrasing does not burn a turn every re-offer
-// (hivecommons/hive#2492, #2557). It returns the booking the caller hands
-// back to the worker.
-func recordLaneIssueBlockedOutcome(s *Server, repo string, number int, login, reason string) map[string]any {
-	blocker, status := s.parkLaneIssueOnBlocker(repo, number, reason)
-	defer s.laneSnapshots().invalidate()
-	if (status == laneBlockerParkRefused && !isPersonBlockedReason(reason)) ||
-		(status == laneBlockerParkNotRef && !isCheckableBlockedReport(reason, repo, number)) {
-		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
-		return map[string]any{
-			"outcome":  completionVerdictBlocked,
-			"withheld": false,
-			"refused":  true,
-			"reason":   blockedReportRefusedReason,
-		}
-	}
-	s.contributeHub.markTaskCompletedVerdict(repo, number, "", completionVerdictBlocked, login, reason)
-	if blocker != "" {
-		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
-	}
-	return map[string]any{"outcome": completionVerdictBlocked, "withheld": true}
 }
 
 // recordLaneIssueBlockedOutcome books a lane worker's "blocked" report on an

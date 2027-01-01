@@ -244,11 +244,12 @@ func TestALaneRefusedBlockerThatNamesAnOwnerActionKeepsOwnerRouting(t *testing.T
 }
 
 // The documented `blocked <why>` release form lets the why name the blocker
-// anywhere in the sentence. The lane path judges such a reason with the same
-// check the websocket and relay paths use (isCheckableBlockedReport), so a
-// blocker named mid-sentence is not refused with "name an open issue or pull
+// anywhere in the sentence. A blocker named mid-sentence is checkable (the
+// nothing-checkable refusal only takes a reason that names no item, person,
+// event or ask at all), so it is not refused with "name an open issue or pull
 // request…" the report already names: it is booked like any checkable report
-// that parks nothing, and the owner is asked.
+// that parks nothing — only a reference at the front parks — and the owner is
+// asked.
 func TestALaneReportNamingItsBlockerMidSentenceIsNotRefused(t *testing.T) {
 	s, forge, it := blockedOnServer(t)
 	reason := "still waiting for myorg/repo1#8 to merge"

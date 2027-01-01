@@ -36,9 +36,6 @@ const (
 	// the cited fix merged, so the already-done claim was rejected
 	// (contribute_verdict_check_run.go, hivecommons/hive#23245).
 	verdictDispositionAlreadyDoneCheckFailed = "already-done-check-failed"
-	// A blocked verdict that named nothing the hive can check was refused
-	// and left the item workable (hivecommons/hive#29179).
-	verdictDispositionBlockedRefused = "blocked-refused"
 )
 
 var (

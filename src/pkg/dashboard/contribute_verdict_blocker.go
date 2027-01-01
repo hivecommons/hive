@@ -156,21 +156,6 @@ func (h *ContributeWSHub) clearRefusedBlockedVerdict(key string, recordedAt time
 	}
 }
 
-// refuseUncheckableBlockedVerdict downgrades a worker's blocked verdict that
-// names nothing the hive can check to an idle booking, so the item stays
-// workable (hivecommons/hive#29179). It returns the verdict to book and
-// whether it refused the report; the caller marks the refusal on the run.
-func (h *ContributeWSHub) refuseUncheckableBlockedVerdict(verdict, reason string, task *WSTaskAssign, username, taskID string) (string, bool) {
-	if verdict != completionVerdictBlocked || task == nil || isCheckableBlockedReport(reason, task.Repo, task.Number) {
-		return verdict, false
-	}
-	h.logger.Warn("[contribute-ws] blocked verdict refused: names nothing the hive can check",
-		"username", username,
-		"task", taskID,
-		"verdict_reason", reason)
-	return completionVerdictIdle, true
-}
-
 // noteRecordedBlocker is the re-delivered verdict's path. The cache outlives
 // the blocker it recorded, so the blocker is read once more before the report
 // waits on it again — a blocker that closed since must not hold the row back
