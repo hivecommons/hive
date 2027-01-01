@@ -60,6 +60,7 @@ console.log(JSON.stringify(mount.innerHTML));
 		{"the numbers line", `<div class="effective-sub">good numbers</div>`},
 		{"the full sentence in the hover text", "title=\"c1\nGood sentence.\ngood data\""},
 		{"the old reason of a row without a short reason", `<div class="effective-sub">old hive line</div>`},
+		{"the per-model bar note", "Each model has its own bar, set by the other models' results in the repos it worked in. To be Good, its whole score range must be above its bar. Bars differ between models, so don't use them to rank models."},
 	} {
 		if !strings.Contains(html, want.text) {
 			t.Errorf("Operations verdict rows do not show %s", want.name)

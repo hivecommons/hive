@@ -28,10 +28,10 @@ func TestPRModelVerdictWhyCarriesTheScoreLine(t *testing.T) {
 	if want := fmt.Sprintf("Score %.3f–%.3f", big.ScoreInterval[0], big.ScoreInterval[1]); big.ScoreText != want {
 		t.Errorf("big-model score_text = %q, want %q", big.ScoreText, want)
 	}
-	if want := fmt.Sprintf("all of it must be above %.3f to be Good (the cautious score of the other models in the same repos)", low); big.GoodNeeds != want {
+	if want := fmt.Sprintf("this model's bar for Good: %.3f (based on how the other models did in the repos it worked in)", low); big.GoodNeeds != want {
 		t.Errorf("big-model good_needs = %q, want %q", big.GoodNeeds, want)
 	}
-	if w := breadthRow(t, pooled, "big-model").VerdictWhy; !strings.HasSuffix(w.GoodNeeds, "(the cautious score of the other models in this hive)") {
+	if w := breadthRow(t, pooled, "big-model").VerdictWhy; !strings.HasSuffix(w.GoodNeeds, "(based on how the other models did in this hive)") {
 		t.Errorf("pooled good_needs = %q, want it to name this hive", w.GoodNeeds)
 	}
 

@@ -99,7 +99,7 @@ func prModelVerdictScoreLine(low, high, goodAbove float64, where string) (score,
 		return "Score " + prModelSummaryRange(low, high), ""
 	}
 	return fmt.Sprintf("Score %.*f–%.*f", digits, low, digits, high),
-		fmt.Sprintf("all of it must be above %.*f to be Good (the cautious score of the other models in %s)", digits, goodAbove, where)
+		fmt.Sprintf("this model's bar for Good: %.*f (based on how the other models did in %s)", digits, goodAbove, where)
 }
 
 // prModelVerdictWhyFor explains one row's verdict.
@@ -133,7 +133,7 @@ func prModelVerdictWhyFor(in prModelVerdictWhyInput) governorPRModelVerdictWhy {
 	w.BaselineInterval = []float64{in.baseLow, in.baseHigh}
 	scope, where := "this hive", "this hive"
 	if in.repoBaseline {
-		scope, where = "its repos", "the same repos"
+		scope, where = "its repos", "the repos it worked in"
 	}
 	w.GoodAbove = in.goodAbove
 	w.ScoreText, w.GoodNeeds = prModelVerdictScoreLine(in.low, in.high, in.goodAbove, where)
