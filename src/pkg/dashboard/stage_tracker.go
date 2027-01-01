@@ -209,15 +209,9 @@ type StageTrackerMerged struct {
 	Repo     string    `json:"repo"`
 	Number   int       `json:"number"`
 	MergedAt time.Time `json:"merged_at"`
-	// MergedBy is MergedByHive when the hive performed the merge, else the
-	// merger's GitHub login; "" when not (yet) known. The SPA's merge
-	// toast reads it ("merged by 🐝 hive" / "merged by @login").
-	MergedBy string `json:"merged_by,omitempty"`
-	// PostMerge is the followed post-merge pipeline status of the merged
-	// pull request (stage_tracker_postmerge.go, hivecommons/hive#28725):
-	// what the bound workflows' post-merge runs say about it while the
-	// hive keeps looking. Absent when the repository's model declares no
-	// post-merge pipelines or the follow has not read it yet.
+	// MergedBy is MergedByHive when the hive performed the merge, else the merger's login.
+	// It powers the SPA's merge toast and is empty until known.
+	MergedBy  string                 `json:"merged_by,omitempty"`
 	PostMerge *StageTrackerPostMerge `json:"post_merge,omitempty"`
 }
 
