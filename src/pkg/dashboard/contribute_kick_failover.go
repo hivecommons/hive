@@ -1,0 +1,135 @@
+package dashboard
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	standbypkg "github.com/hivecommons/hive/pkg/standby"
+)
+
+// Kick failover (hivecommons/hive#29406): the work behind a withheld or
+// undeliverable kick is offered to standby clankers of the lane's role.
+//
+// #29295's failover and #29386's parity route a lane's ITEM-shaped work — the
+// admission queue's rows — to standby clankers. A lane whose work is
+// KICK-shaped (a rendered turn with a work list, like the scanner's cadence
+// kick over the actionable band) has no queue rows to hand: when its kick is
+// withheld by the per-agent provider quota hold, or its delivery to a down
+// native agent fails, the work died with the kick while clankers of the role
+// sat connected and idle (the 2027-01-01 scanner stall: 8 restarts in 24h,
+// "provider quota exhausted: withholding agent kicks" withheld:["scanner"],
+// and "no dispatchable standby item in lane \"scanner\"" every cycle while 30
+// scanner-role clankers idled).
+//
+// This is the smallest closing of that gap. The kick's own issue refs ARE the
+// work list, and the admission queue already carries those issues as
+// contributor-workable rows, so the offer matches the refs against the queue
+// and dispatches the first honestly dispatchable one through the SAME tail
+// DispatchStandby uses (dispatchStandbyItem): mode ceiling, repo visibility,
+// item tiers, qualification, floors, caps, suspension, one-issue-one-worker
+// and hold-gated completion. One item per offer, like the standby
+// auto-dispatch's own pacing — the next cycle offers the next one. A lane
+// that did not opt in keeps today's behavior, the kick dying with the
+// withhold.
+
+// errKickFailoverNotConfigured is the quiet refusal: a lane without the
+// switch keeps today's behavior, exactly as AutoDispatchStandby silently
+// skips a lane whose standby block did not opt in. Matched with errors.Is at
+// the logging boundary so a hive that never opted in sees no per-cycle noise.
+var errKickFailoverNotConfigured = errors.New("kick failover is not configured for this lane")
+
+// OfferWithheldKickWork is the governor cycle's entry point: the work behind
+// one withheld or undeliverable kick, offered to standby clankers of the
+// lane's role. agent is the kick's target (the lane's own name), refs its
+// issue refs, and reason names why the kick itself did not reach the native
+// agent — it rides along to the logs so an operator can tell a quota
+// withhold from a delivery failure. A lane without the switch is silent;
+// every other refusal is logged so "no work behind the kick" is
+// distinguishable from "no clanker of the role" from a dispatch that
+// happened.
+func (s *Server) OfferWithheldKickWork(agent string, refs []string, reason string) {
+	if s == nil || s.contributeHub == nil {
+		return
+	}
+	_, err := s.contributeHub.OfferWithheldKick(agent, refs, reason)
+	if err == nil {
+		return
+	}
+	if errors.Is(err, errKickFailoverNotConfigured) {
+		return
+	}
+	if s.logger != nil {
+		s.logger.Info("[contribute-ws] kick failover skipped",
+			"lane", strings.TrimSpace(agent), "reason", err.Error(), "cause", reason)
+	}
+}
+
+// OfferWithheldKick offers one withheld or undeliverable governor kick's work
+// to a qualified standby contributor of the lane's role. Unlike
+// DispatchStandby it needs no paused or degraded lane: the trigger is the
+// kick's own death (withheld by the quota hold, or failed delivery to a down
+// native agent), which the governor cycle observed and passes in. Every
+// guard a paused lane's queue row passes still applies, because the dispatch
+// tail is the same one.
+func (h *ContributeWSHub) OfferWithheldKick(lane string, refs []string, reason string) (*WSMessage, error) {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return nil, fmt.Errorf("kick failover unavailable")
+	}
+	cfg := h.server.deps.Config
+	lane = strings.ToLower(strings.TrimSpace(lane))
+	if lane == "" {
+		return nil, fmt.Errorf("kick failover requires a lane")
+	}
+	agentCfg, ok := cfg.Agents[lane]
+	if !ok {
+		return nil, fmt.Errorf("%s", standbypkg.ReasonLaneUnknown)
+	}
+	if agentCfg.Standby == nil || !agentCfg.Standby.IsStandbyEnabled() {
+		return nil, fmt.Errorf("%s", standbypkg.ReasonStandbyDisabled)
+	}
+	if !agentCfg.Standby.StandbyKickFailover() {
+		return nil, errKickFailoverNotConfigured
+	}
+	item, err := h.kickFailoverItem(refs)
+	if err != nil {
+		return nil, err
+	}
+	msg, err := h.dispatchStandbyItem(cfg, lane, item)
+	if err != nil {
+		return nil, err
+	}
+	if h.logger != nil {
+		h.logger.Info("[contribute-ws] kick failover: withheld kick work offered to standby clanker",
+			"lane", lane, "task", msg.TaskID, "repo", item.Repo, "number", item.Number, "cause", reason)
+	}
+	return msg, nil
+}
+
+// kickFailoverItem resolves the first admission-queue row behind the kick's
+// refs. The queue is the ONE admission ladder's own output, so an issue
+// another worker holds, an operator-held row, or a candidate the ladder
+// withheld is never offered — the same honesty a paused lane's standby
+// dispatch gets. refs are the scheduler's worksource identity keys
+// ("owner/repo#42"), the same spelling ReadyQueueItem.identityKey returns.
+func (h *ContributeWSHub) kickFailoverItem(refs []string) (ReadyQueueItem, error) {
+	wanted := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if ref = strings.TrimSpace(ref); ref != "" {
+			wanted[ref] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return ReadyQueueItem{}, fmt.Errorf("kick carried no issue refs")
+	}
+	snap := h.admissionQueueSnapshot(readyQueueDefaultLimit, withheldNone)
+	for _, it := range snap.queue {
+		if it.Held {
+			continue
+		}
+		if wanted[it.identityKey()] {
+			return it, nil
+		}
+	}
+	return ReadyQueueItem{}, fmt.Errorf("no dispatchable standby item behind the withheld kick")
+}
