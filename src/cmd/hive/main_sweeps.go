@@ -352,26 +352,6 @@ func fixerUndeliverable(cfg config.ReviewConfig, st *crux.Process, now time.Time
 		(!st.LastTranscriptActivity.IsZero() && now.Sub(st.LastTranscriptActivity) >= st.Config.EffectiveBusyNoActivityThreshold())
 }
 
-// reviewFixerAvailability adds runtime liveness only for opted-in hives.
-func reviewFixerAvailability(cfg *config.Config, mgr crux.Runtime) func(string) bool {
-	if cfg.Review.EffectiveFixerFallbackAfterUndeliverable() == 0 {
-		return nil
-	}
-	return agentAvailability(cfg, mgr)
-}
-
-func reviewDispatchAgentBlocked(mgr crux.Runtime) func(string) bool {
-	if mgr == nil {
-		return nil
-	}
-	return func(name string) bool {
-		proc, err := mgr.GetStatusFast(name)
-		return err == nil && proc != nil &&
-			(proc.Paused || proc.State == crux.StatePaused ||
-				proc.QuotaExhausted || proc.NeedsLogin)
-	}
-}
-
 // cadenceReachable reports whether ANY governor mode gives the agent a cadence
 // that is not paused/off. An agent with no cadence entry at all is treated as
 // reachable: "nothing schedules it" is a fleet-configuration signal of its own

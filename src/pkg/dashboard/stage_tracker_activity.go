@@ -1353,21 +1353,6 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	return out
 }
 
-func trackerReviewAgentBlocked(status *StatusPayload, agent string) bool {
-	if status == nil || strings.TrimSpace(agent) == "" {
-		return false
-	}
-	for _, row := range status.Agents {
-		if !strings.EqualFold(strings.TrimSpace(row.Name), strings.TrimSpace(agent)) {
-			continue
-		}
-		return row.Paused || row.NeedsLogin || row.QuotaExhausted ||
-			strings.EqualFold(row.State, string(crux.StatePaused)) ||
-			strings.EqualFold(row.StructuredStatus, "BLOCKED")
-	}
-	return false
-}
-
 func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, now time.Time) {
 	activityCaption := it.CodeActivity != nil && it.CodeActivity.Caption != "" &&
 		(it.Caption == it.CodeActivity.Caption || strings.HasPrefix(it.Caption, it.CodeActivity.Caption+" · "))

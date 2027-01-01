@@ -4,11 +4,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/evidence"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
+
+func trackerReviewAgentBlocked(status *StatusPayload, agent string) bool {
+	if status == nil || strings.TrimSpace(agent) == "" {
+		return false
+	}
+	for _, row := range status.Agents {
+		if !strings.EqualFold(strings.TrimSpace(row.Name), strings.TrimSpace(agent)) {
+			continue
+		}
+		return row.Paused || row.NeedsLogin || row.QuotaExhausted ||
+			strings.EqualFold(row.State, string(crux.StatePaused)) ||
+			strings.EqualFold(row.StructuredStatus, "BLOCKED")
+	}
+	return false
+}
 
 // stageTrackerApplyReviewerLaneWithhold joins the review queue's farm-facing
 // admission result onto the Review track. A live native dispatch explains the

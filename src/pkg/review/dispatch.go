@@ -1921,18 +1921,6 @@ func removeRevisitStarvedForHead(items []RevisitStarvation, pr PullRequest) []Re
 	return kept
 }
 
-// effectivePendingTTL resolves PendingTTL: zero is the default, negative
-// turns expiry off.
-func (o DispatchOptions) effectivePendingTTL() time.Duration {
-	if o.PendingTTL < 0 {
-		return 0
-	}
-	if o.PendingTTL == 0 {
-		return DefaultPendingReviewTTL
-	}
-	return o.PendingTTL
-}
-
 func (o DispatchOptions) effectiveMaxRedispatch() int {
 	if o.MaxRedispatch <= 0 {
 		return DefaultMaxRedispatch
