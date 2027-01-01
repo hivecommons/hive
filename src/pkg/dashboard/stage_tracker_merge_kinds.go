@@ -127,8 +127,8 @@ func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Fac
 
 // stageTrackerSetRepoMergePolicy records who merges when the repository's
 // level or auto-merge switch keeps the merge lane from taking a ready PR.
-func (s *Server) stageTrackerSetRepoMergePolicy(it *StageTrackerItem, cfg *config.Config, repo string) {
-	it.personMerges = s.stageTrackerHumanMerges(repo)
+func stageTrackerSetRepoMergePolicy(it *StageTrackerItem, cfg *config.Config, repo string) {
+	it.personMerges = cfg != nil && !cfg.RepoAutoMergeEnabled(repo)
 	if it.personMerges {
 		level := cfg.EffectiveACMMLevelForRepo(repo)
 		if level < config.SelfMergeMinACMMLevel {

@@ -718,7 +718,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
 		}
 		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
-		s.stageTrackerSetRepoMergePolicy(&it, cfg, repoName)
+		stageTrackerSetRepoMergePolicy(&it, cfg, repoName)
 		it.laneTakesAuthor = it.laneTakesAuthor || s.mergeLaneTrustsAuthor(activityPR.Repo, pr.Author)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
