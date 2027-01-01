@@ -126,6 +126,17 @@ type Repo struct {
 	weight         float64
 }
 
+// Comparison summarizes the saved hourly readings used to judge whether
+// weighting is keeping the repositories with room moving.
+type Comparison struct {
+	From                  string  `json:"from"`
+	Until                 string  `json:"until"`
+	Hours                 int     `json:"hours"`
+	Complete              bool    `json:"complete"`
+	HeldBackMergesPerHour float64 `json:"held_back_merges_per_hour"`
+	OtherMergesPerHour    float64 `json:"other_merges_per_hour"`
+}
+
 // Answer is GET /api/producers/repo-weights.
 type Answer struct {
 	State               string `json:"state"`
@@ -136,6 +147,9 @@ type Answer struct {
 	// Settings are the ones in force.
 	Settings Settings `json:"settings"`
 	Repos    []Repo   `json:"repos"`
+	// Comparison is based on one saved reading per clock hour. It is complete
+	// after a contiguous day is on record.
+	Comparison *Comparison `json:"comparison,omitempty"`
 }
 
 // Applies reports whether producers follow the weights.

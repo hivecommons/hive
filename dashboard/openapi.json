@@ -9709,7 +9709,7 @@
           "Governor"
         ],
         "summary": "How producers are spread over the repositories",
-        "description": "The weight of every managed repository, the inputs behind it with their sources, and a one-line reason (hivecommons/hive#28991). Read by the producers' answer, the worker autoscaler and the Flow panel. Works from what the hive holds and never calls a forge. state off: the setting is off, and weights and shares are only what it would do. state learning: nothing to weigh by yet, and they are left out.",
+        "description": "The weight of every managed repository, the inputs behind it with their sources, and a one-line reason (hivecommons/hive#28991). Read by the producers' answer, the worker autoscaler and the Flow panel. Buzzsaw's learned per-repository stage durations are cached without a forge call. While weighting is on, comparison saves one reading per clock hour and compares merge rates once 24 contiguous hours are on record. state off: the setting is off, and weights and shares are only what it would do. state learning: nothing to weigh by yet, and they are left out.",
         "responses": {
           "200": {
             "description": "The weights",
@@ -9768,6 +9768,40 @@
                         "min_in_flight": {
                           "type": "integer",
                           "description": "Items below which a repository always has room."
+                        }
+                      }
+                    },
+                    "comparison": {
+                      "type": "object",
+                      "description": "The latest contiguous hourly readings. Complete after a full 24 hours; a missing hour is not a zero.",
+                      "required": [
+                        "from",
+                        "until",
+                        "hours",
+                        "complete",
+                        "held_back_merges_per_hour",
+                        "other_merges_per_hour"
+                      ],
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "hours": {
+                          "type": "integer"
+                        },
+                        "complete": {
+                          "type": "boolean"
+                        },
+                        "held_back_merges_per_hour": {
+                          "type": "number"
+                        },
+                        "other_merges_per_hour": {
+                          "type": "number"
                         }
                       }
                     },

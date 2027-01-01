@@ -108,6 +108,12 @@ type buzzsawRuntime struct {
 	lastErr     string
 	inflight    bool
 
+	repoStats          json.RawMessage
+	repoStatsFetchedAt time.Time
+	repoStatsAttemptAt time.Time
+	repoStatsLastErr   string
+	repoStatsInflight  bool
+
 	client *http.Client // nil uses a client with buzzsawFetchTimeout
 	now    func() time.Time
 	// inline runs the refresh on the calling goroutine; tests use it.
@@ -135,7 +141,7 @@ func (b *buzzsawRuntime) snapshot() buzzsawPanelResponse {
 	now := b.clock()
 	b.mu.Lock()
 	if b.key != cfg {
-		b.key, b.panel, b.fetchedAt, b.lastAttempt, b.lastErr = cfg, nil, time.Time{}, time.Time{}, ""
+		b.resetLocked(cfg)
 	}
 	if !b.inflight && (b.lastAttempt.IsZero() || now.Sub(b.lastAttempt) >= cfg.Refresh) {
 		b.inflight = true
@@ -174,6 +180,42 @@ func (b *buzzsawRuntime) last() (json.RawMessage, time.Time) {
 	return b.panel, b.fetchedAt
 }
 
+// repoStatsSnapshot starts one refresh of Buzzsaw's learned per-repository
+// durations when it is due. It is separate from the panel refresh so an older
+// Buzzsaw without /v1/repo-stats keeps serving its panel unchanged.
+func (b *buzzsawRuntime) repoStatsSnapshot() (json.RawMessage, time.Time) {
+	cfg, _ := loadBuzzsawConfig()
+	if !cfg.enabled() {
+		return nil, time.Time{}
+	}
+	now := b.clock()
+	b.mu.Lock()
+	if b.key != cfg {
+		b.resetLocked(cfg)
+	}
+	if !b.repoStatsInflight && (b.repoStatsAttemptAt.IsZero() || now.Sub(b.repoStatsAttemptAt) >= cfg.Refresh) {
+		b.repoStatsInflight = true
+		b.repoStatsAttemptAt = now
+		if b.inline {
+			b.mu.Unlock()
+			b.refreshRepoStats(cfg)
+			b.mu.Lock()
+		} else {
+			go b.refreshRepoStats(cfg)
+		}
+	}
+	doc, at := b.repoStats, b.repoStatsFetchedAt
+	b.mu.Unlock()
+	return doc, at
+}
+
+func (b *buzzsawRuntime) resetLocked(cfg buzzsawConfig) {
+	b.key = cfg
+	b.panel, b.fetchedAt, b.lastAttempt, b.lastErr = nil, time.Time{}, time.Time{}, ""
+	b.repoStats, b.repoStatsFetchedAt, b.repoStatsAttemptAt, b.repoStatsLastErr = nil, time.Time{}, time.Time{}, ""
+	b.inflight, b.repoStatsInflight = false, false
+}
+
 // refresh fetches one document and records the outcome.
 func (b *buzzsawRuntime) refresh(cfg buzzsawConfig) {
 	panel, err := b.fetch(cfg)
@@ -189,6 +231,22 @@ func (b *buzzsawRuntime) refresh(cfg buzzsawConfig) {
 		return
 	}
 	b.panel, b.fetchedAt, b.lastErr = panel, b.clock(), ""
+}
+
+func (b *buzzsawRuntime) refreshRepoStats(cfg buzzsawConfig) {
+	doc, err := b.fetchRepoStats(cfg)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.repoStatsInflight = false
+	if b.key != cfg {
+		return
+	}
+	if err != nil {
+		b.repoStatsLastErr = err.Error()
+		slog.Warn("buzzsaw repo stats: refresh failed", "error", err)
+		return
+	}
+	b.repoStats, b.repoStatsFetchedAt, b.repoStatsLastErr = doc, b.clock(), ""
 }
 
 func (b *buzzsawRuntime) fetch(cfg buzzsawConfig) (json.RawMessage, error) {
@@ -221,6 +279,39 @@ func (b *buzzsawRuntime) fetch(cfg buzzsawConfig) (json.RawMessage, error) {
 	}
 	if json.Unmarshal(body, &probe) != nil || probe.SchemaVersion == "" {
 		return nil, errors.New("the reply was not a Buzzsaw panel document")
+	}
+	return json.RawMessage(body), nil
+}
+
+func (b *buzzsawRuntime) fetchRepoStats(cfg buzzsawConfig) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), buzzsawFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.BaseURL+"/v1/repo-stats", nil)
+	if err != nil {
+		return nil, errors.New("bad repo stats request")
+	}
+	req.Header.Set("Accept", "application/json")
+	client := b.client
+	if client == nil {
+		client = &http.Client{Timeout: buzzsawFetchTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New("repo stats connection failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("repo stats answered HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, buzzsawMaxBodyBytes))
+	if err != nil {
+		return nil, errors.New("repo stats read failed")
+	}
+	var probe struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if json.Unmarshal(body, &probe) != nil || probe.SchemaVersion == "" {
+		return nil, errors.New("the reply was not a Buzzsaw repo stats document")
 	}
 	return json.RawMessage(body), nil
 }

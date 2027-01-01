@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,5 +80,45 @@ func TestBuzzsawPanelUnreachableAndBadReply(t *testing.T) {
 	b = &buzzsawRuntime{inline: true}
 	if r := b.snapshot(); r.State != buzzsawStateUnreachable || r.Panel != nil {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestBuzzsawRepoStatsCacheAndKeepLastGood(t *testing.T) {
+	var calls atomic.Int32
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/repo-stats" {
+			http.NotFound(w, r)
+			return
+		}
+		calls.Add(1)
+		if fail.Load() {
+			http.Error(w, "boom", http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte(`{"schema_version":"1","window_hours":168,"min_samples":5,"repos":[{"repo":"o/one","stages":[]}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv(envBuzzsawURL, srv.URL)
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	b := &buzzsawRuntime{inline: true, now: func() time.Time { return now }}
+
+	doc, at := b.repoStatsSnapshot()
+	if len(doc) == 0 || at != now {
+		t.Fatalf("first reading: %s at %s", doc, at)
+	}
+	b.repoStatsSnapshot()
+	if calls.Load() != 1 {
+		t.Fatalf("fetched %d times inside the refresh interval", calls.Load())
+	}
+
+	fail.Store(true)
+	now = now.Add(buzzsawDefaultRefresh)
+	stale, staleAt := b.repoStatsSnapshot()
+	if string(stale) != string(doc) || staleAt != at || b.repoStatsLastErr == "" {
+		t.Fatalf("failed refresh lost the last reading: doc=%s at=%s err=%q", stale, staleAt, b.repoStatsLastErr)
+	}
+	if !json.Valid(stale) {
+		t.Fatalf("stale document is not JSON: %s", stale)
 	}
 }

@@ -46,10 +46,15 @@ func (s *Server) producerRepoWeights(now time.Time) repoweight.Answer {
 			merged[strings.ToLower(e.Repo)]++
 		}
 		opened := s.flowHistory().OpenedByRepo(now.Add(-b.OpenedWindow), now)
+		var repoStats json.RawMessage
+		var repoStatsReadAt time.Time
 		if setting.Enabled {
 			s.buzzsaw.snapshot() // keeps the reading fresh, at most once per refresh interval
+			repoStats, repoStatsReadAt = s.buzzsaw.repoStatsSnapshot()
 		}
-		stages := readBuzzsawStages(s.buzzsaw.last())
+		panel, panelReadAt := s.buzzsaw.last()
+		panelStages := readBuzzsawStages(panel, panelReadAt)
+		stagesByRepo := readBuzzsawRepoStages(repoStats, repoStatsReadAt)
 		qualify := s.mergedRepoQualifier()
 		for _, repo := range status.Repos {
 			name := qualify(overviewRepoName(repo))
@@ -64,13 +69,33 @@ func (s *Server) producerRepoWeights(now time.Time) repoweight.Answer {
 					in.ChangesOpenedAt = append(in.ChangesOpenedAt, pr.pr.CreatedAt)
 				}
 			}
-			if key == stages.repo {
-				in.Checks, in.Review = stages.checks, stages.review
+			stats := stagesByRepo[key]
+			if stats.checks != nil {
+				in.Checks = stats.checks
+			}
+			if stats.review != nil {
+				in.Review = stats.review
+			}
+			// The panel is the compatibility path for a Buzzsaw that predates
+			// /v1/repo-stats and a fallback for a stage not learned there yet.
+			if key == panelStages.repo {
+				if in.Checks == nil {
+					in.Checks = panelStages.checks
+				}
+				if in.Review == nil {
+					in.Review = panelStages.review
+				}
 			}
 			b.Repos = append(b.Repos, in)
 		}
 	}
-	return repoweight.Compute(b, setting.Settings())
+	answer := repoweight.Compute(b, setting.Settings())
+	if answer.Applies() {
+		history := s.flowHistory()
+		history.RecordRepoWeights(answer, now)
+		answer.Comparison = history.RepoWeightComparison(now)
+	}
+	return answer
 }
 
 // handleProducerRepoWeights serves GET /api/producers/repo-weights.
@@ -131,8 +156,7 @@ func producerTurnRepos(list string) []string {
 	return out
 }
 
-// buzzsawStages is what Buzzsaw learned about its one configured repository.
-// Every repository in one answer is hivecommons/buzzsaw#566.
+// buzzsawStages is what Buzzsaw learned about one repository.
 type buzzsawStages struct {
 	repo           string // lower case
 	checks, review *repoweight.Stage
@@ -195,6 +219,84 @@ func readBuzzsawStages(panel json.RawMessage, readAt time.Time) buzzsawStages {
 		if n := min(p.Review.Wait.N, p.Review.InReview.N); n >= buzzsawMinReviews {
 			out.review = stage(p.Review.Wait.P50+p.Review.InReview.P50, n)
 		}
+	}
+	return out
+}
+
+// readBuzzsawRepoStages reads Buzzsaw's learned rolling-window durations for
+// every configured repository. Stages Buzzsaw knows but a Hive version does
+// not use are ignored, and a missing or below-minimum duration stays unknown.
+func readBuzzsawRepoStages(doc json.RawMessage, readAt time.Time) map[string]buzzsawStages {
+	type stage struct {
+		Stage       string    `json:"stage"`
+		P50Minutes  *float64  `json:"p50_minutes"`
+		Samples     int       `json:"samples"`
+		BelowMin    bool      `json:"below_minimum"`
+		WindowStart time.Time `json:"window_start"`
+		WindowEnd   time.Time `json:"window_end"`
+		AsOf        time.Time `json:"as_of"`
+	}
+	var p struct {
+		SchemaVersion string `json:"schema_version"`
+		Repos         []struct {
+			Repo   string    `json:"repo"`
+			AsOf   time.Time `json:"as_of"`
+			Stages []stage   `json:"stages"`
+		} `json:"repos"`
+	}
+	if len(doc) == 0 || json.Unmarshal(doc, &p) != nil || p.SchemaVersion == "" {
+		return nil
+	}
+	stageOf := func(repoAsOf time.Time, st stage) *repoweight.Stage {
+		if st.BelowMin || st.Samples <= 0 || st.P50Minutes == nil {
+			return nil
+		}
+		asOf := st.AsOf
+		if asOf.IsZero() {
+			asOf = repoAsOf
+		}
+		if asOf.IsZero() {
+			asOf = readAt
+		}
+		return &repoweight.Stage{
+			Minutes: *st.P50Minutes, Samples: st.Samples,
+			Window: st.WindowEnd.Sub(st.WindowStart), Record: buzzsawStageRecord,
+			AsOf: asOf.UTC().Format(time.RFC3339),
+		}
+	}
+	out := make(map[string]buzzsawStages, len(p.Repos))
+	for _, repo := range p.Repos {
+		key := strings.ToLower(repo.Repo)
+		if key == "" {
+			continue
+		}
+		measured := buzzsawStages{repo: key}
+		var wait, inReview *repoweight.Stage
+		for _, st := range repo.Stages {
+			switch st.Stage {
+			case "checks":
+				measured.checks = stageOf(repo.AsOf, st)
+			case "review_wait":
+				wait = stageOf(repo.AsOf, st)
+			case "in_review":
+				inReview = stageOf(repo.AsOf, st)
+			}
+		}
+		if wait != nil && inReview != nil {
+			asOf, window := wait.AsOf, wait.Window
+			if inReview.AsOf > asOf {
+				asOf = inReview.AsOf
+			}
+			if inReview.Window > window {
+				window = inReview.Window
+			}
+			measured.review = &repoweight.Stage{
+				Minutes: wait.Minutes + inReview.Minutes,
+				Samples: min(wait.Samples, inReview.Samples),
+				Window:  window, Record: buzzsawStageRecord, AsOf: asOf,
+			}
+		}
+		out[key] = measured
 	}
 	return out
 }

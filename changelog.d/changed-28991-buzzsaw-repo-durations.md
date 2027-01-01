@@ -1,0 +1,1 @@
+- Producer repository weights now use Buzzsaw's learned check and review durations for every configured repository and retain hourly merge-rate readings, so slow repositories are held back from their own observed stage times and the effect can be compared after a full day ([#28991](https://github.com/hivecommons/hive/issues/28991)).

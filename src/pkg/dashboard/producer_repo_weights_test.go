@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -125,5 +126,68 @@ func TestBuzzsawStagesAreReadFromItsPanel(t *testing.T) {
 		if st := readBuzzsawStages(json.RawMessage(missing), time.Time{}); st.checks != nil || st.review != nil {
 			t.Errorf("%q gave durations: %+v", missing, st)
 		}
+	}
+}
+
+func TestBuzzsawStagesAreReadForEveryRepo(t *testing.T) {
+	doc := `{"schema_version":"1","window_hours":168,"min_samples":5,"repos":[
+			{"repo":"O/One","as_of":"2026-12-31T10:00:00Z","stages":[
+				{"stage":"checks","p50_minutes":34,"samples":57,"label":"measured","window_start":"2026-12-24T10:00:00Z","window_end":"2026-12-31T10:00:00Z","as_of":"2026-12-31T10:00:00Z"},
+				{"stage":"review_wait","p50_minutes":10,"samples":12,"label":"measured","window_start":"2026-12-24T10:00:00Z","window_end":"2026-12-31T10:00:00Z","as_of":"2026-12-31T10:00:00Z"},
+				{"stage":"in_review","p50_minutes":5,"samples":9,"label":"measured","window_start":"2026-12-24T10:00:00Z","window_end":"2026-12-31T10:00:00Z","as_of":"2026-12-31T10:00:00Z"},
+				{"stage":"future_stage","p50_minutes":99,"samples":20}]},
+			{"repo":"o/two","as_of":"2026-12-31T10:05:00Z","stages":[
+				{"stage":"checks","samples":3,"below_minimum":true,"label":"measured","window_start":"2026-12-24T10:05:00Z","window_end":"2026-12-31T10:05:00Z","as_of":"2026-12-31T10:05:00Z"}]}]}`
+	st := readBuzzsawRepoStages(json.RawMessage(doc), time.Time{})
+	one := st["o/one"]
+	if one.repo != "o/one" || one.checks == nil || one.checks.Minutes != 34 || one.checks.Samples != 57 || one.checks.Window != 7*24*time.Hour {
+		t.Fatalf("one checks = %+v", one.checks)
+	}
+	if one.review == nil || one.review.Minutes != 15 || one.review.Samples != 9 || one.review.AsOf != "2026-12-31T10:00:00Z" {
+		t.Fatalf("one review = %+v", one.review)
+	}
+	two := st["o/two"]
+	if two.checks != nil || two.review != nil {
+		t.Fatalf("below minimum must stay unknown: %+v", two)
+	}
+	for _, missing := range []string{"", "not json", `{"repos":[]}`} {
+		if got := readBuzzsawRepoStages(json.RawMessage(missing), time.Time{}); len(got) != 0 {
+			t.Errorf("%q gave stats: %+v", missing, got)
+		}
+	}
+}
+
+func TestProducerRepoWeightsUseEachBuzzsawRepository(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/panel":
+			w.Write([]byte(`{"schema_version":"1","repo":"myorg/full","since":"2026-12-30T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"n":5,"wall_minutes_p50":100}}`))
+		case "/v1/repo-stats":
+			w.Write([]byte(`{"schema_version":"1","repos":[
+					{"repo":"myorg/full","stages":[{"stage":"checks","p50_minutes":34,"samples":20,"window_start":"2026-12-24T00:00:00Z","window_end":"2026-12-31T00:00:00Z","as_of":"2026-12-31T00:00:00Z"}]},
+					{"repo":"myorg/free","stages":[{"stage":"checks","p50_minutes":2,"samples":10,"window_start":"2026-12-24T00:00:00Z","window_end":"2026-12-31T00:00:00Z","as_of":"2026-12-31T00:00:00Z"}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv(envBuzzsawURL, srv.URL)
+	s := drainRoleWorkServer(t)
+	s.buzzsaw.inline = true
+	fullAndFreeRepos(t, s)
+	s.deps.Config.Governor.ProducerRepoWeighting.Enabled = true
+
+	a := repoWeights(t, s)
+	figures := map[string]map[string]float64{}
+	for _, repo := range a.Repos {
+		figures[repo.Repo] = map[string]float64{}
+		for _, in := range repo.Inputs {
+			if in.Value != nil {
+				figures[repo.Repo][in.Key] = *in.Value
+			}
+		}
+	}
+	if figures["myorg/full"]["checks_minutes"] != 34 || figures["myorg/free"]["checks_minutes"] != 2 {
+		t.Fatalf("checks by repository = %+v", figures)
 	}
 }

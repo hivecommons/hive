@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/repoweight"
 )
 
 // The Activity monitor's title bar: Produced, Moving and Merged
@@ -61,6 +62,36 @@ func TestFlowHistoryProducedSurvivesRestart(t *testing.T) {
 	}
 	if count, _ := newFlowHistory(path).Produced(now, time.Hour); count != 0 {
 		t.Fatalf("a torn file gave %d issues", count)
+	}
+}
+
+func TestFlowHistorySavesHourlyRepoWeightComparison(t *testing.T) {
+	path := flowTestPath(t)
+	h := newFlowHistory(path)
+	start := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	heldRate, otherRate := 2.0, 5.0
+	answer := repoweight.Answer{State: repoweight.StateOn, Repos: []repoweight.Repo{
+		{Repo: "acme/slow", HeldBack: true, Inputs: []repoweight.Figure{{Key: "merges_per_hour", Value: &heldRate}}},
+		{Repo: "acme/fast", Inputs: []repoweight.Figure{{Key: "merges_per_hour", Value: &otherRate}}},
+	}}
+	for hour := range producerWeightComparisonHours {
+		at := start.Add(time.Duration(hour) * time.Hour)
+		if !h.RecordRepoWeights(answer, at) {
+			t.Fatalf("hour %d was not recorded", hour)
+		}
+		if h.RecordRepoWeights(answer, at.Add(30*time.Minute)) {
+			t.Fatalf("hour %d was recorded twice", hour)
+		}
+	}
+	comparison := newFlowHistory(path).RepoWeightComparison(start.Add((producerWeightComparisonHours - 1) * time.Hour))
+	if comparison == nil || !comparison.Complete || comparison.Hours != producerWeightComparisonHours {
+		t.Fatalf("comparison = %+v", comparison)
+	}
+	if comparison.HeldBackMergesPerHour != heldRate || comparison.OtherMergesPerHour != otherRate {
+		t.Fatalf("merge rates = %+v, want held %.1f other %.1f", comparison, heldRate, otherRate)
+	}
+	if comparison.From != start.Format(time.RFC3339) {
+		t.Fatalf("comparison starts at %s, want %s", comparison.From, start.Format(time.RFC3339))
 	}
 }
 
