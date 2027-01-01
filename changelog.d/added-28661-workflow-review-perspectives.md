@@ -1,1 +1,0 @@
-- Review perspectives and their focus text can now be declared per workflow bundle (`spec.review.perspectives`), with `hive-default` shipping the five built-in perspectives while preserving the hive's `review.perspectives` setting for repositories on `hive-default` or workflows with an empty list (#28661).

@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.0)
+
+### Added
+
+- Review perspectives and their focus text can now be declared per workflow bundle (`spec.review.perspectives`), with `hive-default` shipping the five built-in perspectives while preserving the hive's `review.perspectives` setting for repositories on `hive-default` or workflows with an empty list (#28661).
+
 ## 2027-01-01 (v6.528.5)
 
 ### Fixed
