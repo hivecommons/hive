@@ -26,11 +26,15 @@ import (
 //     the retired spellings in stagelabels.Renames);
 //   - no open issue or PR wears it (one search per label; a failed search
 //     keeps the label);
-//   - workflow.label_gc is on (stageengine.Options.WorkflowLabelGC).
+//   - workflow.label_gc is on for the workflow that provisioned it: its
+//     workflow.per_workflow value, else the hive's
+//     (stageengine.Options.WorkflowLabelGCFor, hivecommons/hive#28680).
 //
 // A label kept for any of these reasons stays in the record so a later
-// rebinding retries it. Every deletion is audited as
-// AuditActionWorkflowLabelRemoved through the transport. With no
+// rebinding retries it, and stays its own workflow's (the record's Owners):
+// a rebinding never makes another workflow's label the new workflow's to
+// clean up. Every deletion is audited as AuditActionWorkflowLabelRemoved
+// through the transport, under the workflow that provisioned the label. With no
 // ProvisionedStore wired nothing is remembered and nothing is deleted, so
 // an unbound repository on a hive without the workflow store sees no
 // change at all.
@@ -56,9 +60,17 @@ func (c *Engine) workflowProvisionedStore() workflowmodel.ProvisionedStore {
 	return c.stageEngine.WorkflowProvisioned
 }
 
-// workflowLabelGCEnabled is the live workflow.label_gc (default true).
-func (c *Engine) workflowLabelGCEnabled() bool {
-	if c == nil || c.stageEngine == nil || c.stageEngine.WorkflowLabelGC == nil {
+// workflowLabelGCEnabled is the live workflow.label_gc (default true) for
+// the labels owner (name@version, "" when unknown) provisioned.
+func (c *Engine) workflowLabelGCEnabled(owner string) bool {
+	if c == nil || c.stageEngine == nil {
+		return true
+	}
+	if c.stageEngine.WorkflowLabelGCFor != nil {
+		name, _, _ := strings.Cut(owner, "@")
+		return c.stageEngine.WorkflowLabelGCFor(name)
+	}
+	if c.stageEngine.WorkflowLabelGC == nil {
 		return true
 	}
 	return c.stageEngine.WorkflowLabelGC()
@@ -86,11 +98,19 @@ func (c *Engine) reconcileWorkflowLabels(ctx context.Context, owner, repo string
 	if prev == nil && p == nil {
 		return out
 	}
+	modelKey := "unbound"
+	if p != nil {
+		modelKey = p.Name + "@" + p.Version
+	}
 	current := map[string]bool{}
 	keep := make([]string, 0, len(model))
+	owners := map[string]string{}
 	for _, def := range model {
 		current[strings.ToLower(def.Name)] = true
 		keep = append(keep, def.Name)
+		if p != nil {
+			owners[strings.ToLower(def.Name)] = modelKey
+		}
 	}
 	builtin := map[string]bool{}
 	for _, def := range stagelabels.LabelDefsFor(kinds) {
@@ -99,10 +119,6 @@ func (c *Engine) reconcileWorkflowLabels(ctx context.Context, owner, repo string
 	for old, stage := range stagelabels.Renames {
 		builtin[strings.ToLower(old)] = true
 		builtin[strings.ToLower(stage.Label())] = true
-	}
-	modelKey := "unbound"
-	if p != nil {
-		modelKey = p.Name + "@" + p.Version
 	}
 	if prev != nil {
 		seen := map[string]bool{}
@@ -116,9 +132,15 @@ func (c *Engine) reconcileWorkflowLabels(ctx context.Context, owner, repo string
 			if !present {
 				continue
 			}
-			if reason := c.deleteStaleWorkflowLabel(ctx, owner, repo, live.GetName(), modelKey); reason != "" {
-				c.warn("stale workflow model label left in place", "repo", full, "label", live.GetName(), "workflow", modelKey, "reason", reason)
+			// The label is cleaned up as the workflow that provisioned it,
+			// not the one bound now (hivecommons/hive#28680).
+			labelOwner := prev.OwnerOf(name)
+			if reason := c.deleteStaleWorkflowLabel(ctx, owner, repo, live.GetName(), labelOwner); reason != "" {
+				c.warn("stale workflow model label left in place", "repo", full, "label", live.GetName(), "workflow", labelOwner, "bound", modelKey, "reason", reason)
 				keep = append(keep, live.GetName())
+				if labelOwner != "" {
+					owners[lower] = labelOwner
+				}
 				out.Kept = append(out.Kept, live.GetName())
 				continue
 			}
@@ -136,6 +158,9 @@ func (c *Engine) reconcileWorkflowLabels(ctx context.Context, owner, repo string
 		return out
 	}
 	rec := workflowmodel.ProvisionedLabels{Repo: full, Labels: keep, UpdatedAt: c.now()}
+	if len(owners) > 0 {
+		rec.Owners = owners
+	}
 	if p != nil {
 		rec.Name, rec.Version, rec.Hash = p.Name, p.Version, p.Hash
 	}
@@ -146,11 +171,12 @@ func (c *Engine) reconcileWorkflowLabels(ctx context.Context, owner, repo string
 }
 
 // deleteStaleWorkflowLabel deletes name from the repository when the knob
-// allows and nothing open wears it; it returns "" on deletion and the
-// reason the label was kept otherwise.
+// of modelKey, the workflow that provisioned it, allows and nothing open
+// wears it; it returns "" on deletion and the reason the label was kept
+// otherwise.
 func (c *Engine) deleteStaleWorkflowLabel(ctx context.Context, owner, repo, name, modelKey string) string {
-	if !c.workflowLabelGCEnabled() {
-		return "workflow.label_gc is off"
+	if !c.workflowLabelGCEnabled(modelKey) {
+		return "workflow.label_gc is off for " + workflowLabelOwnerName(modelKey)
 	}
 	inUse, err := c.workflowLabelInUse(ctx, owner, repo, name)
 	if err != nil {
@@ -163,9 +189,20 @@ func (c *Engine) deleteStaleWorkflowLabel(ctx context.Context, owner, repo, name
 		return "delete failed: " + err.Error()
 	}
 	if a, ok := c.transport.(workflowLabelAuditor); ok {
+		if modelKey == "" {
+			modelKey = "unbound"
+		}
 		a.RecordWorkflowLabelRemoved(owner+"/"+repo, name, modelKey)
 	}
 	return ""
+}
+
+// workflowLabelOwnerName names the workflow in a kept label's reason.
+func workflowLabelOwnerName(modelKey string) string {
+	if modelKey == "" {
+		return "this hive"
+	}
+	return modelKey
 }
 
 // workflowLabelInUse counts the open issues and PRs wearing name.

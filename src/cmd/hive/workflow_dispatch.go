@@ -176,7 +176,7 @@ type workflowDispatchKick struct {
 
 // workflowDispatchActive reports whether the cycle dispatches at all.
 func workflowDispatchActive(cfg *config.Config) bool {
-	return cfg != nil && cfg.Workflow.Enabled && cfg.Workflow.Dispatch.DispatchEnabled()
+	return cfg != nil && cfg.Workflow.IsEnabled() && cfg.Workflow.Dispatch.DispatchEnabled()
 }
 
 // withholdWorkflowOwnedForKicks removes model-owned items from the set the
@@ -184,7 +184,7 @@ func workflowDispatchActive(cfg *config.Config) bool {
 // whatever workflow.dispatch says; only workflow.enabled (no model derives
 // anything) turns it off.
 func withholdWorkflowOwnedForKicks(cfg *config.Config, ghClient *github.Client, actionable *github.ActionableResult, logger *slog.Logger) *github.ActionableResult {
-	if cfg == nil || !cfg.Workflow.Enabled || ghClient == nil {
+	if cfg == nil || !cfg.Workflow.IsEnabled() || ghClient == nil {
 		return actionable
 	}
 	out, withheld := scheduler.WithholdWorkflowOwned(actionable, ghClient)
@@ -325,7 +325,9 @@ func planWorkflowDispatchKicks(ctx context.Context, cfg *config.Config, ghClient
 // issue for its agent.
 func buildWorkflowDispatchKicks(cfg *config.Config, rt *workflowDispatchRuntime, dlog *scheduler.WorkflowDispatchLog, items []github.WorkflowDispatch, reply func(d github.WorkflowDispatch) (github.DispatchReply, bool, error), ledger *claims.Ledger, eligible func(agent string) bool, now time.Time, logger *slog.Logger) []workflowDispatchKick {
 	problems := map[string]string{}
-	policy := workflowHandoffPolicy(cfg)
+	// handoff_retry is per workflow (hivecommons/hive#28680): a key names
+	// its workflow, and an item its bound model.
+	keyPolicy := func(key string) scheduler.WorkflowHandoffRetryPolicy { return workflowHandoffPolicyForKey(cfg, key) }
 	cands, skips := scheduler.PlanWorkflowDispatch(items, scheduler.WorkflowDispatchPlanDeps{
 		Agent: func(d github.WorkflowDispatch) (string, bool) {
 			r := resolveWorkflowDispatchAgent(cfg, d, false)
@@ -336,10 +338,10 @@ func buildWorkflowDispatchKicks(cfg *config.Config, rt *workflowDispatchRuntime,
 		},
 		Eligible: eligible,
 		Reply:    reply,
-		Done:     func(key string) bool { return dlog.DoneUnder(key, policy) || rt.inFlight(key, now) },
+		Done:     func(key string) bool { return dlog.DoneUnder(key, keyPolicy(key)) || rt.inFlight(key, now) },
 		Prior: func(key string) (scheduler.WorkflowDispatchEntry, bool) {
 			e, ok := dlog.Get(key)
-			return e, ok && e.RetryableUnder(policy)
+			return e, ok && e.RetryableUnder(keyPolicy(key))
 		},
 		RetryAgent: func(d github.WorkflowDispatch, tried []string) (string, bool) {
 			r := resolveWorkflowDispatchAgent(cfg, d, false, tried...)
@@ -349,7 +351,7 @@ func buildWorkflowDispatchKicks(cfg *config.Config, rt *workflowDispatchRuntime,
 			return r.Agent, r.OK()
 		},
 		SameAgent: func(d github.WorkflowDispatch, prior scheduler.WorkflowDispatchEntry) (string, bool) {
-			return workflowSameAgentRetry(policy, d, prior, now)
+			return workflowSameAgentRetry(workflowHandoffPolicyFor(cfg, d.WorkflowName()), d, prior, now)
 		},
 	})
 	for _, s := range skips {
@@ -390,7 +392,7 @@ func buildWorkflowDispatchKicks(cfg *config.Config, rt *workflowDispatchRuntime,
 		if logger != nil {
 			logger.Info("workflow dispatch: handing item to agent", "item", c.Dispatch.Ref(), "model", c.Dispatch.Model,
 				"state", c.Dispatch.State, "profile", c.Dispatch.Target.Profile, "agent", c.Agent, "agent_mode", c.AgentMode, "retry", c.Prior != nil,
-				"same_agent", c.SameAgent, "attempt", out[len(out)-1].Entry.Attempts, "max_attempts", policy.MaxAttempts)
+				"same_agent", c.SameAgent, "attempt", out[len(out)-1].Entry.Attempts, "max_attempts", keyPolicy(c.Key).MaxAttempts)
 		}
 	}
 	return out
@@ -459,7 +461,7 @@ func workflowDispatchPrepare(cfg *config.Config, client func() *github.Client, l
 		if cfg == nil || gh == nil {
 			return dashboard.WorkflowDispatchPlan{}, errors.New("GitHub client unavailable")
 		}
-		if !cfg.Workflow.Enabled {
+		if !cfg.Workflow.IsEnabled() {
 			return dashboard.WorkflowDispatchPlan{}, fmt.Errorf("%w (workflow.enabled is off)", dashboard.ErrWorkflowDispatchNotOwned)
 		}
 		d, ok, err := gh.WorkflowDispatchForRef(ctx, qualifyClaimRepo(cfg.Project.Org, repo), number)

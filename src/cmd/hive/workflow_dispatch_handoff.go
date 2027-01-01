@@ -202,7 +202,7 @@ func reviewWorkflowHandoffs(cfg *config.Config, dlog *scheduler.WorkflowDispatch
 		}
 		releaseWorkflowDispatchClaim(cfg, ledger, d, e.Agent)
 		if logger != nil {
-			policy := workflowHandoffPolicy(cfg)
+			policy := workflowHandoffPolicyForKey(cfg, next.Key)
 			logger.Warn("workflow dispatch: hand-off not started", "item", ref, "profile", next.Profile, "state", next.State,
 				"agent", next.Agent, "reason", next.Reason, "last_output", next.LastOutput, "attempts", next.Attempts,
 				"max_attempts", policy.MaxAttempts, "next", scheduler.WorkflowHandoffNextUnder(next, policy))
@@ -241,11 +241,11 @@ func (rt *workflowDispatchRuntime) notStarted(cfg *config.Config, logger *slog.L
 	rt.mu.Unlock()
 	dlog := rt.dispatchLog(cfg, logger)
 	now := time.Now()
-	policy := workflowHandoffPolicy(cfg)
 	for _, e := range entries {
 		if !seen[workflowHandoffSeenKey(e.Ref, e.Profile, e.State)] {
 			continue
 		}
+		policy := workflowHandoffPolicyForKey(cfg, e.Key)
 		repo, number := splitWorkflowRef(e.Ref)
 		h := dashboard.WorkflowDispatchHandoff{
 			Ref: e.Ref, Repo: qualifyClaimRepo(cfg.Project.Org, repo), Number: number, Profile: e.Profile, State: e.State,
@@ -280,10 +280,23 @@ func splitWorkflowRef(ref string) (string, int) {
 	return ref[:i], n
 }
 
-// workflowHandoffPolicy is workflow.dispatch.handoff_retry in effect
-// (hivecommons/hive#20877).
+// workflowHandoffPolicy is the hive's workflow.dispatch.handoff_retry in
+// effect (hivecommons/hive#20877).
 func workflowHandoffPolicy(cfg *config.Config) scheduler.WorkflowHandoffRetryPolicy {
 	return scheduler.WorkflowHandoffRetryPolicyFrom(cfg.WorkflowHandoffRetry())
+}
+
+// workflowHandoffPolicyFor is handoff_retry in effect for workflow's
+// hand-offs: its workflow.per_workflow value, field by field, else the
+// hive's (hivecommons/hive#28680).
+func workflowHandoffPolicyFor(cfg *config.Config, workflow string) scheduler.WorkflowHandoffRetryPolicy {
+	return scheduler.WorkflowHandoffRetryPolicyFrom(cfg.WorkflowHandoffRetryFor(workflow))
+}
+
+// workflowHandoffPolicyForKey is workflowHandoffPolicyFor the workflow a
+// hand-off record's key names.
+func workflowHandoffPolicyForKey(cfg *config.Config, key string) scheduler.WorkflowHandoffRetryPolicy {
+	return workflowHandoffPolicyFor(cfg, scheduler.WorkflowDispatchKeyWorkflow(key))
 }
 
 // workflowSameAgentRetry decides whether a hand-off that was not started,
@@ -320,12 +333,12 @@ func parkExhaustedWorkflowHandoffs(cfg *config.Config, dlog *scheduler.WorkflowD
 	if park == nil || dlog == nil {
 		return
 	}
-	policy := workflowHandoffPolicy(cfg)
 	parked := 0
 	for _, e := range dlog.NotStarted() {
 		if parked >= workflowHandoffParksPerPass {
 			return
 		}
+		policy := workflowHandoffPolicyForKey(cfg, e.Key)
 		if e.ParkedAt != nil || !e.Exhausted(policy) || !seen[workflowHandoffSeenKey(e.Ref, e.Profile, e.State)] {
 			continue
 		}

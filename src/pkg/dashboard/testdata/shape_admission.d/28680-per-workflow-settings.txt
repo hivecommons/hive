@@ -1,0 +1,9 @@
+methods +1
+root-files +1
+api_workflows_per_workflow.go reports the per-workflow settings
+(hivecommons/hive#28680): GET /api/workflows lists, per bound workflow, the
+label_gc, sticky_label_removal and handoff_retry it runs with and which of
+those its workflow.per_workflow entry sets. workflowPerWorkflowStatuses on
+Server reads the bindings and the per_workflow map the dashboard already
+serves, and the JSON shape is pinned by
+api_workflows_per_workflow_test.go.
