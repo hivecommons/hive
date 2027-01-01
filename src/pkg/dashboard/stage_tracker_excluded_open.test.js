@@ -30,6 +30,7 @@ const tracker = { kind: 'issue', stage: 5, reason: 'standing meta issue, not wor
 const umbrella = { kind: 'issue', stage: 5, reason: 'standing meta issue, not work: epic', umbrella: 'label:epic' };
 const filtered = { kind: 'issue', stage: 5, reason: 'outside the pipeline: filtered' };
 const decided = { kind: 'issue', stage: 5, reason: 'decided; remaining work held for a person: needs-human' };
+const withheld = { kind: 'issue', stage: 10, reason: 'actionable', withheld: { reason: 'cooldown' }, simple: { stage: 'Open' } };
 const rfc = { kind: 'issue', stage: 5, reason: 'outside the pipeline: filtered', labels: ['proposal'] };
 const rfcTitle = { kind: 'issue', stage: 5, reason: 'outside the pipeline: filtered', title: '[RFC] shared cache' };
 const bare = { kind: 'issue', stage: 5, reason: '' };
@@ -42,6 +43,7 @@ test('the excluded stage keeps its reason in the row word', () => {
   assert.equal(w.stageTrackerOpenWord(umbrella), 'Open · umbrella');
   assert.equal(w.stageTrackerOpenWord(filtered), 'Open · filtered');
   assert.equal(w.stageTrackerOpenWord(decided), 'Open · held for a person');
+  assert.equal(w.stageTrackerOpenWord(withheld), 'Open · withheld from agents');
   assert.equal(w.stageTrackerOpenWord(rfc), 'Open · open for discussion');
   assert.equal(w.stageTrackerOpenWord(rfcTitle), 'Open · open for discussion');
   assert.equal(w.stageTrackerOpenWord(bare), 'Open');
@@ -49,7 +51,7 @@ test('the excluded stage keeps its reason in the row word', () => {
 
 test('the headline folds excluded rows into the same Open · reason path', () => {
   const w = load();
-  for (const item of [held, blocked, tracker, umbrella, filtered, decided, rfc]) {
+  for (const item of [held, blocked, tracker, umbrella, filtered, decided, withheld, rfc]) {
     assert.equal(w.stageTrackerHeadline(item), w.stageTrackerOpenWord(item), JSON.stringify(item));
   }
   assert.equal(w.stageTrackerHeadline(bare), 'Open');
