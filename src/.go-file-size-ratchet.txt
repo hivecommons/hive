@@ -127,7 +127,7 @@
 812 pkg/dashboard/stage_tracker_ask_policy.go
 1676 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
-1329 pkg/dashboard/stage_tracker_consistency.go
+1294 pkg/dashboard/stage_tracker_consistency.go
 829 pkg/dashboard/stage_tracker_decision.go
 860 pkg/dashboard/stage_tracker_decision_pr.go
 803 pkg/dashboard/stage_tracker_gate.go

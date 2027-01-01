@@ -215,7 +215,7 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 		row.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateOutsideWait), Line: forgeNounWords(v.Hold.Reason, noun)}
 	default:
 		row.Marker = ""
-		row.Blocked = v.Next.Kind == string(stageengine.ActionWait) && v.Next.WaitFor != ""
+		row.Blocked = v.Next.Kind == stageengine.ActionWait && v.Next.WaitFor != ""
 		row.Answer, row.Actions = forgeNounWords(v.Next.Reason, noun), nil
 		row.Why, row.WhyFull = forgeNounWords(v.Row.Why, noun), ""
 		row.Fact = forgeNounWords(v.Row.Fact, noun)
