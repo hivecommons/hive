@@ -1,0 +1,2 @@
+root-files +1
+github_client_stage_facts_wire.go isolates the stage-facts wiring (the bound model lookup, the follow-up rollback switch and the claim-ledger lookups the out-of-cycle FactSink resolves per call) from github_client_config.go, which sits at its go-file-size ratchet cap and could not take the switch's install the review of hivecommons/hive#29461 asked for. The wiring order inside configureGitHubClient is unchanged; the split only lowers github_client_config.go's ratchet entry.

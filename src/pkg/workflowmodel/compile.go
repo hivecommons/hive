@@ -264,28 +264,6 @@ func (c *compiler) run() {
 	c.gatesNotEnforced()
 }
 
-// EffectsForTransition returns the safe actions bound to the event that
-// advances from to, in declaration order. A state reached by another event
-// does not inherit them.
-func (p *Profile) EffectsForTransition(from, to string) []Effect {
-	if p == nil || from == "" || from == to || len(p.Bookkeeping) == 0 {
-		return nil
-	}
-	events := map[string]bool{}
-	for _, tr := range p.Transitions {
-		if tr.From == from && tr.To == to {
-			events[tr.On] = true
-		}
-	}
-	var out []Effect
-	for _, effect := range p.Bookkeeping {
-		if events[effect.On] {
-			out = append(out, effect)
-		}
-	}
-	return out
-}
-
 func (c *compiler) bookkeeping() {
 	ownedLabels := map[string]bool{}
 	for _, entry := range c.m.Spec.Labels.Entries {

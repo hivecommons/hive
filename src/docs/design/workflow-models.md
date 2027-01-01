@@ -264,9 +264,13 @@ state is not itself an action source; two actions cannot trigger a loop.
 
 Every real write uses the write-back kind for the operation: `stage_label` for
 labels, `gate_comment` for comments and `claim_comment` for assignment, with the
-repository's effective policy and level. `workflow.follow_up_actions: false` is the rollback
-switch: actions are still journalled and logged but nothing is written. The same
-key can be set below `workflow.per_workflow.<name>` to stop one workflow only.
+repository's effective policy and level. Below that level the gate holds the
+action: it is journalled and logged as held (`held` on the journal entry), not
+run, so an operator reading the record can tell the two apart. The hive-wide
+`workflow.follow_up_actions: false` is the rollback switch: actions are still
+journalled and logged but nothing is written, on the sweeps' reconcilers and the
+out-of-cycle stage facts both. The same key can be set below
+`workflow.per_workflow.<name>` to stop one workflow only.
 
 ## Ingest → lifecycle (RFC phase 3a)
 
@@ -776,9 +780,9 @@ bound workflow at once and the built-in engine derives their stages, as before a
 - **Binding writes true.** `SetWorkflowBinding` writes `enabled: true` on a hive with no value, so
   a binding made after the upgrade is not mistaken at the next load for one made while the switch
   was off. It never lifts an explicit `false`: binding under the stop records the binding only.
-- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`
-  and `handoff_retry` for one workflow (keyed by the bound model's name, without `@version`); a
-  setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
+- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`,
+  `follow_up_actions` and `handoff_retry` for one workflow (keyed by the bound model's name, without
+  `@version`); a setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
   /api/workflows` lists what each bound or configured workflow runs with as `per_workflow`.
 - **Roll back.** Setting `workflow.enabled` by hand works as it did: `false` stops, `true` runs.
 

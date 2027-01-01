@@ -42,7 +42,10 @@ func (c *Client) ApplyWorkflowFollowUp(ctx context.Context, req stageengine.Foll
 		kind = writeback.KindClaimComment
 	}
 	if d := c.WritebackAllowed(repo, item, kind, preview); !d.Allowed {
-		return stageengine.FollowUpResult{}, nil
+		// Below the repository's level the action is logged and not run
+		// (#28727): report the hold so the journal and the log can tell a
+		// held action from one that ran.
+		return stageengine.FollowUpResult{Held: true}, nil
 	}
 	switch req.Effect.Action {
 	case workflowmodel.EffectAddLabel:

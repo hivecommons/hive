@@ -84,6 +84,11 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		// would write a stage the next sweep reverts (hivecommons/hive#18434).
 		WorkflowFor: c.stageWorkflowFor,
 		FollowUps:   c,
+		// The rollback switch the sweeps read (stageengine.Options.
+		// FollowUpsEnabledFor): without it the FactSink's own reconciler
+		// keeps running compiled actions after an operator turned
+		// workflow.follow_up_actions off (the review of #29461).
+		FollowUpsEnabledFor: c.followUpsEnabledFor,
 		// Shares the process counters with the sweeps' reconciler so
 		// /metrics and /api/status count fact-driven writes too.
 		Metrics: stageengine.DefaultCounters(),

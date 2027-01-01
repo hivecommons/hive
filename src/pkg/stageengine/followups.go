@@ -24,6 +24,13 @@ type FollowUpWriter interface {
 
 // FollowUpResult says whether the write changed forge state that can feed a
 // later derivation. The stage store records it after the admitted write.
+//
+// Held reports that the write-back gate refused the action below the
+// repository's ACMM level: the action was journalled and logged but never
+// ran, which is the issue's "logged and not run" cap
+// (hivecommons/hive#28727). Without it a held action is indistinguishable
+// from one that ran.
 type FollowUpResult struct {
 	Changed bool
+	Held    bool
 }

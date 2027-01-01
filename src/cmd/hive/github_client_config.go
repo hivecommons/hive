@@ -376,24 +376,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Every replica of a lane shares one claimed-by label, so a sibling sees
 	// the hold instead of checking only its own per-replica label.
 	client.SetIssueClaimLane(issueClaimLane(b.cfg))
-	// The bound workflow model lookup the stage engine derives through: the
-	// in-progress sweep and the out-of-cycle stage facts must agree with the
-	// sweeps on a model-bound repository (hivecommons/hive#18434,
-	// stage_model_owned.go). StageReconciler also installs it, but only once
-	// a sweep builds the reconciler for this client.
-	client.SetStageWorkflowFor(stageEngineOptions(b.cfg, b.logger).WorkflowFor)
-	// Duplicate-PR claim ledger fallback for the out-of-cycle stage facts:
-	// a claim release on an issue whose covering PR the ledger already holds
-	// re-derives 040, not 010 (stage_facts_sink.go, ledgerCoveringPR).
-	client.SetPRClaimLookup(b.prClaimCoverLookup())
-	// The same ledger's churn history, so the issue stage sweep recomputes
-	// stage/040-covered-by-pr from the pull requests that are open now: an
-	// issue whose covering PRs all merged is restaged per its remaining ask
-	// instead of parking at 040 forever (hivecommons/hive#25910). The
-	// ledger loads lazily, so it is resolved per call.
-	client.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
-		return getClaimLedger(b.logger).Churn(repo, number)
-	})
+	// The stage-facts lookups and switches the out-of-cycle sink resolves
+	// per call (github_client_stage_facts_wire.go).
+	b.applyGitHubClientStageFactsHooks(client)
 	// A marker this hive wrote is live only while its ledger still holds the
 	// claim (hivecommons/hive#13579, issue_claims.go). The ledger itself is
 	// built after this client (main.go), so the hive is resolved per call

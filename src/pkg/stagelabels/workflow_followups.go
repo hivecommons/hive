@@ -23,6 +23,8 @@ type WorkflowRecord struct {
 // WorkflowFollowUp is written before one workflow action starts. Its key
 // identifies one declaration on one persisted state visit, so a restart and
 // a duplicate event both skip it while leaving and re-entering starts anew.
+// Held marks an action the write-back gate kept below the repository's
+// ACMM level: journalled and logged, never run (#28727).
 type WorkflowFollowUp struct {
 	Key    string            `json:"key"`
 	Event  string            `json:"event,omitempty"`
@@ -30,6 +32,7 @@ type WorkflowFollowUp struct {
 	Params map[string]string `json:"params,omitempty"`
 	At     time.Time         `json:"at,omitzero"`
 	DryRun bool              `json:"dry_run,omitempty"`
+	Held   bool              `json:"held,omitempty"`
 }
 
 // WorkflowLabelChange identifies a label mutation that one follow-up just
@@ -103,15 +106,6 @@ func allWorkflowLabelChanges(changes []WorkflowLabelChange, labels []string) boo
 	return true
 }
 
-// BeginWorkflowFollowUp records an action and its possible label mutation,
-// and flushes that journal before the caller may touch the forge.
-func (s *Store) BeginWorkflowFollowUp(key, actionKey, event, action string, params map[string]string, now time.Time) (bool, error) {
-	started, err := s.BeginWorkflowFollowUps(key, []WorkflowFollowUp{{
-		Key: actionKey, Event: event, Action: action, Params: params, At: now,
-	}})
-	return len(started) == 1 && started[0], err
-}
-
 // BeginWorkflowFollowUps journals the complete state-entry batch in one flush,
 // before the caller is allowed to start its first forge write.
 func (s *Store) BeginWorkflowFollowUps(key string, actions []WorkflowFollowUp) ([]bool, error) {
@@ -171,6 +165,30 @@ func (s *Store) NoteWorkflowFollowUpChange(key, action string, params map[string
 	default:
 		s.mu.Unlock()
 		return nil
+	}
+	s.items[key] = rec
+	s.dirty = true
+	s.mu.Unlock()
+	return s.Save()
+}
+
+// NoteWorkflowFollowUpHeld marks one journalled action as held by the
+// write-back gate, so the durable record tells an action that never ran
+// from one that did (#28727).
+func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	rec, ok := s.items[key]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("workflow follow-up: no state visit for %s", key)
+	}
+	for i := range rec.FollowUps {
+		if rec.FollowUps[i].Key == actionKey {
+			rec.FollowUps[i].Held = true
+		}
 	}
 	s.items[key] = rec
 	s.dirty = true

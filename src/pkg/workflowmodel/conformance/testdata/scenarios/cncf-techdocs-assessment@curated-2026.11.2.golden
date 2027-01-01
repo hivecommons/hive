@@ -192,3 +192,35 @@ guide: yes
 outreach: no, may not comment in widgets (mode ADVISORY, no converse capability)
 redteam: no, may not comment in widgets (mode ADVISORY, no converse capability)
 
+# follow-up actions
+follow-up comment on: accepted, ready, merged
+level L1 in force (hive L1), opener quality (ADVISORY)
+comment on a person's item: needs-opt-in-label
+comment once a person opts in: below-min-level
+comment on an item the opener opened: own-item
+
+level L2 in force (hive L2), opener quality (ADVISORY)
+comment on a person's item: needs-opt-in-label
+comment once a person opts in: below-min-level
+comment on an item the opener opened: own-item
+
+level L3 in force (hive L3), opener quality (ISSUES_AND_PRS)
+comment on a person's item: needs-opt-in-label
+comment once a person opts in: below-min-level
+comment on an item the opener opened: own-item
+
+level L4 in force (hive L4), opener quality (ISSUES_AND_PRS)
+comment on a person's item: needs-opt-in-label
+comment once a person opts in: below-min-level
+comment on an item the opener opened: own-item
+
+level L5 in force (hive L5), opener quality (ISSUES_AND_PRS)
+comment on a person's item: needs-opt-in-label
+comment once a person opts in: opted-in
+comment on an item the opener opened: own-item
+
+level L6 in force (hive L6), opener quality (ISSUES_AND_PRS)
+comment on a person's item: needs-opt-in-label
+comment once a person opts in: opted-in
+comment on an item the opener opened: own-item
+

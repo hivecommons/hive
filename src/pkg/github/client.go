@@ -941,6 +941,11 @@ type Client struct {
 	// stageWorkflow is the per-repository workflow model lookup the stage
 	// engine derives through (stage_model_owned.go, hivecommons/hive#18434).
 	stageWorkflow atomic.Pointer[stageWorkflowLookup]
+	// stageFollowUps is the per-workflow follow-up rollback switch
+	// (workflow.follow_up_actions) the out-of-cycle stage facts read, so the
+	// FactSink's own reconciler honours it exactly as the sweeps do
+	// (stage_facts_sink.go, hivecommons/hive#28727).
+	stageFollowUps atomic.Pointer[stageFollowUpsSwitch]
 	// baseRefresh is the decision carry's memo (pr_decision_base_refresh.go).
 	baseRefreshOnce sync.Once
 	baseRefresh     *BaseRefreshChecker

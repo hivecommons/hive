@@ -250,12 +250,13 @@ keyed as in `hive.yaml`), `org`, and `project_repos[]`: for each `project.repos`
 
 List the workflow-model library.
 No body.
-Returns `{workflows[], bindings[], enabled, per_workflow[], dispatch[], agents[], handoff_retry, sticky_label_removal}`.
+Returns `{workflows[], bindings[], enabled, per_workflow[], dispatch[], agents[], handoff_retry, sticky_label_removal, follow_up_actions}`.
 `workflows` are store entries `{name, version, hash, description?, author?, source?, provenance?, compiled, diagnostics?[], states, columns, savedAt?, savedBy?, readOnly?}` (the built-in `hive-default` is listed read-only).
 `bindings` are `{repo, name, version}`.
 `enabled` is `workflow.enabled` in effect (false only while the emergency stop is on, [#28680](https://github.com/hivecommons/hive/issues/28680)).
-`per_workflow` lists `{workflow, label_gc, sticky_label_removal, handoff_retry: {max_attempts, cooldown_s, max_cooldown_s}, overrides[]}` for each bound or `workflow.per_workflow` workflow (`overrides` names the settings it sets for itself; the rest are the hive's).
+`per_workflow` lists `{workflow, label_gc, sticky_label_removal, follow_up_actions, handoff_retry: {max_attempts, cooldown_s, max_cooldown_s}, overrides[]}` for each bound or `workflow.per_workflow` workflow (`overrides` names the settings it sets for itself; the rest are the hive's).
 `dispatch` and `agents` are the profile hand-off status described under [`PUT /api/workflows/dispatch/profiles`](#put-apiworkflowsdispatchprofiles); `handoff_retry` is described under [`PUT /api/workflows/dispatch/retry`](#put-apiworkflowsdispatchretry).
+`sticky_label_removal` and `follow_up_actions` are the hive-wide `workflow.sticky_label_removal` and `workflow.follow_up_actions` in effect (both default true; `follow_up_actions` false journals and logs a bound workflow's compiled bookkeeping actions without writing, [#28727](https://github.com/hivecommons/hive/issues/28727)).
 
 ### POST /api/workflows/dispatch
 

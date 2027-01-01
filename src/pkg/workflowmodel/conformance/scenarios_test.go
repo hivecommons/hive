@@ -281,6 +281,73 @@ func dispatchSections(p *workflowmodel.Profile) []string {
 	return out
 }
 
+// followUpKindFor maps one safe bookkeeping action to the write-back kind
+// its forge write passes, the same mapping the adapter makes
+// (pkg/github/workflow_followups.go).
+func followUpKindFor(action string) (writeback.Kind, bool) {
+	switch action {
+	case workflowmodel.EffectAddLabel, workflowmodel.EffectRemoveLabel:
+		return writeback.KindStageLabel, true
+	case workflowmodel.EffectComment:
+		return writeback.KindGateComment, true
+	case workflowmodel.EffectAssign:
+		return writeback.KindClaimComment, true
+	}
+	return "", false
+}
+
+// followUpSections records, for every follow-up action the workflow's
+// bookkeeping declares, the write-back gate's verdict for its write kind at
+// each level: below the kind's level the action is logged and not run
+// (#28727's ACMM cap), and on an item the opener opened it is the hive's
+// own housekeeping. A workflow that declares no bookkeeping adds nothing, so
+// hive-default's scenario transcript does not change, as the issue promises.
+func followUpSections(p *workflowmodel.Profile) []string {
+	if p == nil || len(p.Bookkeeping) == 0 {
+		return nil
+	}
+	var order []string
+	events := map[string][]string{}
+	kinds := map[string]writeback.Kind{}
+	for _, effect := range p.Bookkeeping {
+		kind, ok := followUpKindFor(effect.Action)
+		if !ok {
+			continue
+		}
+		if _, seen := kinds[effect.Action]; seen {
+			events[effect.Action] = append(events[effect.Action], effect.On)
+			continue
+		}
+		kinds[effect.Action] = kind
+		events[effect.Action] = []string{effect.On}
+		order = append(order, effect.Action)
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	var out []string
+	out = append(out, "# follow-up actions")
+	for _, action := range order {
+		out = append(out, fmt.Sprintf("follow-up %s on: %s", action, strings.Join(events[action], ", ")))
+	}
+	for _, level := range []int{1, 2, 3, 4, 5, 6} {
+		gate := scenarioGate(level)
+		person := writeback.Item{Number: scenarioIssueNo}
+		optedIn := person
+		optedIn.Labels = []string{writeback.DefaultOptInLabel}
+		own := writeback.Item{Number: scenarioIssueNo, HiveAuthored: true}
+		out = append(out, fmt.Sprintf("level L%d in force (hive L%d), opener quality (%s)", level, level, crux.DefaultAgentMode("quality", level)))
+		for _, action := range order {
+			kind := kinds[action]
+			out = append(out, fmt.Sprintf("%s on a person's item: %s", action, gate.Decide(managedRepo, person, kind).Reason))
+			out = append(out, fmt.Sprintf("%s once a person opts in: %s", action, gate.Decide(managedRepo, optedIn, kind).Reason))
+			out = append(out, fmt.Sprintf("%s on an item the opener opened: %s", action, gate.Decide(managedRepo, own, kind).Reason))
+		}
+		out = append(out, "")
+	}
+	return out
+}
+
 // TestWorkflowScenariosAtEveryLevelAndOpener runs the scenario table for
 // every shipped workflow and compares it with the workflow's scenario
 // transcript. A failure names the workflow that moved and the line.
@@ -295,6 +362,7 @@ func TestWorkflowScenariosAtEveryLevelAndOpener(t *testing.T) {
 			}
 			lines := append([]string{"workflow " + p.Name + "@" + p.Version, "definition " + p.Hash, ""}, sections...)
 			lines = append(lines, dispatchSections(p)...)
+			lines = append(lines, followUpSections(p)...)
 			got := strings.Join(lines, "\n") + "\n"
 			path := filepath.Join("testdata", "scenarios", key+".golden")
 			if os.Getenv(updateGoldenEnv) != "" {

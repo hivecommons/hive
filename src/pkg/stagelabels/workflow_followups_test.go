@@ -101,7 +101,7 @@ func TestObserveWorkflowStateNewDeclarationClearsJournal(t *testing.T) {
 	now := wfTestNow()
 	prev, _ := st.Get(wfTestKey)
 	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
-	if _, err := st.BeginWorkflowFollowUp(wfTestKey, "triage@h1#1:0:comment", "on-review", "comment", map[string]string{"body": "hi"}, now); err != nil {
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{{Key: "triage@h1#1:0:comment", Event: "on-review", Action: "comment", Params: map[string]string{"body": "hi"}, At: now}}); err != nil {
 		t.Fatalf("begin follow-up: %v", err)
 	}
 
@@ -193,7 +193,7 @@ func TestBeginWorkflowFollowUpsJournalsDeduplicatesAndPersists(t *testing.T) {
 	}
 }
 
-// The single-action wrapper reports whether this declaration started, so a
+// A single-declaration batch reports whether that declaration started, so a
 // duplicate event and a restart both read as "already done".
 func TestBeginWorkflowFollowUpReportsStartedOnce(t *testing.T) {
 	st := NewStore("", nil)
@@ -201,13 +201,13 @@ func TestBeginWorkflowFollowUpReportsStartedOnce(t *testing.T) {
 	prev, _ := st.Get(wfTestKey)
 	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
 
-	started, err := st.BeginWorkflowFollowUp(wfTestKey, "k1", "on-review", "comment", nil, now)
-	if err != nil || !started {
+	started, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{{Key: "k1", Event: "on-review", Action: "comment", At: now}})
+	if err != nil || len(started) != 1 || !started[0] {
 		t.Fatalf("first start: started %v err %v", started, err)
 	}
-	started, err = st.BeginWorkflowFollowUp(wfTestKey, "k1", "on-review", "comment", nil, now)
-	if err != nil || started {
-		t.Fatalf("replay start: started %v err %v, want false and nil", started, err)
+	started, err = st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{{Key: "k1", Event: "on-review", Action: "comment", At: now}})
+	if err != nil || len(started) != 1 || started[0] {
+		t.Fatalf("replay start: started %v err %v, want [false] and nil", started, err)
 	}
 	rec, _ := st.Get(wfTestKey)
 	if len(rec.FollowUps) != 1 {
@@ -224,7 +224,7 @@ func TestBeginWorkflowFollowUpsClonesParams(t *testing.T) {
 	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
 
 	params := map[string]string{"label": "needs-human"}
-	if _, err := st.BeginWorkflowFollowUp(wfTestKey, "k1", "on-review", "add-label", params, now); err != nil {
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{{Key: "k1", Event: "on-review", Action: "add-label", Params: params, At: now}}); err != nil {
 		t.Fatalf("begin: %v", err)
 	}
 	params["label"] = "mutated-after-the-journal-flush"
@@ -287,6 +287,50 @@ func TestNoteWorkflowFollowUpChangeNilStoreAndMissingKey(t *testing.T) {
 	}
 }
 
+// A held action is marked on its journal entry, so the durable record tells
+// an action the write-back gate kept below the level from one that ran; the
+// mark survives a reload and a missing record is an error, not a silent
+// no-op.
+func TestNoteWorkflowFollowUpHeldMarksTheEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	st := NewStore(path, nil)
+	now := wfTestNow()
+	prev, _ := st.Get(wfTestKey)
+	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "k1", Event: "on-review", Action: "comment", At: now},
+		{Key: "k2", Event: "on-review", Action: "add-label", Params: map[string]string{"label": "needs-human"}, At: now},
+	}); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+
+	var dead *Store
+	if err := dead.NoteWorkflowFollowUpHeld(wfTestKey, "k1"); err != nil {
+		t.Errorf("nil store: %v", err)
+	}
+	fresh := NewStore("", nil)
+	if err := fresh.NoteWorkflowFollowUpHeld(wfTestKey, "k1"); err == nil {
+		t.Errorf("missing record: no error")
+	}
+
+	if err := st.NoteWorkflowFollowUpHeld(wfTestKey, "k1"); err != nil {
+		t.Fatalf("held: %v", err)
+	}
+	rec, _ := st.Get(wfTestKey)
+	if len(rec.FollowUps) != 2 || !rec.FollowUps[0].Held || rec.FollowUps[1].Held {
+		t.Fatalf("journal %+v, want only k1 held", rec.FollowUps)
+	}
+
+	reloaded := NewStore(path, nil)
+	if err := reloaded.Load(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	again, _ := reloaded.Get(wfTestKey)
+	if len(again.FollowUps) != 2 || !again.FollowUps[0].Held {
+		t.Fatalf("reloaded journal %+v, want k1 still held", again.FollowUps)
+	}
+}
+
 // Only the journal may explain a label change: an empty journal attributes
 // nothing, the journalled mutations match the labels the next pass saw
 // (case-insensitively, presence and absence both), and an assign explains
@@ -344,7 +388,7 @@ func TestWorkflowFollowUpJournalSurvivesReload(t *testing.T) {
 	now := wfTestNow()
 	prev, _ := st.Get(wfTestKey)
 	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
-	if _, err := st.BeginWorkflowFollowUp(wfTestKey, "k1", "on-review", "add-label", map[string]string{"label": "needs-human"}, now); err != nil {
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{{Key: "k1", Event: "on-review", Action: "add-label", Params: map[string]string{"label": "needs-human"}, At: now}}); err != nil {
 		t.Fatalf("begin: %v", err)
 	}
 	if err := st.NoteWorkflowFollowUpChange(wfTestKey, "add-label", map[string]string{"label": "needs-human"}); err != nil {

@@ -1,4 +1,4 @@
 root-files +1
 Record.fields +1
 Store.methods +5
-The durable workflow follow-up journal lives beside the store that persists it: WorkflowRecord, embedded once in Record, carries the model-state visit, the journalled actions and their observed label changes, and the five Store methods admit, deduplicate and record them. Moving them out of store.go keeps store.go inside its go-file-size ratchet baseline (hivecommons/hive#28727).
+The durable workflow follow-up journal lives beside the store that persists it: WorkflowRecord, embedded once in Record, carries the model-state visit, the journalled actions and their observed label changes, and the five Store methods admit, deduplicate and record them — the last marking an action the write-back gate held below the repository's level, so the journal never reads as one that ran. Moving them out of store.go keeps store.go inside its go-file-size ratchet baseline (hivecommons/hive#28727).

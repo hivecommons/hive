@@ -358,6 +358,19 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 		if err != nil {
 			return fmt.Errorf("workflow follow-up: %s %s: %w", f.Ref, effect.Action, err)
 		}
+		if result.Held {
+			// The gate kept the write below the repository's level: the
+			// action is logged and not run, and the journal must not read
+			// as one that ran (#28727).
+			r.opts.Logger.Warn("workflow follow-up held by the write-back gate",
+				"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
+				"from", previous.WorkflowState, "to", d.ModelState,
+				"event", effect.On, "action", effect.Action)
+			if err := r.opts.Store.NoteWorkflowFollowUpHeld(f.Ref.Key(), records[i].Key); err != nil {
+				return fmt.Errorf("workflow follow-up: record held %s %s: %w", f.Ref, effect.Action, err)
+			}
+			continue
+		}
 		if result.Changed {
 			if err := r.opts.Store.NoteWorkflowFollowUpChange(f.Ref.Key(), effect.Action, effect.Params); err != nil {
 				return fmt.Errorf("workflow follow-up: record %s %s: %w", f.Ref, effect.Action, err)
