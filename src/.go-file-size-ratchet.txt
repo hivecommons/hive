@@ -141,7 +141,7 @@
 1758 pkg/escalation/escalation.go
 1259 pkg/extwork/managedagents/adapter.go
 1385 pkg/fixqueue/fixqueue.go
-1372 pkg/fleetreport/fleetreport.go
+1192 pkg/fleetreport/fleetreport.go
 1380 pkg/fleetreport/runtime.go
 1710 pkg/fleetreport/slogfeed/slogfeed.go
 1338 pkg/gfi/gfi.go
