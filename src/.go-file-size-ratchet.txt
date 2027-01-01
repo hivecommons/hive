@@ -18,7 +18,7 @@
 1028 cmd/hive/github_client_config.go
 1013 cmd/hive/knowledge_adviser_llm.go
 8993 cmd/hive/main.go
-2162 cmd/hive/main_eval_cycle.go
+2145 cmd/hive/main_eval_cycle.go
 863 cmd/hive/main_helpers.go
 4559 cmd/hive/main_sweeps.go
 878 cmd/hive/meetingswire.go

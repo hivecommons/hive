@@ -168,25 +168,6 @@ func (k agentKicker) Kick(agent, message string) error {
 	return k.mgr.SendKick(agent, message)
 }
 
-func routeKickFailover(dashSrv *dashboard.Server, msg scheduler.KickMessage, trigger string, cause error, logger *slog.Logger) {
-	assigned, err := dashboard.DispatchKickFailover(dashSrv, msg.Agent, msg.Message, msg.IssueRefs)
-	attrs := []any{"agent", msg.Agent, "trigger", trigger, "issue_refs", len(msg.IssueRefs)}
-	if cause != nil {
-		attrs = append(attrs, "cause", cause.Error())
-	}
-	if err != nil {
-		logger.Info("kick failover skipped", append(attrs, "reason", err.Error())...)
-		return
-	}
-	logger.Info("kick failover dispatched",
-		"agent", msg.Agent,
-		"trigger", trigger,
-		"role", assigned.Role,
-		"task", assigned.TaskID,
-		"repo", assigned.Repo,
-		"number", assigned.Number)
-}
-
 // planFromLabeledIssues is Phase 4 Part B: for each actionable issue carrying a
 // `plan`/`epic` label, mint an epic (idempotent) and hand it to the architect,
 // RESPECTING the architect's pause. It is a plain synchronous call on the eval
