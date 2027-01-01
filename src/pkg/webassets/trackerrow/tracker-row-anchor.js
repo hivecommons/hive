@@ -31,6 +31,12 @@
     function stageTrackerAnchor(stage, stages, kind, item, presentation) {
       const cur = Number(stage) || 0;
       if (cur >= STAGE_TRACKER_TERMINAL) return STAGE_TRACKER_TERMINAL;
+      // A native 010 stage can survive after the ONE admission ladder refuses
+      // the issue. The resolved Simple state is the worker-availability
+      // projection: it moves a structurally withheld row to Open without
+      // rewriting its GitHub stage label.
+      if (presentation !== false && kind === 'issue' && item && item.withheld &&
+          item.simple && item.simple.stage === 'Open') return 0;
       // Backend evidence owns this presentation mapping, never a label or
       // client-side interpretation of a CI failure. Native stages stay intact.
       const displayHeadMatches = item && item.code_activity && String(item.code_activity.head || '') === String(item.head || '');
