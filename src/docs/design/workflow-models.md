@@ -765,6 +765,45 @@ bound to it derives nothing. The fixture `pkg/refderive/testdata/techdocs-395.md
 `cncf/techdocs#395`) yields `hivecommons/docs`, `hivecommons/hivecommons.github.io` and
 `hivecommons/hive`.
 
+## Release candidates (hivecommons/hive#28730)
+
+A workflow can declare a third kind of item next to issues and pull requests: the release
+candidate, for workflows where the release itself is the work (Bluefin: the thing that is
+tested, waits and is promoted is an image). `spec.candidates` says which tags or releases count
+(glob patterns; an image digest a registry reports is a name like any other, so `sha256:*`
+counts digests and the registry stays a source of its own, separate from the forge that holds
+the code), carries the candidate rules — ordered, first match wins, over the same fact
+vocabulary, whose `candidate.*` entries a candidate record carries — and names the promoted
+state. A model with no `spec.candidates` (hive-default and every unedited copy of it) declares
+none of this and behaves exactly as before.
+
+A candidate is one record per image digest or tag, holding the change requests it contains
+(which follows from the commits between two builds, not from generated release notes) and its
+own test results, which count for the digest only if they name it. `stageengine.CandidateEngine`
+keeps the records and derives each one's state under the repository's workflow; observing a new
+digest ends every earlier candidate of the repository that is still open, promoted ones aside,
+so a newer digest replaces a candidate that is still being tested and a new digest starts again
+— results for one digest never count for another. A candidate is not a forge item, so it carries
+no stage label and no numbered state; its states sit in the model's columns like any others and
+are pinned by the conformance suite's release-candidate script, which runs for every shipped
+workflow and adds a section only to the transcripts of workflows that declare candidates.
+
+The ACMM cap: the hive promotes nothing by itself, at any level. The `candidate.promoted` fact
+is the observed evidence that a person promoted the digest (the release or stable tag points at
+it); nothing the hive does sets it. The compiler refuses a rule that reaches the promoted state
+without that fact (`candidate-promotion-not-human`), and a transition into the promoted state
+that no gate a human role releases. It also refuses a candidates section that names no tag or
+release (`candidate-no-sources`), one with no rules (`candidate-no-rules`), a state that says it
+is for candidates while the model declares no `spec.candidates`
+(`candidate-not-declared`), a candidate rule that puts candidates in a state that is not one of
+the candidate states (`candidate-not-candidate-state`), and a stage number on a candidate state
+(`candidate-numbered-state`): a candidate is not a forge item, so no stage label can be written
+to a digest.
+
+Nothing feeds the engine live yet: the registry observer is a later step, like the live
+post-merge sweep of [#28725](https://github.com/hivecommons/hive/issues/28725), so the records
+live for the engine's lifetime and the conformance scenarios are the proof.
+
 ## Label GC and model commands (RFC phase 4, follow-up)
 
 Two of the phase-4 backend gaps close here: stale model labels are now reclaimed, and a bound

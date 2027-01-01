@@ -124,6 +124,10 @@ type Spec struct {
 	// Time declares time conditions, schedules and freeze windows
 	// (timing.go). Nil on a workflow that declares none.
 	Time *TimeSpec `json:"time,omitempty"`
+	// Candidates declares release candidates, the third kind of work next
+	// to issues and pull requests (hivecommons/hive#28730). Nil — every
+	// model today — means the workflow declares none of it.
+	Candidates *Candidates `json:"candidates,omitzero"`
 	// Worker declares the workflow's worker lane: simple or detailed mode
 	// and the hold and takeover clocks (worker.go,
 	// hivecommons/hive#28663). Zero on a workflow that declares none, and
