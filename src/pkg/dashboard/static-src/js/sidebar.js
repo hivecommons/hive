@@ -139,21 +139,28 @@
       return `<div class="gov-metric gm-alert" title="${esc(title)}"><span class="gm-label">standby</span><span class="gm-val">${parts.join('; ')}</span></div>`;
     }
 
-    // Degraded lanes (hivecommons/hive#29294): a native agent lane whose
-    // provider guards fired — spend limit, headroom below the autoscale
-    // floor — latched degraded by the lane-health monitor. The sentence is
-    // the server's (LaneHealthRow.detail), so the board and the documented
+    // Degraded lanes (hivecommons/hive#29294) and parity lanes
+    // (hivecommons/hive#29386): a native agent lane whose unavailability
+    // guards fired — spend limit, headroom below the autoscale floor, or
+    // its native fleet down — latched degraded by the lane-health monitor;
+    // a healthy lane marked "parity" has agents.<lane>.standby.parity set,
+    // so its queued work is shared with standby clankers, the side with
+    // fewer in-flight items taking the next one. The sentence is the
+    // server's (LaneHealthRow.detail), so the board and the documented
     // API contract cannot drift into two hand-maintained copies; this side
-    // adds only the lane name. Renders nothing when no lane is degraded;
-    // sits next to the standby tile in both governor views.
+    // adds only the lane name. Renders nothing when no lane is degraded or
+    // in parity; sits next to the standby tile in both governor views.
     function laneHealthFactsHtml(variant) {
       const rows = Array.isArray(window._lastStatus?.laneHealth) ? window._lastStatus.laneHealth : [];
       const degraded = rows.filter(r => r && r.state === 'degraded');
-      if (degraded.length === 0) return '';
-      const parts = degraded.map(r => `${r.lane} ${r.detail || 'degraded'}`);
-      const title = 'LANE HEALTH — a native agent lane whose provider guards fired (spend limit, provider headroom below the autoscale floor) for two consecutive status cycles.\n\nWHAT: the lane-health latch marked these lanes degraded; a lane marked "failed over" has agents.<lane>.standby.failover_on_degraded set, so its queued work is offered to qualified standby clankers through the same caps, floors and suspension rules a paused lane\'s is.\n\nHOW: a lane recovers after two consecutive clean cycles; in-flight donated work is never taken back mid-run.';
-      if (variant === 'stat') return `<div class="gov-stat gm-alert" id="gov-lane-health-tile" title="${esc(title)}"><div class="label">lane health</div><div class="val starting">${esc(parts.join('; '))}</div></div>`;
-      return `<div class="gov-metric gm-alert" title="${esc(title)}"><span class="gm-label">lane health</span><span class="gm-val">${esc(parts.join('; '))}</span></div>`;
+      const parity = rows.filter(r => r && r.state !== 'degraded' && r.parity);
+      if (degraded.length === 0 && parity.length === 0) return '';
+      const parts = degraded.map(r => `${r.lane} ${r.detail || 'degraded'}`)
+        .concat(parity.map(r => `${r.lane} ${r.detail || 'parity'}`));
+      const alert = degraded.length > 0 ? ' gm-alert' : '';
+      const title = 'LANE HEALTH — a native agent lane whose unavailability guards fired (spend limit, provider headroom below the autoscale floor, or its native fleet down) for two consecutive status cycles, or a healthy lane sharing its queued work with standby clankers.\n\nWHAT: the lane-health latch marked the degraded lanes; a lane marked "failed over" has agents.<lane>.standby.failover_on_degraded set, so its queued work is offered to qualified standby clankers through the same caps, floors and suspension rules a paused lane\'s is. A lane marked "parity" has agents.<lane>.standby.parity set, so its queued work is shared with standby clankers while it is healthy — the side with fewer in-flight items takes the next one.\n\nHOW: a lane recovers after two consecutive clean cycles; in-flight donated work is never taken back mid-run.';
+      if (variant === 'stat') return `<div class="gov-stat${alert}" id="gov-lane-health-tile" title="${esc(title)}"><div class="label">lane health</div><div class="val starting">${esc(parts.join('; '))}</div></div>`;
+      return `<div class="gov-metric${alert}" title="${esc(title)}"><span class="gm-label">lane health</span><span class="gm-val">${esc(parts.join('; '))}</span></div>`;
     }
 
     // Contributor-first lanes (agents.<name>.contributor_first): the governor
