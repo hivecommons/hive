@@ -1,0 +1,8 @@
+root-files +1
+worker_verdict.go (#28659) is the resolver of the decisions.worker_verdict
+switch: WorkerVerdictMode is a method on DecisionsConfig, the root type every
+decisions.* resolver already hangs off (OneRuleMode in one_rule.go,
+BoardVerdictMode in board_verdict.go), and a subpackage cannot add a method
+to a type it does not own. The file is three constants and that one method
+with no state and no collaborators; the lanes that read the mode live in
+pkg/dashboard and the verdict itself in pkg/stageengine.

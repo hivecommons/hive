@@ -61,13 +61,25 @@ func WorkerOfferOf(bundle *workflowmodel.Profile, kind stagelabels.Item, v Verdi
 			}
 		}
 	}
+	// A held item is offered to nobody, whatever else the verdict would do
+	// with it: a hold outranks both the ladder's hand-to-worker and a bound
+	// workflow's dispatch (the dispatch branch above already refuses to run
+	// for one), so the worker the verdict would name never sees it.
+	if v.Hold != nil {
+		reason := v.Hold.Reason
+		if reason == "" {
+			reason = v.Next.Reason
+		}
+		if reason == "" {
+			reason = v.Row.Why
+		}
+		return WorkerOffer{Known: true, Reason: reason}
+	}
 	if v.Next.Kind == ActionHandToWorker && strings.TrimSpace(v.Next.Worker) != "" {
 		return WorkerOffer{Known: true, Offered: true, Worker: v.Next.Worker, Reason: v.Next.Reason}
 	}
 	reason := v.Next.Reason
 	switch {
-	case v.Hold != nil && v.Hold.Reason != "":
-		reason = v.Hold.Reason
 	case v.Ask != nil && v.Ask.Question != "":
 		reason = v.Ask.Question
 	case reason == "":
