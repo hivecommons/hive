@@ -286,37 +286,6 @@ func TestLoadSpokeAuthToken(t *testing.T) {
 	}
 }
 
-func TestPushGitHubConfigToSpoke(t *testing.T) {
-	// Spoke returns 200 on first attempt -> success path (single iteration).
-	var hits int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	s := newWebhookHub()
-	s.clusters["hive-oke"] = ClusterConfig{ID: "hive-oke"}
-	hive := &RegistryEntry{ID: "h1", ClusterID: "hive-oke", DashboardURL: srv.URL}
-	s.pushGitHubConfigToSpoke(hive, 100, 200)
-	if hits != 1 {
-		t.Errorf("expected 1 spoke hit, got %d", hits)
-	}
-}
-
-func TestPushGitHubConfigToSpokeRejected(t *testing.T) {
-	// Spoke returns 400 -> "rejected" path, returns without retry.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-	}))
-	defer srv.Close()
-
-	s := newWebhookHub()
-	s.clusters["hive-oke"] = ClusterConfig{ID: "hive-oke"}
-	hive := &RegistryEntry{ID: "h1", ClusterID: "hive-oke", DashboardURL: srv.URL}
-	s.pushGitHubConfigToSpoke(hive, 100, 200)
-}
-
 // deliverInstallationWebhook posts body as an installation event with the
 // given X-Hub-Signature-256 value and returns the response status.
 func deliverInstallationWebhook(t *testing.T, s *HubServer, body []byte, sig string) int {

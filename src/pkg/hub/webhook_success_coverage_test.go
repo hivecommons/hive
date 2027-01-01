@@ -4,8 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,21 +89,4 @@ func TestHandleInstallationEventFullMatch(t *testing.T) {
 	if !ok || cfg.InstallationID != 99 || cfg.PrivateKey != pem {
 		t.Errorf("expected app config queued for h1, got ok=%v cfg=%+v", ok, cfg)
 	}
-}
-
-func TestPushGitHubConfigToSpokeRetries(t *testing.T) {
-	installSecretKubectl(t, "-----BEGIN X-----", "tok")
-
-	// Spoke fails the first attempt (connection reset via immediate close) then
-	// succeeds; but to keep the test fast we accept a single 200 immediately.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// No auth token was loaded — still fine, just accept regardless of
-		// whether an Authorization header is present.
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	s := &HubServer{logger: slog.Default(), clusters: map[string]ClusterConfig{"hive-oke": {ID: "hive-oke"}}}
-	hive := &RegistryEntry{ID: "h1", ClusterID: "hive-oke", DashboardURL: srv.URL}
-	s.pushGitHubConfigToSpoke(hive, 100, 200)
 }

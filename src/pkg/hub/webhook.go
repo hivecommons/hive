@@ -20,7 +20,6 @@ const (
 	webhookSecretEnvVar = "GITHUB_WEBHOOK_SECRET"
 	webhookSecretPath   = "/data/saas/webhook-secret.key"
 	webhookMaxBodyBytes = 256 * 1024
-	webhookPushRetries  = 3
 )
 
 // Hub-side replay memory for GitHub deliveries (hivecommons/hive#29272).
@@ -82,15 +81,9 @@ func hubDispatchedWebhookEvent(event string) bool {
 	return false
 }
 
-// webhookRetryDelay is the backoff between spoke config-push retries, and
-// webhookPushTimeout bounds each push attempt. Both are vars (not consts) so
-// tests can shorten them — a test that forces a connection-level failure would
-// otherwise wait the full 30s timeout per retry (minutes total). Production
-// keeps the defaults.
-var (
-	webhookRetryDelay  = 5 * time.Second
-	webhookPushTimeout = 30 * time.Second
-)
+// webhookPushTimeout bounds each spoke webhook relay attempt. It is a var (not
+// a const) so tests can shorten it. Production keeps the default.
+var webhookPushTimeout = 30 * time.Second
 
 type installationEvent struct {
 	Action       string `json:"action"`
@@ -416,84 +409,6 @@ func (s *HubServer) findHivesByOrgRepos(org string, repos []string) []*RegistryE
 		return orgMatches
 	}
 	return matches
-}
-
-func (s *HubServer) pushGitHubConfigToSpoke(hive *RegistryEntry, appID, installationID int64) {
-	privateKey := s.loadAppPrivateKey(hive)
-	if privateKey == "" {
-		s.logger.Warn("could not load app private key for spoke push", "hive_id", hive.ID)
-	}
-
-	payload := map[string]interface{}{
-		"app_id":          appID,
-		"installation_id": installationID,
-	}
-	if privateKey != "" {
-		payload["private_key"] = privateKey
-	}
-
-	body, err := json.Marshal(payload)
-	if err != nil {
-		s.logger.Error("failed to marshal config payload", "error", err)
-		return
-	}
-
-	spokeURL := strings.TrimRight(hive.DashboardURL, "/") + "/api/config/github"
-	authToken := s.loadSpokeAuthToken(hive)
-
-	var lastErr error
-	for attempt := 1; attempt <= webhookPushRetries; attempt++ {
-		if attempt > 1 {
-			s.logger.Info("retrying spoke config push", "hive_id", hive.ID, "attempt", attempt)
-			time.Sleep(webhookRetryDelay)
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), webhookPushTimeout)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, spokeURL, bytes.NewReader(body))
-		if err != nil {
-			cancel()
-			s.logger.Error("failed to create spoke request", "error", err)
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if authToken != "" {
-			req.Header.Set("Authorization", "Bearer "+authToken)
-		}
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			cancel()
-			lastErr = err
-			s.logger.Warn("spoke config push failed", "hive_id", hive.ID, "attempt", attempt, "error", err)
-			continue
-		}
-
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		cancel()
-
-		if resp.StatusCode >= http.StatusBadRequest {
-			s.logger.Error("spoke rejected config push",
-				"hive_id", hive.ID,
-				"status", resp.StatusCode,
-				"body", string(respBody),
-			)
-			return
-		}
-
-		s.logger.Info("github app config pushed to spoke",
-			"hive_id", hive.ID,
-			"status", resp.StatusCode,
-			"response", string(respBody),
-		)
-		return
-	}
-
-	s.logger.Error("spoke config push failed after retries",
-		"hive_id", hive.ID,
-		"attempts", webhookPushRetries,
-		"last_error", lastErr,
-	)
 }
 
 const sharedKeyNamespace = "hive-shared"
