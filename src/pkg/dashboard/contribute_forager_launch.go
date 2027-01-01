@@ -20,11 +20,10 @@ import (
 const (
 	// foragerLaunchScheme is what every Forager link starts with.
 	foragerLaunchScheme = "forager://hive/"
-	// foragerInstallCommand is Forager's documented installer. It downloads
-	// only from a full Forager release; the only release so far
-	// (v0.1.0-rc1) is a pre-release without forager-web, so the setting's
-	// help text and the docs say not to turn the section on before a full
-	// release with forager-web is out. This change does not work around that.
+	// foragerInstallCommand is Forager's documented installer. It skips
+	// pre-releases, even when they carry forager-web. The setting's help
+	// text and docs say to keep the section off until a full release with
+	// forager-web is published. Cutover: hivecommons/hive#29325.
 	foragerInstallCommand = "curl -fsSL https://raw.githubusercontent.com/hivecommons/forager/main/scripts/install.sh | bash"
 	foragerIssuesURL      = "https://github.com/hivecommons/forager/issues"
 	foragerReleasesURL    = "https://github.com/hivecommons/forager/releases"
