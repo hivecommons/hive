@@ -1854,9 +1854,9 @@ func (s *HubServer) handleAssignHive(w http.ResponseWriter, r *http.Request) {
 	// Deliver GitHub App creds (if supplied) via the SAME heartbeat channel the
 	// webhook path uses — storePendingGitHubAppConfig queues them for the next
 	// heartbeat response (consumePendingGitHubAppConfig in handleHeartbeat). We
-	// deliberately do NOT call pushGitHubConfigToSpoke here: it requires a
-	// reachable dashboardURL and would fail for the heartbeat-only cluster. The heartbeat path
-	// covers both clusters uniformly.
+	// do not push directly to the spoke's dashboardURL: that requires a
+	// reachable dashboardURL and would fail for the heartbeat-only cluster. The
+	// heartbeat path covers both clusters uniformly.
 	appDelivered := false
 	if body.AppID != "" && body.InstallationID != "" && strings.TrimSpace(body.AppPrivateKey) != "" {
 		appID, err1 := strconv.ParseInt(strings.TrimSpace(body.AppID), 10, 64)

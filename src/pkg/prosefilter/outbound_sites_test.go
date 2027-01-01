@@ -169,7 +169,6 @@ var outboundSites = map[string]outboundSite{
 	"hub.(*HubServer).exchangeGitHubLogin":               machine(reasonAuth),
 	"hub.(*HubServer).handleAskTunnel":                   machine(reasonSpokeToHub),
 	"hub.(*HubServer).hubMCPWrite":                       machine(reasonSpokeToHub),
-	"hub.(*HubServer).pushGitHubConfigToSpoke":           machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushVisibilityToSpoke":             machine(reasonSpokeToHub),
 	"hub.(*HubServer).relayWebhookToSpoke":               machine(reasonSpokeToHub),
 	"hub.commitBenchmarkFile":                            machine(reasonFixedMessage),

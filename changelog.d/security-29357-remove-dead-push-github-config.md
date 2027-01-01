@@ -1,0 +1,1 @@
+- Removed the dead `HubServer.pushGitHubConfigToSpoke` method, eliminating an unguarded SSRF egress path that could have sent GitHub App private keys and spoke bearer tokens via `http.DefaultClient` to a self-reported `DashboardURL`; GitHub App credential delivery continues to use the heartbeat channel exclusively ([#29357](https://github.com/hivecommons/hive/issues/29357)).

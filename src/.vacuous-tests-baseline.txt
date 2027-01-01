@@ -205,7 +205,6 @@ pkg/hub/upgrade_debounce_maxhold_test.go TestPersistUpgradeDebounceStateNilHive
 pkg/hub/webhook_coverage_test.go TestCheckPendingWebhookMatchExpired
 pkg/hub/webhook_coverage_test.go TestCheckPendingWebhookMatchHiveNotFound
 pkg/hub/webhook_coverage_test.go TestHandleInstallationEventBadJSON
-pkg/hub/webhook_coverage_test.go TestPushGitHubConfigToSpokeRejected
 pkg/hubbackup/main_test.go TestHelperKubectl
 pkg/ioscan/redteam_test.go TestRedTeamCorpusReport
 pkg/knowledge/bead_synth_helpers_cov_test.go TestMarkSynthesisSkippedNoStoreCov
