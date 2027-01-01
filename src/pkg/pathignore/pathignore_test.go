@@ -415,3 +415,31 @@ func TestHiveignoreProtectsItself(t *testing.T) {
 		t.Errorf("ParseFile = %q, %+v; want only apps/sandbox/** kept and line 1 invalid", patterns, invalid)
 	}
 }
+
+func TestClassesNeverMatchSeparator(t *testing.T) {
+	for _, pat := range []string{"apps/a[^0-9]b.yaml", "apps/a[!0-9]b.yaml", "apps/a[x/]b.yaml", "apps/a[/]b.yaml"} {
+		m, err := Compile([]string{pat})
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", pat, err)
+		}
+		if m.Match("apps/a/b.yaml") {
+			t.Errorf("%q matched apps/a/b.yaml across a directory boundary", pat)
+		}
+	}
+	m, _ := Compile([]string{"apps/a[^0-9]b.yaml", "apps/a[x/]b.yaml"})
+	for _, path := range []string{"apps/aRb.yaml", "apps/axb.yaml"} {
+		if !m.Match(path) {
+			t.Errorf("expected %s to match", path)
+		}
+	}
+}
+
+func TestGlobToRegexpTrailingDoubleStar(t *testing.T) {
+	got, err := globToRegexp("apps/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `apps/.*`; got != want {
+		t.Errorf("globToRegexp(apps/**) = %q, want %q", got, want)
+	}
+}

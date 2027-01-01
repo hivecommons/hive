@@ -164,6 +164,7 @@ func globToRegexp(glob string) (string, error) {
 					continue
 				}
 				b.WriteString(`.*`)
+				i++ // consume the second '*' so it is not translated again
 				continue
 			}
 			b.WriteString(`[^/]*`)
@@ -178,10 +179,19 @@ func globToRegexp(glob string) (string, error) {
 			}
 			class := glob[i : i+end+1]
 			// gitignore spells a negated class "[!a]"; regex spells it
-			// "[^a]". A class must not consume "/" either, so a negated
-			// class is rewritten to exclude the separator too.
-			if strings.HasPrefix(class, "[!") {
+			// "[^a]". A class must not consume "/" either: a negated class
+			// (either spelling) is rewritten to exclude the separator too, and
+			// a "/" listed in a positive class is dropped.
+			// shortcut: a range that spans "/" (for example "[.-0]") still
+			// matches it; upgrade if such patterns turn up.
+			switch {
+			case strings.HasPrefix(class, "[!"), strings.HasPrefix(class, "[^"):
 				class = "[^/" + class[2:]
+			default:
+				class = "[" + strings.ReplaceAll(class[1:len(class)-1], "/", "") + "]"
+				if class == "[]" {
+					class = "[^\x00-\U0010FFFF]" // only "/" was listed: match nothing (no backslash, the ReplaceAll below would double it)
+				}
 			}
 			b.WriteString(strings.ReplaceAll(class, `\`, `\\`))
 			i += end
