@@ -12,9 +12,8 @@ fail=0
 # A trusted base checkout: the real scripts plus a stand-in generator that
 # concatenates the static-src parts, so the test needs no repository Go code.
 TRUSTED="$WORK/trusted"
-mkdir -p "$TRUSTED/.github/scripts" "$TRUSTED/src/scripts" "$TRUSTED/src/pkg/dashboard/webstatic/gen"
+mkdir -p "$TRUSTED/.github/scripts" "$TRUSTED/src/pkg/dashboard/webstatic/gen"
 cp "$REPO_ROOT/.github/scripts/docs-line-breaks.py" "$TRUSTED/.github/scripts/"
-cp "$REPO_ROOT/src/scripts/check-api-reference-citations.sh" "$TRUSTED/src/scripts/"
 printf 'module fakegen\n\ngo 1.21\n' > "$TRUSTED/src/go.mod"
 cat > "$TRUSTED/src/pkg/dashboard/webstatic/gen/main.go" <<'GO'
 package main
@@ -72,21 +71,8 @@ expect() {
   fi
 }
 
-# The PR edits the citations (to numbers that are wrong) while the base moved
-# the routes and updated the same cells: the hunks differ in numbers alone.
-case_api_numbers() {
-  new_repo "$WORK/api" && cd "$WORK/api"
-  sed -i 's/server.go:4`/server.go:40`/; s/server.go:5`/server.go:50`/' src/docs/api-reference.md
-  git commit -qam pr
-  git checkout -q v6
-  sed -i '3a\	// base one\n\t// base two' src/pkg/dashboard/server.go
-  sed -i 's/server.go:4`/server.go:6`/; s/server.go:5`/server.go:7`/' src/docs/api-reference.md
-  git commit -qam base
-  git checkout -q pr
-  bash "$TOOL" v6 "$TRUSTED"
-  grep -q 'server.go:6`' src/docs/api-reference.md && grep -q 'server.go:7`' src/docs/api-reference.md || { echo "citations not fixed"; cat src/docs/api-reference.md; return 9; }
-}
-
+# The api-reference pages cite files without line numbers, so a conflict in
+# them is a content conflict: the merge is declined like any unknown file.
 case_api_text_edit_declined() {
   new_repo "$WORK/apitext" && cd "$WORK/apitext"
   sed -i 's/`\/api\/one`/`\/api\/uno`/' src/docs/api-reference.md
@@ -139,7 +125,6 @@ case_clean() {
   bash "$TOOL" v6 "$TRUSTED"
 }
 
-expect api_numbers_only 0 case_api_numbers
 expect api_text_edit_declined 1 case_api_text_edit_declined
 expect index_regenerated 0 case_index
 expect other_conflict_declined 1 case_other_conflict
