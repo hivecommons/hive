@@ -2008,6 +2008,9 @@ The stage and at most one qualifier:
 - *Open*
 - *Open · blocked*
 - *Open · hold*
+- *Open · tracker*
+- *Open · umbrella*
+- *Open · withheld from agents*
 - *PR in progress*
 - *PR in progress · 90/95* (a draft's checks)
 - *PR in progress · fix owed*

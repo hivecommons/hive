@@ -470,7 +470,7 @@
       const fields = a.enabled ? `
             <div class="config-field-row mt-3">
               ${num('min', 'review.reviewers.autoscale.min', 'Min reviewers', 'The floor of active reviewer replicas. The base reviewer agent is never retired.')}
-              ${num('max', 'review.reviewers.autoscale.max', 'Max reviewers', 'The ceiling of active reviewer replicas; capped at the fleet replica limit (5). Each replica is an ordinary reviewer-N agent with its own pane, token and cadence.')}
+              ${num('max', 'review.reviewers.autoscale.max', 'Max reviewers', `The ceiling of active reviewer replicas; capped at the fleet replica limit (${maxAgentReplicas()}, max_agent_replicas). Each replica is an ordinary reviewer-N agent with its own pane, token and cadence.`)}
               ${num('target_backlog_per_reviewer', 'review.reviewers.autoscale.target_backlog_per_reviewer', 'Target backlog per reviewer', 'How many PRs may wait for a reviewer, per active reviewer, before the lane is behind. A PR counts as waiting when it has perspectives to review and every eligible reviewer is busy.')}
             </div>
             <div class="config-field-row mt-3">
@@ -542,7 +542,7 @@
       const fields = a.enabled ? `
             <div class="config-field-row mt-3">
               ${num('min', 'scanner.autoscale.min', 'Min scanners', 'The floor of active scanner replicas. The base scanner agent is never retired.')}
-              ${num('max', 'scanner.autoscale.max', 'Max scanners', 'The ceiling of active scanner replicas; capped at the fleet replica limit (5). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.')}
+              ${num('max', 'scanner.autoscale.max', 'Max scanners', `The ceiling of active scanner replicas; capped at the fleet replica limit (${maxAgentReplicas()}, max_agent_replicas). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.`)}
               ${num('target_backlog_per_scanner', 'scanner.autoscale.target_backlog_per_scanner', 'Target backlog per scanner', 'How many unclaimed stage/010-actionable issues may wait per active scanner before the lane is behind.')}
             </div>
             <div class="config-field-row mt-3">

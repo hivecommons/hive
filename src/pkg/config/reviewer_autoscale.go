@@ -13,8 +13,9 @@ const (
 	// DefaultReviewerAutoscaleMin is the floor of active reviewer replicas.
 	DefaultReviewerAutoscaleMin = 1
 	// DefaultReviewerAutoscaleMax is the ceiling of active reviewer replicas.
-	// It is below MaxAgentReplicas so a hive that opts in gets a safe band
-	// without also raising the fleet-wide replica cap.
+	// It is below the fleet replica cap (max_agent_replicas, default
+	// DefaultMaxAgentReplicas) so a hive that opts in gets a safe band
+	// without also raising the fleet-wide cap.
 	DefaultReviewerAutoscaleMax = 4
 	// DefaultReviewerAutoscaleTargetBacklog is how many PRs may wait per
 	// active reviewer before the lane is considered behind.
@@ -45,6 +46,11 @@ type ReviewersConfig struct {
 	// backlog instead of running a fixed replica count.
 	Autoscale ReviewerAutoscaleConfig `yaml:"autoscale,omitempty" json:"autoscale,omitzero"`
 }
+
+// IsZero reports whether the block carries no operator-visible setting, so a
+// stamped-but-unconfigured autoscale band keeps the block off the wire
+// (yaml/json omitempty consult this).
+func (c ReviewersConfig) IsZero() bool { return c.Autoscale.IsZero() }
 
 // ReviewerAutoscaleConfig is review.reviewers.autoscale
 // (hivecommons/hive#14685). Opt-in: the zero value keeps the static
@@ -85,26 +91,53 @@ type ReviewerAutoscaleConfig struct {
 	// governor.flow_balance.bounds.reviewers on). The hive writes it, one at
 	// a time, and takes them back one at a time when no change waits for a
 	// review; the owner's own Max stays as set, and changing Max by hand
-	// clears it. EffectiveMax counts it, still never above MaxAgentReplicas.
+	// clears it. EffectiveMax counts it, still never above the fleet replica
+	// cap.
 	FlowAdded int `yaml:"flow_added,omitempty" json:"flow_added,omitempty"`
+	// replicaCap is the resolved fleet replica cap (max_agent_replicas,
+	// default DefaultMaxAgentReplicas) stamped by Config.stampReplicaCaps on
+	// every load, validation and expansion pass, so the band methods below
+	// enforce the configured ceiling. Unexported and off the wire.
+	replicaCap int `yaml:"-" json:"-"`
 }
 
-// EffectiveMin returns Min or its default, never above MaxAgentReplicas:
-// EffectiveMax lifts itself to the minimum, and the entrypoint provisions
-// replica names only up to the cap.
+// fleetReplicaCap is the ceiling this band clamps against: the stamped
+// configured cap, or the default when this struct was built without one
+// (a hand-built band in a test or preview).
+func (a ReviewerAutoscaleConfig) fleetReplicaCap() int {
+	if a.replicaCap > 0 {
+		return a.replicaCap
+	}
+	return DefaultMaxAgentReplicas
+}
+
+// IsZero reports whether the band carries no operator-visible setting. The
+// stamped replicaCap is deliberately excluded — yaml's and json's omitempty
+// consult this, and a band that only carries the resolved fleet cap must
+// stay off the wire exactly as it did before the cap became configurable.
+func (a ReviewerAutoscaleConfig) IsZero() bool {
+	var zero ReviewerAutoscaleConfig
+	zero.replicaCap = a.replicaCap
+	return a == zero
+}
+
+// EffectiveMin returns Min or its default, never above the fleet replica cap
+// (max_agent_replicas): EffectiveMax lifts itself to the minimum, and the
+// entrypoint provisions replica names only up to the cap.
 func (a ReviewerAutoscaleConfig) EffectiveMin() int {
 	min := DefaultReviewerAutoscaleMin
 	if a.Min > 0 {
 		min = a.Min
 	}
-	if min > MaxAgentReplicas {
-		min = MaxAgentReplicas
+	if cap := a.fleetReplicaCap(); min > cap {
+		min = cap
 	}
 	return min
 }
 
 // EffectiveMax returns Max or its default, with the reviewers the Flow
-// panel's Auto added (FlowAdded), never above MaxAgentReplicas.
+// panel's Auto added (FlowAdded), never above the fleet replica cap
+// (max_agent_replicas).
 func (a ReviewerAutoscaleConfig) EffectiveMax() int {
 	max := a.Max
 	if max <= 0 {
@@ -113,8 +146,8 @@ func (a ReviewerAutoscaleConfig) EffectiveMax() int {
 	if a.FlowAdded > 0 {
 		max += a.FlowAdded
 	}
-	if max > MaxAgentReplicas {
-		max = MaxAgentReplicas
+	if cap := a.fleetReplicaCap(); max > cap {
+		max = cap
 	}
 	if max < a.EffectiveMin() {
 		max = a.EffectiveMin()
@@ -225,8 +258,8 @@ func (a ReviewerAutoscaleConfig) Validate() error {
 	if a.Min < 0 || a.Max < 0 {
 		return fmt.Errorf("review.reviewers.autoscale: min and max must not be negative")
 	}
-	if a.Max > MaxAgentReplicas {
-		return fmt.Errorf("review.reviewers.autoscale: max %d exceeds the replica cap %d", a.Max, MaxAgentReplicas)
+	if cap := a.fleetReplicaCap(); a.Max > cap {
+		return fmt.Errorf("review.reviewers.autoscale: max %d exceeds the replica cap %d", a.Max, cap)
 	}
 	if a.Min > 0 && a.Max > 0 && a.Min > a.Max {
 		return fmt.Errorf("review.reviewers.autoscale: min %d is greater than max %d", a.Min, a.Max)

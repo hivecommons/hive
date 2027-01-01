@@ -38,7 +38,7 @@ func TestExpandAgentReplicasRejectsCollisionsAndCap(t *testing.T) {
 		t.Fatalf("collision error = %v", err)
 	}
 
-	cfg = &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"scanner": {Replicas: MaxAgentReplicas + 1}}}}
+	cfg = &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"scanner": {Replicas: DefaultMaxAgentReplicas + 1}}}}
 	if err := cfg.ExpandAgentReplicas(); err == nil || !strings.Contains(err.Error(), "replicas") {
 		t.Fatalf("cap error = %v", err)
 	}

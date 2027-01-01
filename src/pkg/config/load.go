@@ -135,7 +135,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 		slog.Warn("[config] workflow.enabled is not set and repositories are bound: it is pinned to false, the emergency stop, as it ran before; turn it on from Settings → Workflows", "bindings", len(cfg.Project.WorkflowBindings))
 	}
 
-	if err := cfg.validateWithOptions(validateOpts); err != nil {
+	if err := cfg.ValidateWithOptions(validateOpts); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 

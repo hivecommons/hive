@@ -43,6 +43,8 @@ func TestStageTrackerQuietWaits(t *testing.T) {
 		return StageTrackerItem{Repo: repo, Number: number, Kind: "issue", Stage: 45, CreatedAt: ago(72 * time.Hour), StageSince: ago(72 * time.Hour),
 			Reason: "parked on a person: stage/045-needs-decision", Labels: []string{"stage/045-needs-decision"}}
 	}
+	// A withheld tracker row presents in the Open band, not Actionable: the
+	// ladder offers it to nobody (hivecommons/hive#29424).
 	tracker := func(number, total, done int, edit func(*StageTrackerItem)) StageTrackerItem {
 		it := StageTrackerItem{Repo: repo, Number: number, Kind: "issue", Stage: 10, CreatedAt: ago(96 * time.Hour), StageSince: ago(96 * time.Hour), IsTracker: true, Umbrella: "task-list",
 			Children: &github.IssueChildren{Total: total, Completed: done}, Reason: "actionable", Modifiers: []string{"stalled"},
@@ -80,10 +82,10 @@ func TestStageTrackerQuietWaits(t *testing.T) {
 			// The owner pressed Let hive decide three days ago and got "close it now".
 			it.LastOperatorAction = &StageTrackerOperatorAction{Action: operatorActionLetHiveDecide, Outcome: operatorActionOutcomeApplied, At: time.Now().Add(-72 * time.Hour),
 				Rule: delegatedecision.CannotDecideRule(nextStepTracker), Detail: "the hive cannot decide this: it tracks 12 child issues and 12 are still open; it moves when they close, or close it now"}
-		})}, stage: simpleStageActionable, why: "Waiting for its 12 open child issues (0 of 12 done)."},
+		})}, stage: simpleStageOpen, why: "Waiting for its 12 open child issues (0 of 12 done)."},
 		{name: "a decomposed parent with one child left (forager#1)", items: []StageTrackerItem{tracker(1, 19, 18, func(it *StageTrackerItem) {
 			it.OpenChildren, it.Reason, it.Withheld.Reason = 1, "actionable; waiting on 1 open child issue(s)", withheldReasonUmbrella
-		})}, stage: simpleStageActionable, why: "Waiting for its last open child issue (18 of 19 done)."},
+		})}, stage: simpleStageOpen, why: "Waiting for its last open child issue (18 of 19 done)."},
 		{name: "what it waits for needs a decision: the row points there", items: []StageTrackerItem{blocked(137, on(23)), parked(23)},
 			stage: simpleStageOpen, why: "Waiting for #23 to be done. #23 needs a decision first."},
 		{name: "two issues behind one that needs a decision", items: []StageTrackerItem{blocked(138, on(137)), blocked(137, on(23)), parked(23)},
@@ -105,10 +107,10 @@ func TestStageTrackerQuietWaits(t *testing.T) {
 		{name: "two issues that wait for each other (hive#26991)", items: []StageTrackerItem{blocked(11, on(12)), blocked(12, on(11))},
 			asks: true, stage: simpleStageOpen, why: "Waiting for #12, which waits for this issue. Neither moves until one is unblocked."},
 		{name: "a tracker that names no children still asks", items: []StageTrackerItem{tracker(228, 0, 0, func(it *StageTrackerItem) { it.Children = nil })},
-			asks: true, stage: simpleStageActionable, why: "A tracker, not work an agent can take"},
+			asks: true, stage: simpleStageOpen, why: "A tracker, not work an agent can take"},
 		{name: "a tracker whose children are all closed asks to close it", items: []StageTrackerItem{tracker(229, 4, 4, func(it *StageTrackerItem) {
 			it.finishedParentWhy = "Closing finished parents is switched off for this repository."
-		})}, asks: true, stage: simpleStageActionable},
+		})}, asks: true, stage: simpleStageOpen},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := consistencyApply(tc.items...)

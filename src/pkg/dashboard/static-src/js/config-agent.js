@@ -110,8 +110,8 @@
             <input type="number" id="cfg-agent-sort" value="${g.sortOrder || 50}" data-change-action="gh33">
           </div>
           <div class="config-field">
-            <label>Replicas ${settingHelpMark('agent-configuration', 'replicated-agents', 'Replicas', `Run multiple isolated copies of this agent. Replica 1 keeps this name; extra replicas appear as name-2, name-3, etc. Cap ${MAX_AGENT_REPLICAS}.`)}</label>
-            <input type="number" id="cfg-agent-replicas" min="1" max="${MAX_AGENT_REPLICAS}" value="${g.replicas || 1}" data-change-action="gh34">
+            <label>Replicas ${settingHelpMark('agent-configuration', 'replicated-agents', 'Replicas', `Run multiple isolated copies of this agent. Replica 1 keeps this name; extra replicas appear as name-2, name-3, etc. Cap ${maxAgentReplicas()} (max_agent_replicas).`)}</label>
+            <input type="number" id="cfg-agent-replicas" min="1" max="${maxAgentReplicas()}" value="${g.replicas || 1}" data-change-action="gh34">
           </div>
           <div class="config-field">
             <label>Bead Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Bead Role', `A bead is a record in Hive's work ledger. Worker agents do the tasks. Supervisor agents watch the other agents.`)}</label>

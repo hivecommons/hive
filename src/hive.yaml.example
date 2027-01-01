@@ -351,6 +351,8 @@ ioscan:
 # Agent definitions — each agent runs as a child process.
 # All behavior metadata (color, sort, keywords, etc.) is optional and auto-populated
 # for known agent names. New/custom agents should set these fields explicitly.
+# max_agent_replicas: 5                  # Fleet-wide ceiling on any one agent's replicas (agents.<name>.replicas,
+#                                        # review-head replicas and the autoscale bands); unset means 5.
 agents:
   # github_api_hourly_cap: 300            # Per-agent charged GitHub API responses/hour through the proxy; 0 disables.
   # cli_memory:                           # Fleet CLI auto-memory policy; each agent may override it with its own cli_memory block
@@ -364,7 +366,7 @@ agents:
     # caveman_mode: lite                  # optional, experimental: lite | full | ultra | wenyan; omit to disable
     # jev_mode: assist                    # optional: give the agent the Jev typed-decision tool (off | assist); omit to disable
     beads_dir: /data/beads/scanner
-    # replicas: 3                         # Optional pool: scanner, scanner-2, scanner-3 (max 5)
+    # replicas: 3                         # Optional pool: scanner, scanner-2, scanner-3 (1 to max_agent_replicas, default 5)
     clear_on_kick: true                   # Send /clear before each kick to reset context
     display_name: Code Scanner
     description: Triages GitHub issues and PRs — dispatches fix agents, enforces SLA
@@ -1234,7 +1236,7 @@ governor:
 #       agent: ""       # base reviewer to scale; must be an agent the swarm dispatches reviews to.
 #                       # Default: the first reviewer_agents entry, else the first "review" keyword match
 #       min: 1          # floor of active replicas (the base agent is never retired)
-#       max: 4          # ceiling; capped at the agents.<name>.replicas limit (5)
+#       max: 4          # ceiling; capped at the fleet replica cap (max_agent_replicas, default 5)
 #       target_backlog_per_reviewer: 2 # PRs waiting per reviewer before the lane is "behind"
 #       scale_up_cycles: 2   # consecutive behind cycles before adding a reviewer
 #       scale_down_cycles: 5 # consecutive idle cycles before draining the top replica

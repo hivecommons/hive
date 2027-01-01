@@ -19,8 +19,9 @@ type ReviewHead struct {
 	// model already starts with it: claude/claude-sonnet-5-5 is
 	// "claude-sonnet-5-5", not "claude-claude-sonnet-5-5").
 	Alias string `yaml:"alias,omitempty" json:"alias,omitempty"`
-	// Replicas is how many agents serve this head (1..MaxAgentReplicas, 0
-	// means 1). The swarm picks the least-loaded one per kick.
+	// Replicas is how many agents serve this head (1..the fleet replica cap,
+	// max_agent_replicas; 0 means 1). The swarm picks the least-loaded one
+	// per kick.
 	Replicas int `yaml:"replicas,omitempty" json:"replicas,omitempty"`
 }
 

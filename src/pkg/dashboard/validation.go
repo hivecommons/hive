@@ -99,9 +99,11 @@ func containsHTMLTags(s string) bool {
 }
 
 // validateAgentGeneralInput validates all fields in an agent general config
-// update request. Returns nil if all fields are valid, or an error describing
+// update request. replicaCap is the resolved fleet replica cap
+// (Config.MaxAgentReplicasCap) the replicas bound is checked against.
+// Returns nil if all fields are valid, or an error describing
 // the first invalid field found.
-func validateAgentGeneralInput(body map[string]interface{}) error {
+func validateAgentGeneralInput(body map[string]interface{}, replicaCap int) error {
 	if v, ok := body["displayName"]; ok {
 		if s, ok := v.(string); ok {
 			if err := validateDisplayName(s); err != nil {
@@ -218,8 +220,8 @@ func validateAgentGeneralInput(body map[string]interface{}) error {
 	if v, ok := body["replicas"]; ok {
 		if f, ok := v.(float64); ok {
 			n := int(f)
-			if n < 1 || n > config.MaxAgentReplicas {
-				return fmt.Errorf("replicas must be between 1 and %d", config.MaxAgentReplicas)
+			if n < 1 || n > replicaCap {
+				return fmt.Errorf("replicas must be between 1 and %d", replicaCap)
 			}
 		}
 	}

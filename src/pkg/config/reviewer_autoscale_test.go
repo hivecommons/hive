@@ -35,8 +35,8 @@ func TestReviewerAutoscaleDefaults(t *testing.T) {
 	if a.EffectiveCooldown() != DefaultReviewerAutoscaleCooldown || a.EffectiveScaleUpCycles() != DefaultReviewerAutoscaleScaleUpCycles || a.EffectiveScaleDownCycles() != DefaultReviewerAutoscaleScaleDownCycles {
 		t.Fatalf("cycle defaults wrong: %+v", a)
 	}
-	a.Max = MaxAgentReplicas + 3
-	if a.EffectiveMax() != MaxAgentReplicas {
+	a.Max = DefaultMaxAgentReplicas + 3
+	if a.EffectiveMax() != DefaultMaxAgentReplicas {
 		t.Fatalf("max not capped: %d", a.EffectiveMax())
 	}
 	a.Cooldown = "90s"
@@ -46,12 +46,12 @@ func TestReviewerAutoscaleDefaults(t *testing.T) {
 }
 
 // A min above the replica cap must not lift the band past it: the
-// entrypoint provisions replica names only up to MaxAgentReplicas, so a
+// entrypoint provisions replica names only up to DefaultMaxAgentReplicas, so a
 // replica the autoscaler started past the cap could not read its token.
 func TestReviewerAutoscaleMinAboveCapStaysAtCap(t *testing.T) {
-	a := ReviewerAutoscaleConfig{Enabled: true, Min: MaxAgentReplicas + 1}
-	if a.EffectiveMin() != MaxAgentReplicas || a.EffectiveMax() != MaxAgentReplicas {
-		t.Fatalf("band = %d..%d, want both capped at %d", a.EffectiveMin(), a.EffectiveMax(), MaxAgentReplicas)
+	a := ReviewerAutoscaleConfig{Enabled: true, Min: DefaultMaxAgentReplicas + 1}
+	if a.EffectiveMin() != DefaultMaxAgentReplicas || a.EffectiveMax() != DefaultMaxAgentReplicas {
+		t.Fatalf("band = %d..%d, want both capped at %d", a.EffectiveMin(), a.EffectiveMax(), DefaultMaxAgentReplicas)
 	}
 }
 
@@ -98,7 +98,7 @@ func TestReviewerAutoscaleValidate(t *testing.T) {
 	}{
 		{"disabled anything goes", ReviewerAutoscaleConfig{Min: 9, Max: 1}, ""},
 		{"min above max", ReviewerAutoscaleConfig{Enabled: true, Min: 3, Max: 2}, "min 3 is greater than max 2"},
-		{"max above cap", ReviewerAutoscaleConfig{Enabled: true, Max: MaxAgentReplicas + 1}, "exceeds the replica cap"},
+		{"max above cap", ReviewerAutoscaleConfig{Enabled: true, Max: DefaultMaxAgentReplicas + 1}, "exceeds the replica cap"},
 		{"bad cooldown", ReviewerAutoscaleConfig{Enabled: true, Cooldown: "soon"}, "cooldown"},
 		{"ok", ReviewerAutoscaleConfig{Enabled: true, Min: 1, Max: 4, Cooldown: "5m"}, ""},
 	}
@@ -474,9 +474,9 @@ func TestReviewerAutoscaleFlowAdded(t *testing.T) {
 	if a.EffectiveMax() != DefaultReviewerAutoscaleMax+1 {
 		t.Errorf("effective max with one added = %d", a.EffectiveMax())
 	}
-	a.FlowAdded = MaxAgentReplicas
-	if a.EffectiveMax() != MaxAgentReplicas {
-		t.Errorf("effective max = %d, want the cap %d", a.EffectiveMax(), MaxAgentReplicas)
+	a.FlowAdded = DefaultMaxAgentReplicas
+	if a.EffectiveMax() != DefaultMaxAgentReplicas {
+		t.Errorf("effective max = %d, want the cap %d", a.EffectiveMax(), DefaultMaxAgentReplicas)
 	}
 	// A negative count is refused, and reads as nothing added.
 	a.FlowAdded = -2

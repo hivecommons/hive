@@ -63,7 +63,12 @@ const (
 const DefaultDependencyBotRebaseAfterS = 4 * 60 * 60
 
 const (
-	MaxAgentReplicas = 5
+	// DefaultMaxAgentReplicas is the fleet-wide ceiling on any one agent's
+	// replicas when max_agent_replicas is unset (or non-positive): every
+	// agents.<name>.replicas, review-head replicas and autoscale band is
+	// validated and clamped against the resolved cap
+	// (Config.MaxAgentReplicasCap).
+	DefaultMaxAgentReplicas = 5
 
 	defaultDashboardPort          = 3002
 	defaultAgentPollIntervalS     = 10
@@ -170,6 +175,10 @@ func (c *Config) applyDefaults() {
 	if c.GitHub.AgentReserveFloor == 0 {
 		c.GitHub.AgentReserveFloor = DefaultGitHubAgentReserveFloor
 	}
+	// Stamp the resolved fleet replica cap into both autoscale bands before
+	// any band read, so their Effective*/Clamp/Validate methods enforce the
+	// configured max_agent_replicas rather than the default.
+	c.StampReplicaCaps()
 	if c.GitHub.APIReserve == 0 {
 		c.GitHub.APIReserve = defaultGitHubAPIReserve
 	}

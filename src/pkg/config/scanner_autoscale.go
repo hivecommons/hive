@@ -15,7 +15,8 @@ const (
 	// DefaultScannerAutoscaleMin is the floor of active scanner replicas.
 	DefaultScannerAutoscaleMin = 1
 	// DefaultScannerAutoscaleMax is the ceiling of active scanner replicas,
-	// below the fleet replica cap so an opt-in hive does not also raise it.
+	// below the fleet replica cap (max_agent_replicas, default
+	// DefaultMaxAgentReplicas) so an opt-in hive does not also raise it.
 	DefaultScannerAutoscaleMax = 4
 	// DefaultScannerAutoscaleTargetBacklog is how many unclaimed actionable
 	// issues may wait per active scanner before the lane is behind.
@@ -46,8 +47,8 @@ const (
 // value only seeds the initial count, clamped into [Min, Max]. Dynamic
 // replicas are ordinary replicas (scanner-2, scanner-3, …) with the same
 // role, prompt, beads dir, scoped token and cadence key family as scanner-2,
-// so nothing downstream can tell them apart. Max is capped at
-// MaxAgentReplicas.
+// so nothing downstream can tell them apart. Max is capped at the fleet
+// replica cap (max_agent_replicas).
 type ScannerAutoscaleConfig struct {
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	Min     int  `yaml:"min,omitempty" json:"min,omitempty"`
@@ -64,6 +65,31 @@ type ScannerAutoscaleConfig struct {
 	// cgroup guard reserves before adding one.
 	CPUPerScanner   float64 `yaml:"cpu_per_scanner,omitempty" json:"cpu_per_scanner,omitempty"`
 	MemPerScannerMB int     `yaml:"mem_per_scanner_mb,omitempty" json:"mem_per_scanner_mb,omitempty"`
+	// replicaCap is the resolved fleet replica cap (max_agent_replicas,
+	// default DefaultMaxAgentReplicas) stamped by Config.stampReplicaCaps on
+	// every load, validation and expansion pass, so the band methods below
+	// enforce the configured ceiling. Unexported and off the wire.
+	replicaCap int `yaml:"-" json:"-"`
+}
+
+// fleetReplicaCap is the ceiling this band clamps against: the stamped
+// configured cap, or the default when this struct was built without one
+// (a hand-built band in a test or preview).
+func (a ScannerAutoscaleConfig) fleetReplicaCap() int {
+	if a.replicaCap > 0 {
+		return a.replicaCap
+	}
+	return DefaultMaxAgentReplicas
+}
+
+// IsZero reports whether the band carries no operator-visible setting. The
+// stamped replicaCap is deliberately excluded — yaml's and json's omitempty
+// consult this, and a band that only carries the resolved fleet cap must
+// stay off the wire exactly as it did before the cap became configurable.
+func (a ScannerAutoscaleConfig) IsZero() bool {
+	var zero ScannerAutoscaleConfig
+	zero.replicaCap = a.replicaCap
+	return a == zero
 }
 
 // EffectiveMin returns Min or its default.
@@ -74,14 +100,15 @@ func (a ScannerAutoscaleConfig) EffectiveMin() int {
 	return DefaultScannerAutoscaleMin
 }
 
-// EffectiveMax returns Max or its default, never above MaxAgentReplicas.
+// EffectiveMax returns Max or its default, never above the fleet replica cap
+// (max_agent_replicas).
 func (a ScannerAutoscaleConfig) EffectiveMax() int {
 	max := a.Max
 	if max <= 0 {
 		max = DefaultScannerAutoscaleMax
 	}
-	if max > MaxAgentReplicas {
-		max = MaxAgentReplicas
+	if cap := a.fleetReplicaCap(); max > cap {
+		max = cap
 	}
 	if max < a.EffectiveMin() {
 		max = a.EffectiveMin()
@@ -162,8 +189,8 @@ func (a ScannerAutoscaleConfig) Validate() error {
 	if a.Min < 0 || a.Max < 0 {
 		return fmt.Errorf("scanner.autoscale: min and max must not be negative")
 	}
-	if a.Max > MaxAgentReplicas {
-		return fmt.Errorf("scanner.autoscale: max %d exceeds the replica cap %d", a.Max, MaxAgentReplicas)
+	if cap := a.fleetReplicaCap(); a.Max > cap {
+		return fmt.Errorf("scanner.autoscale: max %d exceeds the replica cap %d", a.Max, cap)
 	}
 	if a.Min > 0 && a.Max > 0 && a.Min > a.Max {
 		return fmt.Errorf("scanner.autoscale: min %d is greater than max %d", a.Min, a.Max)
