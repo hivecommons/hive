@@ -34,9 +34,9 @@ The owner's intent: *labels applied from a central facility so that managing
 them via a state machine is easier.* Hive is half-way there.
 
 **What is already central.** `pkg/stagelabels` is the single vocabulary and
-renderer: the ordered `Table` (`src/pkg/stagelabels/stagelabels.go:290`), the
-kind clamp `Stage.For` (`src/pkg/stagelabels/stagelabels.go:275`), the
-idempotent label `Plan` (`src/pkg/stagelabels/stagelabels.go:927`), the
+renderer: the ordered `Table` (`src/pkg/stagelabels/stagelabels.go:280`), the
+kind clamp `Stage.For` (`src/pkg/stagelabels/stagelabels.go:265`), the
+idempotent label `Plan` (`src/pkg/stagelabels/stagelabels.go:917`), the
 re-read-then-write `Enforce` that heals duplicate stage pills
 (`src/pkg/stagelabels/enforce.go:59`), in-place renames (`Renames`,
 `src/pkg/stagelabels/stagelabels.go:762`), and the `Store` whose `Observe`
