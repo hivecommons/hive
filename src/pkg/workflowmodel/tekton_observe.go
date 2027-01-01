@@ -71,7 +71,7 @@ func (o TektonObserve) ColumnFor(stateID string) string {
 	if o.Column != "" {
 		return o.Column
 	}
-	return pipelineID
+	return stateID
 }
 
 // Validate checks the config is explicit enough to observe without

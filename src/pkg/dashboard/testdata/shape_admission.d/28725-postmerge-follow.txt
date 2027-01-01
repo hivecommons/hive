@@ -1,0 +1,10 @@
+fields +1
+methods +3
+root-files +1
+stage_tracker_postmerge.go follows the stage_tracker_*.go pattern for the
+bounded post-merge follow: the refresh reads Server state the same
+neighbouring tracker builds do (the stage tracker payload's merged lists,
+the workflow-model observer deps), so the three helpers stay Server
+methods on that file rather than a subpackage, and the followed status it
+keeps between builds is one Server field beside mergeTrains
+(hivecommons/hive#28725, PR #29471).

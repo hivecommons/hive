@@ -1,14 +1,12 @@
 package dashboard
 
 import (
-	"bufio"
 	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -2688,92 +2686,6 @@ func serveStopReason(err error) string {
 		return "server closed"
 	}
 	return err.Error()
-}
-
-type serverTimingResponseWriter struct {
-	http.ResponseWriter
-	start time.Time
-	// queue is the wait from the connection reading the request to the
-	// handler chain starting (hivecommons/hive#28839), known only when the
-	// request came off a listener this server accepted (the Start() chain);
-	// timed says whether it is.
-	queue time.Duration
-	timed bool
-	wrote bool
-}
-
-func (w *serverTimingResponseWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-func (w *serverTimingResponseWriter) WriteHeader(status int) {
-	if !w.wrote {
-		// app;dur is the handler's own time. queue;dur is everything the
-		// request waited inside this process before the handler chain
-		// started — during a slow spell the two together say whether the
-		// hive's process or something in front of it held the request.
-		timing := fmt.Sprintf("app;dur=%.1f", float64(time.Since(w.start).Microseconds())/1000)
-		if w.timed {
-			timing += fmt.Sprintf(", queue;dur=%.1f", float64(w.queue.Microseconds())/1000)
-		}
-		w.Header().Add("Server-Timing", timing)
-		w.wrote = true
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *serverTimingResponseWriter) Write(b []byte) (int, error) {
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *serverTimingResponseWriter) Flush() {
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
-	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (w *serverTimingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, http.ErrNotSupported
-	}
-	return h.Hijack()
-}
-
-func (w *serverTimingResponseWriter) Push(target string, opts *http.PushOptions) error {
-	p, ok := w.ResponseWriter.(http.Pusher)
-	if !ok {
-		return http.ErrNotSupported
-	}
-	return p.Push(target, opts)
-}
-
-func (w *serverTimingResponseWriter) ReadFrom(r io.Reader) (int64, error) {
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
-	}
-	if rf, ok := w.ResponseWriter.(io.ReaderFrom); ok {
-		return rf.ReadFrom(r)
-	}
-	return io.Copy(w.ResponseWriter, r)
-}
-
-func (s *Server) withServerTiming(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		tw := &serverTimingResponseWriter{ResponseWriter: w, start: start}
-		if q, _, _, ok := connQueueWait(r.Context(), start); ok {
-			tw.queue = q
-			tw.timed = true
-		}
-		next.ServeHTTP(tw, r)
-	})
 }
 
 // isSessionTerminalRequest reports whether r is a /terminal request that names
