@@ -1,0 +1,8 @@
+root-files +1
+spek_hub_executor_copy.go holds copyPreviousSpektacularProject, copyDir and
+copyDirReadRegular moved verbatim out of spek_hub_executor.go so that file
+stays under its .go-file-size-ratchet.txt baseline (hivecommons/hive#29346,
+refs #29344): copyPreviousSpektacularProject reads package-root helpers
+(currentAgentWorkspaceRoot, sanitizeRunPromptPath) and is called only from
+spek_hub_executor.go, so it follows the split-for-the-ratchet root pattern
+rather than a subpackage move.
