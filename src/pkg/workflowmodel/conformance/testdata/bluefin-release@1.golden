@@ -47,10 +47,10 @@ digest one built with three pull requests  @sha256:1111 candidate-testing: this 
 digest one's tests pass                    @sha256:1111 awaiting-promotion: this digest's own tests passed
 a maintainer promotes digest one           @sha256:1111 candidate-promoted: a person moved the stable tag to this digest
 digest two built                           @sha256:2222 candidate-testing: this digest's tests have not passed yet
-digest three replaces digest two while it is still being tested @sha256:2222 candidate-replaced: a newer digest replaced this one | ended
+digest three replaces digest two while it is still being tested @sha256:2222 candidate-replaced: replaced by sha256:3333 | ended
 digest three replaces digest two while it is still being tested @sha256:3333 candidate-testing: this digest's tests have not passed yet
 digest three's tests pass                  @sha256:3333 awaiting-promotion: this digest's own tests passed
-digest four replaces digest three, whose results never count for it @sha256:3333 candidate-replaced: a newer digest replaced this one | ended
+digest four replaces digest three, whose results never count for it @sha256:3333 candidate-replaced: replaced by sha256:4444 | ended
 digest four replaces digest three, whose results never count for it @sha256:4444 candidate-testing: this digest's tests have not passed yet
 which candidate holds pull request 2       pull request 2: @sha256:1111 candidate-promoted
 a pull request that is in no candidate     pull request 9: none
