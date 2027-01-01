@@ -1,1 +1,0 @@
-- Clarify on Governor › PRs by model and Operations › Most effective models that each model has its own bar for Good based on the other models' results in the repos it worked in, rather than one shared baseline ([#29371](https://github.com/hivecommons/hive/issues/29371)).
