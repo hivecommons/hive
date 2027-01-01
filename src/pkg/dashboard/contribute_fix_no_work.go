@@ -16,15 +16,17 @@ const fixPRNoWorkRule = "\nIf you pushed nothing because this head needs no comm
 // task against the head it was handed, as a lane worker's release does
 // (recordLaneNoWorkOutcome): the head is then off every fix lane until it
 // moves or, for no_work_needed, something new is known about it. A blocked
-// report about the contributor's own tooling or without a reason, a
-// needs-decision report, a coalesced task and any other completion record
-// nothing. Nor does "nothing to change" on a fix sent for a conflict alone once
+// report about the contributor's own tooling, without a reason, or naming
+// nothing the hive can check (#29179; the fix task's own PR is the report's
+// subject, not a pull request beside it), a needs-decision report, a
+// coalesced task and any other completion record nothing. Nor does "nothing
+// to change" on a fix sent for a conflict alone once
 // that conflict is gone (hivecommons/hive#28105).
 func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixPR, msg WSMessage) {
 	if h.server == nil || c == nil || c.profile == nil || len(prs) != 1 {
 		return
 	}
-	outcome, _ := reclassifyToolingBlockedVerdict(normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, ""), msg.VerdictReason)
+	outcome, _ := reclassifyToolingBlockedVerdict(normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, ""), msg.VerdictReason, "")
 	if outcome != clankerLaneOutcomeNoWorkNeeded && outcome != clankerLaneOutcomeBlocked {
 		return
 	}
