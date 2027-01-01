@@ -275,7 +275,7 @@
 945 pkg/spektacular/runner.go
 1555 pkg/stageengine/derive_pr_classify.go
 1679 pkg/stagelabels/human.go
-1149 pkg/stagelabels/stagelabels.go
+1081 pkg/stagelabels/stagelabels.go
 4342 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go

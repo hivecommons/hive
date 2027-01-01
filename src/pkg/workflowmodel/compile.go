@@ -184,7 +184,7 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
 	c.p.Engine = CurrentEngineContract
 	switch m.Spec.Engine {
 	case "", CurrentEngineContract:
@@ -300,6 +300,9 @@ func (c *compiler) numbers() {
 	seen := map[string]string{}
 	for _, s := range c.m.Spec.States {
 		n := s.Lifecycle.Number
+		if stagelabels.IsWorkflowStageNumber(n) && s.Lifecycle.StageLabel == "" {
+			c.errorf(CodeBadStageLabel, s.ID, "state %q needs a stageLabel for workflow stage number %d", s.ID, n)
+		}
 		if label := s.Lifecycle.StageLabel; label != "" {
 			if n == 0 {
 				c.errorf(CodeBadStageLabel, s.ID, "state %q declares stageLabel %q but no stage number", s.ID, label)
@@ -501,9 +504,9 @@ func (c *compiler) derivation() {
 		if len(d.Rules) > 0 {
 			c.warnf(CodeBadMode, "", "derivation is builtin; %d rules are ignored", len(d.Rules))
 		}
-	case DerivationRules:
+	case DerivationRules, DerivationOverrides:
 		if len(d.Rules) == 0 {
-			c.errorf(CodeNoRules, "", "derivation is rules but spec.derivation.rules is empty")
+			c.errorf(CodeNoRules, "", "spec.derivation.mode %q needs at least one rule", d.Mode)
 		}
 		for i, r := range d.Rules {
 			subject := r.ID
@@ -517,12 +520,15 @@ func (c *compiler) derivation() {
 				c.warnf(CodeNoRules, subject, "rule %s has no predicates and matches everything after it is reached", subject)
 			}
 			for _, p := range r.When {
+				if d.Mode == DerivationOverrides && p.Fact == "author.login" {
+					c.errorf(CodeUnknownFact, subject, "rule %s must use author.kind instead of author.login in overrides mode", subject)
+				}
 				c.predicate(subject, p)
 			}
 		}
 		c.p.Rules = append([]Rule(nil), d.Rules...)
 	default:
-		c.errorf(CodeBadMode, "", "spec.derivation.mode %q is not builtin or rules", d.Mode)
+		c.errorf(CodeBadMode, "", "spec.derivation.mode %q is not builtin, rules, or overrides", d.Mode)
 	}
 }
 
