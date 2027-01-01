@@ -45,7 +45,7 @@ func TestReviewPerspectiveSetForRepo(t *testing.T) {
 				{Repo: "acme/hive-default", Name: "hive-default", Version: "1"},
 			},
 		},
-		Workflow: config.WorkflowConfig{Enabled: true},
+		Workflow: config.WorkflowConfig{Enabled: new(true)},
 		Review: config.ReviewConfig{
 			Perspectives: []string{"security", "style"},
 		},

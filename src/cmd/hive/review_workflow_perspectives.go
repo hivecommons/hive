@@ -56,7 +56,7 @@ func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.Perspe
 // hive's own review.perspectives setting.
 func reviewPerspectiveSetForRepo(cfg *config.Config, logger *slog.Logger) func(repo string) review.PerspectiveSet {
 	base := reviewPerspectiveSet(cfg, logger)
-	if cfg == nil || !cfg.Workflow.Enabled {
+	if cfg == nil || !cfg.Workflow.IsEnabled() {
 		return func(string) review.PerspectiveSet { return base }
 	}
 	st := wfstore.Open(wfstore.Root(cfg.Data.WorkflowsDir))
