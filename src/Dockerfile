@@ -864,10 +864,10 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # same degradation as any other missing backend binary.
 ARG PI_VERSION=1.12.0
 COPY src/deploy/pi/package.json src/deploy/pi/package-lock.json /opt/hive/pi/
-RUN node -e 'const lock=require("/opt/hive/pi/package-lock.json"); const pinned=lock.packages["node_modules/@earendil-works/pi-coding-agent"].version; if(pinned!==process.env.PI_VERSION){console.error("src/deploy/pi lockfile pins pi-coding-agent@"+pinned+" but PI_VERSION="+process.env.PI_VERSION+" - bump them together"); process.exit(1)}' && \
-    { npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi && npm cache clean --force && \
-      ln -sf /opt/hive/pi/node_modules/.bin/pi /usr/local/bin/pi || \
-      echo "WARN: pi CLI install failed — skipping"; }
+RUN node -e 'const lock=require("/opt/hive/pi/package-lock.json"); const pinned=lock.packages["node_modules/@earendil-works/pi-coding-agent"].version; if(pinned!==process.env.PI_VERSION){console.error("src/deploy/pi lockfile pins pi-coding-agent@"+pinned+" but PI_VERSION="+process.env.PI_VERSION+" - bump them together"); process.exit(1)}'
+RUN npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi && npm cache clean --force && \
+    ln -sf /opt/hive/pi/node_modules/.bin/pi /usr/local/bin/pi || \
+    echo "WARN: pi CLI install failed — skipping"
 
 # pi-kiro-api: the Kiro API-key provider (kiro-api-key/* models). pi only
 # auto-discovers packages under each agent's ~/.pi/agent, so the image ships
@@ -991,7 +991,8 @@ ARG GIT_HASH=unknown
 # Go toolchain for agents. The wrapper below blocks in-pod test/vet
 # execution by agents while preserving build/fmt/mod/etc.
 COPY --from=agent-go /usr/local/go /usr/local/go
-RUN mv /usr/local/go/bin/go /usr/local/go/bin/go-real && /usr/local/go/bin/go-real version
+RUN mv /usr/local/go/bin/go /usr/local/go/bin/go-real
+RUN /usr/local/go/bin/go-real version
 ENV PATH="/usr/local/go/bin:${PATH}"
 
 COPY --from=builder /hive /usr/local/bin/hive
@@ -1129,21 +1130,19 @@ COPY bin/go-wrapper.sh /usr/local/go/bin/go
 # `node /usr/local/bin/copilot-models.mjs` by the dashboard, so no exec bit.
 COPY bin/copilot-models.mjs /usr/local/bin/copilot-models.mjs
 COPY config/backends.conf /usr/local/etc/hive/backends.conf
-# SECURITY (#4045): interactive-shell arm of the agent credential scrub.
-# BASH_ENV (exported by agent-launch.sh) only reaches NON-interactive shells;
-# an interactive bash a backend CLI spawns for the agent reads
-# /etc/bash.bashrc instead. Gated on the agent-identity env agent-launch.sh
-# exports, so an operator's own `kubectl exec` shell is untouched. Shares the
-# chmod layer above it (one RUN, one layer: the runtime image rides close to
-# docker's 125-layer chain-depth cap, which every stock daemon enforces on
-# pull and load).
 RUN chmod +x /usr/local/bin/ttyd-tmux.sh /usr/local/bin/hive-panes /usr/local/bin/gh-app-token.sh \
     /usr/local/bin/hive-cve-sweep \
     /usr/local/bin/hive-config.sh /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/go/bin/go \
     /usr/local/bin/git-credential-hive.sh /usr/local/bin/hive-open-pr /usr/local/bin/hive-open-issue /usr/local/bin/hive-merge /usr/local/bin/hive-review /usr/local/bin/hive-topic \
     /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status /usr/local/bin/hive-step-done /usr/local/bin/hive-step-progress \
-    /usr/local/bin/hive-baseline-check.sh /usr/local/bin/issue-coauthor \
-    && printf '\n# hive #4045: scrub backend-exported GitHub credentials from agent shells\n[ -n "${HIVE_AGENT:-}${HIVE_AGENT_ID:-}" ] && . /usr/local/bin/agent-env-scrub.sh || true\n' >> /etc/bash.bashrc
+    /usr/local/bin/hive-baseline-check.sh /usr/local/bin/issue-coauthor
+
+# SECURITY (#4045): interactive-shell arm of the agent credential scrub.
+# BASH_ENV (exported by agent-launch.sh) only reaches NON-interactive shells;
+# an interactive bash a backend CLI spawns for the agent reads
+# /etc/bash.bashrc instead. Gated on the agent-identity env agent-launch.sh
+# exports, so an operator's own `kubectl exec` shell is untouched.
+RUN printf '\n# hive #4045: scrub backend-exported GitHub credentials from agent shells\n[ -n "${HIVE_AGENT:-}${HIVE_AGENT_ID:-}" ] && . /usr/local/bin/agent-env-scrub.sh || true\n' >> /etc/bash.bashrc
 
 # SECURITY (audit F5-egress / refs #2674, #2678, #3760): the hive process needs
 # CAP_NET_ADMIN in its EFFECTIVE set so the MITM proxy can stamp SO_MARK on its
@@ -1188,14 +1187,14 @@ RUN (apt-get update && apt-get install -y --no-install-recommends \
 COPY bin/nous-runner.sh bin/nous-sync.py bin/nous-hive-gate.py bin/nous-install.sh /tmp/hive/bin/
 RUN chmod +x /tmp/hive/bin/*.sh
 COPY examples/kubestellar/nous-campaign.yaml examples/kubestellar/nous-governor-campaign.yaml examples/kubestellar/nous-repo-campaign.yaml /etc/hive/
+RUN mkdir -p /var/run/nous/governor /var/run/nous/repo /data/nous/governor /data/nous/snapshots /opt/nous
 # Pinned (issue #6479 — the #3340 pins were lost in the v2→src migration):
 # unpinned pip installs pull whatever PyPI serves at build time, breaking
 # reproducibility and exposing every image build to a malicious release.
 ARG PYYAML_VERSION=6.0.3
-RUN mkdir -p /var/run/nous/governor /var/run/nous/repo /data/nous/governor /data/nous/snapshots /opt/nous && \
-    { pip3 install --no-cache-dir --break-system-packages "pyyaml==${PYYAML_VERSION}" 2>/dev/null || \
-      pip3 install --no-cache-dir "pyyaml==${PYYAML_VERSION}" 2>/dev/null || \
-      echo "WARN: system pyyaml install failed"; }
+RUN pip3 install --no-cache-dir --break-system-packages "pyyaml==${PYYAML_VERSION}" 2>/dev/null || \
+    pip3 install --no-cache-dir "pyyaml==${PYYAML_VERSION}" 2>/dev/null || \
+    echo "WARN: system pyyaml install failed"
 
 # --- Layer 10: Spec Kit CLI (optional planning engine, runs.engine: speckit) ---
 # Pinned github/spec-kit release, whose `specify` CLI is published as the
@@ -1264,25 +1263,24 @@ RUN (which git && \
 # All heavy deps ship manylinux aarch64 wheels, so multi-arch builds work
 # without compilation. || echo matches the Nous/Goose optional-layer convention.
 ARG LITELLM_VERSION=1.102.1
-RUN { (python3 -m venv /opt/litellm/venv && \
+RUN (python3 -m venv /opt/litellm/venv && \
     /opt/litellm/venv/bin/pip install --no-cache-dir "litellm[proxy]==${LITELLM_VERSION}" && \
     ln -s /opt/litellm/venv/bin/litellm /usr/local/bin/litellm) || \
-    echo "WARN: litellm install failed — local litellm proxy unavailable"; } && \
-    mkdir -p /data/litellm
+    echo "WARN: litellm install failed — local litellm proxy unavailable"
+RUN mkdir -p /data/litellm
 
 EXPOSE 3001 3002 7681
 VOLUME ["/data", "/secrets"]
 
 COPY src/deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
 
 # Pre-create /data/home/ subdirectories with correct ownership so the
-# permissions watcher doesn't have to create them at runtime. The final
-# whole-/data chown stays soft (|| true) exactly as its own layer was; the
-# rest of this RUN is hard-fail like the layers it folds together.
-RUN chmod +x /usr/local/bin/entrypoint.sh && \
-    mkdir -p /data/home/.copilot /data/home/.cache /data/home/.config /data/home/.local && \
-    chown -R dev:node /data/home/ && \
-    { chown -R dev:node /data /home/dev 2>/dev/null || true; }
+# permissions watcher doesn't have to create them at runtime.
+RUN mkdir -p /data/home/.copilot /data/home/.cache /data/home/.config /data/home/.local && \
+    chown -R dev:node /data/home/
+
+RUN chown -R dev:node /data /home/dev 2>/dev/null || true
 
 # --- SUID/SGID inventory (#3866, CWE-250/CWE-732) ---
 # Strip every setuid/setgid bit in the image except the one su-exec helper the
@@ -1352,14 +1350,15 @@ RUN find / -xdev -type f \( -perm -4000 -o -perm -2000 \) \
 # group-unwritable. The first agent to start muse then locked out every other
 # agent sharing /data/home. umask 007 makes that tree group-writable, so any
 # agent in the `node` group can take the next session.
-# Test runners such as Stryker use this ps query to find child processes.
 RUN for b in agy claude muse; do \
       [ -e "/usr/local/bin/$b" ] || continue; \
       mv "/usr/local/bin/$b" "/usr/local/bin/$b.real"; \
       printf '#!/bin/sh\numask 007\nexec /usr/local/bin/%s.real "$@"\n' "$b" > "/usr/local/bin/$b"; \
       chmod 755 "/usr/local/bin/$b"; \
-    done && \
-    ps -o pid --no-headers --ppid "$$" >/dev/null \
+    done
+
+# Test runners such as Stryker use this ps query to find child processes.
+RUN ps -o pid --no-headers --ppid "$$" >/dev/null \
  && pgrep --version \
  && pkill --version
 

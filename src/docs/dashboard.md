@@ -1270,7 +1270,10 @@ A person's PR carrying `needs-human` waits on the hive (`fork_rehome_takeover`)
 when its current head has a recorded fork-rehome refusal, maintainer edits are
 now allowed, and the takeover guards are clear. The takeover is refused, and
 the PR stays a person's, while adoption is off, the review on the current head
-hands it to a person, or only fork-guarded checks are red. An owner-authored PR
+hands it to a person, or only fork-guarded checks are red. A
+`ready-for-review` or `decision-needed` gate that the stage record attributes
+to the hive itself is not a takeover hold; the same gate applied by a person,
+or one the record cannot attribute to the hive, still is. An owner-authored PR
 with a `requires_human` review hold waits on a second trusted account
 (`review_second_approver`) once its author has recorded an approval decision on
 the current head after the question; when somebody else recorded it, the row
