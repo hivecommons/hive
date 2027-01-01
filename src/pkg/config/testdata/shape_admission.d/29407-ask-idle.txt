@@ -1,0 +1,6 @@
+root-files +1
+The ask_idle setting's getters (EffectiveAskWait, EffectiveAskIdle) moved out of
+governor_config.go into governor_config_adoption_ask.go to bring that file back
+under the file-size ratchet (hivecommons/hive#29407); the package's shape is
+otherwise unchanged, and splitting pkg/config itself is a larger move than this
+fix.

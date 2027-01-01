@@ -1,0 +1,5 @@
+Engine.methods +2
+The ask-idle bound is measured from the author's latest comment or review, so
+the sweep reads them once before acting on it: lastAuthorActivitySince and
+lastActivitySince sit beside the other adoption-ask reads on Engine rather
+than behind a new interface (hivecommons/hive#29407).
