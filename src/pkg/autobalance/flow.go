@@ -227,7 +227,11 @@ type FlowReadings struct {
 	Stages        FlowStages
 	NotMoving     FlowNotMoving
 	LastChange    time.Time // the last cadence change by anyone
-	Cadences      []FlowCadence
+	// Cooldown is how long a change holds the advice for; 0 means
+	// FlowCooldown. Auto's bounds may set it (governor.flow_balance.bounds.
+	// wait_after_change_s), and the same clock rules every holder.
+	Cooldown time.Duration
+	Cadences []FlowCadence
 	// Upgrading is true while an upgrade of the hive itself is being applied.
 	// The restart it causes is about to invalidate every reading, so the
 	// sentence names it and the advice holds (hivecommons/hive#28744).
@@ -397,8 +401,8 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 		return hold("The hive has used up its requests to the forge, so nothing is changed until it resets.", reset)
 	case r.NoHealth:
 		return hold("The one rule is off, so the work in progress is not counted.", time.Time{})
-	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
-		return hold("A cadence changed in the last hour. The effect takes that long to show.", r.LastChange.Add(FlowCooldown))
+	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(r.cooldown())):
+		return hold("A cadence changed in the last "+flowWaitWords(r.cooldown())+". The effect takes that long to show.", r.LastChange.Add(r.cooldown()))
 	}
 	return FlowAdvice{}, false
 }

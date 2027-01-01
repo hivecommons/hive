@@ -1075,9 +1075,20 @@ importance:
   never cross-site, with a bounded body and at most 20 children. Each issue
   names the person who asked in a `hive:dashboard-actor kind=publish` note,
   hidden `<!--` markers in the session's text are escaped, and every publish
-  is audited as `session_publish`. With `"push": true` the hive also pushes
-  the session's own `hive-session/<id>` branch to that repository with one
-  fixed, non-force refspec. The session's uid only writes a bundle of that
+  is audited as `session_publish`. The same switch also gates [starting an
+  RFC from Hive News](rfc-process.md#starting-an-rfc-from-hive-news): a
+  signed-in owner or read-write user picks one story or several, the hive
+  words the draft, and publishing files the RFC in any managed repository
+  that is not paused — on GitHub through the same credential path above, on
+  another forge through that repository's forge adapter — so the "own
+  workspace repository" limit above is the session publish's, not the
+  switch's. That filing is never without a signed-in identity, never
+  cross-site and bounded the same way, a private story is left out unless
+  the target repository is private too (or is the repository the story is
+  about), and it is audited as `hive_news_rfc`. With `"push": true` the
+  hive also pushes the session's own `hive-session/<id>` branch to the
+  session's workspace repository with one fixed, non-force refspec. The
+  session's uid only writes a bundle of that
   branch to a pipe; the hive fetches it into a fresh private repository of
   its own and mints the token only after that, keeping it in a `0600` file
   in a `0700` hive directory for a one-shot credential helper, never in

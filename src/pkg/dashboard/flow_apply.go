@@ -105,24 +105,7 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 
 	gov := &s.deps.Config.Governor
 	prevCadences := deepCopyCadences(gov)
-	applied := []autobalance.Change{}
-	for _, c := range changes {
-		mode, ok := gov.Modes[c.Mode]
-		if !ok {
-			continue
-		}
-		if mode.Cadences == nil {
-			mode.Cadences = map[string]config.Cadence{}
-		}
-		// What the click replaced, stamped on the recorded change so undo puts
-		// it back (hivecommons/hive#28750): the plan's own From is what it saw
-		// when it was built, not what the apply moved.
-		c.From = string(mode.Cadences[c.Agent])
-		mode.Cadences[c.Agent] = config.Cadence(c.To)
-		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
-		gov.Modes[c.Mode] = mode
-		applied = append(applied, c)
-	}
+	applied := writeCadenceChanges(gov, changes)
 
 	if _, err := s.saveConfigStrict(); err != nil {
 		restoreCadences(gov, prevCadences)
@@ -158,6 +141,30 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 	), "")
 	s.refreshAndPersist()
 	jsonResponse(w, map[string]any{"ok": true, "applied": len(applied), "change": entry})
+}
+
+// writeCadenceChanges writes the changes into the governor's cadences and
+// returns the ones it wrote, each stamped with what the write replaced so undo
+// puts that back (hivecommons/hive#28750): the plan's own From is what it saw
+// when the plan was built, not what the apply moved. The owner's Apply and
+// Auto share this write (flow_apply.go, flow_auto.go) so the two cannot drift.
+func writeCadenceChanges(gov *config.GovernorConfig, changes []autobalance.Change) []autobalance.Change {
+	applied := []autobalance.Change{}
+	for _, c := range changes {
+		mode, ok := gov.Modes[c.Mode]
+		if !ok {
+			continue
+		}
+		if mode.Cadences == nil {
+			mode.Cadences = map[string]config.Cadence{}
+		}
+		c.From = string(mode.Cadences[c.Agent])
+		mode.Cadences[c.Agent] = config.Cadence(c.To)
+		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
+		gov.Modes[c.Mode] = mode
+		applied = append(applied, c)
+	}
+	return applied
 }
 
 // handleFlowBalanceUndo puts back what one applied change moved. It is

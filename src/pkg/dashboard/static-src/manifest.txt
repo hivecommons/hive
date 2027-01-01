@@ -197,6 +197,7 @@ js/evidence.js
 js/approvals.js
 js/hive-news.js
 js/hive-news-feed.js
+js/hive-news-rfc.js
 js/nous.js
 js/knowledge.js
 js/email-in.js

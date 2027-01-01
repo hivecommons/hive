@@ -262,8 +262,8 @@ func TestWebhookRelayReplayCacheIsBounded(t *testing.T) {
 			t.Fatalf("id %d reported as seen", i)
 		}
 	}
-	if len(c.seen) > webhookRelayReplayMax {
-		t.Fatalf("cache holds %d ids, want at most %d", len(c.seen), webhookRelayReplayMax)
+	if n := c.seen.Len(); n > webhookRelayReplayMax {
+		t.Fatalf("cache holds %d ids, want at most %d", n, webhookRelayReplayMax)
 	}
 	later := now.Add(webhookRelayReplayTTL + time.Hour)
 	if !c.firstSeen(strconv.Itoa(webhookRelayReplayMax+5), later) {

@@ -960,13 +960,8 @@ type WSMessage struct {
 	// messages (e.g. "v6.242.0"). Optional; an older relay omits it. The hub
 	// records the last-seen time per relay instance for version tracking.
 	RelayVersion string `json:"relay_version,omitempty"`
-	// RelayVersionFloorWarning is a plain-language warning sent on auth_ok when
-	// the hub has a minimum relay version floor (HubConfig key
-	// contribute_min_relay_version) and the connecting relay's version is
-	// below it. It names the floor and the relay's version. Empty when no
-	// floor is set or the relay meets it.
-	// Additive and advisory: an older relay ignores it, and the connection is
-	// still admitted (not hard-rejected).
+	// RelayVersionFloorWarning tells the relay owner how to update when the
+	// reported relay version falls below the floor. Authentication is unaffected.
 	RelayVersionFloorWarning string `json:"relay_version_floor_warning,omitempty"`
 	// Complexity carries the v5 task complexity tier used by contributor-local
 	// quota preflight. Additive: older relays ignore it, and unknown is the safe
@@ -4834,22 +4829,19 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	announcement := (*config.ContributeAnnouncement)(nil)
 	needsDecisionLabel := (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
 	var managedRepos []string
-	var relayVersionFloorWarning string
+	relayVersionFloorWarning, _ := h.relayVersionPolicy(declared.RelayVersion)
 	if h.server != nil {
 		announcement = h.server.activeContributeAnnouncement()
 		if h.server.deps != nil && h.server.deps.Config != nil {
 			needsDecisionLabel = h.server.deps.Config.HubView().ContributeNeedsDecisionLabelOrDefault()
 			managedRepos = qualifiedManagedRepos(h.server.deps.Config)
-			// Check relay version against configured floor.
-			minRelayVersion := h.server.deps.Config.HubView().ContributeMinRelayVersion
-			if RelayVersionBelowFloor(declared.RelayVersion, minRelayVersion) {
-				relayVersionFloorWarning = fmt.Sprintf("Your relay version %q is below this hub's minimum required version %q. Please update your relay to the latest release.", declared.RelayVersion, minRelayVersion)
-				h.logger.Info("[contribute-ws] relay below version floor",
-					"username", profile.GitHubUsername,
-					"relay_version", declared.RelayVersion,
-					"floor", minRelayVersion)
-			}
 		}
+	}
+	if relayVersionFloorWarning != "" {
+		h.logger.Info("[contribute-ws] relay below version floor",
+			"username", profile.GitHubUsername,
+			"relay_version", declared.RelayVersion,
+			"notice", relayVersionFloorWarning)
 	}
 	if err := s.contributor.send(WSMessage{
 		Type:          "auth_ok",
@@ -5559,8 +5551,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
 	s.contributor.readyScopeVersion = msg.ScopeVersion
-	// Record the relay version and last-seen time from the ready message.
-	// This lets the hub track which release each relay instance is running.
+	// Record the ready version for fleet display. Admission uses the auth declaration.
 	if msg.RelayVersion != "" {
 		s.contributor.relayVersion = msg.RelayVersion
 		s.contributor.relayVersionLastSeen = time.Now()

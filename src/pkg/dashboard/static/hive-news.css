@@ -98,6 +98,13 @@
 .news-day[aria-current] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 @container (min-width: 64rem) { .news-page { grid-template-columns: minmax(0, 1fr) 17rem; } }
 @container (max-width: 34rem) { .news-masthead { grid-template-columns: minmax(0, 1fr); } .news-title { font-size: var(--fs-2xl); } }
+/* Start an RFC (hivecommons/hive#28900). The bar always takes its height, so
+   ticking a story moves nothing. */
+.news-rfc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); }
+.news-rfc label { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); cursor: pointer; }
+.news-rfc-bar { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: var(--sp-4); min-height: calc(var(--tap-target) + var(--sp-3)); padding: 0 var(--sp-5); background: var(--panel); color: var(--text); font-size: var(--fs-base); visibility: hidden; }
+.news-rfc-bar.on { visibility: visible; }
+.news-rfc-dialog input[type="text"], .news-rfc-dialog textarea, .news-rfc-dialog select { display: block; box-sizing: border-box; width: 100%; padding: var(--sp-3); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font: inherit; }
 .news-tools { margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--text); }
 .news-windows { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .news-windows button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }

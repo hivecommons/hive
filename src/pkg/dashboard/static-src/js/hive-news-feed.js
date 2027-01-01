@@ -57,7 +57,8 @@
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(card.why) + '</p>'
         + (card.source ? '<p class="news-source"><strong>How we know</strong> ' + esc(card.source) + '</p>' : '')
         + (one ? (link ? '<p class="news-items"><a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(name) + '</a></p>' : '')
-          : hiveNewsItemsHTML({ id: card.key, repos, items })) + '</article>';
+          : hiveNewsItemsHTML({ id: card.key, repos, items }))
+        + (typeof hiveNewsRFCControls === 'function' ? hiveNewsRFCControls(hiveNewsCardRef(card.key), card.headline) : '') + '</article>';
     }
 
     // Pure: how many cards of a fresh first page the reader has not got. Only
@@ -97,6 +98,7 @@
       hiveNewsFeedSay(p.end, 'loading');
       let page;
       try {
+        if (typeof hiveNewsRFCReady === 'function') await hiveNewsRFCReady();
         const ask = new URLSearchParams();
         if (fresh !== true && f.next) ask.set('after', f.next);
         if (typeof limit === 'number') ask.set('limit', limit);

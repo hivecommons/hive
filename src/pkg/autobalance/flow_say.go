@@ -219,8 +219,8 @@ func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 		return " Producers are paused."
 	case !advise:
 		return ""
-	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
-		return " How often producers run changed less than an hour ago, so wait for the effect."
+	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(r.cooldown())):
+		return " How often producers run changed in the last " + flowWaitWords(r.cooldown()) + ", so wait for the effect."
 	}
 	if r.InWork > t.InWorkMax && r.InWorkHourAgo != nil && r.InWork < *r.InWorkHourAgo {
 		return " It is coming down."
