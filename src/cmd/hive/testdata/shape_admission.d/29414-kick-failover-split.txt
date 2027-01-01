@@ -1,0 +1,6 @@
+root-files +1
+eval_cycle_kick_failover.go holds routeKickFailover, split out of
+main_eval_cycle.go (hivecommons/hive#29414) so the kick-failover routing sits
+beside the eval cycle's other kick helpers instead of growing
+main_eval_cycle.go past its size-ratchet baseline; it adds no method or field
+to a gated type.
