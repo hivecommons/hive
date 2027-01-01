@@ -19,7 +19,7 @@ func TestAgentRoleValidationAcceptsHiveDoctor(t *testing.T) {
 	if !knownRoles[scheduler.RoleHiveDoctor] {
 		t.Fatalf("knownRoles is missing %q; the dashboard would refuse the role", scheduler.RoleHiveDoctor)
 	}
-	if err := validateAgentGeneralInput(map[string]interface{}{"role": scheduler.RoleHiveDoctor}); err != nil {
+	if err := validateAgentGeneralInput(map[string]interface{}{"role": scheduler.RoleHiveDoctor}, config.DefaultMaxAgentReplicas); err != nil {
 		t.Errorf("validateAgentGeneralInput(role=hive-doctor) = %v, want nil", err)
 	}
 }

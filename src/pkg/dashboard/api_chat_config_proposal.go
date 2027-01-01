@@ -454,7 +454,7 @@ func (s *Server) checkChatConfigReply(rep chatConfigReply, input chatConfigInput
 			return nil, errors.New("general.enabled may only be set to false")
 		}
 		body := map[string]interface{}{"enabled": false}
-		if err := validateAgentGeneralInput(body); err != nil {
+		if err := validateAgentGeneralInput(body, s.deps.Config.MaxAgentReplicasCap()); err != nil {
 			return nil, err
 		}
 		p.Before, p.After = strconv.FormatBool(row.Enabled), "false"

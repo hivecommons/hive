@@ -281,9 +281,9 @@ hub:
     - { label: kind/security, tier: T1 }
 ```
 
-`standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:104`); the
+`standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:112`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
-`AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
+`AgentConfig.Standby` (`src/crux/config/agent_config.go:382`) and
 `HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:824`) with its two
 neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch`,
 `failover_on_degraded` and `kick_failover` —

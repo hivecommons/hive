@@ -106,7 +106,7 @@ func TestReviewHeadsValidation(t *testing.T) {
 	}{
 		{"missing model", []ReviewHead{{Backend: "codex"}}, nil, "backend and model are required"},
 		{"duplicate alias", []ReviewHead{{Backend: "codex", Model: "a", Alias: "x"}, {Backend: "claude", Model: "b", Alias: "x"}}, nil, "used twice"},
-		{"replica cap", []ReviewHead{{Backend: "codex", Model: "a", Replicas: MaxAgentReplicas + 1}}, nil, "replicas must be between"},
+		{"replica cap", []ReviewHead{{Backend: "codex", Model: "a", Replicas: DefaultMaxAgentReplicas + 1}}, nil, "replicas must be between"},
 		{"default name too long for the group limit", []ReviewHead{{Backend: "claude", Model: "claude-sonnet-5-5"}}, nil, "set a shorter alias"},
 		{"explicit alias too long", []ReviewHead{{Backend: "codex", Model: "a", Alias: "a-very-long-head-alias"}}, nil, "32-character group limit"},
 		{"collides with declared", []ReviewHead{{Backend: "codex", Model: "a", Alias: "x"}}, map[string]AgentConfig{"code-reviewer-x-1": {}}, "already exists"},
