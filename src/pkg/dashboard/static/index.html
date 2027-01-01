@@ -115128,7 +115128,7 @@ function burnAreaChart() {
     const WF_ED_KINDS = ['issue', 'pr'];
     const WF_ED_OWNERS = ['human', 'registered-agent', 'external-service', 'external-observation'];
     const WF_ED_STATE_TYPES = ['', 'parallel', 'final'];
-    const WF_ED_DERIVATIONS = ['builtin', 'rules'];
+    const WF_ED_DERIVATIONS = ['builtin', 'rules', 'overrides'];
     const WF_ED_DRAWERS = ['problems', 'yaml', 'diff', 'simulate'];
     // Palette: common states and columns. Numbers follow hive-default's
     // stage ladder so a palette-built model lines up with builtin derivation.
@@ -116075,7 +116075,7 @@ function burnAreaChart() {
           wfEdField('Source', `<input type="text" value="${esc(meta.source || 'hand')}" readonly>`, 'where the model came from; a copy keeps its original source, which records the origin rather than deciding how the copy behaves') +
           wfEdField('Provenance', `<input type="text" value="${esc(meta.provenance || 'local')}" readonly>`, 'set by the store on save') +
           wfEdField('Version', `<input type="text" value="${esc(st.source ? st.source.version : (meta.version || ''))}" readonly>`, 'Save assigns the next free integer') +
-          wfEdField('Derivation', wfEdSelectHtml('wfEdFieldSet', 'spec.derivation.mode', (spec.derivation || {}).mode || 'builtin', WF_ED_DERIVATIONS, dis), 'builtin = hive\u2019s stage engine by number; rules = spec.derivation.rules') +
+          wfEdField('Derivation', wfEdSelectHtml('wfEdFieldSet', 'spec.derivation.mode', (spec.derivation || {}).mode || 'builtin', WF_ED_DERIVATIONS, dis), 'builtin = hive\u2019s stage engine by number; rules = spec.derivation.rules; overrides = rules with builtin fallback') +
           wfEdField('Initial state', wfEdSelectHtml('wfEdFieldSet', 'spec.initial', spec.initial || '', states.map(s => [s.id, s.label || s.id]), dis)) +
           wfEdField('Label prefix', wfEdText('spec.labels.prefix', lab.prefix, dis + ' placeholder="stage/"')) +
           wfEdField('Scope repository', wfEdText('spec.scope.repository', (spec.scope || {}).repository, dis + ' placeholder="*"')) +
