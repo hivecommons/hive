@@ -2264,7 +2264,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			}
 		}
 		if h.closeCapabilityRequired(cand.labels, cand.unparkDecision, h.standingDirectionAt(cand.repoFull, cand.number)) {
-			allowed, closeErr := h.contributorCanCloseIssue(cand.repoFull, c.profile.GitHubUsername)
+			allowed, closeErr := h.contributorCanCloseIssue(gateCtx, cand.repoFull, c.profile.GitHubUsername)
 			if !allowed {
 				filtered[filterClosePermission]++
 				h.logger.Info("[contribute-ws] skip: issue requires an issue-close permission this contributor does not have",

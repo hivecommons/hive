@@ -709,6 +709,16 @@ func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.T
 // names it (admin, write, read, none), lower-cased; the repository owner is
 // admin without a read (hivecommons/hive#25022).
 func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) (string, error) {
+	return h.contributorPermissionLevelCtx(nil, repoFull, username)
+}
+
+// contributorPermissionLevelCtx is contributorPermissionLevel for a caller
+// that must bound the forge read itself (the selection pass budget runs under
+// the hub's selectMu, hivecommons/hive#7775): the read is refused, not
+// extended, once ctx is done. The repoPermissionTimeout cap still applies on
+// top of whichever context runs. A nil ctx falls back to the server context,
+// exactly as contributorPermissionLevel does.
+func (h *ContributeWSHub) contributorPermissionLevelCtx(ctx context.Context, repoFull, username string) (string, error) {
 	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
 	username = strings.TrimSpace(username)
 	if !ok || owner == "" || repo == "" || username == "" {
@@ -724,9 +734,10 @@ func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) 
 	if client == nil {
 		return "", errors.New("no GitHub client")
 	}
-	ctx := h.server.deps.Ctx
 	if ctx == nil {
-		ctx = context.Background()
+		if ctx = h.server.deps.Ctx; ctx == nil {
+			ctx = context.Background()
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, repoPermissionTimeout)
 	defer cancel()

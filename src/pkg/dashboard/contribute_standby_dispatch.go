@@ -315,7 +315,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			continue
 		}
 		if requiresClose {
-			allowed, closeErr := h.contributorCanCloseIssue(repo, conn.profile.GitHubUsername)
+			allowed, closeErr := h.contributorCanCloseIssue(nil, repo, conn.profile.GitHubUsername)
 			if !allowed {
 				h.logger.Info("[contribute-ws] standby candidate did not qualify",
 					"lane", lane, "username", conn.profile.GitHubUsername,

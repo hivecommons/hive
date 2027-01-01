@@ -326,7 +326,7 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 	}
 	if outcome.offered != nil && outcome.offered.requiresClose {
 		login, _, _ := strings.Cut(holder, "#")
-		if allowed, _ := hub.contributorCanCloseIssue(repoFull, login); !allowed {
+		if allowed, _ := hub.contributorCanCloseIssue(nil, repoFull, login); !allowed {
 			w := newWithheldItem(cand, withheldReasonClosePermission)
 			return &issueLaneClaimRefusal{withheld: &w}
 		}
@@ -529,7 +529,7 @@ func filterCloseIncapableRoleWork(h *ContributeWSHub, username string, items []c
 		}
 		allowed := false
 		if h != nil {
-			allowed, _ = h.contributorCanCloseIssue(item.Repo, username)
+			allowed, _ = h.contributorCanCloseIssue(nil, item.Repo, username)
 		}
 		if !allowed {
 			w := AdmissionWithheldItem{

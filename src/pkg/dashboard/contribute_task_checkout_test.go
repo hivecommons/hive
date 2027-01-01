@@ -197,8 +197,8 @@ func TestContributorCanCloseIssueUsesEffectiveGitHubPermission(t *testing.T) {
 				server: &Server{deps: &Dependencies{Ctx: context.Background(), GHClient: client}},
 				logger: slog.Default(),
 			}
-			got, _ := hub.contributorCanCloseIssue("acme/widgets", "alice")
-			again, _ := hub.contributorCanCloseIssue("acme/widgets", "alice")
+			got, _ := hub.contributorCanCloseIssue(nil, "acme/widgets", "alice")
+			again, _ := hub.contributorCanCloseIssue(nil, "acme/widgets", "alice")
 			if got != tc.want || again != tc.want {
 				t.Fatalf("contributorCanCloseIssue() = %v, %v; want %v", got, again, tc.want)
 			}

@@ -420,8 +420,12 @@ func closeCapabilityKey(repoFull, username string) string {
 
 // contributorCanCloseIssue verifies the contributor's effective permission on
 // the target repository. Issue triage can close issues without code-write,
-// while read-only and unverified identities cannot.
-func (h *ContributeWSHub) contributorCanCloseIssue(repoFull, username string) (bool, error) {
+// while read-only and unverified identities cannot. The caller's context
+// bounds the forge read (a selection pass hands its budget so the lookup
+// cannot stall the selectMu section past it); a nil ctx falls back to the
+// server context. A failed lookup is denied, never cached as a capability
+// observation, so a transient error costs one pass, not the TTL.
+func (h *ContributeWSHub) contributorCanCloseIssue(ctx context.Context, repoFull, username string) (bool, error) {
 	key := closeCapabilityKey(repoFull, username)
 	now := time.Now()
 	h.closeCapabilitiesMu.Lock()
@@ -435,7 +439,7 @@ func (h *ContributeWSHub) contributorCanCloseIssue(repoFull, username string) (b
 	}
 	h.closeCapabilitiesMu.Unlock()
 
-	level, err := h.contributorPermissionLevel(repoFull, username)
+	level, err := h.contributorPermissionLevelCtx(ctx, repoFull, username)
 	allowed := err == nil && contributorLevelCanCloseIssue(level)
 	if err == nil {
 		h.closeCapabilitiesMu.Lock()
