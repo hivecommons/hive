@@ -106,6 +106,65 @@ func TestClaimEvidence_KeepsClaimInsideTheWindow(t *testing.T) {
 	}
 }
 
+// A large item — size/l, size/xl or size/xxl on the assigned task — runs on
+// governor.claims.no_evidence_release_large_s when the operator set one, so
+// heads-down work is not taken back at the plain window
+// (hivecommons/hive#28663 was, at exactly 30m, while its session was
+// actively writing).
+func TestClaimEvidence_LargeItemRunsOnItsOwnWindow(t *testing.T) {
+	t0 := time.Now()
+	plain := config.DefaultClaimNoEvidenceRelease
+	large := time.Hour
+	hub, s, l, conn := evidenceHub(t, 29473, t0, t0.Add(large+time.Minute))
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = int(large / time.Second)
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+
+	if n := hub.releaseEvidencelessClaims(t0.Add(plain + time.Minute)); n != 0 {
+		t.Fatalf("a size/xl item was released at the plain window %s, want kept for %s", plain, large)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 29473); !ok {
+		t.Fatal("the size/xl item's claim did not survive the plain window")
+	}
+	if n := hub.releaseEvidencelessClaims(t0.Add(large + time.Minute)); n != 1 {
+		t.Fatalf("no-evidence release released %d claims past the large window, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 29473); ok {
+		t.Fatal("the size/xl item's claim survived its own window")
+	}
+}
+
+// The large window needs both the override and the size: with no override
+// configured a large item runs on the plain window like any other, and with
+// one set an item that is not large still does.
+func TestClaimEvidence_LargeWindowNeedsBothTheOverrideAndTheSize(t *testing.T) {
+	t0 := time.Now()
+	plain := config.DefaultClaimNoEvidenceRelease
+	hub, _, l, conn := evidenceHub(t, 29473, t0, t0.Add(plain+time.Minute))
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+	if n := hub.releaseEvidencelessClaims(t0.Add(plain + time.Minute)); n != 1 {
+		t.Fatalf("an unset no_evidence_release_large_s changed the plain window: released %d, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 29473); ok {
+		t.Fatal("the claim survived the plain window with no large override set")
+	}
+
+	hub2, s2, l2, conn2 := evidenceHub(t, 28663, t0, t0.Add(plain+time.Minute))
+	s2.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = int(time.Hour / time.Second)
+	conn2.mu.Lock()
+	conn2.currentTask.Labels = []string{"size/s"}
+	conn2.mu.Unlock()
+	if n := hub2.releaseEvidencelessClaims(t0.Add(plain + time.Minute)); n != 1 {
+		t.Fatalf("a size/s item was held by the large window: released %d, want 1", n)
+	}
+	if _, ok := l2.Lookup("myorg/repo1", 28663); ok {
+		t.Fatal("a size/s item's claim survived the plain window")
+	}
+}
+
 // An open pull request by the holder that covers the issue is work: the claim
 // is kept however long it runs.
 func TestClaimEvidence_KeepsClaimBehindAnOpenCoveringPR(t *testing.T) {

@@ -722,6 +722,9 @@
         const detourText = incident && sg.detour.text.indexOf(incident) >= 0 ? esc(sg.detour.text).replace(esc(incident), `<a class="ham-incident-link" href="${esc(item.deferral.incident_url)}" target="_blank" rel="noopener" title="${esc('Shared-CI incident ' + incident)}">${esc(incident)}</a>`) : (sg.detour ? esc(sg.detour.text) : '');
         // A held / waived SHA requirement rides the lit chevron as a note (#18866).
         const shaHoldNote = active && !sg.cap && !sg.detour && !gateWord && typeof stageTrackerSHAHoldNoteHtml === 'function' ? stageTrackerSHAHoldNoteHtml(item) : '';
+        // The owner-grace timer chip rides the lit chevron beside the stage
+        // word (hivecommons/hive#29462): the row's countdown, not a pill.
+        const graceChip = active && !sg.cap && !sg.detour && !gateWord && !waitingOnTracks && typeof stageTrackerOwnerGraceChipHtml === 'function' ? stageTrackerOwnerGraceChipHtml(item, nowMs) : '';
         const word = sg.detour ? `<span class="ham-detour${detourHolder ? ' ham-has-holder' : ''}">${detourText}${detourHolder}${reasonHtml}</span>` : (gateWord || `<span class="ham-seg-t${progressHolderHtml ? ' ham-has-holder' : ''}">${esc(sg.short)}${claim && claim.age && !parked ? ' · ' + esc(claim.age) : ''}${progressHolderHtml}${reasonHtml}${shaHoldNote}</span>`);
         const gateCue = gateWord && typeof stageTrackerGateCueHtml === 'function' ? stageTrackerGateCueHtml(item, nowMs, trains) : '';
         // The agent-working spinner (tracker-cues) names the agent and what
@@ -741,14 +744,15 @@
           const fullTip = hover(words, [tip, gateCaption || (sg.detour ? sg.detour.text : sg.short + (progressActor ? ' · ' + progressActor.who : '')), item.caption, item.reason,
             item.head ? 'head ' + item.head : '',
             item.hold ? (item.hold.pill || 'Held by @' + item.hold.by) + (item.hold.reason ? ' · ' + item.hold.reason : '') : '',
-            shaHoldTip].filter(Boolean).join(' · '));
+            shaHoldTip,
+            graceChip ? stageTrackerOwnerGraceTip(item, stageTrackerOwnerGraceOf(item), Number(nowMs) || Date.now()) : ''].filter(Boolean).join(' · '));
           tip = hover(words, tip);
           const text = decision ? stageTrackerDecisionTriggerHtml(decision, caption, fullTip) : caption;
           // Deferred to a running track: the icon alone. A decision's
           // popover rides the human-gate pill's status segment then, so no
           // dim "Needs human …" words sit in the PR-in-progress slot
           // (hivecommons/hive#17470).
-          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${claim ? stageTrackerClaimFaceHtml(item) : actorIco || holderIco || progressIco}${workMark}`;
+          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${graceChip}${claim ? stageTrackerClaimFaceHtml(item) : actorIco || holderIco || progressIco}${workMark}`;
           // A decision's dialog is its sole hover/focus detail surface.
           inner = decision ? `<span class="ham-chevron-info ham-chevron-decision">${content}</span>` : `<span class="ham-chevron-info config-info" tabindex="0" title="" aria-label="${esc(fullTip)}" aria-describedby="${esc(tipID)}">${content}<span id="${esc(tipID)}" class="config-tooltip ham-chevron-tip" role="tooltip">${typeof stageTrackerChevronTipHtml === 'function' ? stageTrackerChevronTipHtml(fullTip) : esc(fullTip)}</span></span>`;
         } else if (fixPushed) {
@@ -963,8 +967,10 @@
       // Plain words for author_kind in hover text (hivecommons/hive#15394).
       const akPlain = { human: 'person', clanker: 'agent', hive: 'hive', bot: 'bot' };
       // How the kind was read: author/<kind> label (said nothing), hive
-      // markers, or the author's contributor-hub profile (hivecommons/hive#16015).
-      const akSource = { inferred: ', inferred', registry: ', registered contributor' }[item.author_kind_source] || '';
+      // markers, the author's contributor-hub profile (hivecommons/hive#16015),
+      // or hub-verified relay evidence from the audit trail, which outranks
+      // the App login and stale author/* labels (hivecommons/hive#29474).
+      const akSource = { inferred: ', inferred', registry: ', registered contributor', relay: ', relay evidence' }[item.author_kind_source] || '';
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const sinceMs = Date.parse(item.stage_since || '');
       const trail = stageTrackerTrailText(item);
@@ -1082,6 +1088,43 @@
       if (!text || item.linked_pr || (Array.isArray(item.linked_prs) && item.linked_prs.length)) return '';
       const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
       return `<span class="ham-badge ham-badge-withheld" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
+    }
+    // The owner-grace countdown (hivecommons/hive#29462): an actionable row
+    // the ladder withholds for owner_grace is not stalled — it waits out a
+    // clock the card never showed, and the operator read the quiet window as
+    // scanners idling. The server stamps the ladder's own deadline on the
+    // row (withheld.until, created_at + the configured contributor grace),
+    // so the chip never duplicates the window. Pure: { until } while the row
+    // is inside the grace, null otherwise.
+    function stageTrackerOwnerGraceOf(item) {
+      const w = item && item.withheld;
+      if (!w || w.reason !== 'owner_grace') return null;
+      const until = Date.parse(String(w.until || ''));
+      return Number.isFinite(until) && until > 0 ? { until } : null;
+    }
+    // Pure: the chip's hover sentence, in the tracker's own words — whose
+    // pick the row is, and when (or how much sooner) workers get it.
+    function stageTrackerOwnerGraceTip(item, g, nowMs) {
+      const filed = Date.parse(String((item && item.created_at) || ''));
+      const age = Number.isFinite(filed) && filed > 0 && typeof stageTrackerAgoWord === 'function' ? stageTrackerAgoWord(filed, nowMs) : 'moments ago';
+      const clock = typeof stageTrackerClockText === 'function' ? stageTrackerClockText(g.until) : new Date(g.until).toISOString();
+      return "Owner's first pick \u2014 filed by the owner " + age + "; workers are offered this at " + clock +
+        " (or immediately if a person adds `help wanted`)";
+    }
+    // The timer chip on the lit chevron of an owner-grace row: a clock glyph
+    // and what is left of the window ("7m"), "due" once it has passed (the
+    // next refresh moves the row on). The title and the accessible name
+    // carry the hover sentence, so a glance and a hover each answer the
+    // "why is nobody on it" question the stage word cannot.
+    function stageTrackerOwnerGraceChipHtml(item, nowMs) {
+      const g = typeof stageTrackerOwnerGraceOf === 'function' ? stageTrackerOwnerGraceOf(item) : null;
+      if (!g) return '';
+      const now = Number(nowMs) || Date.now();
+      const left = g.until - now;
+      const word = left > 0 ? ((typeof stageTrackerShortLeft === 'function' ? stageTrackerShortLeft(left) : '') || 'under 1m') : 'due';
+      const tip = stageTrackerOwnerGraceTip(item, g, now);
+      const clock = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('wait', 'ham-ico', tip) : '';
+      return `<span class="ham-owner-grace" role="timer" title="${esc(tip)}" aria-label="${esc(tip)}">${clock}${esc(word)}</span>`;
     }
     // Why a PR whose review is complete is not in the merge queue
     // (merge_blocker, stage_tracker_merge_blocker.go): one pill that names

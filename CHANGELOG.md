@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.4)
+
+### Fixed
+
+- Crux sidecar snapshot lookups now report missing agents the same way as in-process lookups, while retaining the HTTP error details ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+- Relay-pushed task PRs opened with the hive App token now retain clanker attribution in stage labels and the activity monitor, so contributor work is not shown as a native hive-agent PR ([#29474](https://github.com/hivecommons/hive/issues/29474)).
+
+## 2027-01-01 (v6.537.3)
+
+### Fixed
+
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Kick failover no longer hands a healthy-but-occupied lane's kick work to standby clankers ([#29406](https://github.com/hivecommons/hive/issues/29406)): a delivered kick routes nothing to clankers, and neither does one whose lane is merely busy — a shared-pool busy bounce or a benign start race is expected backpressure retried next cycle, not a lane being down: parity, not preference.
+
+### Security
+
+- Updated the contributor relay and fake hub WebSocket dependency to `ws` 8.23.4, resolving seven high-severity denial-of-service and memory-disclosure advisories ([#29467](https://github.com/hivecommons/hive/issues/29467)).
+
+## 2027-01-01 (v6.537.2)
+
+### Fixed
+
+- While the hive boots or restarts, the dashboard now says "Hive is restarting. Reconnecting…" instead of the "Sign in with GitHub" banner, and checks again with a backoff of 2 s up to 30 s ([#29446](https://github.com/hivecommons/hive/issues/29446)). Until boot finishes, the allowlist a session is checked against has not loaded, so a valid session read as signed out and operators were asked to sign in again after every restart. The page now checks `/api/readyz` before it shows the sign-in prompt. The prompt appears only once the hive is up and the session really is signed out.
+
 ## 2027-01-01 (v6.537.1)
 
 ### Fixed

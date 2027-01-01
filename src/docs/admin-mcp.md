@@ -1815,6 +1815,17 @@ refuses any other role.
   for the default (30m), or `off`. A saved change applies at once, also to
   claims already held. The one limit bounds every claimant: a relay
   contributor, a hive agent and a person.
+- `governor.feature_settings` also takes `claimsNoEvidenceReleaseLarge`
+  (`governor.claims.no_evidence_release_large_s`, Settings → Features → Work
+  intake & issue lifecycle → Large items: release after no work): a duration
+  from `5m` to `24h`, blank to follow `no_evidence_release_s` (there is no
+  `off` of its own). It is the no-evidence window for an issue whose assigned
+  task wears a large size label (`size/l`, `size/xl`, `size/xxl`), whose work
+  legitimately runs longer before its first visible output; the tracker row
+  reads the same labels, so its caption and the release agree. It reaches only
+  a relay contributor's claim held through an assigned task — a hive agent's
+  and a person's claims keep `claimsNoEvidenceRelease`'s window. A saved change
+  applies at once, also to claims already held.
 - `governor.feature_settings` also takes `claimsIdleDraftRelease`
   (`governor.claims.idle_draft_release_s`): how long a person's own draft pull
   request keeps their claim on its issue with no push to it and no comment by

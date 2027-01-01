@@ -80,6 +80,11 @@ type featuresOpsBody struct {
 	// restores the default (30m); "off" turns the rule off. Read on every
 	// cleanup tick, so a saved change applies at once.
 	ClaimsNoEvidenceRelease *string `json:"claimsNoEvidenceRelease"`
+	// governor.claims.no_evidence_release_large_s, bounded the same way: the
+	// window for an item whose assigned task wears size/l, size/xl or
+	// size/xxl. Blank follows no_evidence_release_s; there is no "off" of its
+	// own. Read on every cleanup tick, so a saved change applies at once.
+	ClaimsNoEvidenceReleaseLarge *string `json:"claimsNoEvidenceReleaseLarge"`
 	// governor.claims.idle_draft_release_s, spelled and bounded the same way.
 	ClaimsIdleDraftRelease *string `json:"claimsIdleDraftRelease"`
 	// governor.rotation.headroom_source: builtin (default) or ccleft. The
@@ -386,6 +391,13 @@ func (b featuresOpsBody) prepare(cur *config.Config) (func(*config.Config), erro
 		}
 		steps = append(steps, func(c *config.Config) { c.Governor.Claims.NoEvidenceReleaseS = v })
 	}
+	if b.ClaimsNoEvidenceReleaseLarge != nil {
+		v, err := parseNoEvidenceLargeReleaseInput(*b.ClaimsNoEvidenceReleaseLarge)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, func(c *config.Config) { c.Governor.Claims.NoEvidenceReleaseLargeS = v })
+	}
 	if b.ClaimsIdleDraftRelease != nil {
 		v, err := parseClaimReleaseInput("idle_draft_release_s", *b.ClaimsIdleDraftRelease)
 		if err != nil {
@@ -463,6 +475,7 @@ func featuresOpsResponse(cfg *config.Config) map[string]interface{} {
 		"claimsNeverClaimLabels":       strings.Join(cfg.Governor.Claims.NeverClaimLabels, ", "),
 		"claimsNeverClaimDefault":      strings.Join(claims.DefaultNeverClaimLabels, ", "),
 		"claimsNoEvidenceRelease":      noEvidenceReleaseResponse(cfg.Governor.Claims),
+		"claimsNoEvidenceReleaseLarge": noEvidenceLargeReleaseResponse(cfg.Governor.Claims.NoEvidenceReleaseLargeS),
 		"claimsIdleDraftRelease":       claimReleaseResponse(cfg.Governor.Claims.IdleDraftReleaseS),
 		"claimsIdleDraftDefault":       config.DefaultClaimIdleDraftRelease.String(),
 		"claimsNoEvidenceDefault":      config.DefaultClaimNoEvidenceRelease.String(),
@@ -593,6 +606,26 @@ func parseNoEvidenceReleaseInput(raw string) (int, error) {
 	return parseClaimReleaseInput("no_evidence_release_s", raw)
 }
 
+// parseNoEvidenceLargeReleaseInput turns the dialog's spelling into
+// governor.claims.no_evidence_release_large_s: blank is 0 (follow
+// no_evidence_release_s), anything else a duration within the bounds. The
+// large override has no "off" of its own — blank is its off, and turning the
+// whole rule off belongs to no_evidence_release_s.
+func parseNoEvidenceLargeReleaseInput(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.EqualFold(raw, noEvidenceReleaseOff) {
+		return 0, fmt.Errorf("claims no_evidence_release_large_s has no %q: leave it blank to follow no_evidence_release_s, and set %q there to turn the rule off", noEvidenceReleaseOff, noEvidenceReleaseOff)
+	}
+	d, err := parseSettingsDuration("claims no_evidence_release_large_s", raw)
+	if err != nil {
+		return 0, err
+	}
+	if d != 0 && (d < minNoEvidenceRelease || d > maxNoEvidenceRelease) {
+		return 0, fmt.Errorf("claims no_evidence_release_large_s must be empty (follow no_evidence_release_s) or between %s and %s", minNoEvidenceRelease, maxNoEvidenceRelease)
+	}
+	return int(d / time.Second), nil
+}
+
 // parseClaimReleaseInput is that for either of the claim release windows.
 func parseClaimReleaseInput(key, raw string) (int, error) {
 	raw = strings.TrimSpace(raw)
@@ -613,6 +646,15 @@ func parseClaimReleaseInput(key, raw string) (int, error) {
 // rule is off, otherwise the duration.
 func noEvidenceReleaseResponse(c config.ClaimsConfig) string {
 	return claimReleaseResponse(c.NoEvidenceReleaseS)
+}
+
+// noEvidenceLargeReleaseResponse is blank when the large override is unset
+// (it follows no_evidence_release_s), otherwise the duration.
+func noEvidenceLargeReleaseResponse(seconds int) string {
+	if seconds <= 0 {
+		return ""
+	}
+	return settingsDurationString(time.Duration(seconds) * time.Second)
 }
 
 func claimReleaseResponse(seconds int) string {

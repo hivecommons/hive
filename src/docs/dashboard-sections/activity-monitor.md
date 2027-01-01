@@ -604,7 +604,7 @@ An issue a worker parked again with a new question after the approval asks again
 A claimed issue with no pull request carries `work.claim`, whether a worker's session or a person holds it ([a person's claim follows the same limit](../simple-workflow.md#claimed-is-a-short-state), and its row never asks to be released): `state` (`starting`: nothing seen yet;
 `working`: the holder commented, committed or opened a pull request inside the no-evidence window;
 `quiet`: the window is over with nothing seen), `started` (true once any of those was seen), `last_sign_at` and `last_sign` (the holder's newest sign of work the hive saw and what it was: `comment`, `commit`, `pull_request` or `push`), `last_report_at` (when the holder's relay last reported;
-a relay reports on a timer, so this only says the session is connected), `release_at` (when the hive takes the claim back without a newer sign, `governor.claims.no_evidence_release_s`) and `text`.
+a relay reports on a timer, so this only says the session is connected), `release_at` (when the hive takes the claim back without a newer sign — the item's no-evidence window, `governor.claims.no_evidence_release_s` or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label) and `text`.
 The caption carries the same sentence in place of "work is about to start", for example *Claimed;
 the holder is working: its last comment or commit the hive saw was 4m ago*.
 The hive reads a held issue for this every 5 minutes while the holder's session is on it, and for a person's claim as long as the claim stands.
@@ -2014,6 +2014,12 @@ The hover carries the full sentence plus the `task_unavailable.filtered` key the
 A row that already tells its own story (a hold pill, a needs-human gate, an enumeration bucket, an advisory note, a dependency refusal whose caption names its blockers) keeps it;
 PR rows never carry the field (a red unassigned PR names the issues it covers instead, above).
 While the pill sits beside the caption, the caption itself no longer says *waiting for the scanner*: on a withheld row it reads *Withheld from agents — <what holds it> · <what releases it>* (the pill's wording, or the ladder's own sentence when the pill is empty), the chevron's actor names who moves it, and the next-move line says the same ([#26501](https://github.com/hivecommons/hive/issues/26501)).
+
+**The owner's first pick (the grace timer chip).**
+One withheld reason carries a clock: an issue filed by the owner, a maintainer or the hive is held back from contributor claims for its first-pick window (`governor.claims.contributor_grace_s`, 15m by default), and the row carries the deadline as `withheld.until` — its `created_at` plus the configured window, stamped by the server so no client duplicates the constant.
+In both the Detailed strip and the Simple cards the lit chevron draws a timer chip beside the stage word: a clock glyph plus what is left of the window (*7m*, *due* once it has passed; the next refresh moves the row on), in the withheld pill's info tone — a fact about the queue's clock, not a call to act.
+The chip's hover — and the chevron's own hover, anywhere on it — carries the sentence in the tracker's words: *Owner's first pick — filed by the owner 7m ago; workers are offered this at 14:35 (or immediately if a person adds `help wanted`)*, so a glance answers why no scanner is on a fresh row yet instead of reading the quiet window as idling ([#29462](https://github.com/hivecommons/hive/issues/29462)).
+No other withheld reason carries a deadline or a chip; a row without an owner-grace refusal renders exactly as before.
 
 **Why a reviewed PR is not merging (the blocker pill).**
 Once the review of the current head is complete (approved, or every reviewer done and only a sign-off missing) and the PR is not in the merge queue, the row draws one pill from `merge_blocker` (`{kind, text, detail?}`, `stage_tracker_merge_blocker.go`): what holds it, then what clears it.
