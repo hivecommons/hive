@@ -116,7 +116,7 @@ spec:
               ForgeState has kept the previous good snapshot for repository
               {{ $labels.repo }} on Hive {{ $labels.hive_id }} for 30 minutes
               because its reconciles are not succeeding. Stale cache reads are
-              refused and Hive falls back to enumerating GitHub directly.
+              refused until a later reconcile succeeds.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatesnapshotstale
         - alert: HiveForgeStateBudgetDenied
           expr: increase(hive_forgestate_budget_denied_total[30m]) > 0

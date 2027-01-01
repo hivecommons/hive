@@ -227,9 +227,9 @@ delivered nor rejected), and it does not count into the send-failure streak.
 
 A ForgeState repository snapshot has remained stale for 30 minutes. The last
 reconcile did not produce a usable snapshot, so the cache keeps the previous
-good snapshot as recovery data but refuses stale `ReadThrough` reads. The hive
-governor falls back to enumerating GitHub directly while this continues. Check
-the hive logs for the repository's reconcile errors and compare
+good snapshot as recovery data but refuses stale `ReadThrough` reads until a
+later reconcile succeeds. Check the hive logs for the repository's reconcile
+errors and compare
 `hive_forgestate_reconcile_total{result="error"}` with the denials covered by
 `HiveForgeStateBudgetDenied` below. Confirm the repository is still enabled in
 the ForgeState configuration and that the hive's GitHub credentials can list

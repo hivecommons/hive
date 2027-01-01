@@ -938,7 +938,7 @@
       "id": 24,
       "type": "stat",
       "title": "Stale repository snapshots",
-      "description": "Repositories whose ForgeState snapshot is stale. The cache refuses stale reads and falls back to direct GitHub enumeration while this is non-zero.",
+      "description": "Repositories whose ForgeState snapshot is stale. The cache refuses stale reads until a later reconcile refreshes the snapshot.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
