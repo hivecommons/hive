@@ -99,7 +99,7 @@
 1065 pkg/dashboard/contribute_profiles.go
 980 pkg/dashboard/contribute_protocol.go
 828 pkg/dashboard/contribute_repo_push_hold.go
-3390 pkg/dashboard/contribute_select.go
+3099 pkg/dashboard/contribute_select.go
 913 pkg/dashboard/contribute_sse.go
 1076 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
