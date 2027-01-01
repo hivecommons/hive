@@ -50,25 +50,12 @@ func TestHubDefaultsMatchResolvers(t *testing.T) {
 	}
 }
 
-// hub.adjudicator_self_tuning (hivecommons/hive#28821): the accepted values
-// load, anything else fails the load, and the resolver's default is observe,
-// the mode that changes nothing.
-func TestAdjudicatorSelfTuningMode(t *testing.T) {
-	for _, c := range []struct {
-		set  string
-		want string
-	}{
-		{"", AdjudicatorTuningObserve},
-		{"off", AdjudicatorTuningOff},
-		{"observe", AdjudicatorTuningObserve},
-		{"on", AdjudicatorTuningOn},
-		{" ON ", AdjudicatorTuningOn},
-		{"nonsense", AdjudicatorTuningObserve},
-	} {
-		if got := (HubConfig{AdjudicatorSelfTuning: c.set}).AdjudicatorSelfTuningMode(); got != c.want {
-			t.Errorf("mode %q = %q, want %q", c.set, got, c.want)
-		}
-	}
+// hub.adjudicator_self_tuning (hivecommons/hive#28821): every accepted value
+// loads and anything else fails the load. The resolver's observe default is
+// covered by TestAdjudicatorSelfTuningMode in adjudicator_self_tuning_test.go
+// (hivecommons/hive#28824), which the v6 merge brought in; only the strict
+// load check is unique to this file.
+func TestAdjudicatorSelfTuningModeValidation(t *testing.T) {
 	for _, ok := range AdjudicatorTuningModes {
 		if err := ValidateHubSettings(HubConfig{AdjudicatorSelfTuning: ok}); err != nil {
 			t.Errorf("mode %q does not load: %v", ok, err)
