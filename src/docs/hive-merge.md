@@ -3221,11 +3221,11 @@ each merge lane goes through a repository.
   the pull request when it closes none in the same repository. Being ready
   longest breaks a tie.
 
-Ahead of the three stands only a person's word on one item: a star, or a
-high-priority label (`hub.priority_items`), on the pull request or on an issue
-it closes. With `hub.priority_items` off, the star, the label, the end-user
-rank and the issue's age all fall away, and what is left is trains and the pull
-request's own age.
+Ahead of the three stands a star, a high-priority label (`hub.priority_items`),
+or an open item that a blocked item waits for (`unblocks`), on the pull request
+or on an issue it closes. With `hub.priority_items` off, the star, the label,
+the unblocks mark, the end-user rank and the issue's age all fall away, and what
+is left is trains and the pull request's own age.
 
 These are not priorities; they say whether a pull request can merge now, and
 are checked first: a head in conflict goes last in its train; a head that must

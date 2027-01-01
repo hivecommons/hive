@@ -258,7 +258,11 @@ func stageTrackerWaitedFor(items []StageTrackerItem) map[string]bool {
 			continue
 		}
 		for _, ref := range stageTrackerBlockedRefs(it) {
-			out[ghpkg.PriorityItemKey(ref.In(it.Repo).Repo, ref.Number)] = true
+			resolved := ref.In(it.Repo)
+			if strings.EqualFold(resolved.Repo, it.Repo) && resolved.Number == it.Number {
+				continue
+			}
+			out[ghpkg.PriorityItemKey(resolved.Repo, resolved.Number)] = true
 		}
 	}
 	return out

@@ -2863,7 +2863,7 @@ The button turns busy and reads **Asking the hive…** (the row caption says the
   any other shows the dialog's answers.
   Nothing is marked where the hive recommends none.
 - **A blocked row** offers no *Let hive decide* while what it waits for is on record and not done ([#27736](https://github.com/hivecommons/hive/issues/27736)): it could only answer that it is blocked.
-  The row says who works on the blocker, or since when nobody has;
+  The row says who works on the blocker, since when nobody has, or that the blocker is on hold and stays there until a person releases it;
   after an hour without work it calls it stalled.
   A direct call is refused with the same sentence.
 - **Who has been on this** (single-item plans only, omitted when `clankers` is empty): one face per contributor whose relay or resident reviewer the hive can prove touched the item, newest first, each with the role that acted;
