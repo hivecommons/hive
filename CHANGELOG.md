@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.0)
+
+### Added
+
+- A workflow can declare release candidates, a third kind of work next to issues and pull requests for repositories where the release itself is the work (Bluefin's image): one record per image digest or tag the bundle names, holding the change requests it contains, with its own states, gates and board row; test results belong to the digest so a new digest starts again, a newer digest ends the candidate it replaces, and the hive promotes nothing by itself — a promotion always waits for a person, at every ACMM level ([#28730](https://github.com/hivecommons/hive/issues/28730)).
+
+## 2027-01-01 (v6.536.0)
+
+### Added
+
+- The hive can now propose standing rules from the owner's own repeated decisions: when one exact kind of item is decided the same way at least ten times over fourteen days, none taken back, the owner is offered "approve these from now on?" to accept, decline or later remove with one call (`GET /api/adjudicator/standing-rules` and its accept/decline/remove routes), gated by `hub.adjudicator_self_tuning` which starts at `observe` so nothing is proposed until the owner turns it on ([#28824](https://github.com/hivecommons/hive/issues/28824)).
+
+### Fixed
+
+- The arm64 PR image build on GitHub-hosted runners is green again: since the npm lockfiles landed ([#29423](https://github.com/hivecommons/hive/pull/29423)) the hive runtime image has 130 layers, past the classic overlay2 driver's 128-layer limit, so importing it failed with "max depth exceeded" on `ubuntu-24.04-arm` (still Docker 28 on overlay2). `docker.yml` now switches a GitHub-hosted runner that reports overlay2 to the containerd image store before Buildx starts, and puts the daemon config back if the switch fails. Self-hosted daemons are never touched. This is unrelated to standing rules; it is carried here only so this PR's arm64 lane can pass ([#28855](https://github.com/hivecommons/hive/pull/28855)).
+
 ## 2027-01-01 (v6.535.0)
 
 ### Added
