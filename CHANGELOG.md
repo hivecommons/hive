@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.6)
+
+### Fixed
+
+- Fixed draft takeover and own-draft finishing in detailed workflow mode so idle contributor drafts run the bounded adoption clock and the hive's own stale drafts are offered to workers to finish or close when `hub.pr_wait_own_draft_idle` is on and `contribute.hive_authored_rework` is enabled (https://github.com/hivecommons/hive/issues/29304).
+
+### Security
+
+- Response-body taint observation now classifies REST `GET` reads by resource shape, covering issue, pull-request, release and repo-wide issue, pull-request and commit comment collections, commit comments, discussions and discussion comments, single releases, and issue, commit, code, repository and user search results in addition to single-item reads ([#29347](https://github.com/hivecommons/hive/issues/29347)).
+
 ## 2027-01-01 (v6.529.5)
 
 ### Fixed
