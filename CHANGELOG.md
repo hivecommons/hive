@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.0)
+
+### Added
+
+- A workflow can declare release candidates, a third kind of work next to issues and pull requests for repositories where the release itself is the work (Bluefin's image): one record per image digest or tag the bundle names, holding the change requests it contains, with its own states, gates and board row; test results belong to the digest so a new digest starts again, a newer digest ends the candidate it replaces, and the hive promotes nothing by itself — a promotion always waits for a person, at every ACMM level ([#28730](https://github.com/hivecommons/hive/issues/28730)).
+
 ## 2027-01-01 (v6.536.0)
 
 ### Added
