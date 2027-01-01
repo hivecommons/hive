@@ -25,6 +25,43 @@ func TestCompileSafeBookkeeping(t *testing.T) {
 	}
 }
 
+// A bookkeeping label that matches a GuardedLabels pattern is refused: the
+// pattern marks a human-gated event input, and a workflow's own follow-up
+// must not apply or lift it with the hive's credentials — the same guard
+// the engine's writer applies to state-bound labels (modelDesired).
+func TestCompileBookkeepingRefusesGuardedLabel(t *testing.T) {
+	// The techdocs "accepted" event is labels has techdocs/accepted with an
+	// actor, so that label is guarded even once the workflow owns it.
+	for _, action := range []string{EffectAddLabel, EffectRemoveLabel} {
+		m := techdocs(t)
+		m.Spec.Labels.Entries = []LabelEntry{{Name: "techdocs/accepted"}}
+		m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: action, Params: map[string]string{"label": "techdocs/accepted"}}}
+		p, diags, err := Compile(m)
+		if err == nil || p != nil {
+			t.Fatalf("%s on a guarded label compiled; diags %+v", action, diags)
+		}
+		found := false
+		for _, d := range diags {
+			if d.Code == CodeBadAction && d.Severity == DiagError && strings.Contains(d.Detail, "human-gated") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: want a bad-action diagnostic naming the guard, got %+v", action, diags)
+		}
+	}
+
+	// An owned label no guarded event names still compiles.
+	m := techdocs(t)
+	m.Spec.Labels.Entries = []LabelEntry{{Name: "techdocs/owned"}}
+	m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "techdocs/owned"}}}
+	if p, diags, err := Compile(m); err != nil {
+		t.Fatalf("unguarded owned label: %v (%+v)", err, diags)
+	} else if len(p.Bookkeeping) != 1 {
+		t.Fatalf("profile bookkeeping = %+v", p.Bookkeeping)
+	}
+}
+
 func loadModel(t *testing.T, path string) *Model {
 	t.Helper()
 	b, err := os.ReadFile(path)

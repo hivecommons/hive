@@ -279,6 +279,12 @@ func (c *compiler) bookkeeping() {
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.label", effect.Action)
 			} else if !ownedLabels[label] {
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is not owned by this workflow", effect.Action, label)
+			} else if c.guardedLabel(label) {
+				// Mirrors the engine's label guard (stageengine
+				// modelDesired): a GuardedLabels pattern marks a
+				// human-gated event input, so a follow-up must not apply
+				// or lift it with the hive's own credentials.
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is human-gated; a follow-up must not change it", effect.Action, label)
 			}
 		case EffectComment:
 			allowed["body"] = true
@@ -299,6 +305,21 @@ func (c *compiler) bookkeeping() {
 			}
 		}
 	}
+}
+
+// guardedLabel reports whether label matches one of the model's
+// GuardedLabels patterns, the same match the engine's label guard
+// (stageengine modelDesired) uses: exact (case-insensitive) or a trailing
+// `*` prefix glob.
+func (c *compiler) guardedLabel(label string) bool {
+	name := strings.ToLower(strings.TrimSpace(label))
+	for _, pattern := range c.p.GuardedLabels {
+		pattern = strings.ToLower(strings.TrimSpace(pattern))
+		if name == pattern || (strings.HasSuffix(pattern, "*") && strings.HasPrefix(name, strings.TrimSuffix(pattern, "*"))) {
+			return true
+		}
+	}
+	return false
 }
 
 // ReviewPerspectives returns the workflow's declared perspective names and

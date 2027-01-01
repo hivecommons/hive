@@ -3757,14 +3757,14 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	if r.Stage != None {
 		s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
 	}
-	// The answered-direction mark outlives the stage like the lift does:
-	// an issue that derives no stage for a while (likely-done, blocked)
-	// must not come back offering a direction that was already worked.
-	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+	// The answered-direction mark outlives the stage like the lift does, and so
+	// does the workflow journal of a stageless state's visit (#28727): an issue
+	// that derives no stage for a while must not re-offer a worked direction.
+	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() && r.WorkflowState == "" {
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, BlockerClosedAt: r.BlockerClosedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
+		s.items[key] = stagelessRemnant(r, s.now())
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)

@@ -251,8 +251,10 @@ numbered state starts a new built-in stage record.
 A compiled model may bind `bookkeeping` to an event with one of four actions:
 `add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
 that model's `labels.entries`; comments carry `params.body`; assignments carry
-`params.login`. Any other action, a missing parameter, or a label the model does
-not own is a `bad-bookkeeping-action` compile error. The runtime never interprets
+`params.login`. Any other action, a missing parameter, a label the model does
+not own, or a label a guarded event names as human-gated input is a
+`bad-bookkeeping-action` compile error — the same guard the engine's writer
+applies to state-bound labels. The runtime never interprets
 arbitrary commands or offers merge, close, release, or issue-creation operations.
 
 The stage reconciler runs the list only for the transition that declares the
@@ -260,13 +262,19 @@ effect's event. Each declaration is journalled in the stage store before the
 forge adapter runs it, keyed to the item's model-state visit: duplicate observations
 and restarts do not repeat it, while leaving the state and entering it again gets
 a new visit. A label change made by a follow-up is remembered so the resulting
-state is not itself an action source; two actions cannot trigger a loop.
+state is not itself an action source: a transition counts as the action's echo
+only when the event that fires it is the label the action changed or the claim
+it left, so a transition an unrelated fact fires still runs its follow-ups, and
+two actions cannot trigger a loop.
 
 Every real write uses the write-back kind for the operation: `stage_label` for
 labels, `gate_comment` for comments and `claim_comment` for assignment, with the
 repository's effective policy and level. Below that level the gate holds the
 action: it is journalled and logged as held (`held` on the journal entry), not
-run, so an operator reading the record can tell the two apart. The hive-wide
+run, so an operator reading the record can tell the two apart. A write that
+returns an error is journalled with its message (`failed` on the entry) and a
+later pass in the same state retries it, so a transient forge error neither
+drops the action nor reads as one that ran. The hive-wide
 `workflow.follow_up_actions: false` is the rollback switch: actions are still
 journalled and logged but nothing is written, on the sweeps' reconcilers and the
 out-of-cycle stage facts both. The same key can be set below

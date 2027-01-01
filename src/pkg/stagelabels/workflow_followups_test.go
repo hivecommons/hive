@@ -1,6 +1,7 @@
 package stagelabels
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -331,51 +332,179 @@ func TestNoteWorkflowFollowUpHeldMarksTheEntry(t *testing.T) {
 	}
 }
 
-// Only the journal may explain a label change: an empty journal attributes
-// nothing, the journalled mutations match the labels the next pass saw
-// (case-insensitively, presence and absence both), and an assign explains
-// any state it produced.
-func TestWorkflowActionCauseMatchesJournalledEffects(t *testing.T) {
-	var dead *Store
-	if dead.WorkflowActionCause(wfTestKey, nil) {
-		t.Errorf("nil store reported an action cause")
-	}
-	st := NewStore("", nil)
+// A stageless model state derives Stage None, and the stage pass strips the
+// record to its remnant on every pass. The workflow journal keyed to the
+// state visit survives that strip, a repeat observation in the same state
+// changes nothing, and the transition out still reports a change (#28727).
+func TestObserveWorkflowStateKeepsJournalAcrossStagelessPass(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	st := NewStore(path, nil)
 	now := wfTestNow()
-	if st.WorkflowActionCause(wfTestKey, nil) {
-		t.Errorf("missing record reported an action cause")
-	}
 	prev, _ := st.Get(wfTestKey)
 	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
-	if st.WorkflowActionCause(wfTestKey, []string{"needs-human"}) {
-		t.Errorf("empty journal reported an action cause")
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "k1", Event: "on-review", Action: "comment", At: now},
+	}); err != nil {
+		t.Fatalf("begin: %v", err)
 	}
 
-	if err := st.NoteWorkflowFollowUpChange(wfTestKey, "add-label", map[string]string{"label": "Needs-Human"}); err != nil {
-		t.Fatalf("add-label: %v", err)
+	// The next pass: the snapshot is taken, then the stage pass derives
+	// Stage None and strips the record to its remnant, then the workflow
+	// observation runs.
+	snapshot, _ := st.Get(wfTestKey)
+	if tr := st.ObserveProgressHead(wfTestKey, "head", None, "stageless", true); tr.Changed {
+		t.Fatalf("stageless pass reported a stage change: %+v", tr)
 	}
-	if !st.WorkflowActionCause(wfTestKey, []string{"NEEDS-HUMAN"}) {
-		t.Errorf("journalled add-label not attributed to the action")
+	rec, ok := st.Get(wfTestKey)
+	if !ok || rec.Stage != None || rec.WorkflowState != "review" || rec.WorkflowVisit != 1 || len(rec.FollowUps) != 1 {
+		t.Fatalf("stageless strip lost the journal: record %+v present %v", rec, ok)
 	}
-	if st.WorkflowActionCause(wfTestKey, []string{"other-label"}) {
-		t.Errorf("labels without the journalled label attributed to the action")
+	visit, changed := st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", snapshot, now.Add(time.Minute))
+	if visit != 1 || changed {
+		t.Fatalf("repeat stageless observation: visit %d changed %v, want 1 and false", visit, changed)
+	}
+	rec, ok = st.Get(wfTestKey)
+	if !ok || rec.WorkflowState != "review" || len(rec.FollowUps) != 1 {
+		t.Fatalf("repeat stageless observation lost the journal: record %+v present %v", rec, ok)
 	}
 
-	if err := st.NoteWorkflowFollowUpChange(wfTestKey, "remove-label", map[string]string{"label": "needs-human"}); err != nil {
-		t.Fatalf("remove-label: %v", err)
+	// The transition out of the stageless state still fires follow-ups.
+	snapshot, _ = st.Get(wfTestKey)
+	st.ObserveProgressHead(wfTestKey, "head", None, "stageless", true)
+	visit, changed = st.ObserveWorkflowState(wfTestKey, "triage", "h1", "merged", snapshot, now.Add(2*time.Minute))
+	if visit != 2 || !changed {
+		t.Fatalf("exit from stageless state: visit %d changed %v, want 2 and true", visit, changed)
 	}
-	if !st.WorkflowActionCause(wfTestKey, nil) {
-		t.Errorf("journalled remove-label not attributed to the action")
+	rec, _ = st.Get(wfTestKey)
+	if rec.WorkflowState != "merged" || len(rec.FollowUps) != 0 {
+		t.Fatalf("state change from stageless: record %+v", rec)
 	}
-	if st.WorkflowActionCause(wfTestKey, []string{"needs-human"}) {
-		t.Errorf("label the action removed still attributed to it")
+}
+
+// Forget is the one path that still drops the record outright. A workflow
+// observation racing it restores the journal from the pre-pass snapshot
+// rather than writing the deletion back, so the in-flight booking — and
+// with it the audit trail — survives (#28727).
+func TestObserveWorkflowStateRestoresJournalFromSnapshot(t *testing.T) {
+	st := NewStore("", nil)
+	now := wfTestNow()
+	prev, _ := st.Get(wfTestKey)
+	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "k1", Event: "on-review", Action: "comment", At: now},
+	}); err != nil {
+		t.Fatalf("begin: %v", err)
 	}
 
-	if err := st.NoteWorkflowFollowUpChange(wfTestKey, "assign", nil); err != nil {
-		t.Fatalf("assign: %v", err)
+	snapshot, _ := st.Get(wfTestKey)
+	st.Forget(wfTestKey)
+	if _, ok := st.Get(wfTestKey); ok {
+		t.Fatalf("forget kept the record: the fixture must exercise the drop")
 	}
-	if !st.WorkflowActionCause(wfTestKey, []string{"anything"}) {
-		t.Errorf("assign effect not attributed to the action")
+	visit, changed := st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", snapshot, now.Add(time.Minute))
+	if visit != 1 || changed {
+		t.Fatalf("observation after forget: visit %d changed %v, want 1 and false", visit, changed)
+	}
+	rec, ok := st.Get(wfTestKey)
+	if !ok || rec.WorkflowState != "review" || rec.WorkflowVisit != 1 || len(rec.FollowUps) != 1 {
+		t.Fatalf("journal lost to the drop: record %+v present %v", rec, ok)
+	}
+}
+
+// The sweeps' reconciler and the out-of-cycle stage-facts reconciler share
+// the store but not per-Ref locks. The second observer of one transition
+// must see the first one's advance: it reports no change, keeps the journal
+// the first flushed, and cannot re-admit the same keys (#28727).
+func TestObserveWorkflowStateSecondObserverSeesFirstAdvance(t *testing.T) {
+	st := NewStore("", nil)
+	now := wfTestNow()
+	prev, _ := st.Get(wfTestKey)
+	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
+
+	// Both reconcilers fetched their pre-pass snapshot at "review".
+	snapshot, _ := st.Get(wfTestKey)
+	// The sweep advances to "merged" and flushes its journal.
+	visit, changed := st.ObserveWorkflowState(wfTestKey, "triage", "h1", "merged", snapshot, now.Add(time.Minute))
+	if visit != 2 || !changed {
+		t.Fatalf("sweep advance: visit %d changed %v, want 2 and true", visit, changed)
+	}
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "triage@h1#2:0:comment", Event: "on-merged", Action: "comment", At: now},
+	}); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	// The stage-facts reconciler races in with the same snapshot.
+	visit, changed = st.ObserveWorkflowState(wfTestKey, "triage", "h1", "merged", snapshot, now.Add(2*time.Minute))
+	if visit != 2 || changed {
+		t.Fatalf("racing observer: visit %d changed %v, want 2 and false", visit, changed)
+	}
+	rec, _ := st.Get(wfTestKey)
+	if len(rec.FollowUps) != 1 || rec.FollowUps[0].Key != "triage@h1#2:0:comment" {
+		t.Fatalf("racing observer reset the journal: %+v", rec.FollowUps)
+	}
+	// The keys it would re-admit are duplicates now, not fresh entries.
+	started, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "triage@h1#2:0:comment", Event: "on-merged", Action: "comment", At: now},
+	})
+	if err != nil || len(started) != 1 || started[0] {
+		t.Fatalf("racing observer re-admitted its keys: started %v err %v", started, err)
+	}
+}
+
+// A failed action is marked on its journal entry with its error, the mark
+// survives a reload, and the retry that ran clears it; a missing record is
+// an error, not a silent no-op (#28727).
+func TestNoteWorkflowFollowUpFailedAndRan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	st := NewStore(path, nil)
+	now := wfTestNow()
+	prev, _ := st.Get(wfTestKey)
+	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "k1", Event: "on-review", Action: "comment", At: now},
+		{Key: "k2", Event: "on-review", Action: "add-label", Params: map[string]string{"label": "needs-human"}, At: now},
+	}); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+
+	var dead *Store
+	if err := dead.NoteWorkflowFollowUpFailed(wfTestKey, "k1", errors.New("boom")); err != nil {
+		t.Errorf("nil store: %v", err)
+	}
+	if err := dead.NoteWorkflowFollowUpRan(wfTestKey, "k1"); err != nil {
+		t.Errorf("nil store: %v", err)
+	}
+	fresh := NewStore("", nil)
+	if err := fresh.NoteWorkflowFollowUpFailed(wfTestKey, "k1", errors.New("boom")); err == nil {
+		t.Errorf("missing record: no error")
+	}
+	if err := fresh.NoteWorkflowFollowUpRan(wfTestKey, "k1"); err == nil {
+		t.Errorf("missing record: no error")
+	}
+
+	if err := st.NoteWorkflowFollowUpFailed(wfTestKey, "k1", errors.New("transient forge error")); err != nil {
+		t.Fatalf("failed: %v", err)
+	}
+	rec, _ := st.Get(wfTestKey)
+	if len(rec.FollowUps) != 2 || !rec.FollowUps[0].Failed || rec.FollowUps[0].Error != "transient forge error" || rec.FollowUps[1].Failed {
+		t.Fatalf("journal %+v, want only k1 failed with its error", rec.FollowUps)
+	}
+
+	reloaded := NewStore(path, nil)
+	if err := reloaded.Load(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	again, _ := reloaded.Get(wfTestKey)
+	if len(again.FollowUps) != 2 || !again.FollowUps[0].Failed || again.FollowUps[0].Error != "transient forge error" {
+		t.Fatalf("reloaded journal %+v, want k1 still failed", again.FollowUps)
+	}
+
+	if err := reloaded.NoteWorkflowFollowUpRan(wfTestKey, "k1"); err != nil {
+		t.Fatalf("ran: %v", err)
+	}
+	after, _ := reloaded.Get(wfTestKey)
+	if len(after.FollowUps) != 2 || after.FollowUps[0].Failed || after.FollowUps[0].Error != "" {
+		t.Fatalf("journal %+v, want k1's failure cleared", after.FollowUps)
 	}
 }
 
@@ -414,8 +543,5 @@ func TestWorkflowFollowUpJournalSurvivesReload(t *testing.T) {
 	}
 	if !rec.FollowUpStateChange {
 		t.Fatalf("reloaded record lost the state-change mark")
-	}
-	if !reloaded.WorkflowActionCause(wfTestKey, []string{"needs-human"}) {
-		t.Errorf("reloaded journal no longer explains the labels")
 	}
 }

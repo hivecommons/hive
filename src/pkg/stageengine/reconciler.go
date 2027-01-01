@@ -222,7 +222,7 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	key := f.Ref.Key()
 	prev, _ := r.opts.Store.Get(key)
 	tr.From, tr.To, tr.Reason = prev.Stage, d.Stage, d.Reason
-	actionCaused := r.opts.Store.WorkflowActionCause(key, f.Labels)
+	actionCaused := actionCausedTransition(d.ModelProfile, prev, f, d.ModelState)
 	if last, suppressed := r.suppressStageFlap(f, d); suppressed {
 		tr.From, tr.To, tr.Reason = last.to, last.to, last.reason
 		// Legacy sweep callers may already have observed their opinion.
@@ -320,7 +320,9 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 		f.Ref.Key(), profile.Name, profile.Hash, d.ModelState, previous, f.ObservedAt,
 	)
 	if !changed {
-		return nil
+		// A repeat pass still owes the journal its retries: a transient
+		// forge error must not permanently drop an admitted action (#28727).
+		return r.retryFailedFollowUps(ctx, f, profile)
 	}
 	effects := followUpEffects(profile, f, previous.WorkflowState, d.ModelState)
 	if len(effects) == 0 || actionCaused {
@@ -340,6 +342,7 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 	if err != nil {
 		return fmt.Errorf("workflow follow-up: journal %s: %w", f.Ref, err)
 	}
+	var firstErr error
 	for i, effect := range effects {
 		if !started[i] {
 			continue
@@ -356,7 +359,21 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 			To: d.ModelState, Effect: effect, Run: run,
 		})
 		if err != nil {
-			return fmt.Errorf("workflow follow-up: %s %s: %w", f.Ref, effect.Action, err)
+			// The write failed after the journal flushed: mark the entry so
+			// it neither reads as one that ran nor is dropped silently, and
+			// try the batch's remaining actions — a later pass retries the
+			// failed one (#28727).
+			if markErr := r.opts.Store.NoteWorkflowFollowUpFailed(f.Ref.Key(), records[i].Key, err); markErr != nil {
+				return fmt.Errorf("workflow follow-up: record failed %s %s: %w", f.Ref, effect.Action, markErr)
+			}
+			r.opts.Logger.Warn("workflow follow-up failed; a later pass retries it",
+				"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
+				"from", previous.WorkflowState, "to", d.ModelState,
+				"event", effect.On, "action", effect.Action, "error", err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("workflow follow-up: %s %s: %w", f.Ref, effect.Action, err)
+			}
+			continue
 		}
 		if result.Held {
 			// The gate kept the write below the repository's level: the
@@ -377,7 +394,117 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 			}
 		}
 	}
+	return firstErr
+}
+
+// retryFailedFollowUps re-attempts the journal's failed entries for the
+// state the item is still in: a transient forge error must not permanently
+// drop an admitted action (#28727). Held and dry-run entries never retried;
+// a retry that fails again keeps its mark and the pass stays green, so one
+// broken action cannot starve the rest of the sweep.
+func (r *reconciler) retryFailedFollowUps(ctx context.Context, f Facts, profile *workflowmodel.Profile) error {
+	if r.opts.FollowUps == nil {
+		return nil
+	}
+	run := r.opts.FollowUpsEnabledFor == nil || r.opts.FollowUpsEnabledFor(profile.Name)
+	if !run {
+		return nil
+	}
+	rec, ok := r.opts.Store.Get(f.Ref.Key())
+	if !ok {
+		return nil
+	}
+	for _, entry := range rec.FollowUps {
+		if !entry.Failed || entry.Held || entry.DryRun {
+			continue
+		}
+		effect := workflowmodel.Effect{On: entry.Event, Action: entry.Action, Params: entry.Params}
+		result, err := r.opts.FollowUps.ApplyWorkflowFollowUp(ctx, FollowUpRequest{
+			Ref: f.Ref, Workflow: profile.Name, To: rec.WorkflowState, Effect: effect, Run: true,
+		})
+		if err != nil {
+			r.opts.Logger.Warn("workflow follow-up retry failed",
+				"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
+				"event", entry.Event, "action", entry.Action, "error", err)
+			if markErr := r.opts.Store.NoteWorkflowFollowUpFailed(f.Ref.Key(), entry.Key, err); markErr != nil {
+				return fmt.Errorf("workflow follow-up: record failed %s %s: %w", f.Ref, entry.Action, markErr)
+			}
+			continue
+		}
+		if err := r.opts.Store.NoteWorkflowFollowUpRan(f.Ref.Key(), entry.Key); err != nil {
+			return fmt.Errorf("workflow follow-up: record ran %s %s: %w", f.Ref, entry.Action, err)
+		}
+		if result.Held {
+			if err := r.opts.Store.NoteWorkflowFollowUpHeld(f.Ref.Key(), entry.Key); err != nil {
+				return fmt.Errorf("workflow follow-up: record held %s %s: %w", f.Ref, entry.Action, err)
+			}
+			continue
+		}
+		if result.Changed {
+			if err := r.opts.Store.NoteWorkflowFollowUpChange(f.Ref.Key(), entry.Action, entry.Params); err != nil {
+				return fmt.Errorf("workflow follow-up: record %s %s: %w", f.Ref, entry.Action, err)
+			}
+		}
+	}
 	return nil
+}
+
+// actionCausedTransition reports whether every event that moves the model
+// from the record's state to the derived one on this pass is a predicate the
+// follow-up journal explains: a label the action added or removed, or the
+// claim an assignment left. A transition an unrelated fact also fires — a
+// check, a review, a hold — is not the action's echo, so the follow-ups it
+// declares still run; the journal alone, however fresh, explains nothing
+// (#28727).
+func actionCausedTransition(profile *workflowmodel.Profile, rec stagelabels.Record, f Facts, to string) bool {
+	if profile == nil || rec.WorkflowState == "" || to == "" || rec.WorkflowState == to {
+		return false
+	}
+	events := make(map[string]workflowmodel.Event, len(profile.Events))
+	for _, event := range profile.Events {
+		events[event.ID] = event
+	}
+	any := false
+	for _, tr := range profile.Transitions {
+		if tr.From != rec.WorkflowState || tr.To != to {
+			continue
+		}
+		event, ok := events[tr.On]
+		if !ok || !holdsIn(profile, f, event.Fact) {
+			continue
+		}
+		any = true
+		if !journalExplainsPredicate(rec, event.Fact) {
+			return false
+		}
+	}
+	return any
+}
+
+// journalExplainsPredicate reports whether the journal's recorded effects
+// satisfy pred: a label predicate matches a journalled change of that label
+// in the direction the predicate tests, and the claim predicate matches an
+// assignment the action made.
+func journalExplainsPredicate(rec stagelabels.Record, pred workflowmodel.Predicate) bool {
+	switch pred.Fact {
+	case "labels":
+		for _, change := range rec.LabelChanges {
+			if !matchGlob(pred.Value, change.Label) {
+				continue
+			}
+			if pred.Op == workflowmodel.OpHas && change.Present {
+				return true
+			}
+			if pred.Op == workflowmodel.OpLacks && !change.Present {
+				return true
+			}
+		}
+		return false
+	case "issue.claimed":
+		return rec.FollowUpStateChange && pred.Op == workflowmodel.OpTrue
+	default:
+		return false
+	}
 }
 
 func followUpEffects(profile *workflowmodel.Profile, f Facts, from, to string) []workflowmodel.Effect {

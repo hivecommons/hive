@@ -2,7 +2,6 @@ package stagelabels
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
@@ -15,7 +14,7 @@ type WorkflowRecord struct {
 	WorkflowHash        string                `json:"workflow_hash,omitempty"`
 	WorkflowState       string                `json:"workflow_state,omitempty"`
 	WorkflowVisit       uint64                `json:"workflow_visit,omitempty"`
-	FollowUps           []WorkflowFollowUp    `json:"follow_ups,omitempty"`
+	FollowUps           []WorkflowFollowUp    `json:"workflow_follow_ups,omitempty"`
 	LabelChanges        []WorkflowLabelChange `json:"workflow_label_changes,omitempty"`
 	FollowUpStateChange bool                  `json:"follow_up_state_change,omitempty"`
 }
@@ -24,7 +23,10 @@ type WorkflowRecord struct {
 // identifies one declaration on one persisted state visit, so a restart and
 // a duplicate event both skip it while leaving and re-entering starts anew.
 // Held marks an action the write-back gate kept below the repository's
-// ACMM level: journalled and logged, never run (#28727).
+// ACMM level: journalled and logged, never run (#28727). Failed marks an
+// action whose forge write returned an error: the entry keeps the error and
+// a later pass retries it, so a transient failure neither drops the action
+// nor reads as one that ran.
 type WorkflowFollowUp struct {
 	Key    string            `json:"key"`
 	Event  string            `json:"event,omitempty"`
@@ -33,6 +35,8 @@ type WorkflowFollowUp struct {
 	At     time.Time         `json:"at,omitzero"`
 	DryRun bool              `json:"dry_run,omitempty"`
 	Held   bool              `json:"held,omitempty"`
+	Failed bool              `json:"failed,omitempty"`
+	Error  string            `json:"error,omitempty"`
 }
 
 // WorkflowLabelChange identifies a label mutation that one follow-up just
@@ -42,15 +46,41 @@ type WorkflowLabelChange struct {
 	Present bool   `json:"present"`
 }
 
+// stagelessRemnant is what forgetStageLocked keeps of a record whose stage
+// was derived None: the marks that outlive the stage (the blocked sweep's
+// lift, the direction clock) and the workflow journal. A stageless model
+// state — every state with no lifecycle number, including the terminal ones
+// a shipped workflow's follow-ups act on — strips the stage record on every
+// pass, and the journal keyed to that state visit must survive it, or the
+// audit trail is erased by the next pass and a racing observer can re-admit
+// the same keys (#28727).
+func stagelessRemnant(r Record, now time.Time) Record {
+	return Record{
+		UnblockedAt:         r.UnblockedAt,
+		BlockerClosedAt:     r.BlockerClosedAt,
+		DirectionAt:         r.DirectionAt,
+		DirectionAnsweredAt: r.DirectionAnsweredAt,
+		WorkflowRecord:      r.WorkflowRecord,
+		LastSeen:            now,
+	}
+}
+
 // ObserveWorkflowState advances the durable model-state visit independently
 // from stage labels. The previous record comes from before a terminal Stage
-// None observation may have removed it.
+// None observation may have removed it, and a record the store still holds
+// for this same state wins over that snapshot: the sweeps' reconcilers and
+// the out-of-cycle stage-facts reconciler share the store but not per-Ref
+// locks, so the second observer of one transition must see the first one's
+// advance or it would reset the journal and re-admit the same keys (#28727).
 func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous Record, now time.Time) (visit uint64, changed bool) {
 	if s == nil || state == "" {
 		return 0, false
 	}
 	s.mu.Lock()
 	rec := s.items[key]
+	if rec.Workflow == workflow && rec.WorkflowHash == hash && rec.WorkflowState == state {
+		previous = rec
+	}
 	sameWorkflow := previous.Workflow != "" && previous.Workflow == workflow && previous.WorkflowHash == hash
 	changed = sameWorkflow && previous.WorkflowState != "" && previous.WorkflowState != state
 	visit = previous.WorkflowVisit
@@ -63,6 +93,14 @@ func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous
 		rec.FollowUps = nil
 		rec.LabelChanges = nil
 		rec.FollowUpStateChange = false
+	} else if rec.WorkflowState == "" {
+		// The stage pass derived Stage None and stripped or dropped the
+		// record after this visit was booked: restore the journal from the
+		// pre-pass snapshot instead of writing the stripped record back
+		// over it, or the audit trail would not survive the next pass for
+		// exactly the stageless states the shipped workflows act on, and a
+		// transition out of them could never fire a follow-up (#28727).
+		rec.WorkflowRecord = previous.WorkflowRecord
 	}
 	if now.After(rec.LastSeen) {
 		rec.LastSeen = now
@@ -71,39 +109,6 @@ func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous
 	s.dirty = true
 	s.mu.Unlock()
 	return visit, changed
-}
-
-// WorkflowActionCause reports whether labels the action journal expected
-// explain the state the next derivation saw. An empty journal means no
-// follow-up ran on the previous visit, so nothing the hive did explains the
-// new labels: the change is not action-caused.
-func (s *Store) WorkflowActionCause(key string, labels []string) bool {
-	if s == nil {
-		return false
-	}
-	rec, ok := s.Get(key)
-	if !ok {
-		return false
-	}
-	if rec.FollowUpStateChange {
-		return true
-	}
-	if len(rec.LabelChanges) == 0 {
-		return false
-	}
-	return allWorkflowLabelChanges(rec.LabelChanges, labels)
-}
-
-func allWorkflowLabelChanges(changes []WorkflowLabelChange, labels []string) bool {
-	for _, change := range changes {
-		present := slices.ContainsFunc(labels, func(label string) bool {
-			return strings.EqualFold(label, change.Label)
-		})
-		if present != change.Present {
-			return false
-		}
-	}
-	return true
 }
 
 // BeginWorkflowFollowUps journals the complete state-entry batch in one flush,
@@ -145,6 +150,9 @@ func (s *Store) BeginWorkflowFollowUps(key string, actions []WorkflowFollowUp) (
 
 // NoteWorkflowFollowUpChange records a successful, state-visible forge
 // mutation so the next state it produces cannot become an action source.
+// The action literals are workflowmodel's Effect constants spelled out to
+// keep this package below the workflowmodel dependency; keep them in sync
+// with the compiler's safe list (workflowmodel/compile.go, bookkeeping).
 func (s *Store) NoteWorkflowFollowUpChange(key, action string, params map[string]string) error {
 	if s == nil {
 		return nil
@@ -188,6 +196,58 @@ func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
 	for i := range rec.FollowUps {
 		if rec.FollowUps[i].Key == actionKey {
 			rec.FollowUps[i].Held = true
+		}
+	}
+	s.items[key] = rec
+	s.dirty = true
+	s.mu.Unlock()
+	return s.Save()
+}
+
+// NoteWorkflowFollowUpFailed marks one journalled action as failed: its
+// forge write returned an error, so the entry keeps the message and stays
+// distinguishable from one that ran, and a later pass retries it (#28727).
+func (s *Store) NoteWorkflowFollowUpFailed(key, actionKey string, runErr error) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	rec, ok := s.items[key]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("workflow follow-up: no state visit for %s", key)
+	}
+	for i := range rec.FollowUps {
+		if rec.FollowUps[i].Key == actionKey {
+			rec.FollowUps[i].Failed = true
+			rec.FollowUps[i].Error = ""
+			if runErr != nil {
+				rec.FollowUps[i].Error = runErr.Error()
+			}
+		}
+	}
+	s.items[key] = rec
+	s.dirty = true
+	s.mu.Unlock()
+	return s.Save()
+}
+
+// NoteWorkflowFollowUpRan clears a failed entry's mark after its retry
+// succeeded, so the action is not retried twice (#28727).
+func (s *Store) NoteWorkflowFollowUpRan(key, actionKey string) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	rec, ok := s.items[key]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("workflow follow-up: no state visit for %s", key)
+	}
+	for i := range rec.FollowUps {
+		if rec.FollowUps[i].Key == actionKey {
+			rec.FollowUps[i].Failed = false
+			rec.FollowUps[i].Error = ""
 		}
 	}
 	s.items[key] = rec

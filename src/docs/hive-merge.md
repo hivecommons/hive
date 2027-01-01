@@ -5036,7 +5036,7 @@ A malformed request file (invalid JSON) is renamed `.bad`.
 | `/var/run/hive-metrics/merge-requests` | request files the watcher consumes |
 | `/var/run/hive-metrics/gh-app-token.cache` | cached App token, used to auto-resolve `--expect-sha` |
 | `/var/run/hive/uid-map.json` | UID → agent-name map, used for a nicer log line |
-| `/data/stage-labels.json` | persisted stage timing, last-activity clock and transition history for `stage/stalled` and the review-queue stage history |
+| `/data/stage-labels.json` | persisted stage timing, last-activity clock and transition history for `stage/stalled` and the review-queue stage history; also the workflow-state visit records and the follow-up journal (run, held and failed entries) that `workflow-models.md` points operators at |
 | `/data/stage-moves/` | every stage change of every issue and pull request, one file per month, kept for `dashboard.work_flow.stage_history_days` (default 90). Read by the Throughput charts only; nothing decides from it |
 
 The UID map is **informational only** here. The watcher re-derives ownership

@@ -61,7 +61,7 @@ func (r *recordingFollowUps) ApplyWorkflowFollowUp(_ context.Context, req Follow
 	return FollowUpResult{Changed: changed}, nil
 }
 
-func followUpProfile(t *testing.T) *workflowmodel.Profile {
+func followUpProfile(t *testing.T, extra ...workflowmodel.Effect) *workflowmodel.Profile {
 	t.Helper()
 	data, err := os.ReadFile("../workflowmodel/testdata/models/techdocs.json")
 	if err != nil {
@@ -72,10 +72,11 @@ func followUpProfile(t *testing.T) *workflowmodel.Profile {
 		t.Fatal(err)
 	}
 	model.Spec.Labels.Entries = append(model.Spec.Labels.Entries, workflowmodel.LabelEntry{Name: "techdocs/analysis"})
-	model.Spec.Bookkeeping = []workflowmodel.Effect{
+	bookkeeping := []workflowmodel.Effect{
 		{On: "accepted", Action: workflowmodel.EffectAddLabel, Params: map[string]string{"label": "techdocs/analysis"}},
 		{On: "analysis-posted", Action: workflowmodel.EffectComment, Params: map[string]string{"body": "do not start from another action"}},
 	}
+	model.Spec.Bookkeeping = append(bookkeeping, extra...)
 	p, diags, err := workflowmodel.Compile(&model)
 	if err != nil {
 		t.Fatalf("compile: %v (%+v)", err, diags)
@@ -194,6 +195,138 @@ func TestWorkflowFollowUpsRollbackOnlyJournals(t *testing.T) {
 	}
 	if slices.Contains(writer.labels[key], "techdocs/analysis") {
 		t.Fatal("rollback wrote the follow-up label")
+	}
+}
+
+// flakyFollowUps fails every request while fail is set, the way a transient
+// forge error does, and otherwise behaves like recordingFollowUps.
+type flakyFollowUps struct {
+	recordingFollowUps
+	fail bool
+}
+
+func (f *flakyFollowUps) ApplyWorkflowFollowUp(ctx context.Context, req FollowUpRequest) (FollowUpResult, error) {
+	if f.fail {
+		return FollowUpResult{}, errors.New("transient forge error")
+	}
+	return f.recordingFollowUps.ApplyWorkflowFollowUp(ctx, req)
+}
+
+// TestWorkflowFollowUpsRetriedAfterTransientError: a forge write that fails
+// after the journal flushed is marked failed with its error, a later pass in
+// the same state retries it, and the retried action still cannot start a
+// chain (#28727).
+func TestWorkflowFollowUpsRetriedAfterTransientError(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1000, 0).UTC()
+	writer := newFakeWriter()
+	followUps := &flakyFollowUps{recordingFollowUps{labels: writer}, true}
+	p := followUpProfile(t)
+	store := stagelabels.NewStore("", nil)
+	r := New(Options{
+		Mode: ModeEnforce, Store: store, Writer: writer,
+		Workflow: p, FollowUps: followUps,
+		Now:    func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+	})
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 9, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request"}
+	reconcile := func() error {
+		t.Helper()
+		now = now.Add(time.Minute)
+		labels, err := writer.Labels(ctx, ref.Owner, ref.Repo, ref.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := followUpFacts(ref, labels)
+		_, err = r.Reconcile(ctx, f)
+		return err
+	}
+
+	if err := reconcile(); err != nil {
+		t.Fatalf("initial pass: %v", err)
+	}
+	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
+	err := reconcile()
+	if err == nil || !strings.Contains(err.Error(), "transient forge error") {
+		t.Fatalf("failed apply: err = %v, want the forge error", err)
+	}
+	rec, _ := store.Get(key)
+	if len(rec.FollowUps) != 1 || !rec.FollowUps[0].Failed || rec.FollowUps[0].Error != "transient forge error" {
+		t.Fatalf("journal %+v, want one failed entry with its error", rec.FollowUps)
+	}
+	if slices.Contains(writer.labels[key], "techdocs/analysis") {
+		t.Fatal("failed apply still wrote the follow-up label")
+	}
+
+	// A later pass in the same state retries the failed entry.
+	followUps.fail = false
+	if err := reconcile(); err != nil {
+		t.Fatalf("retry pass: %v", err)
+	}
+	if !slices.Contains(writer.labels[key], "techdocs/analysis") {
+		t.Fatal("retry did not run the follow-up label")
+	}
+	rec, _ = store.Get(key)
+	if len(rec.FollowUps) != 1 || rec.FollowUps[0].Failed || rec.FollowUps[0].Error != "" {
+		t.Fatalf("journal %+v, want the failure cleared", rec.FollowUps)
+	}
+
+	// The retried action's own label is still not an action source.
+	if err := reconcile(); err != nil {
+		t.Fatalf("follow-up pass: %v", err)
+	}
+	if len(followUps.seen) != 1 {
+		t.Fatalf("retried action started a chain: %+v", followUps.seen)
+	}
+}
+
+// TestWorkflowFollowUpsUnrelatedFactNotSuppressed: a transition an
+// unrelated fact fires runs its follow-ups even while the journal still
+// holds a follow-up's label change; only the action's own label or claim
+// suppresses (#28727).
+func TestWorkflowFollowUpsUnrelatedFactNotSuppressed(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1000, 0).UTC()
+	writer := newFakeWriter()
+	followUps := &recordingFollowUps{labels: writer}
+	p := followUpProfile(t, workflowmodel.Effect{
+		On: "draft-opened", Action: workflowmodel.EffectComment,
+		Params: map[string]string{"body": "a covering PR is an unrelated fact"},
+	})
+	r := New(Options{
+		Mode: ModeEnforce, Store: stagelabels.NewStore("", nil), Writer: writer,
+		Workflow: p, FollowUps: followUps,
+		Now:    func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+	})
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 10, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request"}
+	reconcile := func(f Facts) {
+		t.Helper()
+		now = now.Add(time.Minute)
+		if _, err := r.Reconcile(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Entry into analysing runs the add-label follow-up.
+	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
+	reconcile(followUpFacts(ref, writer.labels[key]))
+	if len(followUps.seen) != 1 {
+		t.Fatalf("entry actions = %+v", followUps.seen)
+	}
+
+	// The action's label is on the item, but the next transition fires on
+	// issue.covered — a fact the journal does not explain — so the
+	// follow-up it declares still runs.
+	f := followUpFacts(ref, writer.labels[key])
+	f.Issue.CoveringPR = &Ref{Owner: "acme", Repo: "widgets", Number: 11, Kind: stagelabels.PRItem}
+	reconcile(f)
+	if len(followUps.seen) != 2 || followUps.seen[1].Effect.Action != workflowmodel.EffectComment {
+		t.Fatalf("unrelated-fact transition suppressed its follow-up: %+v", followUps.seen)
 	}
 }
 
