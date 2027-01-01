@@ -1,0 +1,13 @@
+root-files +1
+contribute_token_scope.go (hivecommons/hive#29478, the #29468 follow-on)
+is the token-scope half of the contribute wiring's single mint path, in its
+own file: the credential-target readers every mint path (assignment,
+heartbeat refresh, resume) resolves through (taskCredentialTarget on the
+wire's own WSTaskAssign, leaseCredentialTarget on taskLease), the
+scope-mode reader over the hub config the server already holds
+(tokenRepoScopeMode), and the repository-name resolvers around it
+(managedTokenRepoNames over contributeEligibleRepositories,
+scopedTokenRepoNames, taskTokenRepoNames). It owns no Server state and adds
+no Server method, and its receivers and the lease type are unexported to
+this package, so a subpackage move would have to export them — following
+contribute_tokens.go's root pattern for the mint surface it serves.
