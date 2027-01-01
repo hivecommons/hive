@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.1)
+
+### Changed
+
+- The vacuous-tests ratchet now reads the helpers a test hands `t` to: a same-directory helper with no failure call, or one marked `// setup-only: <reason>`, no longer counts as an assertion, so a test that only calls setup helpers is flagged; the 54 tests this newly catches are grandfathered, and five named in the issue now assert their behavior ([#29365](https://github.com/hivecommons/hive/issues/29365)).
+
 ## 2027-01-01 (v6.530.0)
 
 ### Added
