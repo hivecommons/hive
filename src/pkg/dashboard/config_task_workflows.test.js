@@ -162,7 +162,8 @@ test('run page: graph, failure details, structured result, and Resume on a faile
   api._twf.run = failedRun; api._twf.name = 'regression';
   const html = api.twfRenderRun(false);
   assert.ok(html.includes('twf-graph') && html.includes('twf-gnode-failed') && html.includes('after deploy'), 'graph with status and edges');
-  assert.ok(html.includes('data-action="twfResume" data-ux-tier="intermediate" data-arg0="r-1"'), 'resume offered');
+  assert.ok(html.includes('data-action="twfResume" data-arg0="r-1"'), 'resume offered');
+  assert.ok(!html.includes('data-ux-tier="intermediate"'), 'resume is visible at the default beginner view level alongside Re-run');
   assert.ok(html.includes('reported-failed; attempt #1: no-report'), 'failure details');
   assert.ok(html.includes('&quot;url&quot;: &quot;http://x&quot;'), 'pretty structured result');
   assert.ok(html.includes('Deploy {{params.build}}') && html.includes('reused') && html.includes('data-arg0="r-0"'));
@@ -184,7 +185,8 @@ test('run page: owner may retry a failed run with modified inputs, prefilled fro
   });
   api._twf.run = failedRun; api._twf.name = 'regression';
   const html = api.twfRenderRun(true);
-  assert.ok(html.includes('data-action="twfResumeWithParams" data-ux-tier="intermediate" data-arg0="r-1"'), 'retry action offered');
+  assert.ok(html.includes('data-action="twfResumeWithParams" data-arg0="r-1"'), 'retry action offered');
+  assert.ok(!html.includes('data-ux-tier="intermediate"'), 'retry action is visible at the default beginner view level');
   assert.ok(html.includes(`class="twf-retry-param" data-param="build" value="${esc(HOSTILE)}"`), 'text input prefilled with the previous value, escaped');
   assert.ok(html.includes('<select class="twf-retry-param" data-param="channel"') && html.includes('<option value="stable"'), 'enum renders a select');
   assert.ok(!html.includes('<img'), 'no raw markup');

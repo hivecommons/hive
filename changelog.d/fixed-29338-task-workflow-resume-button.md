@@ -1,0 +1,1 @@
+- Show the TaskWorkflow Resume and Resume-with-modified-inputs buttons on failed and cancelled runs at the default Beginner view level alongside Re-run, instead of hiding them under `data-ux-tier="intermediate"` ([hivecommons/hive#29338](https://github.com/hivecommons/hive/issues/29338)).

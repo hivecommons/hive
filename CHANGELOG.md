@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.3)
+
+### Fixed
+
+- Path ignore lists no longer let a character class cross a directory boundary: `[^...]` classes and classes naming `/` (such as `[x/]` or `[.-0]`) now never match the separator, like `[!...]` already did, and a `**` not followed by `/` is translated once instead of leaving a stray `[^/]*` ([#29327](https://github.com/hivecommons/hive/issues/29327)).
+
+### Security
+
+- Deny heuristic credential shapes (`api-key`, `bearer-token`, `basic-auth`) in agent-written GitHub prose bodies at the egress proxy while preserving placeholder and named fixture exemptions (#29244)
+
+## 2027-01-01 (v6.529.2)
+
+### Changed
+
+- A blocked issue no longer only waits: the issue or pull request it waits for is handed to workers before other work, a wait for an outside event is looked at again at least every three days (`hub.blocked_recheck`) with a request to gather the evidence, and a row whose blocker is on hold says so ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
 ## 2027-01-01 (v6.529.1)
 
 ### Changed
