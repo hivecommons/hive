@@ -453,6 +453,7 @@ func registerHiveNewsRoutes(s *Server) {
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
 		_, _ = w.Write(data)
 	})
+	registerHiveNewsRFCRoutes(s, store) // hive_news_rfc.go (#28900)
 }
 
 // recentHiveNews is what the hive recorded from start until now, for the

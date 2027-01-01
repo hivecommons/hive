@@ -49,7 +49,7 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 			return
 		}
 	}
-	candidates := reviewStallCandidates(actionable)
+	candidates := reviewStallCandidates(cfg, actionable, dispatchEnabled)
 	stalls := review.PlanReviewStalls(dispatchEnabled, candidates, plan, cfg.Review.ReviewStallSelfReportCycles())
 	if len(stalls) == 0 {
 		return
@@ -146,9 +146,15 @@ func reviewStallQueueDepth(actionable *github.ActionableResult, waiting []review
 	return len(queued)
 }
 
-func reviewStallCandidates(actionable *github.ActionableResult) []review.StallCandidate {
+func reviewStallCandidates(cfg *config.Config, actionable *github.ActionableResult, dispatchEnabled bool) []review.StallCandidate {
 	out := make([]review.StallCandidate, 0, len(actionable.PRs.Items))
 	for _, pr := range actionable.PRs.Items {
+		// A merge gate cannot hold a PR whose repository cannot auto-merge.
+		// With dispatch on, the planner's waits are evidence of review
+		// starvation independently of auto-merge eligibility.
+		if !dispatchEnabled && !cfg.RepoAutoMergeEnabled(pr.Repo) {
+			continue
+		}
 		out = append(out, review.StallCandidate{
 			Repo:    pr.Repo,
 			Number:  pr.Number,

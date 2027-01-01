@@ -194,7 +194,20 @@ func (f *gitHubForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		Description:   r.GetDescription(),
 		Archived:      r.GetArchived(),
 		Parent:        r.GetParent().GetFullName(),
+		Visibility:    gitHubVisibility(r),
 	}, nil
+}
+
+func gitHubVisibility(r *gh.Repository) string {
+	switch {
+	case r.GetVisibility() != "":
+		return r.GetVisibility()
+	case r.Private == nil:
+		return ""
+	case r.GetPrivate():
+		return VisibilityPrivate
+	}
+	return VisibilityPublic
 }
 
 // ListOpenIssues delegates to EnumerateActionable and filters to the requested

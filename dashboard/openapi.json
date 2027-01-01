@@ -41183,6 +41183,199 @@
         }
       }
     },
+    "/api/news/rfc": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Whether this reader may start an RFC from Hive News",
+        "description": "allowed is true for a signed-in owner or read-write user while dashboard.sessions.publish is on, and false when every managed repository is paused. repos are the managed repositories that are not paused.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "File an RFC started from Hive News stories",
+        "description": "Files the text the person has read, in the repository they picked. existed is true when an open issue with the same title was there, so nothing new was filed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stories",
+                  "repo",
+                  "title",
+                  "body"
+                ],
+                "properties": {
+                  "stories": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Each story as YYYY-MM-DD|id, or start|end|made|id for an on-demand edition (made is when the reader's edition was made, so a later request still reads the window as it was shown)."
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Filed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "existed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "No signed-in user"
+          },
+          "403": {
+            "description": "Turned off, or no write role"
+          },
+          "404": {
+            "description": "A picked story is not in its edition any more, or Hive News is off"
+          },
+          "409": {
+            "description": "The text names an item of a private story that was left out, or the repository is paused"
+          },
+          "502": {
+            "description": "The code host refused it"
+          }
+        }
+      }
+    },
+    "/api/news/rfc/draft": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Word an RFC draft from Hive News stories",
+        "description": "Files nothing. left_out counts picked stories of private repositories that the draft does not carry, because others may read repo.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stories"
+                ],
+                "properties": {
+                  "stories": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Each story as YYYY-MM-DD|id, or start|end|made|id for an on-demand edition (made is when the reader's edition was made, so a later request still reads the window as it was shown)."
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "left_out": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "No signed-in user"
+          },
+          "403": {
+            "description": "Turned off, or no write role"
+          },
+          "404": {
+            "description": "A picked story is not in its edition any more, or Hive News is off"
+          }
+        }
+      }
+    },
     "/api/news/search": {
       "get": {
         "tags": [

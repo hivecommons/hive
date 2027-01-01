@@ -251,7 +251,7 @@
 952 pkg/meetings/betty/direct_weather.go
 1154 pkg/meetings/betty/queue.go
 1321 pkg/meetings/live/session.go
-1373 pkg/meetings/manager.go
+1295 pkg/meetings/manager.go
 958 pkg/meetings/meetllm/cli.go
 805 pkg/meetings/quorumproc/quorumproc.go
 1004 pkg/mergelane/lane.go

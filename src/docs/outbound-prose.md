@@ -120,17 +120,19 @@ entrypoint, and the local-mode `contribute-hive` recipe) now give the agent
 at shims that run `bin/lib/agent-git-hook.sh`. No git config file is written,
 and every repository the agent commits in is covered, old clones included.
 
-- `commit-msg` removes a `Signed-off-by:` naming an AI tool or a model from a
-  commit the committer authored, and prints each line it removed. Every other
+- `prepare-commit-msg` and `commit-msg` remove a `Signed-off-by:` naming an AI
+  tool or a model from a commit the committer authored and print each line
+  removed. Git still runs `prepare-commit-msg` with `git commit --no-verify`. Every other
   line stays. It never refuses a commit; when no sign-off is left it says so
   (`git commit --amend -s --no-edit` adds the committer's own), and the DCO
   check is what judges that.
 - `pre-push` refuses a push when one of the outgoing commits the committer
-  both authored and committed still carries such a line (made with
-  `--no-verify`, or before the hook was there), naming the commit and the
-  line. `git commit --amend --no-edit` re-runs `commit-msg` and clears it.
+  both authored and committed still carries such a line, for example in a
+  commit made before the worker hooks were installed. The hook names the
+  commit and the line. `git commit --amend --no-edit` runs the commit hooks
+  again and clears it.
   Other people's commits and merges are not judged: a commit somebody else
-  authored keeps its message through `commit-msg`, so the push gate leaves it
+  authored keeps its message through the commit hooks, so the push gate leaves it
   alone too — the worker cannot clean what a rebase or a cherry-pick left
   under the worker's committer identity.
 - Every hook name then runs the repository's own hook: the one in its hooks
@@ -184,8 +186,12 @@ Coding CLIs credit themselves by default: Claude Code adds
   files, and the contributor container's staged `~/.claude/settings.json`)
   carries `"attribution": {"commit": "", "pr": ""}` and the older
   `"includeCoAuthoredBy": false`. Both are merged in only when absent, so an
-  operator's explicit value in the file wins. A sandbox Job seeds no settings
-  file, so its claude command line passes the same keys with `--settings`.
+  operator's explicit value wins within the settings file. Contributor
+  launches for Claude Code and LiteLLM pass the keys with `--settings` by
+  default, overriding the staged attribution values. The worker's
+  `HIVE_AGENT_STRIP_AI_COAUTHORS` switch controls this launch override.
+  A sandbox Job seeds no settings file, so its Claude command line passes the
+  same keys with `--settings`.
   Every agent kick also carries the house rule not to credit an AI tool,
   which covers the other backends.
 - **Push broker.** The HEAD commit amend that rewrites dashes also removes the

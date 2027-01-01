@@ -68,8 +68,8 @@ type FlowChange struct {
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
 	// By is who changed it: FlowChangeByOwner, FlowChangeByHive (a suggestion
-	// the hive wrote and the owner applied) or FlowChangeByDrain (Drain mode
-	// pausing or restoring producers).
+	// the hive wrote, applied by the owner's click or by Auto itself) or
+	// FlowChangeByDrain (Drain mode pausing or restoring producers).
 	By string `json:"by"`
 	// Line is the change as the entry and Details say it, set when the change
 	// is recorded.
