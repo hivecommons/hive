@@ -1,1 +1,0 @@
-- The dashboard and automerge now agree on which reviews still stand, even when GitHub lists reviews out of submission order. ([#29383](https://github.com/hivecommons/hive/issues/29383))
