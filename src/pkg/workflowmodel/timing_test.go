@@ -30,6 +30,9 @@ func TestCompileTimingRefusesWhatItCannotRead(t *testing.T) {
 		"empty range":    {TimeSpec{Zone: "UTC", Windows: []Window{{ID: "w", From: "17:00", To: "09:00"}}}, "is not after"},
 		"empty window":   {TimeSpec{Zone: "UTC", Windows: []Window{{ID: "w"}}}, "names no days"},
 		"duplicate":      {TimeSpec{Zone: "UTC", Windows: []Window{{ID: "w", Days: []string{"mon"}}, {ID: "w", Days: []string{"tue"}}}}, "declared twice"},
+		"no id":          {TimeSpec{Zone: "UTC", Windows: []Window{{Days: []string{"tue"}}}}, "has no id"},
+		"bad start":      {TimeSpec{Zone: "UTC", Windows: []Window{{ID: "w", Start: "soon", End: "2027-01-05"}}}, "not RFC 3339"},
+		"bad end":        {TimeSpec{Zone: "UTC", Windows: []Window{{ID: "w", Start: "2027-01-01", End: "later"}}}, "not RFC 3339"},
 		"unknown freeze": {TimeSpec{Zone: "UTC", Freeze: []string{"nope"}}, "undeclared window"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -176,6 +179,121 @@ func TestWindowsReadInTheirZone(t *testing.T) {
 	entered := at("2027-03-13T12:00:00Z")
 	if p.HoldsTime(Predicate{Fact: FactStateAge, Op: OpAtLeast, Value: "2d"}, Clock{Now: at("2027-03-15T11:59:00Z"), EnteredAt: entered}) {
 		t.Error("the soak ended early across the change of clocks")
+	}
+}
+
+// What CompileTiming accepts besides the day-name and date forms above: an
+// absolute window in full RFC 3339, and a clock range that runs to midnight
+// ("24:00", which is not a time Parse would read as 15:04).
+func TestCompileTimingAcceptsRFC3339AndMidnight(t *testing.T) {
+	p := mustTiming(t, &TimeSpec{
+		Zone: "UTC",
+		Windows: []Window{
+			{ID: "abs", Start: "2027-01-01T05:00:00Z", End: "2027-01-02T05:00:00Z"},
+			{ID: "allday", Days: []string{"sun"}, To: "24:00"},
+		},
+	})
+	at := func(s string) time.Time {
+		t.Helper()
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, tc := range []struct {
+		window string
+		at     string
+		open   bool
+	}{
+		{"abs", "2027-01-01T05:00:00Z", true},     // the start is inclusive
+		{"abs", "2027-01-01T04:59:00Z", false},    // one minute before it
+		{"abs", "2027-01-02T05:00:00Z", false},    // the end is exclusive
+		{"allday", "2027-01-03T23:59:00Z", true},  // Sunday, one minute to midnight
+		{"allday", "2027-01-04T00:00:00Z", false}, // Monday
+	} {
+		if open, known := p.InWindow(tc.window, at(tc.at)); !known || open != tc.open {
+			t.Errorf("%s at %s: open=%v known=%v, want open=%v", tc.window, tc.at, open, known, tc.open)
+		}
+	}
+}
+
+// The lookups an evaluator makes when the workflow says nothing, names a
+// window it never declared, or asks about a window that is open: an absent
+// profile and a profile with no spec.time are "not known", and so is an
+// undeclared window id, while a declared window answers in and outside.
+func TestTimeLookupOnAbsentProfiles(t *testing.T) {
+	var absent *Profile
+	now := time.Date(2027, 1, 12, 14, 0, 0, 0, time.UTC) // a Tuesday, 09:00 New York
+	if _, known := absent.InWindow("release-day", now); known {
+		t.Error("an absent profile knows a window")
+	}
+	if got := absent.Frozen(now); got != "" {
+		t.Errorf("an absent profile froze the item: %q", got)
+	}
+	bare := &Profile{Name: "t", Version: "1"}
+	if _, known := bare.InWindow("release-day", now); known {
+		t.Error("a workflow with no spec.time knows a window")
+	}
+	p := mustTiming(t, &TimeSpec{
+		Zone:    "America/New_York",
+		Windows: []Window{{ID: "release-day", Days: []string{"tue"}, From: "09:00", To: "17:00"}},
+	})
+	if _, known := p.InWindow("undeclared", now); known {
+		t.Error("an undeclared window is known")
+	}
+	for _, tc := range []struct {
+		op   Op
+		at   time.Time
+		want bool
+	}{
+		{OpIn, now, true},
+		{OpOutside, now, false},
+		{OpIn, now.Add(-time.Minute), false}, // 08:59, before the window opens
+		{OpOutside, now.Add(-time.Minute), true},
+	} {
+		if got := p.HoldsTime(Predicate{Fact: FactTimeWindow, Op: tc.op, Value: "release-day"}, Clock{Now: tc.at}); got != tc.want {
+			t.Errorf("time.window %s at %s = %v, want %v", tc.op, tc.at, got, tc.want)
+		}
+	}
+	// A value the compiler refuses and an operator the fact does not take
+	// both evaluate to false; neither panics on the way.
+	clock := Clock{Now: now, EnteredAt: now.Add(-49 * time.Hour)}
+	if p.HoldsTime(Predicate{Fact: FactStateAge, Op: OpAtLeast, Value: "soon"}, clock) {
+		t.Error("an unreadable age held")
+	}
+	if p.HoldsTime(Predicate{Fact: FactStateAge, Op: OpIs, Value: "48h"}, clock) {
+		t.Error("an age compared with a foreign operator held")
+	}
+}
+
+// DescribeTime renders what the evaluator saw: the age, or a window's open,
+// closed and unknown, and nothing for a fact that does not read the clock.
+func TestDescribeTime(t *testing.T) {
+	p := mustTiming(t, &TimeSpec{
+		Zone:    "America/New_York",
+		Windows: []Window{{ID: "release-day", Days: []string{"tue"}, From: "09:00", To: "17:00"}},
+	})
+	now := time.Date(2027, 1, 12, 14, 0, 0, 0, time.UTC) // a Tuesday, 09:00 New York
+	soaked := Predicate{Fact: FactStateAge, Op: OpAtLeast, Value: "48h"}
+	for _, tc := range []struct {
+		pred Predicate
+		c    Clock
+		want string
+	}{
+		{soaked, Clock{Now: now, EnteredAt: now.Add(-49 * time.Hour)}, "49h0m0s"},
+		{soaked, Clock{}, "unknown"},
+		{Predicate{Fact: FactTimeWindow, Op: OpIn, Value: "release-day"}, Clock{Now: now}, "open"},
+		{Predicate{Fact: FactTimeWindow, Op: OpIn, Value: "release-day"}, Clock{Now: now.Add(-time.Minute)}, "closed"},
+		{Predicate{Fact: FactTimeWindow, Op: OpIn, Value: "release-day"}, Clock{}, "unknown"},
+	} {
+		got, ok := p.DescribeTime(tc.pred, tc.c)
+		if !ok || got != tc.want {
+			t.Errorf("DescribeTime(%s) = %q, %v; want %q", tc.pred.Fact, got, ok, tc.want)
+		}
+	}
+	if got, ok := p.DescribeTime(Predicate{Fact: "open", Op: OpTrue}, Clock{}); ok || got != "" {
+		t.Errorf("DescribeTime of a fact that does not read the clock = %q, %v", got, ok)
 	}
 }
 
