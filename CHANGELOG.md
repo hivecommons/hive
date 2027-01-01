@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.528.3)
+
+### Fixed
+
+- The self-satisfy merge gate now treats an open change request that refuses its `lgtm`/`approved` label write as an expected skip, noted once per head as `human-changes-requested`, instead of warning "could not apply labels" on every pass and raising a repeated runtime-error self-report; a failed review read is still warned (#29322).
+
 ## 2027-01-01 (v6.528.2)
 
 ### Changed
