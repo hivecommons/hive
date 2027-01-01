@@ -243,6 +243,70 @@ tests:
         alertname: HiveNotificationDeliveryFailures
         exp_alerts: []
 
+  # A stale ForgeState snapshot must persist for 30m before alerting, then
+  # clear after a later reconcile records stale=0. A healthy repo stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'hive_forgestate_stale{hive_id="h1", repo="hivecommons/hive"}'
+        values: '0x10 1x50 0x40'
+      - series: 'hive_forgestate_stale{hive_id="healthy", repo="hivecommons/forager"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: HiveForgeStateSnapshotStale
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: HiveForgeStateSnapshotStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              repo: hivecommons/hive
+            exp_annotations:
+              summary: A Hive ForgeState cache snapshot is stale
+              description: >-
+                ForgeState has kept the previous good snapshot for repository
+                hivecommons/hive on Hive h1 for 30 minutes
+                because its reconciles are not succeeding. Stale cache reads are
+                refused and Hive falls back to enumerating GitHub directly.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatesnapshotstale
+      - eval_time: 70m
+        alertname: HiveForgeStateSnapshotStale
+        exp_alerts: []
+
+  # Budget-denied reconciles fire while the increment is in the 30m window,
+  # then clear. A counter reset does not count as a denial.
+  - interval: 1m
+    input_series:
+      - series: 'hive_forgestate_budget_denied_total{hive_id="h1", bucket="core"}'
+        values: '0x10 2+0x50'
+      - series: 'hive_forgestate_budget_denied_total{hive_id="quiet", bucket="core"}'
+        values: '0x60'
+      - series: 'hive_forgestate_budget_denied_total{hive_id="restarted", bucket="core"}'
+        values: '2x10 0x50'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HiveForgeStateBudgetDenied
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveForgeStateBudgetDenied
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              bucket: core
+            exp_annotations:
+              summary: Hive ForgeState reconciles are being denied by the GitHub budget
+              description: >-
+                Hive h1 had 2
+                ForgeState reconcile(s) denied from GitHub rate-limit bucket
+                core in the last 30 minutes. Each denial leaves
+                the affected repository's cache snapshot stale.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatebudgetdenied
+      - eval_time: 45m
+        alertname: HiveForgeStateBudgetDenied
+        exp_alerts: []
+
   # A failed backup Job (#26069): kube-state-metrics flips
   # kube_job_status_failed 0 -> 1. The lookalike series (same job-name
   # shape, wrong namespace) proves the rule is pinned to the real backup.

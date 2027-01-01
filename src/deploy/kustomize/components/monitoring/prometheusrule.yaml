@@ -105,6 +105,31 @@ spec:
               the transport (dropped), or the send queue was full at enqueue
               (queue_full). Operators and chat users are not receiving them.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationdeliveryfailures
+        - alert: HiveForgeStateSnapshotStale
+          expr: hive_forgestate_stale == 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: A Hive ForgeState cache snapshot is stale
+            description: >-
+              ForgeState has kept the previous good snapshot for repository
+              {{ $labels.repo }} on Hive {{ $labels.hive_id }} for 30 minutes
+              because its reconciles are not succeeding. Stale cache reads are
+              refused and Hive falls back to enumerating GitHub directly.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatesnapshotstale
+        - alert: HiveForgeStateBudgetDenied
+          expr: increase(hive_forgestate_budget_denied_total[30m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Hive ForgeState reconciles are being denied by the GitHub budget
+            description: >-
+              Hive {{ $labels.hive_id }} had {{ $value | humanize }}
+              ForgeState reconcile(s) denied from GitHub rate-limit bucket
+              {{ $labels.bucket }} in the last 30 minutes. Each denial leaves
+              the affected repository's cache snapshot stale.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatebudgetdenied
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
     # backup (src/deploy/k8s/backup-cronjob.yaml, daily 03:17 UTC in

@@ -95,6 +95,12 @@ histogram_quantile(0.95, sum by (le, route) (rate(hive_hub_request_duration_seco
 
 # tunnel requests the hub refused or could not deliver, by reason
 sum by (hive_id, reason) (rate(hive_hub_tunnel_failures_total[5m]))
+
+# stale ForgeState repository snapshots
+sum by (hive_id, repo) (hive_forgestate_stale == 1)
+
+# ForgeState reconciles denied by the adaptive GitHub budget
+sum by (hive_id, bucket) (increase(hive_forgestate_budget_denied_total[30m]))
 ```
 
 ### Scraping a hub
@@ -138,6 +144,23 @@ Contribute live-activity streams are ending on write errors (`hive_sse_streams_e
 #### HiveNotificationDeliveryFailures
 
 Chat or notification messages were dropped for a reason other than an auth rejection (`hive_notification_delivery_total{outcome=~"dropped|queue_full"}` is increasing — `HiveNotificationAuthRejected` covers auth): a message exhausted its send retries or was refused by the transport (`dropped`), or the send queue was full at enqueue (`queue_full`), so chat users and operators are not receiving messages. Check the hive logs and the `notification_delivery` check on `/api/health/deep`, which names the failing backend (see [notifications.md](notifications.md#delivery-health)). See the component README's `HiveNotificationDeliveryFailures` section for the full runbook.
+
+#### HiveForgeStateSnapshotStale
+
+A ForgeState repository snapshot has remained stale for 30 minutes. Reconcile
+failures leave the last good snapshot available as recovery data, but stale
+`ReadThrough` requests are refused and the governor enumerates GitHub directly.
+Inspect the reconcile error logs and whether ForgeState can still access the
+repository. See the component README's `HiveForgeStateSnapshotStale` section
+for the full runbook.
+
+#### HiveForgeStateBudgetDenied
+
+The adaptive GitHub rate-limit budget denied a ForgeState reconcile in the
+last 30 minutes. The `bucket` label names the constrained rate-limit bucket;
+each denial leaves the affected repository snapshot stale. Check shared
+budget pressure and the stale-snapshot alert, then follow the component
+README's `HiveForgeStateBudgetDenied` section.
 
 #### HiveBackupJobFailed
 
