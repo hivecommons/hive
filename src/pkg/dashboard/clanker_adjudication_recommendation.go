@@ -344,6 +344,11 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 		}
 		f.Open, f.Revision = open, review.PullRequestBodyDigest(title, body)
 		f.RedTeam = recommendationRedTeam(cfg, []string{row.Origin}, row.Labels, title, nil)
+		// The issue's author is read for the record's per-author cap and the
+		// kind's author trust the same way a change's is
+		// (hivecommons/hive#28821): the merge lanes' own trust rule, a fact
+		// the hive read, never the item's own words.
+		f.AuthorTrusted = s.mergeLaneTrustsAuthor(rec.Repo, row.Author)
 		return f, forge.ChangeFacts{}
 	}
 	change, err := s.recommendationReadChange(ctx, rec.Repo, rec.ID)

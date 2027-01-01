@@ -232,9 +232,14 @@ time:
 A kind with too few cases of its own falls back to the pool of its type and
 ask. Both directions are automatic; hedging less changes wording only. Every
 step is stored with what moved, from which stance to which, the evidence and
-when, and one call to the track record (`RevertTuning`) puts it back. The
-`tuning` object in `GET /api/adjudicator/track-record` shows the mode and
-every kind's current threshold.
+when. The switch is yaml-only, and a value outside `off`, `observe` and `on`
+fails the config load. Putting a step back is a call on the track record
+itself (`RevertTuning` in `pkg/adjudication`: one kind's newest step, or
+every kind's when the kind is zero; a reverted kind waits 7 days before
+stepping again) — no HTTP route ships for it: an operator who wants a step
+back turns the switch off or edits the record's file. The `tuning` object in
+`GET /api/adjudicator/track-record` shows the mode and every kind's current
+threshold.
 
 Tuning never changes the fact check above, what always needs the owner
 (sentinel and protected paths, red-team items, `ADOPTERS`, untrusted authors,

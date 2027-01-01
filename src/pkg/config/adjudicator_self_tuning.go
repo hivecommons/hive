@@ -18,9 +18,11 @@ const (
 )
 
 // AdjudicatorSelfTuningMode is the effective hub.adjudicator_self_tuning
-// (hivecommons/hive#28824). Unset or misspelled, it observes: for the first
-// deploy an operator reads what the bounds would propose (the standing-rules
-// page lists the candidates) before turning it on.
+// (hivecommons/hive#28824). Unset, it observes: for the first deploy an
+// operator reads what the bounds would propose (the standing-rules page lists
+// the candidates) before turning it on. A misspelled value fails the load
+// (ValidateAdjudicatorSelfTuning), so the fall-back here covers only a value
+// nothing ever validated.
 func (c HubConfig) AdjudicatorSelfTuningMode() string {
 	switch mode := strings.ToLower(strings.TrimSpace(c.AdjudicatorSelfTuning)); mode {
 	case AdjudicatorSelfTuningOff, AdjudicatorSelfTuningOn:

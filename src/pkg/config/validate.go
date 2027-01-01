@@ -265,6 +265,13 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.HubView().ValidatePriorityItems(); err != nil {
 		return err
 	}
+	// hub.adjudicator_self_tuning is yaml-only, so its strict check belongs
+	// here rather than in the dashboard save's ValidateHubSettings alone: a
+	// misspelled value in hive.yaml fails the load instead of silently
+	// resolving to observe (#28821).
+	if err := c.HubView().ValidateAdjudicatorSelfTuning(); err != nil {
+		return err
+	}
 	if err := c.Meetings.Validate(); err != nil {
 		return err
 	}

@@ -1,18 +1,21 @@
-HubConfig.fields +1
 HubConfig.methods +1
 root-files +2
 The adjudicator self-tuning switch (hub.adjudicator_self_tuning,
-hivecommons/hive#28821) resolves on HubConfig itself beside
-AdjudicatorShadow, the switch it kneels behind: every reader (the record
-path, the board build's tuning pass, the track record's answer) shares
-AdjudicatorSelfTuningMode(), and its load-time guard sits in
-ValidateHubSettings with the other enum knobs.
-adjudicator_tuning.go (#29460): the self-tuning knob's accepted values
-(AdjudicatorTuningOff/Observe/On, AdjudicatorTuningModes) and its resolver
-AdjudicatorSelfTuningMode moved verbatim out of hub_config.go when this
-branch's additions pushed that file over its .go-file-size-ratchet baseline,
-so the knob owns one file the way max_agent_replicas owns
-agent_replica_cap.go (#29398) rather than a subpackage move.
+hivecommons/hive#28821) and its resolver AdjudicatorSelfTuningMode already
+lived on HubConfig at the merge-base, admitted by the 28824 entry, so this
+PR adds no field. The one new method is ValidateAdjudicatorSelfTuning, the
+switch's strict value check: Config.ValidateWithOptions calls it at load (a
+misspelled value in hive.yaml fails the load) and ValidateHubSettings calls
+the same method for the dashboard's save, so the one rule lives in one
+place. Every reader (the record path, the board build's tuning pass, the
+track record's answer) shares AdjudicatorSelfTuningMode().
+adjudicator_tuning.go (#29460): the self-tuning knob's accepted-values list
+(AdjudicatorTuningModes, built from the 28824 AdjudicatorSelfTuning*
+constants so the list and the resolver cannot drift apart) and that strict
+check live here, split into a file of the knob's own the way
+max_agent_replicas owns agent_replica_cap.go (#29398) rather than a
+subpackage move; the resolver stays in adjudicator_self_tuning.go beside
+the constants it reads.
 contribute_skip_labels.go (#29460): the contributor skip-label set's
 defaults and parsing (ContributeSkipLabelsEnvVar, defaultContributeSkipLabels
 and its copy getter, parseContributeSkipLabels, normalizeContributeSkipLabels,

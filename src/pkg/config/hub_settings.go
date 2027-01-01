@@ -104,8 +104,8 @@ func ValidateHubSettings(h HubConfig) error {
 	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); v != "" && !slices.Contains(FixLentPushMinTiers, v) {
 		return fmt.Errorf("hub.contribute_fix_lent_push_min_tier must be one of %s", strings.Join(FixLentPushMinTiers, ", "))
 	}
-	if v := strings.ToLower(strings.TrimSpace(h.AdjudicatorSelfTuning)); v != "" && !slices.Contains(AdjudicatorTuningModes, v) {
-		return fmt.Errorf("hub.adjudicator_self_tuning must be one of %s", strings.Join(AdjudicatorTuningModes, ", "))
+	if err := h.ValidateAdjudicatorSelfTuning(); err != nil {
+		return err
 	}
 	return nil
 }

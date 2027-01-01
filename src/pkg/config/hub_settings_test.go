@@ -64,4 +64,19 @@ func TestAdjudicatorSelfTuningModeValidation(t *testing.T) {
 	if err := ValidateHubSettings(HubConfig{AdjudicatorSelfTuning: "sometimes"}); err == nil {
 		t.Error("an unknown mode loads")
 	}
+	// The check is wired into the load itself (ValidateWithOptions), not only
+	// the dashboard's save: a misspelled value in hive.yaml fails the load
+	// instead of silently resolving to observe.
+	for _, ok := range append(AdjudicatorTuningModes, "") {
+		cfg := validatableConfig(nil)
+		cfg.Hub.AdjudicatorSelfTuning = ok
+		if err := cfg.ValidateWithOptions(ValidateOptions{}); err != nil {
+			t.Errorf("mode %q does not load: %v", ok, err)
+		}
+	}
+	cfg := validatableConfig(nil)
+	cfg.Hub.AdjudicatorSelfTuning = "sometimes"
+	if err := cfg.ValidateWithOptions(ValidateOptions{}); err == nil {
+		t.Error("an unknown mode loads")
+	}
 }

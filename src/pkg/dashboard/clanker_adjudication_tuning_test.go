@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/adjudication"
+	"github.com/hivecommons/hive/pkg/forge"
 )
 
 // Self-tuning (hivecommons/hive#28821): where people often decide otherwise
@@ -61,9 +63,39 @@ func tuningSeed(t *testing.T, s *Server, world *recWorld, n int, agreed bool) ad
 	return kind
 }
 
-// A cautious kind: the guess is kept in Requested, the stored record says
-// "needs the owner", and the row says both. The item's author is a fact the
-// hive read, never a field of the request.
+// An issue's author is read for the kind like a change's
+// (hivecommons/hive#28821): the untrusted-author exclusion from tuning held
+// only for changes before, because the kind returned before an issue's author
+// was classified and the facts never read an issue author's trust. The merge
+// lanes' own trust rule answers for the issue's author the way it answers for
+// a change's.
+func TestRecommendationTuningCountsIssueAuthorTrust(t *testing.T) {
+	s, world := tuningServer(t, "observe")
+	world.row = recAsking("issue")
+	world.row.Author = "eve"
+	facts, _ := s.recommendationFacts(context.Background(), adjudication.Record{Type: adjudication.TypeIssue, Repo: adjTestRepo}, world.row)
+	if facts.AuthorTrusted {
+		t.Fatal("an author the merge lanes do not trust read as trusted")
+	}
+	kind := adjudicationKind(adjudication.Record{Type: adjudication.TypeIssue, Repo: adjTestRepo}, world.row, forge.ChangeFacts{}, facts.AuthorTrusted)
+	if kind.Author != "untrusted" {
+		t.Fatalf("issue kind author = %q, want untrusted", kind.Author)
+	}
+	world.row.Author = "sam"
+	if facts, _ = s.recommendationFacts(context.Background(), adjudication.Record{Type: adjudication.TypeIssue, Repo: adjTestRepo}, world.row); !facts.AuthorTrusted {
+		t.Fatal("a merge-lane-trusted author read as untrusted")
+	}
+	if kind := adjudicationKind(adjudication.Record{Type: adjudication.TypeIssue, Repo: adjTestRepo}, world.row, forge.ChangeFacts{}, facts.AuthorTrusted); kind.Author != "trusted" {
+		t.Fatalf("issue kind author = %q, want trusted", kind.Author)
+	}
+	// A change whose facts could not be read is untrusted too: its author's
+	// trust was not read either.
+	world.row = recAsking("pr")
+	if kind := adjudicationKind(adjudication.Record{Type: adjudication.TypeChange, Repo: adjTestRepo}, world.row, forge.ChangeFacts{}, false); kind.Author != "untrusted" {
+		t.Fatalf("unread change kind author = %q, want untrusted", kind.Author)
+	}
+}
+
 func TestRecommendationTunedCautious(t *testing.T) {
 	s, world := tuningServer(t, "on")
 	kind := tuningSeed(t, s, world, 20, false)

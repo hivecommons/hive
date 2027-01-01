@@ -471,12 +471,17 @@ func adjudicationKind(rec adjudication.Record, row recommendationRow, change for
 			k.Size = size
 		}
 	}
-	if rec.Type != adjudication.TypeChange || change.Head == "" {
-		return k
-	}
+	// The author's trust is read for an issue as for a change: the
+	// untrusted-author exclusion from tuning held only for changes before
+	// (hivecommons/hive#28821), because an issue returned before the author
+	// was classified. A change whose facts could not be read is untrusted
+	// too — its author's trust was not read either.
 	k.Author = "untrusted"
 	if trusted {
 		k.Author = "trusted"
+	}
+	if rec.Type != adjudication.TypeChange || change.Head == "" {
+		return k
 	}
 	for _, p := range change.Paths {
 		area := pathArea(p)

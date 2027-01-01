@@ -30771,7 +30771,7 @@
           "Governor"
         ],
         "summary": "How often people agree with the adjudicator",
-        "description": "Per day and per kind of item: recommendations made, accepted, overridden, left to the owner, refused by the fact check and why, taken back within a week, and the median minutes from the start of the ask to the recommendation. lane says how many items wait for a recommendation and for how long, for a platform that sizes the adjudicator.",
+        "description": "Per day and per kind of item: recommendations made, accepted, overridden, left to the owner, refused by the fact check and why, taken back within a week, and the median minutes from the start of the ask to the recommendation. lane says how many items wait for a recommendation and for how long, for a platform that sizes the adjudicator. tuning carries the self-tuning state: the effective hub.adjudicator_self_tuning mode and every tuned kind's threshold with the change that set it and its evidence.",
         "parameters": [
           {
             "name": "days",
@@ -30858,6 +30858,20 @@
                         },
                         "target_wait_s": {
                           "type": "integer"
+                        }
+                      }
+                    },
+                    "tuning": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string"
+                        },
+                        "kinds": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
                         }
                       }
                     }
