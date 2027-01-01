@@ -59,9 +59,13 @@ does. A model that changes either is a workflow of its own: its agent grants han
   switch every merge lane reads, the write-back gate and the workflow hand-off qualification —
   compared with a transcript of its own under
   `src/pkg/workflowmodel/conformance/testdata/scenarios/`.
-- `src/pkg/workflowmodel/conformance/forge_neutrality_test.go` checks that no transcript names a
-  GitHub-only field (a URL, a bot login, a check-run or run id), and runs "opened by the hive" once
-  as an app, once as a bot account and once as a token user.
+- `src/pkg/workflowmodel/conformance/row_verdict_test.go` pins evaluator row wording, human asks,
+  button order, holds, readiness and next actions for every shipped workflow. The scenarios
+  include the ACMM level and opener and share the fixture at
+  `src/pkg/workflowmodel/conformance/testdata/rows/row-verdicts.golden`.
+- `src/pkg/workflowmodel/conformance/forge_neutrality_test.go` checks transcripts and row verdicts
+  for GitHub-only fields (a URL, a bot login, a check-run or run id), and runs "opened by the hive"
+  once as an app, once as a bot account and once as a token user.
 - `src/pkg/workflowmodel/conformance/evaluator_scenarios_test.go` runs the table's last two rows
   through the evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)), with the
   level and the opener as its cap: a workflow that asks for no approvals and automatic merge at L5
@@ -78,7 +82,7 @@ does. A model that changes either is a workflow of its own: its agent grants han
 - `src/cmd/hive/workflow_no_hivedefault_name_test.go` fails when Go code compares a workflow's name
   with hive-default's. Code asks what a workflow declares instead.
 
-The golden files change only when a workflow is meant to change:
+Regenerate the golden files for intentional changes to workflow behavior or evaluator row presentation:
 
 ```bash
 cd src
@@ -88,8 +92,8 @@ HIVE_UPDATE_GOLDEN=1 go test ./pkg/workflowmodel/hivedefault/ ./pkg/workflowmode
 For hive-default this rewrites its file first. Run the command a second time, so that the golden
 files are made from the new file.
 
-Review the diff of every golden file: each one is a workflow whose repositories will behave
-differently.
+Review each golden diff for the expected changes to workflow behavior or evaluator rows.
+The shared row-verdict fixture is rewritten only when every shipped workflow produces the same rows.
 
 ## What CI refuses
 
