@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.4)
+
+### Security
+
+- Scrub and block `glpat-` GitLab personal access tokens (`gitlab-token`) across `logscrub`, `contributor-relay.js`, and `ioscan`, and pin `taskworkflow` credential-shape parity against `logscrub` ([#29369](https://github.com/hivecommons/hive/issues/29369)).
+
 ## 2027-01-01 (v6.530.3)
 
 ### Changed
