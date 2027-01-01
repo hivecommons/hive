@@ -230,7 +230,9 @@ func hiveAuthoredReworkResidentWorking(it StageTrackerItem) (agent string, worki
 // re-check (authorOwnedReworkLaneVerdict routes here). In order: a head no
 // worker can push or that is not a worker's to move is not lane work; a head
 // something else has in hand is lane work the lane withholds by name; a row
-// with no defect a push repairs is not rework; the rest is offered.
+// with no defect a push repairs is not rework, unless it is the hive's own
+// draft past hub.pr_wait_own_draft_idle, which is admitted with finishDraft
+// to be finished or closed; the rest is offered.
 func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string, claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	if it.FromFork && !it.MaintainerCanModify {
 		// No worker credential pushes this fork's branch.

@@ -2185,10 +2185,13 @@ a scanner: the lane admitted this hive's owners' PRs at
 works one PR at a time. With `contribute.hive_authored_rework` on (the
 default) the lane also lists a hive-authored PR at `stage/070-fixing` or
 `stage/072-returned-to-contributor` as a `rework_author_owned` row with
-`hive_authored: true`, so both hand-out paths carry it: a lane worker claims it
-on the REST endpoint and an idle relay is handed it as a `fix-pr` task. Who
-opened the PR does not decide who may rework it. Any contributor's scanner
-that holds the role (and the grant, for a Clanker) may take it; neither
+`hive_authored: true`, and, in detailed mode, the hive's own draft that
+nothing has moved for `hub.pr_wait_own_draft_idle` as one with
+`finish_draft: true` (it carries no stage of its own; the simple workflow's
+lane offers the same draft), so both hand-out paths carry it: a lane worker
+claims it on the REST endpoint and an idle relay is handed it as a `fix-pr`
+task. Who opened the PR does not decide who may rework it. Any contributor's
+scanner that holds the role (and the grant, for a Clanker) may take it; neither
 `contribute.rework_takeover` nor the author's first refusal applies to a
 hive-authored row, since there is no author relay to keep it for.
 
@@ -2203,17 +2206,25 @@ hive-authored row, since there is no author relay to keep it for.
   reason recorded on a commit the PR has since replaced is not offered: the
   author pushed past it, so it waits on the reviewer to look again, not on a
   worker ([#26470](https://github.com/hivecommons/hive/issues/26470)). A row
-  with none of these is not rework.
+  with none of these is not rework, with one exception: the hive's own draft,
+  once nothing has moved it for `hub.pr_wait_own_draft_idle`, is offered with
+  the finish-draft job in its title — finish it and mark it ready, or close it
+  naming the merged pull request that already did its work
+  ([#29304](https://github.com/hivecommons/hive/issues/29304)). It needs no
+  defect, only the idle wait.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
-  `blocked`, a draft).
+  `blocked`). Every other draft — a person's, an owner's or a contributor's —
+  stays with its author or the takeover clock; only the hive's own is offered.
 - **A pushed head follows its CI.** The row's `push` stays `pushed` until the
   head changes, so it does not mean checks are running. While they run the row
   is withheld as in CI. Once they have all finished (Prow's `tide` status is a
   merge gate, not a check) the row is offered when the pushed head is red, has
   changes requested on it, or was returned to rework after the push; otherwise
   it is withheld as waiting for the hive's review
-  ([#26558](https://github.com/hivecommons/hive/issues/26558)).
+  ([#26558](https://github.com/hivecommons/hive/issues/26558)) — except the
+  hive's own draft, which nobody reviews: its green head is not withheld for
+  review but offered through the finish-draft exception above.
 - **What is withheld, by name.** A row something else has in hand stays in the
   lane's `withheld` list as `in_flight` with the reason in `detail`: checks
   still running on the head, an operator hold, a rebase attempt a delivered
