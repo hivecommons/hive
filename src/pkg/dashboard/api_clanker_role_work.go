@@ -593,6 +593,11 @@ type clankerLaneClaimStore struct {
 	yourTurn  atomic.Pointer[[]yourTurnRow]
 	trackOnce sync.Once
 	track     *adjudication.Track
+	// tuneAt is when the self-tuning pass last ran (your_turn_lane.go,
+	// hivecommons/hive#28821): at most once an hour, so a kind's threshold —
+	// bounded to one step in 7 days — is walked and, in observe mode, logged
+	// once, not once per board build.
+	tuneAt atomic.Value // time.Time
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a

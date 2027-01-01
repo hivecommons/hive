@@ -202,6 +202,51 @@ is the same limit the review-evidence linker lives with.
 The record is kept for 90 days in `adjudicator-track-record.json`, beside the
 lane claims.
 
+## Self-tuning
+
+```yaml
+hub:
+  adjudicator_self_tuning: observe   # the default
+```
+
+The track record says, per kind of item, how often people agree with the
+adjudicator. A kind is its type, why it asked, the repository, the author's
+trust, and the size and area of the files — every value a fact the hive read,
+never the item's own words. Where people often decide otherwise, the
+adjudicator says "needs the owner" instead of guessing; where they agree, it
+may hedge less.
+
+`off` computes nothing. `observe`, the default, logs the steps the record
+supports and changes nothing. `on` moves a kind's threshold one step at a
+time:
+
+| Rule | Value |
+|---|---|
+| Counted | decisions by the owner or a trusted person, last 30 days |
+| Smallest sample | 20 decided cases; below that nothing moves |
+| Say "needs the owner" | the low end of the 95% range of the agreement rate is under 70% |
+| Hedge less | that low end is 90% or more (about 35 of 35), and nothing was taken back |
+| Speed | one step per kind, at most once in 7 days |
+| Per author | at most 3 cases per author, kind and window |
+
+A kind with too few cases of its own falls back to the pool of its type and
+ask. Both directions are automatic; hedging less changes wording only. Every
+step is stored with what moved, from which stance to which, the evidence and
+when, and one call to the track record (`RevertTuning`) puts it back. The
+`tuning` object in `GET /api/adjudicator/track-record` shows the mode and
+every kind's current threshold.
+
+Tuning never changes the fact check above, what always needs the owner
+(sentinel and protected paths, red-team items, `ADOPTERS`, untrusted authors,
+anything the ACMM level caps), what the adjudicator may write, its guardrail
+text, or shadow mode: a cautious kind only ever replaces a guess with "needs
+the owner", keeping what the adjudicator asked for beside it.
+
+Against steering: only a person's decision teaches — an item, a comment or a
+label never does; items by untrusted authors never count; one author's items
+are capped; and the worst a taught threshold can do is a wrong recommendation,
+because the fact check and the person still stand behind it.
+
 ## Sizing the adjudicator
 
 `lane` in the same answer is what any worker platform can size the adjudicator

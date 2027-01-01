@@ -147,6 +147,7 @@ type recommendationRow struct {
 	Number             int                 `json:"number"`
 	Kind               string              `json:"kind"`
 	Title              string              `json:"title"`
+	Author             string              `json:"author,omitempty"`
 	Labels             []string            `json:"labels"`
 	Origin             string              `json:"origin"`
 	ChangesRequestedBy []string            `json:"changes_requested_by"`
@@ -441,15 +442,32 @@ func (s *Server) adjudicationRecordRecommendation(ctx context.Context, rec *adju
 	}
 	facts, change := s.recommendationFacts(ctx, *rec, row)
 	rec.Refuse(adjudication.Check(rec.Revision, facts))
+	// The item's author is a fact the hive read, never a field of the
+	// request: the track record's per-author cap counts on it
+	// (hivecommons/hive#28821).
+	rec.Author = strings.TrimSpace(firstNonEmpty(facts.Author, row.Author))
+	kind := adjudicationKind(*rec, row, change, facts.AuthorTrusted)
+	// Self-tuning (hivecommons/hive#28821): where people often decided
+	// otherwise on items of this kind, the hive records "needs the owner" in
+	// place of the guess; where they agreed, the record may hedge less. It
+	// runs only while adjudicator_self_tuning (under hub) is on, and never
+	// changes the fact check above, what the refusals say, or shadow mode.
+	if stance := s.adjudicatorStance(kind); stance != adjudication.StanceNeutral {
+		rec.Stance = stance
+		if stance == adjudication.StanceCautious {
+			rec.TuneToOwner()
+		}
+	}
 	rec.At = mergedLedgerNow().UTC()
 	if !s.clankerLaneClaims().recordRecommendation(*rec) {
 		return "", errRecommendationNotSaved
 	}
 	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
 		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
-		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
+		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals),
+		"stance", string(rec.Stance), "tuned", rec.Tuned)
 	if track := s.adjudicatorTrack(); track != nil {
-		s.logTrackWrite(track.Recommended(*rec, adjudicationKind(*rec, row, change, facts.AuthorTrusted)))
+		s.logTrackWrite(track.Recommended(*rec, kind))
 	}
 	return "", nil
 }

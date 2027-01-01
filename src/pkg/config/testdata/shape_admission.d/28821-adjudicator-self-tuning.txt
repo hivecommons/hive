@@ -1,0 +1,8 @@
+HubConfig.fields +1
+HubConfig.methods +1
+The adjudicator self-tuning switch (hub.adjudicator_self_tuning,
+hivecommons/hive#28821) resolves on HubConfig itself beside
+AdjudicatorShadow, the switch it kneels behind: every reader (the record
+path, the board build's tuning pass, the track record's answer) shares
+AdjudicatorSelfTuningMode(), and its load-time guard sits in
+ValidateHubSettings with the other enum knobs.

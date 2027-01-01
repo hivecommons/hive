@@ -49,3 +49,32 @@ func TestHubDefaultsMatchResolvers(t *testing.T) {
 		t.Errorf("upgrade drain default = %v", got)
 	}
 }
+
+// hub.adjudicator_self_tuning (hivecommons/hive#28821): the accepted values
+// load, anything else fails the load, and the resolver's default is observe,
+// the mode that changes nothing.
+func TestAdjudicatorSelfTuningMode(t *testing.T) {
+	for _, c := range []struct {
+		set  string
+		want string
+	}{
+		{"", AdjudicatorTuningObserve},
+		{"off", AdjudicatorTuningOff},
+		{"observe", AdjudicatorTuningObserve},
+		{"on", AdjudicatorTuningOn},
+		{" ON ", AdjudicatorTuningOn},
+		{"nonsense", AdjudicatorTuningObserve},
+	} {
+		if got := (HubConfig{AdjudicatorSelfTuning: c.set}).AdjudicatorSelfTuningMode(); got != c.want {
+			t.Errorf("mode %q = %q, want %q", c.set, got, c.want)
+		}
+	}
+	for _, ok := range AdjudicatorTuningModes {
+		if err := ValidateHubSettings(HubConfig{AdjudicatorSelfTuning: ok}); err != nil {
+			t.Errorf("mode %q does not load: %v", ok, err)
+		}
+	}
+	if err := ValidateHubSettings(HubConfig{AdjudicatorSelfTuning: "sometimes"}); err == nil {
+		t.Error("an unknown mode loads")
+	}
+}

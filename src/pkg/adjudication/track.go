@@ -109,6 +109,9 @@ type trackState struct {
 	Asking map[string]waiting `json:"asking,omitempty"`
 	// Unanswered counts, per day, the decisions made with no recommendation.
 	Unanswered map[string]int `json:"unanswered,omitempty"`
+	// Tuning is each kind's tuned threshold, keyed on the kind's full key
+	// (tune.go, hivecommons/hive#28821).
+	Tuning map[string]TunedKind `json:"tuning,omitempty"`
 }
 
 // Track is the stored track record. The zero path keeps it in memory. A
@@ -461,7 +464,11 @@ func (t *Tally) add(c Case) {
 	if !c.ReversedAt.IsZero() {
 		t.Reversed++
 	}
-	refused := c.Requested == Approve
+	// Refused counts the approvals the fact check refused, so it asks for the
+	// refusals themselves: a guess self-tuning replaced with "needs the
+	// owner" keeps its Requested without refusals and is not one
+	// (hivecommons/hive#28821).
+	refused := c.Requested == Approve && len(c.Refusals) > 0
 	if refused {
 		t.Refused++
 		if t.RefusedFacts == nil {

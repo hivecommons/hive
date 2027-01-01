@@ -801,8 +801,13 @@ type HubConfig struct {
 	// (GET /api/adjudicator/track-record) is good enough
 	// (hivecommons/hive#28793).
 	AdjudicatorShadowMode *bool `yaml:"adjudicator_shadow_mode,omitempty" json:"adjudicator_shadow_mode,omitempty"`
-	// AdjudicatorSelfTuning is hub.adjudicator_self_tuning (hivecommons/hive#28824):
-	// off, observe (the default) or on; see AdjudicatorSelfTuningMode.
+	// AdjudicatorSelfTuning is hub.adjudicator_self_tuning
+	// (hivecommons/hive#28821), the one switch that freezes the adjudicator's
+	// self-tuning: "off" computes nothing; "observe", the default, logs the
+	// steps the track record supports and changes nothing; "on" moves each
+	// kind's threshold one step, at most once in 7 days. Tuning never changes
+	// the fact check, what always needs the owner, what the adjudicator may
+	// write, its guardrail text, or shadow mode.
 	AdjudicatorSelfTuning string `yaml:"adjudicator_self_tuning,omitempty" json:"adjudicator_self_tuning,omitempty"`
 	// ClankerLaneHolderBootGraceS is how long after the hive process starts
 	// a lane claim holder's missing presence is NOT read as the holder being
@@ -975,6 +980,20 @@ func (h HubConfig) TaskMCPHistoryLimitOrDefault() int {
 	}
 	return DefaultTaskMCPHistoryLimit
 }
+
+// Adjudicator self-tuning modes (hivecommons/hive#28821), the values of
+// hub.adjudicator_self_tuning. They mirror adjudication's TuningOff,
+// TuningObserve and TuningOn; the dashboard hands the resolved mode to the
+// track record, which reads it with its own constants.
+const (
+	AdjudicatorTuningOff     = "off"
+	AdjudicatorTuningObserve = "observe"
+	AdjudicatorTuningOn      = "on"
+)
+
+// AdjudicatorTuningModes lists the accepted values of
+// hub.adjudicator_self_tuning, in order.
+var AdjudicatorTuningModes = []string{AdjudicatorTuningOff, AdjudicatorTuningObserve, AdjudicatorTuningOn}
 
 func (h HubConfig) TaskMCPKnowledgeLimitOrDefault() int {
 	if h.TaskMCPKnowledgeLimit > 0 {
