@@ -1069,6 +1069,15 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 					result.Skipped++
 					continue
 				}
+				if reason, ok := changesRequestedSkipReason(err); ok && reason != autoMergeReasonChangesRequestedUnreadable {
+					// An open change request refuses the write by design:
+					// the reviewer acts next, so it is a skip noted once per
+					// head, not a repeated runtime error (hivecommons/hive#29322).
+					c.debug("self-satisfy merge gate skipped: open change request blocks approval", "repo", displayRepo, "pr", number, "head", head, "error", err)
+					result.Skipped++
+					c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
+					continue
+				}
 				// Not recorded: a failed write is retried on the next pass.
 				c.warn("self-satisfy merge gate could not apply labels", "repo", displayRepo, "pr", number, "head", head, "error", err)
 				result.Skipped++

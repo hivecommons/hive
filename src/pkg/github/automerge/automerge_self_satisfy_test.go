@@ -22,6 +22,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -744,6 +745,37 @@ func TestSelfSatisfyPassSentinelRefusalIsNotWarned(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "could not apply labels") {
 		t.Fatalf("logs = %q, want the write failure warned", logs.String())
+	}
+}
+
+// An open change request refuses the label write by design: the pass skips
+// the PR below WARN, so it is not reported as a repeated runtime error
+// (hivecommons/hive#29322). A failed review read is still warned.
+func TestSelfSatisfyPassChangeRequestRefusalIsNotWarned(t *testing.T) {
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	var logs bytes.Buffer
+	engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	transport.failAdd = &reviewgate.BlockedError{Repo: "acme/widget", Number: 7, Blocks: []reviewgate.Block{{Reviewer: "alice", ReviewID: 12}}}
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if result.Applied != 0 || result.Skipped == 0 {
+		t.Fatalf("result = %+v, want the PR skipped", result)
+	}
+	if strings.Contains(logs.String(), "could not apply labels") {
+		t.Fatalf("change-request refusal logged as a WARN: %s", logs.String())
+	}
+
+	logs.Reset()
+	transport.failAdd = &reviewgate.BlockedError{Repo: "acme/widget", Number: 7, Cause: fmt.Errorf("boom")}
+	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if !strings.Contains(logs.String(), "could not apply labels") {
+		t.Fatalf("logs = %q, want the unreadable refusal warned", logs.String())
 	}
 }
 
