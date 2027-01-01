@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // ---------- unit tests for validation functions ----------
@@ -267,7 +269,7 @@ func TestValidateAgentGeneralInput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateAgentGeneralInput(tt.body)
+			err := validateAgentGeneralInput(tt.body, config.DefaultMaxAgentReplicas)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("validateAgentGeneralInput() error = %v, wantErr %v", err, tt.wantErr)
 			}

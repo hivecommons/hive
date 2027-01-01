@@ -22,6 +22,15 @@ func (c *Config) Validate() error {
 }
 
 func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
+	// max_agent_replicas: unset (zero) means the default cap; a negative
+	// value is a typo, not a choice, and is refused like the autoscale
+	// bands' own negative min/max. Stamp the resolved cap into both bands
+	// before any band read below, so their Validate enforces the configured
+	// ceiling.
+	if c.MaxAgentReplicas < 0 {
+		return fmt.Errorf("max_agent_replicas must not be negative")
+	}
+	c.StampReplicaCaps()
 	if err := c.validateJobAffinities(); err != nil {
 		return err
 	}

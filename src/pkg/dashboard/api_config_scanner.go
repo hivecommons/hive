@@ -85,6 +85,10 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 	}
 
 	cfg := s.deps.Config
+	// The staged band validates against the configured fleet replica cap;
+	// load already stamps it, and this keeps the stamp in step with the
+	// max_agent_replicas knob even on a config mutated since the load.
+	cfg.StampReplicaCaps()
 	prev := cfg.Scanner.Autoscale
 	prevDedupe := cfg.Scanner.ActOnDedupeFindings
 	if a := body.Autoscale; a != nil {
@@ -120,11 +124,12 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 		// is honoured at the cap instead of rejected. Min is clamped too: with
 		// Max unset, EffectiveMax lifts the ceiling to Min, so an over-cap Min
 		// would otherwise produce a band above the cap.
-		if next.Max > config.MaxAgentReplicas {
-			next.Max = config.MaxAgentReplicas
+		replicaCap := cfg.MaxAgentReplicasCap()
+		if next.Max > replicaCap {
+			next.Max = replicaCap
 		}
-		if next.Min > config.MaxAgentReplicas {
-			next.Min = config.MaxAgentReplicas
+		if next.Min > replicaCap {
+			next.Min = replicaCap
 		}
 		if err := next.Validate(); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)

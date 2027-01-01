@@ -75,6 +75,49 @@ agents:
   d: null
 YAML
 
+# max_agent_replicas mirrors config.MaxAgentReplicasCap: it raises the
+# provisioning cap; unset, malformed or non-positive keeps the default 5.
+expect "max_agent_replicas raises the provisioning cap" "a a-2 a-3 a-4 a-5 a-6 a-7 a-8" <<'YAML'
+max_agent_replicas: 8
+agents:
+  a: {replicas: 8}
+YAML
+
+expect "max_agent_replicas still bounds out-of-range counts" "a" <<'YAML'
+max_agent_replicas: 8
+agents:
+  a: {replicas: 9}
+YAML
+
+expect "malformed max_agent_replicas keeps the default cap" "a" <<'YAML'
+max_agent_replicas: many
+agents:
+  a: {replicas: 6}
+YAML
+
+expect "non-positive max_agent_replicas keeps the default cap" "a a-2 a-3 a-4 a-5" <<'YAML'
+max_agent_replicas: -3
+agents:
+  a: {replicas: 5}
+YAML
+
+expect "max_agent_replicas raises review-head provisioning too" "r r-claude-sonnet-5-5-1 r-claude-sonnet-5-5-2 r-claude-sonnet-5-5-3 r-claude-sonnet-5-5-4 r-claude-sonnet-5-5-5 r-claude-sonnet-5-5-6" <<'YAML'
+max_agent_replicas: 6
+agents:
+  r:
+    review_heads:
+      - {backend: claude, model: claude-sonnet-5-5, replicas: 6}
+YAML
+
+expect "max_agent_replicas raises autoscale lane provisioning" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 reviewer-6 reviewer-7 reviewer-8" <<'YAML'
+max_agent_replicas: 8
+agents:
+  reviewer: {backend: claude, role: reviewer}
+review:
+  reviewers:
+    autoscale: {enabled: true, max: 3}
+YAML
+
 expect "list-form agents expand too" "fixer fixer-2" <<'YAML'
 agents:
   - name: fixer
@@ -105,7 +148,7 @@ YAML
 # #14685: review.reviewers.autoscale grows the lane's base agent at runtime,
 # so the entrypoint pre-creates those names (mirrors
 # config.ReviewerAutoscaleAgent). #21682: `max` can be raised at runtime, so
-# the lane is provisioned up to MaxAgentReplicas (5) whatever `max` says.
+# the lane is provisioned up to the fleet replica cap (default 5) whatever `max` says.
 expect "autoscale provisions the role:reviewer lane to the replica cap" "fixer reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
 agents:
   fixer: {backend: codex}
@@ -175,7 +218,7 @@ YAML
 
 # #21236: scanner.autoscale grows the scanner lane at runtime, so the
 # entrypoint pre-creates those names (mirrors config.ScannerAutoscaleAgent),
-# independently of the reviewer lane. #21682: up to MaxAgentReplicas (5),
+# independently of the reviewer lane. #21682: up to the fleet replica cap,
 # whatever `max` and the boot-time `enabled` say.
 expect "scanner autoscale provisions to the replica cap" "fixer scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
