@@ -106,8 +106,9 @@ var (
 	// is required to unblock the item.
 	blockedOnPersonRE = regexp.MustCompile(`(?i)(?:\b` + blockedPersonRolePattern + `\b.{0,40}\b(?:must|needs? to|has to|have to|is required to)\b|\b(?:requires?|needs?|waiting (?:on|for))\s+(?:an?\s+|the\s+)?` + blockedPersonRolePattern + `\b|\bonly\s+(?:an?\s+|the\s+)?` + blockedPersonRolePattern + `\b.{0,30}\bcan\b|\bmanual(?:ly)?\s+(?:action|step|intervention|approval)\b)`)
 	// blockedOwnerSettingsRE matches prose naming repository or organization
-	// settings/configuration that only an owner can change.
-	// Keep in sync with OWNER_SETTINGS_REASON_RE in bin/contributor-relay.js.
+	// settings/configuration that only an owner can change. This hub-only
+	// check is broader than decisionpolicy.IsOwnerAction, which requires the
+	// owner/admin role to be named in the same phrase.
 	blockedOwnerSettingsRE = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b`)
 )
 
@@ -118,8 +119,8 @@ var (
 // bin/contributor-relay.js is a different table by design, not a copy: it
 // excludes a reason that also names an item, upstream or release
 // (BLOCKED_ON_ITEM_RE wins there, so its needs-human routing never wins over
-// a named item) and leaves owner-settings prose to OWNER_SETTINGS_REASON_RE
-// at its call site. Do not sync one onto the other.
+// a named item) and does not carry this owner-settings-specific check.
+// Do not sync one onto the other.
 func isPersonBlockedReason(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {

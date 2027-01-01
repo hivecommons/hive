@@ -101,7 +101,7 @@ const (
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
 	// VerdictBlockerClosed: the blocker is already closed; nothing recorded.
 	VerdictBlockerClosed VerdictBlockerOutcome = "closed"
-	// VerdictBlockerMissing: the blocker does not exist (404/410); nothing recorded.
+	// VerdictBlockerMissing: GitHub reports the blocker gone (410); nothing recorded.
 	VerdictBlockerMissing VerdictBlockerOutcome = "missing"
 	// VerdictBlockerRelatedIssue: the blocker is the issue itself, its parent
 	// or its child. No link or marker is written.
@@ -146,7 +146,11 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 	bOwner, bRepo := c.splitRepo(blocker.Repo)
 	issue, _, err := c.client.Issues.Get(ctx, bOwner, bRepo, blocker.Number)
 	if err != nil {
-		if githubStatusError(err, http.StatusNotFound) || githubStatusError(err, http.StatusGone) {
+		// GitHub deliberately returns 404 for both nonexistent resources and
+		// private repositories the token cannot read. A 404 must remain an
+		// error so the hub does not clear a standing verdict as "missing" when
+		// the blocker may simply be unreadable.
+		if githubStatusError(err, http.StatusGone) {
 			return VerdictBlockerMissing, nil
 		}
 		return "", fmt.Errorf("reading blocker %s/%s#%d: %w", bOwner, bRepo, blocker.Number, err)
