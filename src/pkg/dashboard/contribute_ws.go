@@ -5264,7 +5264,7 @@ func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[s
 			suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
 			candidate := standbypkg.Candidate{
 				Contributor: conn.profile.GitHubUsername,
-				Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
+				Approved:    cfg.IsStandbyContributorApproved(conn.profile.GitHubUsername),
 				Suspended:   suspended,
 				Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
 				Config:      candidateConfig,

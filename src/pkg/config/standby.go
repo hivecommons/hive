@@ -142,6 +142,12 @@ func IsStandbyTier(tier string) bool {
 // owner-authored registration in hub.clanker_agent_grants (#29386);
 // volunteering (a relay declaring standby) grants nothing. A login in this set
 // grants nothing else either: not a trust tier, not a role, not a credential.
+//
+// Note: HubConfig alone has no agent map, so it checks role permit
+// (hub.clanker_agent_roles) and never-runnable exclusion; callers with a full
+// Config should prefer Config.StandbyContributorSet /
+// Config.IsStandbyContributorApproved, which also exclude orphaned grants
+// whose agent was removed (matching ClankerAgentAllowedOnHive).
 func (h HubConfig) StandbyContributorSet() map[string]bool {
 	out := make(map[string]bool, len(h.StandbyContributors)+len(h.ClankerAgentGrants))
 	for _, login := range h.StandbyContributors {
@@ -149,8 +155,10 @@ func (h HubConfig) StandbyContributorSet() map[string]bool {
 			out[login] = true
 		}
 	}
+	permitted := h.ClankerAgentRoleSet()
 	for _, grant := range h.ClankerAgentGrants {
-		if ClankerRoleNeverRunnable(grant.Role) {
+		role := normalizeClankerRole(grant.Role)
+		if role == "" || ClankerRoleNeverRunnable(role) || !permitted[role] {
 			continue
 		}
 		if login := normalizeGitHubLogin(grant.Login); login != "" {
@@ -161,11 +169,57 @@ func (h HubConfig) StandbyContributorSet() map[string]bool {
 }
 
 // IsStandbyContributorApproved reports whether login is approved for standby
-// (via hub.standby_contributors or hub.clanker_agent_grants). It makes no
-// tier, cap, suspension or repository decision.
+// (via hub.standby_contributors or a permitted hub.clanker_agent_grants entry).
+// Callers with a full *Config should use Config.IsStandbyContributorApproved
+// so orphaned grants are also excluded. It makes no tier, cap, suspension or
+// repository decision.
 func (h HubConfig) IsStandbyContributorApproved(login string) bool {
 	login = normalizeGitHubLogin(login)
 	return login != "" && h.StandbyContributorSet()[login]
+}
+
+// StandbyContributorSet resolves the approved standby logins for this hive as
+// a lookup set, case-folded the way GitHub compares logins.
+//
+// In addition to hub.standby_contributors, it includes holders of
+// hub.clanker_agent_grants whose granted role is permitted by
+// hub.clanker_agent_roles and still names a configured agent (or
+// hive-doctor), matching ClankerAgentAllowedOnHive so orphaned or unpermitted
+// grants admit nobody.
+func (c *Config) StandbyContributorSet() map[string]bool {
+	if c == nil {
+		return map[string]bool{}
+	}
+	hub := c.HubView()
+	out := make(map[string]bool, len(hub.StandbyContributors)+len(hub.ClankerAgentGrants))
+	for _, login := range hub.StandbyContributors {
+		if login = normalizeGitHubLogin(login); login != "" {
+			out[login] = true
+		}
+	}
+	permitted := hub.ClankerAgentRoleSet()
+	for _, grant := range hub.ClankerAgentGrants {
+		role := normalizeClankerRole(grant.Role)
+		if role == "" || ClankerRoleNeverRunnable(role) || !permitted[role] || c.clankerRoleOrphaned(role) {
+			continue
+		}
+		if login := normalizeGitHubLogin(grant.Login); login != "" {
+			out[login] = true
+		}
+	}
+	return out
+}
+
+// IsStandbyContributorApproved reports whether login is approved for standby
+// on this hive (via hub.standby_contributors or a valid, non-orphaned
+// hub.clanker_agent_grants entry). It makes no tier, cap, suspension or
+// repository decision.
+func (c *Config) IsStandbyContributorApproved(login string) bool {
+	if c == nil {
+		return false
+	}
+	login = normalizeGitHubLogin(login)
+	return login != "" && c.StandbyContributorSet()[login]
 }
 
 // IsStandbyPrivateReposAllowed resolves the private-repository opt-in.
@@ -291,7 +345,7 @@ func (c *Config) validateStandby() error {
 		return err
 	}
 
-	approved := len(c.Hub.StandbyContributorSet())
+	approved := len(c.StandbyContributorSet())
 	for _, name := range sortedAgentNames(c.Agents) {
 		agent := c.Agents[name]
 		if agent.Standby == nil {

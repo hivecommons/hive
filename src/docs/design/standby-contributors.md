@@ -265,6 +265,7 @@ agents:
   quality:
     standby:
       enabled: false                 # default
+      parity: false                  # default; share healthy opted-in lanes with standby clankers
       min_model_capability: T1       # default T1
       daily_cap_per_contributor: 0   # default 0 — nothing dispatches
 
@@ -296,9 +297,11 @@ Each is a unit test in `pkg/config`:
    **`unknown` is rejected at parse**, with the error naming the field — it is
    not a floor, it is the absence of one, and accepting it would create a lane
    that anything clears.
-3. `enabled: true` with an empty `hub.standby_contributors` is a **load error**,
-   not a warning. A lane that is on with nobody approved is a misconfiguration
-   the operator should see at boot, not a silently inert setting.
+3. `enabled: true` when neither `hub.standby_contributors` nor a valid
+   (non-orphaned, permitted) `hub.clanker_agent_grants` entry approves any
+   contributor is a **load error**, not a warning. A lane that is on with
+   nobody approved is a misconfiguration the operator should see at boot, not
+   a silently inert setting.
 4. `daily_cap_per_contributor` absent → `0`, and `0` means *nothing is
    dispatched*. This is what makes S2's configuration safe to adopt before S5
    exists: a hive can enable standby, see counts, and dispatch nothing. Negative
@@ -353,7 +356,7 @@ ceiling rule below.
 
 | From | To | Trigger | Owner |
 | --- | --- | --- | --- |
-| `unapproved` | `approved` | Login added to `hub.standby_contributors` | **Owner**, config edit |
+| `unapproved` | `approved` | Login added to `hub.standby_contributors` or given a valid `hub.clanker_agent_grants` entry | **Owner**, config edit |
 | `approved` | `standing_by` | `standby_declare` on a live connection | **Relay** declares, **hub** records |
 | `standing_by` | `qualified` | Tier clears the lane floor, cap remaining, not suspended | **Hub**, pure matching |
 | `qualified` | `dispatched` | A donated task is assigned; the daily cap decrements **at dispatch** | **Hub** |

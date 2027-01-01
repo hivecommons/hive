@@ -330,7 +330,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 		suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
 		c := standbypkg.Candidate{
 			Contributor: conn.profile.GitHubUsername,
-			Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
+			Approved:    cfg.IsStandbyContributorApproved(conn.profile.GitHubUsername),
 			Suspended:   suspended,
 			Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
 			Config:      candidateConfig,

@@ -193,13 +193,16 @@ func TestStandby_EnabledWithClankerAgentGrantLoadsWithoutStandbyContributors(t *
 	if !cfg.Agents["quality"].Standby.IsStandbyEnabled() {
 		t.Error("IsStandbyEnabled() = false, want true")
 	}
+	if !cfg.IsStandbyContributorApproved("alice") {
+		t.Error("cfg.IsStandbyContributorApproved(alice) = false, want true from hub.clanker_agent_grants")
+	}
 	if !cfg.Hub.IsStandbyContributorApproved("alice") {
 		t.Error("IsStandbyContributorApproved(alice) = false, want true from hub.clanker_agent_grants")
 	}
 	if !cfg.Hub.IsStandbyContributorApproved("@ALICE") {
 		t.Error("IsStandbyContributorApproved(@ALICE) = false, want true")
 	}
-	if cfg.Hub.IsStandbyContributorApproved("mallory") {
+	if cfg.IsStandbyContributorApproved("mallory") {
 		t.Error("IsStandbyContributorApproved(mallory) = true, want false")
 	}
 }
@@ -207,8 +210,10 @@ func TestStandby_EnabledWithClankerAgentGrantLoadsWithoutStandbyContributors(t *
 func TestStandby_StandbyContributorSetMergesExplicitAndClankerGrants(t *testing.T) {
 	hub := HubConfig{
 		StandbyContributors: []string{"alice"},
+		ClankerAgentRoles:   []string{"scanner"},
 		ClankerAgentGrants: []ClankerAgentGrant{
 			{Login: "Bob", Role: "scanner"},
+			{Login: "carol", Role: "reviewer"}, // not in ClankerAgentRoles
 			{Login: "eve", Role: ClankerRoleSupervisor},
 			{Login: "", Role: "scanner"},
 		},
@@ -217,11 +222,44 @@ func TestStandby_StandbyContributorSetMergesExplicitAndClankerGrants(t *testing.
 	if !set["alice"] || !set["bob"] {
 		t.Fatalf("StandbyContributorSet() = %v, want both alice and bob", set)
 	}
+	if set["carol"] {
+		t.Errorf("StandbyContributorSet() included unpermitted-role grant for carol: %v", set)
+	}
 	if set["eve"] {
 		t.Errorf("StandbyContributorSet() included supervisor grant for eve: %v", set)
 	}
 	if len(set) != 2 {
 		t.Errorf("len(StandbyContributorSet()) = %d, want 2", len(set))
+	}
+}
+
+func TestStandby_StandbyContributorSetExcludesOrphanedGrants(t *testing.T) {
+	cfg := mustLoadStandby(t, "", `  clanker_agent_roles: [quality, deleted-agent, hive-doctor]
+  clanker_agent_grants:
+    - { login: alice, role: quality }
+    - { login: bob, role: deleted-agent }
+    - { login: carol, role: hive-doctor }
+`)
+	set := cfg.StandbyContributorSet()
+	if !set["alice"] {
+		t.Errorf("StandbyContributorSet() missing alice for configured role quality: %v", set)
+	}
+	if set["bob"] || cfg.IsStandbyContributorApproved("bob") {
+		t.Errorf("StandbyContributorSet() admitted bob via orphaned grant for deleted-agent: %v", set)
+	}
+	if !set["carol"] {
+		t.Errorf("StandbyContributorSet() missing carol for external hive-doctor role: %v", set)
+	}
+
+	// An enabled standby lane whose only grant is orphaned must fail validation.
+	_, err := loadStandby(t, `    standby:
+      enabled: true
+`, `  clanker_agent_roles: [deleted-agent]
+  clanker_agent_grants:
+    - { login: bob, role: deleted-agent }
+`)
+	if err == nil {
+		t.Fatal("Load() = nil error, want a load error when only an orphaned clanker grant is present")
 	}
 }
 
