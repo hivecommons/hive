@@ -122,6 +122,18 @@ func (a ReviewerAutoscaleConfig) EffectiveMax() int {
 	return max
 }
 
+// SetMaxByHand sets Max the way a save through the dashboard does
+// (PUT /api/config/review): a value that differs from the running one is a
+// person's decision and wins over the reviewers the Flow panel's Auto added
+// above it (FlowAdded, hivecommons/hive#28692), so Auto starts from the
+// owner's number again; saving the same maximum changes nothing.
+func (a *ReviewerAutoscaleConfig) SetMaxByHand(max int) {
+	if max != a.Max {
+		a.FlowAdded = 0
+	}
+	a.Max = max
+}
+
 // EffectiveTargetBacklogPerReviewer returns the ratio or its default.
 func (a ReviewerAutoscaleConfig) EffectiveTargetBacklogPerReviewer() int {
 	if a.TargetBacklogPerReviewer > 0 {
