@@ -203,7 +203,7 @@ type prWaitFacts struct {
 	// clock is the adoption clock (governor.labels.stage).
 	clock stageTrackerAdoptionClock
 	// draftTakeoverOff: the hive takes no contributor's draft over
-	// (config.HubConfig.DraftTakeoverEnabled).
+	// (config.Config.DraftTakeoverEnabled).
 	draftTakeoverOff bool
 	// withheld is why the lane does not offer the row though nothing is in
 	// flight on it: its base is red, a worker left a finding, its turns are
@@ -420,7 +420,7 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 	if draft {
 		if f.draftTakeoverOff {
 			// As with adoption off: no takeover will come, so no deadline.
-			out.Then = "nothing: draft takeover is off (hub.pr_wait_own_draft_idle)"
+			out.Then = "nothing: draft takeover needs hub.pr_wait_own_draft_idle and, in detailed mode, contribute.hive_authored_rework"
 			return
 		}
 		presence := automerge.ContributorPresence{Registered: registered, Online: online}
@@ -454,16 +454,24 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	}
 	f.offerLimit, f.recheck = s.deps.Config.HubView().EffectivePRWaitOfferLimit(), s.deps.Config.HubView().EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
-	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
+	f.draftTakeoverOff = !s.deps.Config.DraftTakeoverEnabled()
 	f.ownAuthor = s.stageTrackerOwnAuthored(it)
 	f.noTaker = s.stageTrackerOfferNoTaker()
 	f.reofferedAt = s.retryOfferedAt(it)
 	if !s.simpleWorkflow() {
-		f.offered = s.stageTrackerPoolOffered(it)
-		if s.hiveAuthoredLaneRow(it) && s.simpleOwnDraft(it) {
+		if !s.hiveAuthoredLaneRow(it) || !s.simpleOwnDraft(it) {
+			f.offered = s.stageTrackerPoolOffered(it)
+			return f
+		}
+		if _, carried := s.stackCarriedHold(it.Repo, it.Number, it.Head); !carried {
+			v := s.authorOwnedReworkLaneVerdict(it, "", nil, s.clankerLaneClaims())
+			if v.skip {
+				f.ownDraftAt, f.ownDraft = v.draftOfferAt, v.draftOfferAt.After(now)
+				return f
+			}
 			f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
-			v := s.hiveAuthoredReworkLaneVerdict(it, "", s.clankerLaneClaims())
 			f.offered = v.admitted
+			f.retryAt = v.retryAt
 			inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
 			f.noWorker = !v.admitted && (v.withheldReason == withheldReasonNoProgress || v.withheldReason == completionVerdictNeedsDecision)
 			if !v.admitted && !v.skip && !inFlight {

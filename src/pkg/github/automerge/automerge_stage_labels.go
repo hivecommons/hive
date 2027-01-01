@@ -123,7 +123,7 @@ type StageLabelPolicy struct {
 	AdoptOfflineGrace time.Duration
 	// DraftTakeover lets the adoption clock run on a contributor's draft
 	// (automerge_draft_takeover.go). On only where the lane that finishes the
-	// hive's copy exists (config.HubConfig.DraftTakeoverEnabled).
+	// hive's copy exists (config.Config.DraftTakeoverEnabled).
 	DraftTakeover bool
 	// AdoptInPlace allows adoption by pushing to the PR's own branch when
 	// GitHub permits (same-repo head or maintainer_can_modify) instead of a

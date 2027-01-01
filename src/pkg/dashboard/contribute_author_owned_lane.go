@@ -262,6 +262,8 @@ type authorOwnedLaneVerdict struct {
 	// finishDraft: the hive's own stale draft, offered to be finished or
 	// closed (workflow_simple_own_draft.go).
 	finishDraft bool
+	// draftOfferAt is set when the draft is still inside its idle window.
+	draftOfferAt time.Time
 	// baseMerge: withheld from this worker because the head is on offer to its
 	// author's own relay for a base merge (clanker_lane_base_moved.go).
 	baseMerge string
@@ -398,7 +400,7 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
 	}
 	if s.hiveAuthoredLaneRow(it) && s.simpleOwnDraft(it) {
-		return s.hiveAuthoredReworkLaneVerdict(it, "", s.clankerLaneClaims()).admitted
+		return s.authorOwnedReworkLaneVerdict(it, "", nil, s.clankerLaneClaims()).admitted
 	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return false

@@ -92,7 +92,7 @@ func (s *Server) hiveAuthoredReworkItem(it StageTrackerItem) bool {
 
 // hiveAuthoredLaneRow reports whether the lane carries it as hive-authored
 // rework: the setting is on, the row is the hive's own, and either it sits at
-// a rework stage or it is the hive's own stale draft with own-draft offers on.
+// a rework stage or it is the hive's own draft with own-draft offers on.
 func (s *Server) hiveAuthoredLaneRow(it StageTrackerItem) bool {
 	if !s.hiveAuthoredReworkEnabled() || !s.hiveAuthoredReworkItem(it) {
 		return false
@@ -236,7 +236,7 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 		// No worker credential pushes this fork's branch.
 		return authorOwnedLaneVerdict{skip: true}
 	}
-	if it.Superseded != nil || stageTrackerSentinelHeld(it) {
+	if it.Superseded != nil {
 		return authorOwnedLaneVerdict{skip: true}
 	}
 	for _, m := range []string{modNeedsHuman, modNeedsDecision, modBlocked, modUnauthorized} {
@@ -245,17 +245,21 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 			return authorOwnedLaneVerdict{skip: true}
 		}
 	}
-	finishDraft := false
-	if slices.Contains(it.Modifiers, modDraft) {
-		at, own := s.simpleOwnDraftOfferAt(it)
-		if !own || simpleLaneNow(claims).Before(at) {
+	finishDraft := slices.Contains(it.Modifiers, modDraft)
+	var draftOfferAt time.Time
+	if finishDraft {
+		if stageTrackerSentinelHeld(it) || it.OnHold || stageTrackerOnHold(it) {
 			return authorOwnedLaneVerdict{skip: true}
 		}
-		finishDraft = true
+		var own bool
+		draftOfferAt, own = s.simpleOwnDraftOfferAt(it)
+		if !own {
+			return authorOwnedLaneVerdict{skip: true}
+		}
 	}
 	settled := false
 	if claims != nil {
-		if role == "" {
+		if finishDraft && role == "" {
 			settled = claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head)
 		} else {
 			settled = claims.settledFor(role, it.Repo, it.Number, it.Head)
@@ -263,6 +267,9 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	}
 	if settled {
 		return authorOwnedLaneVerdict{skip: true}
+	}
+	if finishDraft && simpleLaneNow(claims).Before(draftOfferAt) {
+		return authorOwnedLaneVerdict{skip: true, draftOfferAt: draftOfferAt}
 	}
 	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
 		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
@@ -302,7 +309,7 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	}
 	var noProgressRec clankerLaneNoProgress
 	var noProgressExhausted bool
-	if role == "" {
+	if finishDraft && role == "" {
 		noProgressRec, noProgressExhausted = claims.noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head)
 	} else {
 		noProgressRec, noProgressExhausted, _ = claims.noProgressAt(role, it.Repo, it.Number, it.Head)
@@ -328,7 +335,7 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 }
 
 // hiveAuthoredReworkLaneHold is stageTrackerAuthorOwnedLaneHold for the hive's
-// own PR, with one difference: a "pushed" head that conflicts with its base
+// own PR, except that a "pushed" head that conflicts with its base
 // does not hold the row. At 070 the push pill reads "pushed" until the head
 // changes (stageTrackerPushSettling), and no CI run or re-review ends a
 // conflict, so holding on it kept a conflicting PR from every worker for as
@@ -343,7 +350,8 @@ func hiveAuthoredReworkLaneHold(it StageTrackerItem) string {
 	}
 	hold := stageTrackerAuthorOwnedLaneHold(it)
 	if hold == stageTrackerLaneHeldPushReview && slices.Contains(it.Modifiers, modDraft) {
-		return ""
+		it.Push = nil
+		return stageTrackerAuthorOwnedLaneHold(it)
 	}
 	return hold
 }

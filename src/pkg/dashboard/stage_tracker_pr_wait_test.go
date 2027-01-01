@@ -260,6 +260,16 @@ func TestPRWaitOwnDraftFactsFollowIdleSetting(t *testing.T) {
 		}
 	}
 	s.deps.Config.Hub.PRWaitOwnDraftIdle = ""
+	off := false
+	s.deps.Config.Contribute.HiveAuthoredRework = &off
+	if f := s.stageTrackerPRWaitFacts(draft, time.Now()); f.ownDraft || f.offered || !f.draftTakeoverOff {
+		t.Fatalf("detailed mode with hive-authored rework off: %+v, want neither offer nor takeover", f)
+	}
+	s.deps.Config.Contribute.HiveAuthoredRework = nil
+	draft.SentinelAlert = true
+	if f := s.stageTrackerPRWaitFacts(draft, time.Now()); f.ownDraft || f.offered {
+		t.Fatalf("sentinel-held draft: %+v, want no offer", f)
+	}
 }
 
 // The counter is in consistency.by_rule, and the row carries pr_wait.

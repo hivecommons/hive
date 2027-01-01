@@ -92,13 +92,13 @@ func (h HubConfig) PRWaitOwnDraftIdleAfter() (after time.Duration, ok bool) {
 }
 
 // DraftTakeoverEnabled reports whether the hive takes over a contributor's
-// draft nobody moves. Its copy opens as a draft of the hive's own, and both
-// workflow modes offer such a draft to a worker once hub.pr_wait_own_draft_idle
-// is on, so without that offer the copy would replace one waiting draft with
-// another.
-func (h HubConfig) DraftTakeoverEnabled() bool {
+// draft nobody moves. The takeover opens another draft, so only take over
+// when workers can be offered the copy. Detailed mode uses the hive-authored
+// rework lane for this offer.
+func (c *Config) DraftTakeoverEnabled() bool {
+	h := c.HubView()
 	_, offered := h.PRWaitOwnDraftIdleAfter()
-	return offered
+	return offered && (h.SimpleWorkflow() || c.Contribute.HiveAuthoredReworkEnabled())
 }
 
 // EffectivePRWaitOfferLimit resolves hub.pr_wait_offer_limit.
