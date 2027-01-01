@@ -7,6 +7,19 @@ import (
 	"time"
 )
 
+// WorkflowRecord tracks model state separately from the stage label: two
+// model states may share a stage number and terminal states have no stage at
+// all. Follow-ups use this state visit as their durable key.
+type WorkflowRecord struct {
+	Workflow            string                `json:"workflow,omitempty"`
+	WorkflowHash        string                `json:"workflow_hash,omitempty"`
+	WorkflowState       string                `json:"workflow_state,omitempty"`
+	WorkflowVisit       uint64                `json:"workflow_visit,omitempty"`
+	FollowUps           []WorkflowFollowUp    `json:"follow_ups,omitempty"`
+	LabelChanges        []WorkflowLabelChange `json:"workflow_label_changes,omitempty"`
+	FollowUpStateChange bool                  `json:"follow_up_state_change,omitempty"`
+}
+
 // WorkflowFollowUp is written before one workflow action starts. Its key
 // identifies one declaration on one persisted state visit, so a restart and
 // a duplicate event both skip it while leaving and re-entering starts anew.

@@ -31,23 +31,13 @@ const StateFile = "stage-labels.json"
 // operator can redirect it.
 var StatePath = filepath.Join(DefaultStateDir, StateFile)
 
-// Record is what the hive remembers about one item's stage: when it entered
-// the stage and when it last saw activity (for stalled detection, kept
-// locally so no GitHub timeline GET is needed), its recent transitions and
-// any unresolved regression (narrated in a comment, no longer a label).
+// Record is what the hive remembers about one item's stage: entry and last
+// activity for stalled detection, recent transitions and unresolved
+// regression (narrated in a comment, no longer a label).
 type Record struct {
 	Stage     Stage     `json:"stage"`
 	EnteredAt time.Time `json:"entered_at"`
-	// WorkflowState/Visit track model state separately from the stage label:
-	// two model states may share a stage number and terminal states have no
-	// stage at all. Follow-ups use this state visit as their durable key.
-	Workflow            string                `json:"workflow,omitempty"`
-	WorkflowHash        string                `json:"workflow_hash,omitempty"`
-	WorkflowState       string                `json:"workflow_state,omitempty"`
-	WorkflowVisit       uint64                `json:"workflow_visit,omitempty"`
-	FollowUps           []WorkflowFollowUp    `json:"follow_ups,omitempty"`
-	LabelChanges        []WorkflowLabelChange `json:"workflow_label_changes,omitempty"`
-	FollowUpStateChange bool                  `json:"follow_up_state_change,omitempty"`
+	WorkflowRecord
 	// RegressedFrom is the stage the item fell back from; None when the item
 	// has not regressed or has since recovered.
 	RegressedFrom Stage     `json:"regressed_from,omitempty"`
