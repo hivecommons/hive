@@ -22,7 +22,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
@@ -252,10 +252,10 @@ func Generate() *workflowmodel.Model {
 	// editing them here changes nothing a repo is reviewed with. A duplicate
 	// is a workflow of its own (another provenance), and there the copied
 	// list does take effect.
-	for _, p := range review.DefaultPerspectives {
+	for _, p := range perspectives.DefaultPerspectives {
 		m.Spec.Review.Perspectives = append(m.Spec.Review.Perspectives, workflowmodel.ReviewPerspective{
 			Name:  string(p),
-			Focus: review.DefaultFocus(p),
+			Focus: perspectives.DefaultFocus(p),
 		})
 	}
 	return m
