@@ -2015,6 +2015,12 @@ A row that already tells its own story (a hold pill, a needs-human gate, an enum
 PR rows never carry the field (a red unassigned PR names the issues it covers instead, above).
 While the pill sits beside the caption, the caption itself no longer says *waiting for the scanner*: on a withheld row it reads *Withheld from agents — <what holds it> · <what releases it>* (the pill's wording, or the ladder's own sentence when the pill is empty), the chevron's actor names who moves it, and the next-move line says the same ([#26501](https://github.com/hivecommons/hive/issues/26501)).
 
+**The owner's first pick (the grace timer chip).**
+One withheld reason carries a clock: an issue filed by the owner, a maintainer or the hive is held back from contributor claims for its first-pick window (`governor.claims.contributor_grace_s`, 15m by default), and the row carries the deadline as `withheld.until` — its `created_at` plus the configured window, stamped by the server so no client duplicates the constant.
+In both the Detailed strip and the Simple cards the lit chevron draws a timer chip beside the stage word: a clock glyph plus what is left of the window (*7m*, *due* once it has passed; the next refresh moves the row on), in the withheld pill's info tone — a fact about the queue's clock, not a call to act.
+The chip's hover — and the chevron's own hover, anywhere on it — carries the sentence in the tracker's words: *Owner's first pick — filed by the owner 7m ago; workers are offered this at 14:35 (or immediately if a person adds `help wanted`)*, so a glance answers why no scanner is on a fresh row yet instead of reading the quiet window as idling ([#29462](https://github.com/hivecommons/hive/issues/29462)).
+No other withheld reason carries a deadline or a chip; a row without an owner-grace refusal renders exactly as before.
+
 **Why a reviewed PR is not merging (the blocker pill).**
 Once the review of the current head is complete (approved, or every reviewer done and only a sign-off missing) and the PR is not in the merge queue, the row draws one pill from `merge_blocker` (`{kind, text, detail?}`, `stage_tracker_merge_blocker.go`): what holds it, then what clears it.
 The first that applies wins:
