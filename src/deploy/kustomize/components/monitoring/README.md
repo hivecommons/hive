@@ -237,11 +237,16 @@ it. The alert clears after a reconcile records `hive_forgestate_stale=0`.
 
 ### HiveForgeStateBudgetDenied
 
-The adaptive GitHub rate-limit budget denied at least one ForgeState reconcile
-in the last 30 minutes. The `bucket` label identifies the blocked GitHub
-rate-limit bucket, and each denied reconcile leaves the affected repository
-snapshot stale; a denied single-item read does not, so this alert can fire
-without `HiveForgeStateSnapshotStale`. Check current GitHub rate-limit
+The adaptive GitHub rate-limit budget denied at least one gated ForgeState
+GitHub call in the last 30 minutes. The counter has no operation label, so the
+page may be driven by denied reconciles, single-item reads or search calls;
+the `bucket` label identifies the blocked GitHub rate-limit bucket. A denied
+reconcile also leaves the affected repository snapshot stale, a denied read or
+search does not, so this alert can fire without
+`HiveForgeStateSnapshotStale`. On a stock deployment the default gate budgets
+only the search bucket and no in-tree call uses it yet (readers adopt it
+through `Store.Admit` in phase 2), so a firing alert points at a custom gate
+or a phase-2 search reader being throttled. Check current GitHub rate-limit
 pressure and other workloads using the same bucket, then look for the
 neighboring stale-snapshot alert and reconcile errors in the hive logs. A
 denial can be healthy protection when the shared budget is constrained;
@@ -382,10 +387,12 @@ Discord bot a revoked token for `HiveNotificationAuthRejected`, suspend a
 contribute activity for `HiveSSEEventsDropped`, kill a subscriber
 mid-stream for `HiveSSEStreamWriteErrors`, and point the ntfy notification
 channel's `server` at an unreachable URL so a send fails and lands as
-`outcome="dropped"` for `HiveNotificationDeliveryFailures`. To exercise the
-ForgeState alerts, make a configured repository's reconcile fail for 30
-minutes, or exhaust the adaptive budget for a bucket while a reconcile is due.
-For the
+`outcome="dropped"` for `HiveNotificationDeliveryFailures`. To exercise
+`HiveForgeStateSnapshotStale`, make a configured repository's reconcile fail
+for 30 minutes. `HiveForgeStateBudgetDenied` cannot be fired on a stock
+deployment — the default gate budgets only the search bucket and no in-tree
+call uses it yet — so its firing path is covered by the promtool fixtures in
+`tests/prometheusrule_test.yaml` instead. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /

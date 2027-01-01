@@ -274,7 +274,7 @@ tests:
         alertname: HiveForgeStateSnapshotStale
         exp_alerts: []
 
-  # Budget-denied reconciles fire while the increment is in the 30m window,
+  # Budget-denied calls fire while the increment is in the 30m window,
   # then clear. A counter reset does not count as a denial.
   - interval: 1m
     input_series:
@@ -296,13 +296,14 @@ tests:
               hive_id: h1
               bucket: core
             exp_annotations:
-              summary: Hive ForgeState reconciles are being denied by the GitHub budget
+              summary: Hive ForgeState GitHub calls are being denied by the adaptive budget
               description: >-
                 Hive h1 had 2
-                ForgeState reconcile(s) denied from GitHub rate-limit bucket
-                core in the last 30 minutes. Each denied
-                reconcile leaves the affected repository's cache snapshot
-                stale; a denied single-item read does not.
+                ForgeState GitHub call(s) denied by the adaptive rate-limit
+                budget for bucket core in the last 30 minutes.
+                The counter carries no operation label: a denied reconcile
+                also leaves that repository's cache snapshot stale, a denied
+                single-item read or search does not.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatebudgetdenied
       - eval_time: 45m
         alertname: HiveForgeStateBudgetDenied

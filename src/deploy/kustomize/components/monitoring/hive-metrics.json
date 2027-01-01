@@ -992,8 +992,8 @@
     {
       "id": 25,
       "type": "timeseries",
-      "title": "Budget-denied reconciles",
-      "description": "ForgeState reconciles denied by the adaptive GitHub rate-limit budget per 30 minutes, by bucket.",
+      "title": "Budget-denied calls",
+      "description": "ForgeState GitHub calls denied by the adaptive rate-limit budget per 30 minutes, by bucket. A denied reconcile also marks the repository's snapshot stale; other denials do not.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

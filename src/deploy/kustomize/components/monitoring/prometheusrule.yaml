@@ -123,13 +123,14 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: Hive ForgeState reconciles are being denied by the GitHub budget
+            summary: Hive ForgeState GitHub calls are being denied by the adaptive budget
             description: >-
               Hive {{ $labels.hive_id }} had {{ $value | humanize }}
-              ForgeState reconcile(s) denied from GitHub rate-limit bucket
-              {{ $labels.bucket }} in the last 30 minutes. Each denied
-              reconcile leaves the affected repository's cache snapshot
-              stale; a denied single-item read does not.
+              ForgeState GitHub call(s) denied by the adaptive rate-limit
+              budget for bucket {{ $labels.bucket }} in the last 30 minutes.
+              The counter carries no operation label: a denied reconcile
+              also leaves that repository's cache snapshot stale, a denied
+              single-item read or search does not.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatebudgetdenied
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
