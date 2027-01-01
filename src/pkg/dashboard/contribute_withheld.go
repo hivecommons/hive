@@ -759,7 +759,7 @@ func rejectingContributorFilter(hub config.HubConfig, repo, title, author string
 			Mode: config.FilterModeDeny, Match: label,
 		}
 	}
-	return hub.EvaluateContributeFiltersAfterSkip(repo, title, author, labels)
+	return config.EvaluateContributeFiltersAfterSkip(hub, repo, title, author, labels)
 }
 
 // simpleTurnsSpentDetail is what a withheld row says in the simple workflow in
