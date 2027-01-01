@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,7 +22,7 @@ func TestClassifyWebhookIssue_UnadmittedReporterCarriesTriageRow(t *testing.T) {
 		User: &gh.User{Login: gh.Ptr("kanrenibm")}, AuthorAssociation: gh.Ptr("CONTRIBUTOR"),
 		Labels:    []*gh.Label{{Name: gh.Ptr("enhancement")}, {Name: gh.Ptr("help wanted")}},
 		CreatedAt: &gh.Timestamp{Time: time.Now().Add(-time.Minute)}}
-	p := c.classifyWebhookIssue("o/r", issue, 0, issueLabelNames(issue.Labels), time.Now())
+	p := c.classifyWebhookIssue(context.Background(), "o/r", issue, 0, issueLabelNames(issue.Labels), time.Now())
 	if p.Bucket != WebhookBucketUnknown {
 		t.Fatalf("bucket = %q, want unknown (placement stays with the reconcile pass)", p.Bucket)
 	}

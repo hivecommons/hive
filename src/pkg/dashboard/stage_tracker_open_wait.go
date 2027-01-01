@@ -71,7 +71,7 @@ func stageTrackerBlockedLine(it StageTrackerItem, now time.Time) string {
 	if it.Simple.Marker != simpleMarkerBlocked || why == "" {
 		why = strings.TrimSpace(it.blockedWhy)
 	}
-	if (why == "" || github.BlockedReasonMissing(why) || why == simpleBlockedUnreadWhy) && it.workerBlocked != "" {
+	if (why == "" || github.BlockedReasonMissing(why)) && it.workerBlocked != "" {
 		return "A worker says this issue is blocked: " + strings.TrimRight(it.workerBlocked, ".") + "."
 	}
 	return why

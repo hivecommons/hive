@@ -3192,15 +3192,15 @@ func (c *Engine) workflowProfile(owner, repo string) *workflowmodel.Profile {
 }
 
 // workflowDerivesPRs reports whether owner/repo is bound to a workflow
-// model whose rules derive PR state (derivation mode rules): its PRs have a
-// stage whatever the auto-merge lanes think of them.
+// model whose rules derive PR state (rules or overrides), even when the
+// auto-merge lanes supply no stage.
 func (c *Engine) workflowDerivesPRs(owner, repo string) bool {
 	p := c.workflowProfile(owner, repo)
-	return p != nil && p.Mode == workflowmodel.DerivationRules
+	return p != nil && (p.Mode == workflowmodel.DerivationRules || p.Mode == workflowmodel.DerivationOverrides)
 }
 
 // observeWorkflowModelPRs records, on the workflow lane, every open PR of a
-// rules-mode bound repository that no auto-merge lane recorded since the
+// rule-bearing bound repository that no auto-merge lane recorded since the
 // last drain. The lanes skip a repository with auto-merge off (every
 // repository below ACMM L6) before listing its PRs, so without this the
 // stage pass never saw a PR there and the model's PR rules never ran: the

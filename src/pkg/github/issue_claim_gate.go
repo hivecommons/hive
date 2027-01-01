@@ -340,6 +340,9 @@ func (c *Client) issueClaimGate(ctx context.Context, repo string, number int) (i
 		res.reason, res.held = "needs-human", true
 		return res, nil
 	}
+	if hasBlockedLabel(res.labels) && c.blockedNow(ctx, repo, issue, -1) == "" {
+		res.labels = withoutLabels(res.labels, []string{BlockedLabel})
+	}
 	c.holdLabelsMu.RLock()
 	holdLabels := append([]string(nil), c.holdLabels...)
 	c.holdLabelsMu.RUnlock()

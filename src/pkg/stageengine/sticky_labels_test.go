@@ -18,17 +18,19 @@ import (
 const stickyTurnLabel = "ready-for-review"
 
 type stickyHarness struct {
-	t        *testing.T
-	w        *fakeWriter
-	store    *StickyLabels
-	on       bool
-	now      time.Time
-	r        Reconciler
-	ref      Ref
-	path     string
-	profile  *workflowmodel.Profile
-	actor    func(label string) RemovalActor
-	actorErr error
+	t     *testing.T
+	w     *fakeWriter
+	store *StickyLabels
+	on    bool
+	// perWorkflow, when set, is StickyLabelRemovalFor (hivecommons/hive#28680).
+	perWorkflow func(workflow string) bool
+	now         time.Time
+	r           Reconciler
+	ref         Ref
+	path        string
+	profile     *workflowmodel.Profile
+	actor       func(label string) RemovalActor
+	actorErr    error
 }
 
 func newStickyHarness(t *testing.T) *stickyHarness {
@@ -67,6 +69,7 @@ func (h *stickyHarness) build() {
 			return h.actor(label), nil
 		}
 	}
+	opts.StickyLabelRemovalFor = h.perWorkflow
 	h.r = New(opts)
 }
 
@@ -267,5 +270,43 @@ func TestStickyLabelsPrune(t *testing.T) {
 	}
 	if len(s.Suppressed("new#2")) != 1 {
 		t.Fatal("live item lost")
+	}
+}
+
+// sticky_label_removal is per workflow (hivecommons/hive#28680): the item's
+// workflow decides, and turning it off for that workflow forgets that item's
+// record only, never another workflow's.
+func TestStickyRemovalPerWorkflow(t *testing.T) {
+	h := newStickyHarness(t)
+	var asked []string
+	custom := true
+	h.on = false // the hive's value is not read once the setting is per workflow
+	h.perWorkflow = func(workflow string) bool {
+		asked = append(asked, workflow)
+		return workflow == "custom" && custom
+	}
+	h.build()
+	h.pass("review", "aaa")
+	h.personRemoves(stickyTurnLabel)
+	if got := h.pass("review", "aaa"); slices.Contains(got, stickyTurnLabel) {
+		t.Fatalf("on for the item's workflow: label re-added: %v", got)
+	}
+	if len(asked) == 0 || asked[len(asked)-1] != "custom" {
+		t.Fatalf("asked %v, want the item's workflow", asked)
+	}
+	other := "acme/widgets#99"
+	h.store.Wrote(other, "fp", []string{stickyTurnLabel}, nil, h.now)
+	custom = false
+	if got := h.pass("review", "aaa"); !slices.Contains(got, stickyTurnLabel) {
+		t.Fatalf("off for the item's workflow: label must return: %v", got)
+	}
+	if len(h.store.Suppressed(h.ref.Key())) != 0 {
+		t.Fatal("the item's record survived its workflow turning the setting off")
+	}
+	h.store.mu.Lock()
+	_, kept := h.store.items[other]
+	h.store.mu.Unlock()
+	if !kept {
+		t.Fatal("another item's record was forgotten")
 	}
 }

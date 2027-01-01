@@ -33,11 +33,11 @@ func (s Stage) LabelAs(override string) string {
 
 // ValidateModelLabel reports why label cannot be the stage label of a
 // model state numbered n: it must be `stage/NNN-<slug>` with NNN the
-// zero-padded n, n must be a number in Table, and the slug must be
+// zero-padded n, n must be a built-in or reserved workflow number, and the slug must be
 // lowercase letters, digits and single hyphens. A retired spelling
 // (Renames) is refused: the reconciler migrates items off it.
 func ValidateModelLabel(n int, label string) error {
-	if _, ok := stageAtNumber(n); !ok {
+	if _, ok := StageAtNumber(n); !ok {
 		return fmt.Errorf("stage number %d is not in the stage table", n)
 	}
 	if _, retired := Renames[label]; retired {
@@ -61,8 +61,8 @@ func ValidateModelLabel(n int, label string) error {
 
 // StageOfLabel returns the stage a single label carries: the built-in
 // spelling, a retired spelling in Renames, or any other `stage/NNN-<slug>`
-// whose NNN is a Table number (a model-owned slug, #19611). A label at a
-// number the table does not have, or a health marker, is not a stage.
+// whose NNN is a built-in or reserved workflow number. Other numbers
+// and health markers do not identify a stage.
 // Matching is case-insensitive.
 func StageOfLabel(label string) (Stage, bool) {
 	l := strings.ToLower(strings.TrimSpace(label))
@@ -75,6 +75,21 @@ func StageOfLabel(label string) (Stage, bool) {
 	n, err := strconv.Atoi(l[len(Prefix) : len(Prefix)+NumberWidth])
 	if err != nil {
 		return None, false
+	}
+	if IsWorkflowStageNumber(n) && ValidateModelLabel(n, l) != nil {
+		return None, false
+	}
+	return StageAtNumber(n)
+}
+
+// IsWorkflowStageNumber reports whether n is reserved for workflow declarations.
+func IsWorkflowStageNumber(n int) bool { return n >= 200 && n <= 299 }
+
+// StageAtNumber resolves a built-in number or a reserved workflow number.
+func StageAtNumber(n int) (Stage, bool) {
+	if IsWorkflowStageNumber(n) {
+		// Negative values keep these stages disjoint from persisted built-in enums.
+		return Stage(-n), true
 	}
 	return stageAtNumber(n)
 }

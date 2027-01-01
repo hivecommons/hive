@@ -59,8 +59,11 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 		if cfg != nil {
 			stageEngine.opts.WorkflowProvisioned = wf
 			stageEngine.opts.WorkflowLabelGC = func() bool { return cfg.Workflow.LabelGCEnabled() }
+			// Per workflow, else the hive's value (hivecommons/hive#28680).
+			stageEngine.opts.WorkflowLabelGCFor = func(workflow string) bool { return cfg.Workflow.LabelGCEnabledFor(workflow) }
 			stageEngine.opts.StickyLabels = stageengine.OpenStickyLabels(filepath.Join(wfstore.Root(cfg.Data.WorkflowsDir), stageengine.StickyLabelFile))
 			stageEngine.opts.StickyLabelRemoval = func() bool { return cfg.Workflow.StickyLabelRemovalEnabled() }
+			stageEngine.opts.StickyLabelRemovalFor = func(workflow string) bool { return cfg.Workflow.StickyLabelRemovalEnabledFor(workflow) }
 			// governor.labels.stage.debounce (hivecommons/hive#22942), read
 			// live so a reload takes effect on the next pass.
 			stageEngine.opts.StageLabelDebounce = func() time.Duration { return cfg.Governor.Labels.Stage.StageLabelDebounce() }
@@ -93,7 +96,7 @@ func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.
 		return bundle()
 	}
 	return func(owner, repo string) *workflowmodel.Profile {
-		if !cfg.Workflow.Enabled {
+		if !cfg.Workflow.IsEnabled() {
 			return nil
 		}
 		full := repo

@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.525.2)
+
+### Security
+
+- The proxy's response-body taint observation now also covers GitHub GraphQL queries and the single pull-request review read, so issue, pull, comment and review text an agent reads through `gh issue view`, `gh pr view` or any other GraphQL query taints the session the same way the REST read of that text does. Mutation responses, internal callers and non-200 responses stay unobserved, and the relay stays byte-identical and observe-only ([#29307](https://github.com/hivecommons/hive/issues/29307)).
+
+## 2027-01-01 (v6.525.1)
+
+### Changed
+
+- Binding a repository to a workflow now turns that workflow on and `workflow.enabled: false` is the hive-wide emergency stop; a hive that already had bindings with the switch unset is pinned to the stop on upgrade, so nothing turns on by itself. Label clean-up now follows the workflow that created each label, and `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal` and `handoff_retry` for one workflow ([#28680](https://github.com/hivecommons/hive/issues/28680)).
+
+## 2027-01-01 (v6.525.0)
+
+### Added
+
+- Workflow bundles can override selected stage rules with `spec.derivation.mode: overrides` and declare their own `stage/200-…` through `stage/299-…` labels. Unmatched items follow built-in derivation, and repository ACMM limits still apply ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
+## 2027-01-01 (v6.524.0)
+
+### Added
+
+- The Flow panel's switch gains **Auto** ([#28692](https://github.com/hivecommons/hive/issues/28692)): the hive applies the panel's advice itself — the same cadence steps, one at a time, clipped to new `governor.flow_balance.bounds` (which producers, how often they may run at most and at least, and the wait after a change) — allowed only while every watched repository runs at ACMM level 5 or 6, with every change recorded in the panel's change log as the *flow controller*, audited as `flow_auto_apply`, undoable like the owner's own applies and held by the same cool-down; the owner's click stays the only thing that approves, merges or labels anything.
+
 ## 2027-01-01 (v6.523.0)
 
 ### Added

@@ -325,7 +325,8 @@ func New(name string, scope Scope) *Model {
 // stage labels are the engine's own. A copy takes over exactly what it
 // declares beyond that.
 func (m *Model) RunsHiveLifecycle() bool {
-	return m.Spec.Derivation.Mode == DerivationBuiltin && m.Spec.Meta.Source == SourceBuiltIn
+	return m.Spec.Meta.Source == SourceBuiltIn &&
+		(m.Spec.Derivation.Mode == DerivationBuiltin || m.Spec.Derivation.Mode == DerivationOverrides)
 }
 
 // Hash is the content hash of the spec: the same spec always hashes the

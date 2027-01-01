@@ -648,9 +648,8 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// the body's reason or the newest comment marker. recheckAfter is
 		// the deadline that re-triages it: the comment marker's date
 		// overrides the body's.
-		outsideReason, outside := ParseBlockedOutsideEventReason(t.reason)
+		_, outside := ParseBlockedOutsideEventReason(t.reason)
 		recheckAfter := t.recheckAfter
-		var scanRecheck time.Time
 		// artifact: the block waits on input, a file named artifactName
 		// (hivecommons/hive#22011); landed once a later comment links it.
 		artifactName, artifact := ParseBlockedArtifactReason(t.reason)
@@ -670,7 +669,6 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			stepAsk, stepAllowed = scan.stepAsk, scanned && (!scan.owner || scan.ownerTrusted)
 			if scanned {
 				verdicts[i] = waitNo
-				c.noteBlockedScanned(t.repo, t.number)
 			}
 			if scan.ok {
 				prRepo, prNumber, onIssue, ok = scan.prRepo, scan.pr, scan.issue, scan.ok
@@ -685,7 +683,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				ok, outside = false, false
 			}
 			if scan.outside {
-				outsideReason, outside, scanRecheck = scan.outsideReason, true, scan.outsideRecheck
+				outside = true
 				if !scan.outsideRecheck.IsZero() {
 					recheckAfter = scan.outsideRecheck
 					// liftBlockedDeadline and the soak triage read the
@@ -726,8 +724,6 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 		}
 		if !ok && artifact {
-			c.forgetBlockedOwner(t.repo, t.number)
-			c.forgetBlockedOutside(t.repo, t.number)
 			reconcileBlockedArtifact(ctx, c, t, artifactName, artifactLanded, &res, logger)
 			continue
 		}
@@ -744,7 +740,6 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// A person's action holds this block: no PR or issue closing
 			// lifts it, and the marker (not the label's actor, which is the
 			// hive bot for a relay too) says it was applied on purpose.
-			c.rememberBlockedOwner(t.repo, t.number, ownerReason)
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
@@ -753,18 +748,8 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// bring it about, so no PR or issue closing and no owner action
 			// lifts it. A recheck date re-triaged it above; without one a
 			// human lifts it.
-			c.rememberBlockedOutside(t.repo, t.number, blockedOutsideDated(outsideReason, scanRecheck))
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
-		}
-		// Forget a remembered reason only on a pass that could tell: it read
-		// the comments, or the body itself carries the marker. A pass that
-		// failed to read them, or ran out of lookups, knows nothing new, and
-		// forgetting there turned a recorded reason into "nobody recorded
-		// why" (hivecommons/hive#27631).
-		if scanned || !IsBareBlockedReason(t.reason) {
-			c.forgetBlockedOwner(t.repo, t.number)
-			c.forgetBlockedOutside(t.repo, t.number)
 		}
 		if !ok {
 			// No tracked PR, no deadline, no ops-tracking: a review-backlog
@@ -806,7 +791,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		}
 		settled, merged, err := c.pullRequestSettledDetails(ctx, prRepo, prNumber)
 		if err != nil {
-			if c.blockedPRMarkerNamesIssue(ctx, t, prRepo, prNumber, err, logger) {
+			if c.blockedPRMarkerNamesIssue(ctx, t, prRepo, prNumber, err, logger) || githubStatusError(err, http.StatusNotFound) {
 				reconcileBlockedOnIssue(ctx, c, t, prRepo, prNumber, scanned, &res, logger)
 				continue
 			}
@@ -1129,61 +1114,6 @@ func forgetBlockedOnSeen(repo string, number int) {
 	delete(blockedOnSeen.m, blockedOnSeenKey(repo, number))
 }
 
-// blockedFilterReasonFor is blockedFilterReason with the blocker the sweep
-// last read from the issue's comments preferred over the body's marker, the
-// same precedence the sweep lifts by.
-func blockedFilterReasonFor(repo string, number int, body string) string {
-	blockedOnSeen.Lock()
-	seen := blockedOnSeen.m[blockedOnSeenKey(repo, number)]
-	blockedOnSeen.Unlock()
-	if seen != "" {
-		return blockedFilterReasonPrefix + " on " + seen
-	}
-	return blockedFilterReason(body)
-}
-
-// blockedOwnerKey keys the owner-action and outside-event reason caches.
-func blockedOwnerKey(repo string, number int) string {
-	return strings.ToLower(repo) + "#" + strconv.Itoa(number)
-}
-
-// rememberBlockedOwner records, for the next enumeration, the owner-action
-// reason the sweep read from a comment marker: the enumeration reads only
-// issue bodies, and the relay's marker is a comment. It drops any remembered
-// outside-event reason, so a newer owner-action marker is not hidden behind
-// an older one of the other kind.
-func (c *Client) rememberBlockedOwner(repo string, number int, reason string) {
-	c.blockedOutsideReasons.Delete(blockedOwnerKey(repo, number))
-	c.blockedOwnerReasons.Store(blockedOwnerKey(repo, number), cleanBlockedOwnerReason(reason))
-}
-
-// forgetBlockedOwner drops a remembered reason once the sweep no longer finds
-// an owner-action marker.
-func (c *Client) forgetBlockedOwner(repo string, number int) {
-	c.blockedOwnerReasons.Delete(blockedOwnerKey(repo, number))
-}
-
-// blockedReasonFor is blockedFilterReasonFor plus the sweep's remembered
-// owner-action and outside-event reasons for a block whose marker is in a
-// comment.
-func (c *Client) blockedReasonFor(repo string, number int, body string) string {
-	reason := blockedFilterReasonFor(repo, number, body)
-	if reason != blockedFilterReasonPrefix {
-		return reason
-	}
-	if v, ok := c.blockedOwnerReasons.Load(blockedOwnerKey(repo, number)); ok {
-		if r, isStr := v.(string); isStr {
-			return blockedOwnerFilterReason(r)
-		}
-	}
-	if v, ok := c.blockedOutsideReasons.Load(blockedOwnerKey(repo, number)); ok {
-		if r, isStr := v.(string); isStr {
-			return blockedOutsideFilterReason(r)
-		}
-	}
-	return reason
-}
-
 // blockedPRSettledNote is the note posted when the PR a blocked issue
 // waited on (pr, "owner/repo#N") has merged or closed.
 func blockedPRSettledNote(pr, admission string) string {
@@ -1334,8 +1264,10 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 // verdict on another repository's work is not a marker-less defect: lifting it
 // sent projectbluefin/utah#10 and #855 back to triage, where contributor after
 // contributor re-verified "still blocked" and re-applied it. A lookup error
-// is counted and leaves the block; a missing issue reads as open, so a
-// mistyped reference never lifts it. A transferred issue is not closed
+// is counted and leaves the block; an issue that does not exist, or that is the
+// issue's own child, holds nothing (blocksNothing) — the issue's own parent is
+// liftBlockedOnOwnParent's case above, and holds its label until a pull
+// request that belongs to it merges. A transferred issue is not closed
 // either: GitHub redirects the old URL and the client follows it, so the
 // block follows the issue's state in its new repository.
 //
@@ -1353,14 +1285,32 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 		logger.Warn("blocked sweep: tracked issue lookup failed", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
 		return
 	}
+	why := " is closed. This issue is actionable again."
 	if !closed {
-		if c.liftBlockedOnOwnParent(ctx, t, repo, number, res, logger) {
+		lifted, isParent := c.liftBlockedOnOwnParent(ctx, t, repo, number, res, logger)
+		if lifted {
 			return
 		}
-		stripBlockedHelpWanted(ctx, c, t, res, logger)
-		return
-	}
-	if blockedSuccessorRetargetIssue(ctx, c, t, repo, number, scanned, res, logger) {
+		if isParent {
+			// The blocker is the issue's own parent and no pull request that
+			// belongs to it has merged since the block began: the label stays
+			// (hivecommons/hive#29166). Whether the issue can be worked is
+			// blockedNow's answer, which a parent never holds.
+			stripBlockedHelpWanted(ctx, c, t, res, logger)
+			return
+		}
+		nothing, err := c.blocksNothing(ctx, t, blockedOnRef{repo: repo, number: number, issue: true})
+		if err != nil {
+			res.Errors++
+			logger.Warn("blocked sweep: tracked issue lookup failed", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
+			return
+		}
+		if !nothing {
+			stripBlockedHelpWanted(ctx, c, t, res, logger)
+			return
+		}
+		why = " does not exist, or is this issue's own parent or child, so it cannot hold it back. This issue is actionable again."
+	} else if blockedSuccessorRetargetIssue(ctx, c, t, repo, number, scanned, res, logger) {
 		return
 	}
 	c.noteBlockerClosedAt(t.repo, t.number, closedAt)
@@ -1370,7 +1320,7 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 		return
 	}
 	blockedSuccessorLookupSettled(blockedSuccessorLookupKey(t.repo, t.number, ref))
-	c.postUnblockedNote(ctx, t.repo, t.number, blockedUnblockedMarker+"\nUnblocked: "+ref+" is closed. This issue is actionable again.", logger)
+	c.postUnblockedNote(ctx, t.repo, t.number, blockedUnblockedMarker+"\nUnblocked: "+ref+why, logger)
 	res.Unblocked++
 	logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "blocker", ref)
 }
@@ -1444,7 +1394,8 @@ func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b 
 			return b, false, "", err
 		}
 		if !closed {
-			return b, true, "", nil
+			nothing, err := c.blocksNothing(ctx, t, b)
+			return b, !nothing, "", err
 		}
 		key := blockedSuccessorLookupKey(t.repo, t.number, b.ref())
 		succ, ok, err := c.blockedIssueSuccessorOf(ctx, t, b.repo, b.number)
@@ -1469,6 +1420,11 @@ func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b 
 		if c.blockedPRMarkerNamesIssue(ctx, t, b.repo, b.number, err, nil) {
 			b.issue = true
 			return c.blockedOnRefState(ctx, t, b)
+		}
+		if githubStatusError(err, http.StatusNotFound) {
+			if nothing, nErr := c.blocksNothing(ctx, t, b); nErr == nil && nothing {
+				return b, false, "", nil
+			}
 		}
 		return b, false, "", err
 	}

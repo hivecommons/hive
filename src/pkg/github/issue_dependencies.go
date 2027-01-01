@@ -133,7 +133,9 @@ func (c *Client) listOpenIssuesWithBlockedCounts(ctx context.Context, owner, rep
 // getIssueWithBlockedCount is Issues.Get with the dependency and sub-issue
 // summaries preserved, so a single-item re-read (webhook patch, freshness
 // confirmation) carries the same evidence the list does and the state
-// cache never trades a known blocker count for an unknown one.
+// cache never trades a known blocker count for an unknown one. The count
+// is -1 when the payload carries no dependency summary: absent is unknown,
+// not zero, so a reader that must know (blockedNow) fetches the links.
 func (c *Client) getIssueWithBlockedCount(ctx context.Context, owner, repoName string, number int) (*gh.Issue, int, *IssueChildren, error) {
 	path := fmt.Sprintf("repos/%s/%s/issues/%d", owner, repoName, number)
 	req, err := c.client.NewRequest(http.MethodGet, path, nil)
@@ -145,7 +147,7 @@ func (c *Client) getIssueWithBlockedCount(ctx context.Context, owner, repoName s
 		return nil, 0, nil, err
 	}
 	issue := is.Issue
-	blocked := 0
+	blocked := -1
 	if is.DependenciesSummary != nil {
 		blocked = is.DependenciesSummary.BlockedBy
 	}
