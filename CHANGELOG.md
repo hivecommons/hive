@@ -11,6 +11,54 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.525.0)
+
+### Added
+
+- Workflow bundles can override selected stage rules with `spec.derivation.mode: overrides` and declare their own `stage/200-…` through `stage/299-…` labels. Unmatched items follow built-in derivation, and repository ACMM limits still apply ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
+## 2027-01-01 (v6.524.0)
+
+### Added
+
+- The Flow panel's switch gains **Auto** ([#28692](https://github.com/hivecommons/hive/issues/28692)): the hive applies the panel's advice itself — the same cadence steps, one at a time, clipped to new `governor.flow_balance.bounds` (which producers, how often they may run at most and at least, and the wait after a change) — allowed only while every watched repository runs at ACMM level 5 or 6, with every change recorded in the panel's change log as the *flow controller*, audited as `flow_auto_apply`, undoable like the owner's own applies and held by the same cool-down; the owner's click stays the only thing that approves, merges or labels anything.
+
+## 2027-01-01 (v6.523.0)
+
+### Added
+
+- Hive News can start an RFC from one story or several: the hive drafts it with links to every item, and a person reads it, picks the repository and publishes. Private stories are left out where others could read them. Uses the `dashboard.sessions.publish` setting ([#28900](https://github.com/hivecommons/hive/issues/28900)).
+
+## 2027-01-01 (v6.522.1)
+
+### Fixed
+
+- Fleet review-stall reports now count green PRs as held by disabled review dispatch only in repositories eligible for auto-merge. This prevents false reports from hives below ACMM level 6 ([#29254](https://github.com/hivecommons/hive/issues/29254)).
+
+## 2026-12-31 (v6.522.0)
+
+### Added
+
+- A hive now records companion smart-turn hints without turning the log level to debug: the first hint of a meeting is logged at Info and every hint request is counted per channel and outcome on `/metrics` (`hive_meetings_companion_turn_hints_total`), so the consented real-speech scorecard can read whether hints arrive ([#29257](https://github.com/hivecommons/hive/issues/29257)).
+
+## 2026-12-31 (v6.521.5)
+
+### Fixed
+
+- Contributor workers strip AI credit even when a commit skips verification, and the hub tells outdated relays to upgrade before handing them contributor work ([#28951](https://github.com/hivecommons/hive/issues/28951)).
+
+## 2026-12-31 (v6.521.4)
+
+### Security
+
+- The hub now remembers each GitHub webhook delivery it has dispatched for an hour and drops a replay of it, so a captured delivery can no longer be re-relayed to spokes with a fresh relay signature that outlives the spoke's own replay window; redeliveries the hub never accepted, and any after a hub restart, still process ([#29272](https://github.com/hivecommons/hive/issues/29272)).
+
+## 2026-12-31 (v6.521.3)
+
+### Fixed
+
+- An issue blocked on its own parent no longer stays blocked after the part it needs has merged: the block ends once a pull request that belongs to the parent ("Refs #N", "Part of #N") merges after the block began, and a contributor relay's verdict naming the parent records the issue marker the sweep can end instead of a native "blocked by" link ([#29166](https://github.com/hivecommons/hive/issues/29166)).
+
 ## 2026-12-31 (v6.521.2)
 
 ### Fixed

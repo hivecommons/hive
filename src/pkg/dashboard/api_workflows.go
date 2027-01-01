@@ -86,7 +86,10 @@ func (s *Server) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, map[string]interface{}{
 		"workflows": entries,
 		"bindings":  s.workflowBindings(),
-		"enabled":   s.deps.Config != nil && s.deps.Config.Workflow.Enabled,
+		"enabled":   s.deps.Config != nil && s.deps.Config.Workflow.IsEnabled(),
+		// The settings each workflow sets for itself under
+		// workflow.per_workflow (hivecommons/hive#28680).
+		"per_workflow": s.workflowPerWorkflowStatuses(),
 		// Which agent fills each bound model's profiles, or why none
 		// does, and the agents the owner can pin (hivecommons/hive#18690).
 		"dispatch":      s.workflowDispatchStatuses(),
@@ -213,7 +216,7 @@ func (s *Server) handleWorkflowBindingsGet(w http.ResponseWriter, r *http.Reques
 	}
 	jsonResponse(w, map[string]interface{}{
 		"bindings": s.workflowBindings(),
-		"enabled":  s.deps.Config.Workflow.Enabled,
+		"enabled":  s.deps.Config.Workflow.IsEnabled(),
 	})
 }
 
@@ -333,11 +336,15 @@ func (s *Server) handleWorkflowEnabledPut(w http.ResponseWriter, r *http.Request
 		jsonError(w, "body must be {\"enabled\": true|false}", http.StatusBadRequest)
 		return
 	}
-	changed := s.deps.Config.Workflow.Enabled != *body.Enabled
+	// The value is always written explicitly: false is the emergency stop,
+	// and true keeps a later load from pinning the stop for a hive whose
+	// bindings were made with no value (hivecommons/hive#28680).
+	previous := s.deps.Config.Workflow.Enabled
+	changed := previous == nil || *previous != *body.Enabled
 	if changed {
-		s.deps.Config.Workflow.Enabled = *body.Enabled
+		s.deps.Config.Workflow.SetEnabled(*body.Enabled)
 		if err := s.saveConfig(); err != nil {
-			s.deps.Config.Workflow.Enabled = !*body.Enabled
+			s.deps.Config.Workflow.Enabled = previous
 			jsonError(w, "save config: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -348,7 +355,7 @@ func (s *Server) handleWorkflowEnabledPut(w http.ResponseWriter, r *http.Request
 		s.auditFromRequest(r, action, fmt.Sprintf("%d bound repositories", len(s.workflowBindings())), "")
 	}
 	resp := map[string]interface{}{
-		"enabled":  s.deps.Config.Workflow.Enabled,
+		"enabled":  s.deps.Config.Workflow.IsEnabled(),
 		"changed":  changed,
 		"bindings": s.workflowBindings(),
 	}

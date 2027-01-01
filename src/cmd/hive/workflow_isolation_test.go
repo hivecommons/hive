@@ -141,7 +141,7 @@ func isolationRun(t *testing.T, workflowFor func(owner, repo string) *workflowmo
 func isolationConfig(t *testing.T, bindings map[string]string) *config.Config {
 	t.Helper()
 	cfg := &config.Config{Project: config.ProjectConfig{Org: isolationOrg}}
-	cfg.Workflow.Enabled = true
+	cfg.Workflow.SetEnabled(true)
 	for repo, name := range bindings {
 		if _, err := cfg.SetWorkflowBinding(repo, name, isolationVersion); err != nil {
 			t.Fatal(err)

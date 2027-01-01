@@ -39,7 +39,7 @@
 1227 pkg/config/forge_config.go
 1577 pkg/config/governor_config.go
 1251 pkg/config/hub_config.go
-892 pkg/config/load.go
+872 pkg/config/load.go
 1193 pkg/config/meetings_config.go
 925 pkg/config/meetings_persona.go
 1148 pkg/config/repo_policy.go
@@ -227,7 +227,7 @@
 1853 pkg/hub/saas_upgrade.go
 909 pkg/hub/saas_users_admin.go
 1128 pkg/hub/selfservice_api.go
-6233 pkg/hub/server.go
+6214 pkg/hub/server.go
 997 pkg/hub/skinmarket.go
 1243 pkg/hub/skinmarket_store.go
 3474 pkg/hub/spoke/heartbeat.go
@@ -251,7 +251,7 @@
 952 pkg/meetings/betty/direct_weather.go
 1154 pkg/meetings/betty/queue.go
 1321 pkg/meetings/live/session.go
-1373 pkg/meetings/manager.go
+1295 pkg/meetings/manager.go
 958 pkg/meetings/meetllm/cli.go
 805 pkg/meetings/quorumproc/quorumproc.go
 1004 pkg/mergelane/lane.go
@@ -275,7 +275,7 @@
 945 pkg/spektacular/runner.go
 1555 pkg/stageengine/derive_pr_classify.go
 1679 pkg/stagelabels/human.go
-1149 pkg/stagelabels/stagelabels.go
+1081 pkg/stagelabels/stagelabels.go
 4342 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go

@@ -82,6 +82,9 @@
 .flow-panel .flow-upgrade { margin-top: var(--sp-3); }
 /* A button's own display would show it while it is hidden. */
 .flow-panel .hv-btn[hidden] { display: none; }
+/* Auto's bounds (plan step 3): a form, so flex would otherwise beat hidden. */
+.flow-panel form.flow-auto-form[hidden] { display: none; }
+.flow-panel .flow-form input[type="text"] { width: 12em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }

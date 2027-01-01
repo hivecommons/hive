@@ -21,13 +21,43 @@ func Evaluate(bundle *workflowmodel.Profile, facts EvalFacts, cap Cap) Verdict {
 	}
 	cap.Level = clampACMMLevel(cap.Level)
 
-	if facts.Kind == stagelabels.IssueItem {
-		return evaluateIssue(bundle, facts, cap)
+	var verdict Verdict
+	switch facts.Kind {
+	case stagelabels.IssueItem:
+		verdict = evaluateIssue(bundle, facts, cap)
+	case stagelabels.PRItem:
+		verdict = evaluatePR(bundle, facts, cap)
+	default:
+		return abstainVerdict("unknown item kind")
 	}
-	if facts.Kind == stagelabels.PRItem {
-		return evaluatePR(bundle, facts, cap)
+
+	if bundle.Mode != workflowmodel.DerivationOverrides || verdict.Hold != nil || verdict.Ask != nil ||
+		!canOverrideStage(verdict.Stage.Stage) || (!facts.Merged && (verdict.Stage.Terminal || facts.Draft)) {
+		return verdict
 	}
-	return abstainVerdict("unknown item kind")
+	rule, reason := matchRule(bundle, facts.Kind, func(p workflowmodel.Predicate) bool {
+		return holdsEvalFact(facts, cap.Opener, p)
+	})
+	if rule == nil {
+		return verdict
+	}
+	d := modelDeriver{p: bundle, kind: facts.Kind}
+	override := d.decisionFor(rule.State, reason, Facts{})
+	if override.Abstain {
+		return verdict
+	}
+	// The workflow chooses the stage. Readiness, asks and actions remain
+	// subject to the same technical, trust and ACMM checks.
+	verdict.Stage = StageInfo{
+		Stage: override.Stage, State: override.ModelState, Label: override.StageLabel,
+		Terminal: verdict.Stage.Terminal,
+	}
+	verdict.Row.Stage = strings.TrimPrefix(override.Label(), stagelabels.Prefix)
+	if verdict.Row.Stage == "" {
+		verdict.Row.Stage = override.ModelState
+	}
+	verdict.Row.Why = reason
+	return verdict
 }
 
 func abstainVerdict(reason string) Verdict {

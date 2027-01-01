@@ -2,6 +2,7 @@ package stageengine
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,12 +46,10 @@ func DeriveForRepo(lookup func(owner, repo string) *workflowmodel.Profile, fallb
 // workflow model and produces the same Decision the built-in derivers do,
 // so the Reconciler stays the only label writer.
 //
-// Under derivation mode builtin the built-in deriver for kind decides and
-// the model only has to cover the stage it produced; a stage the model has
-// no state for is "not covered" and the deriver abstains (fail closed,
-// never a silent fall-through). Under mode rules the model's ordered rules
-// are evaluated over Facts; the first rule whose predicates all hold names
-// the state, and an item no rule matches is not covered.
+// Builtin maps the stage from the Go deriver to a model state. Rules
+// selects the first matching rule and abstains when no rule matches.
+// Overrides selects the first matching rule for an overridable stage
+// and uses builtin coverage for unmatched items.
 func DeriveFromModel(p *workflowmodel.Profile, kind stagelabels.Item) Deriver {
 	if p == nil {
 		return builtinDeriver(kind)
@@ -83,49 +82,82 @@ func (d modelDeriver) Derive(f Facts) Decision {
 	if why := d.p.Stopped(); why != "" {
 		return abstain(fmt.Sprintf("workflow %s@%s is stopped: %s", d.p.Name, d.p.Version, why))
 	}
-	switch d.p.Mode {
-	case workflowmodel.DerivationBuiltin:
-		dec := d.inner.Derive(f)
-		if f.Ref.Kind == stagelabels.IssueItem && f.Open && !dec.Abstain &&
-			(dec.Stage == stagelabels.None || dec.Stage == stagelabels.Actionable || dec.Stage == stagelabels.TriageNeeded) {
-			if state := intakeState(d.p, f); state != "" {
-				dec.ModelState, dec.ModelProfile = state, d.p
-				return dec
-			}
+	if d.p.Mode == workflowmodel.DerivationRules {
+		if r, reason := d.match(f); r != nil {
+			return d.decisionFor(r.State, reason, f)
 		}
-		if dec.Abstain || dec.Stage == stagelabels.None || dec.Stage == stagelabels.Excluded {
-			// 005-excluded is bookkeeping, not a workflow state: no profile
-			// maps it, and it must pass through (like None) so a held or
-			// sidelined issue on a profile hive still sheds the stage the
-			// hold caught it with and gains its explicit excluded stage.
+		return abstain(fmt.Sprintf("%s: %s@%s has no rule for this %s", ReasonNotCovered, d.p.Name, d.p.Version, d.kind))
+	}
+	if d.p.Mode != workflowmodel.DerivationBuiltin && d.p.Mode != workflowmodel.DerivationOverrides {
+		return abstain(fmt.Sprintf("%s: %s@%s has derivation mode %q", ReasonNotCovered, d.p.Name, d.p.Version, d.p.Mode))
+	}
+	dec := d.inner.Derive(f)
+	if d.p.Mode == workflowmodel.DerivationOverrides && canOverrideStage(dec.Stage) && overrideAllowed(dec, f) {
+		if r, reason := d.match(f); r != nil {
+			override := d.decisionFor(r.State, reason, f)
+			if override.Abstain {
+				return override
+			}
+			dec.Stage, dec.StageLabel = override.Stage, override.StageLabel
+			dec.ModelState, dec.ModelProfile = override.ModelState, override.ModelProfile
+			dec.Reason, dec.Abstain = override.Reason, false
+			dec.Stalled, dec.Covered = false, false
 			return dec
 		}
-		state, ok := d.p.StateForNumber(dec.Stage.Number())
-		if !ok {
-			return abstain(fmt.Sprintf("%s: %s@%s has no state for stage %s", ReasonNotCovered, d.p.Name, d.p.Version, dec.Stage))
-		}
-		if !d.p.BuiltIn { // the built-in workflow's states are the stages themselves
-			dec.ModelState, dec.ModelProfile = state, d.p
-			dec.StageLabel = d.p.States[state].Lifecycle.StageLabel
-		}
-		return dec
-	case workflowmodel.DerivationRules:
-		return d.rules(f)
 	}
-	return abstain(fmt.Sprintf("%s: %s@%s has derivation mode %q", ReasonNotCovered, d.p.Name, d.p.Version, d.p.Mode))
+	return d.resolveBuiltin(dec, f)
 }
 
-// rules evaluates the profile's rules in order.
-func (d modelDeriver) rules(f Facts) Decision {
-	want := workflowmodel.KindIssue
-	if d.kind == stagelabels.PRItem {
-		want = workflowmodel.KindPR
+func overrideAllowed(dec Decision, f Facts) bool {
+	return dec.Human == nil && len(f.Park.Holds) == 0 && !f.Park.NeedsHuman &&
+		f.Park.DecisionLabel == "" && !f.Park.Sentinel &&
+		(!dec.Terminal || f.Merged) && (!f.Draft || f.Merged)
+}
+
+// canOverrideStage keeps built-in holds, triage and human handoffs visible.
+func canOverrideStage(stage stagelabels.Stage) bool {
+	switch stage {
+	case stagelabels.Excluded, stagelabels.TriageNeeded, stagelabels.PossiblyExisting,
+		stagelabels.IssueNeedsDecision, stagelabels.NeedsDecision, stagelabels.ReadyForHumanMerge:
+		return false
 	}
-	for i, r := range d.p.Rules {
+	return true
+}
+
+func (d modelDeriver) resolveBuiltin(dec Decision, f Facts) Decision {
+	if f.Ref.Kind == stagelabels.IssueItem && f.Open && !dec.Abstain &&
+		(dec.Stage == stagelabels.None || dec.Stage == stagelabels.Actionable || dec.Stage == stagelabels.TriageNeeded) {
+		if state := intakeState(d.p, f); state != "" {
+			dec.ModelState, dec.ModelProfile = state, d.p
+			return dec
+		}
+	}
+	if dec.Abstain || dec.Stage == stagelabels.None || dec.Stage == stagelabels.Excluded {
+		return dec
+	}
+	state, ok := d.p.StateForNumber(dec.Stage.Number())
+	if !ok {
+		return abstain(fmt.Sprintf("%s: %s@%s has no state for stage %s", ReasonNotCovered, d.p.Name, d.p.Version, dec.Stage))
+	}
+	if !d.p.BuiltIn {
+		dec.ModelState, dec.ModelProfile = state, d.p
+		dec.StageLabel = d.p.States[state].Lifecycle.StageLabel
+	}
+	return dec
+}
+
+func (d modelDeriver) match(f Facts) (*workflowmodel.Rule, string) {
+	return matchRule(d.p, d.kind, func(p workflowmodel.Predicate) bool { return holds(f, p) })
+}
+
+func matchRule(p *workflowmodel.Profile, kind stagelabels.Item, holds func(workflowmodel.Predicate) bool) (*workflowmodel.Rule, string) {
+	want := wantItemKind(kind)
+	for i := range p.Rules {
+		r := &p.Rules[i]
 		if r.Kind != workflowmodel.KindAny && r.Kind != want {
 			continue
 		}
-		if !holdsAll(f, r.When) {
+		if slices.ContainsFunc(r.When, func(pred workflowmodel.Predicate) bool { return !holds(pred) }) {
 			continue
 		}
 		id := r.ID
@@ -134,11 +166,11 @@ func (d modelDeriver) rules(f Facts) Decision {
 		}
 		reason := r.Reason
 		if reason == "" {
-			reason = fmt.Sprintf("workflow %s@%s: rule %s", d.p.Name, d.p.Version, id)
+			reason = fmt.Sprintf("workflow %s@%s: rule %s", p.Name, p.Version, id)
 		}
-		return d.decisionFor(r.State, reason, f)
+		return r, reason
 	}
-	return abstain(fmt.Sprintf("%s: %s@%s has no rule for this %s", ReasonNotCovered, d.p.Name, d.p.Version, want))
+	return nil, ""
 }
 
 // decisionFor turns a model state into a Decision: its stage number maps
@@ -153,9 +185,12 @@ func (d modelDeriver) decisionFor(state, reason string, f Facts) Decision {
 		dec.Terminal = d.p.Terminal[state]
 		return dec
 	}
-	stage, ok := stageByNumber(st.Lifecycle.Number)
+	stage, ok := stagelabels.StageAtNumber(st.Lifecycle.Number)
 	if !ok {
 		return abstain(fmt.Sprintf("%s: state %q stage number %d is not in the stage table", ReasonNotCovered, state, st.Lifecycle.Number))
+	}
+	if stagelabels.IsWorkflowStageNumber(stage.Number()) && !stateApplies(st, wantItemKind(d.kind)) {
+		return abstain(fmt.Sprintf("%s: state %q does not apply to %s items", ReasonNotCovered, state, d.kind))
 	}
 	if !stage.Applies(d.kind) {
 		return abstain(fmt.Sprintf("%s: state %q stage number %d is not a %s stage", ReasonNotCovered, state, st.Lifecycle.Number, d.kind))
@@ -165,6 +200,13 @@ func (d modelDeriver) decisionFor(state, reason string, f Facts) Decision {
 		dec.DCO = f.PR.DCO
 	}
 	return dec
+}
+
+func wantItemKind(kind stagelabels.Item) workflowmodel.ItemKind {
+	if kind == stagelabels.PRItem {
+		return workflowmodel.KindPR
+	}
+	return workflowmodel.KindIssue
 }
 
 func stateApplies(st *workflowmodel.State, kind workflowmodel.ItemKind) bool {
@@ -212,24 +254,6 @@ func intakeState(p *workflowmodel.Profile, f Facts) string {
 		}
 	}
 	return intake
-}
-
-func stageByNumber(n int) (stagelabels.Stage, bool) {
-	for _, def := range stagelabels.Table {
-		if def.Number == n {
-			return def.Stage, true
-		}
-	}
-	return stagelabels.None, false
-}
-
-func holdsAll(f Facts, preds []workflowmodel.Predicate) bool {
-	for _, p := range preds {
-		if !holds(f, p) {
-			return false
-		}
-	}
-	return true
 }
 
 // holds evaluates one predicate from the workflowmodel.Facts vocabulary.
@@ -442,19 +466,23 @@ func Explain(p *workflowmodel.Profile, kind stagelabels.Item, f Facts) (Decision
 	if !ok || f.Ref.Kind != kind {
 		return dec, nil
 	}
-	if md.p.Mode != workflowmodel.DerivationRules {
+	if md.p.Mode != workflowmodel.DerivationRules && md.p.Mode != workflowmodel.DerivationOverrides {
 		tr := RuleTrace{Builtin: true, Evaluated: true, Matched: !dec.Abstain, Reason: dec.Reason}
 		if !dec.Abstain && dec.Stage != stagelabels.None {
 			tr.State, _ = md.p.StateForNumber(dec.Stage.Number())
 		}
 		return dec, []RuleTrace{tr}
 	}
-	want := workflowmodel.KindIssue
-	if kind == stagelabels.PRItem {
-		want = workflowmodel.KindPR
-	}
+	want := wantItemKind(kind)
 	traces := make([]RuleTrace, 0, len(md.p.Rules))
 	matched := false
+	builtin := md.p.Mode == workflowmodel.DerivationOverrides
+	if builtin {
+		base := md.inner.Derive(f)
+		if !canOverrideStage(base.Stage) || !overrideAllowed(base, f) {
+			return dec, []RuleTrace{{Builtin: true, Evaluated: true, Matched: !dec.Abstain, Reason: dec.Reason}}
+		}
+	}
 	for i, r := range md.p.Rules {
 		id := r.ID
 		if id == "" {
@@ -480,6 +508,9 @@ func Explain(p *workflowmodel.Profile, kind stagelabels.Item, f Facts) (Decision
 			}
 		}
 		traces = append(traces, tr)
+	}
+	if builtin && !matched {
+		traces = append(traces, RuleTrace{Builtin: true, Evaluated: true, Matched: !dec.Abstain, State: dec.ModelState, Reason: dec.Reason})
 	}
 	return dec, traces
 }

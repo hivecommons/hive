@@ -153,11 +153,16 @@ func TestFlowCooldownSurvivesARestart(t *testing.T) {
 	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.flowLastCadenceChange(now); !got.Equal(at) {
+	if got := s.flowLastCadenceChange(now, 0); !got.Equal(at) {
 		t.Fatalf("last change = %v, want %v from the file", got, at)
 	}
-	if got := s.flowLastCadenceChange(now.Add(21 * time.Minute)); !got.IsZero() {
+	if got := s.flowLastCadenceChange(now.Add(21*time.Minute), 0); !got.IsZero() {
 		t.Fatalf("a change older than the cool-down still holds: %v", got)
+	}
+	// A cool-down longer than the hour sees a change the hour would not, so
+	// Auto's wait still holds once the change ages past the default.
+	if got := s.flowLastCadenceChange(now.Add(21*time.Minute), 2*time.Hour); !got.Equal(at) {
+		t.Fatalf("last change inside a two-hour wait = %v, want %v", got, at)
 	}
 }
 

@@ -53,6 +53,7 @@ import (
 	"github.com/hivecommons/hive/pkg/extwork"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -1294,11 +1295,10 @@ func (b *boot) wireBootClosures() {
 			GHClient: b.ghClient,
 			// The PR notification settings routes read and write the same
 			// durable store the delivery engine owns (#25216).
-			PRNoticeStore:       prNoticeStoreHandle,
-			ContributeIssueGate: contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
-			ForgejoHiveLogin: func(ctx context.Context, repo string) (string, error) {
-				return forgejoHiveLogin(ctx, b.cfg, repo)
-			},
+			PRNoticeStore:           prNoticeStoreHandle,
+			ContributeIssueGate:     contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
+			ForgejoHiveLogin:        func(ctx context.Context, repo string) (string, error) { return forgejoHiveLogin(ctx, b.cfg, repo) },
+			ForgeForRepo:            func(repo string) (forge.Forge, error) { return nonGitHubForgeForRepo(b.cfg, repo) },
 			ForgejoContributorCheck: verifyForgejoContributorCredential,
 			RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
 				f, _ := forgeForRepo(b.cfg, repo, b.ghClient, b.logger).(dashboard.RepoHoldForge)

@@ -196,6 +196,14 @@ else
   bad "removal notice wrong: $out"
 fi
 
+repo="$(new_repo no-verify)"
+worker "$repo" commit -q --no-verify --allow-empty -s -m "$credited" 2>/dev/null
+if [[ "$(message "$repo")" == "$want" ]]; then
+  ok "a commit made with --no-verify still keeps only the human trailers"
+else
+  bad "prepare-commit-msg left unexpected trailers"
+fi
+
 repo="$(new_repo lenient)"
 HIVE_AGENT_STRIP_AI_COAUTHORS=false worker "$repo" commit -q --allow-empty -s -m "$credited" 2>/dev/null
 want="fix: a
