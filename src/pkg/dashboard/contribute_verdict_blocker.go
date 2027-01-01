@@ -75,6 +75,19 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		return
 	}
 	defer close(rec.done)
+	if h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
+		h.server.deps.Config.IsManagedRepo(blocker.Repo) {
+		blockerKey := worksource.Ref{Repo: h.server.canonicalLaneRepo(blocker.Repo), Number: blocker.Number}.Key()
+		if h.blockerChainReaches(blockerKey, task.identityKey()) {
+			rec.refused = true
+			if !isPersonBlockedReason(reason) {
+				h.clearRefusedBlockedVerdict(task.identityKey())
+			}
+			h.logger.Info("[contribute-ws] blocked verdict: named blocker already waits on this issue; refused",
+				"repo", task.Repo, "number", task.Number, "blocker", blockerKey)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), verdictBlockerRecordTimeout)
 	defer cancel()
 	outcome, err := h.recordVerdictBlockerOnForge(ctx, task.Repo, task.Number, blocker)
@@ -110,7 +123,8 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 
 // clearRefusedBlockedVerdict drops a standing Blocked no-work verdict and
 // shortens its cooldown when the named blocker turns out to be closed,
-// missing, related, or a cycle, leaving the item workable (hivecommons/hive#29179).
+// missing, related, the issue's own fix PR, or a cycle, leaving the item
+// workable (hivecommons/hive#29179).
 func (h *ContributeWSHub) clearRefusedBlockedVerdict(key string) {
 	if h == nil || key == "" {
 		return

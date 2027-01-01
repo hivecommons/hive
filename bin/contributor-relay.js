@@ -17971,6 +17971,8 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
   console.log(`Applied the '${label}' label to ${task.repo}#${task.number}: ${reason || '(no reason given)'} — a human lifts it when the condition clears`);
 }
 
+// namesCheckableBlockedTarget reports whether reason names an issue or pull
+// request (by URL, owner/repo#N, or #N) other than the task issue itself.
 function namesCheckableBlockedTarget(task, reason) {
   const s = String(reason || '');
   const selfRepo = task && task.repo ? String(task.repo).toLowerCase() : '';
@@ -17987,10 +17989,23 @@ function namesCheckableBlockedTarget(task, reason) {
   return false;
 }
 
+// OUTSIDE_EVENT_REASON_RE matches prose naming an outside event, recheck
+// date, or missing artifact that the hive can track or re-check.
+// Keep in sync with blockedOutsideOrDatedRE in src/pkg/dashboard/worker_finding_blocked_on.go.
 const OUTSIDE_EVENT_REASON_RE = /\b(?:upstream|release[sd]?|publish(?:es|ed|ing)?|recheck|until\s+\d{4}-\d{2}-\d{2}|artifact=)\b/i;
+
+// OWNER_SETTINGS_REASON_RE matches prose naming repository or organization
+// settings/configuration that only an owner can change.
+// Keep in sync with blockedOwnerSettingsRE in src/pkg/dashboard/worker_finding_blocked_on.go.
 const OWNER_SETTINGS_REASON_RE = /\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b/i;
+
+// CHECKABLE_BLOCKED_MARKER_RE matches hive-written blocked-on markers on the
+// issue that the blocked sweep can track without a #N target reference.
 const CHECKABLE_BLOCKED_MARKER_RE = /<!--\s*hive:(?:blocked-on\s+(?:kind=outside-event|artifact=)|recheck-after\b)/;
 
+// commentsCarryCheckableBlockedMarker reports whether any existing comment on
+// the task issue carries a checkable outside-event, artifact, or recheck-after
+// marker. Best-effort: a failed GitHub read returns false.
 function commentsCarryCheckableBlockedMarker(task, env) {
   if (!task || !task.repo || !(task.number > 0)) return false;
   try {
@@ -18003,6 +18018,10 @@ function commentsCarryCheckableBlockedMarker(task, env) {
   }
 }
 
+// isCheckableBlockedReason reports whether a blocked verdict's reason (or an
+// existing marker comment on the task issue) names something the hive can
+// check (hivecommons/hive#29179).
+// Keep in sync with isCheckableBlockedReport in src/pkg/dashboard/worker_finding_blocked_on.go.
 function isCheckableBlockedReason(task, reason, env) {
   const text = String(reason || '').trim();
   if (!text) return false;
