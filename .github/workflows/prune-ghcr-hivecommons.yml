@@ -121,7 +121,7 @@ jobs:
           gh api --paginate \
             "/orgs/hivecommons/packages/container/$IMAGE/versions?per_page=100" \
             --jq '.[] | select((.metadata.container.tags | length) == 0) |
-              .updated_at | fromdateiso8601' > "$versions"
+              .updated_at // .created_at | fromdateiso8601' > "$versions"
 
           sort -n "$versions" |
             awk -v minimum_updated="$minimum_updated" '$1 < minimum_updated' \
@@ -245,6 +245,8 @@ jobs:
                 candidates=$((candidates + 1))
                 echo "orphan version $id tags=[$(echo "$tags" | tr '\n' ',')]"
                 if [ "$DRY_RUN" != "true" ]; then
+                  # A DELETE failure aborts this job under set -e; the run retries
+                  # the remaining batch later instead of reporting partial success.
                   gh api -X DELETE \
                     "/orgs/hivecommons/packages/container/$IMAGE/versions/$id"
                   echo "  deleted $id"
@@ -312,6 +314,8 @@ jobs:
               joined=$(printf '%s,' "${tags[@]}")
               echo "old pure-SHA version $id created=$created_at tags=[${joined%,}]"
               if [ "$DRY_RUN" != "true" ]; then
+                # A DELETE failure aborts this job under set -e; the run retries
+                # the remaining batch later instead of reporting partial success.
                 gh api -X DELETE \
                   "/orgs/hivecommons/packages/container/$IMAGE/versions/$id"
                 echo "  deleted $id"
