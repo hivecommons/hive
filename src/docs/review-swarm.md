@@ -1162,7 +1162,7 @@ Read the numbers with care: the cohorts are not randomised. The reviewer reaches
 | `headroom_floor_pct` | `10` (`autoscale.MinProviderHeadroomPct`). Below it new reviews are held, logged as `provider headroom 7% < 10%`. |
 | `throttled`, `throttle_reason` | True with `provider-headroom` under the floor, or `provider-budget` while the inference budget latch is set. Reason is empty otherwise. |
 | `total_reviewer_slots` | `review.max_parallel_reviews` (default 5). |
-| `free_reviewer_slots`, `in_flight_reviews` | Total minus the PR heads with a review dispatch still live under `review.pending_ttl` and not yet settled (never below 0). |
+| `free_reviewer_slots`, `in_flight_reviews` | Total minus the PR heads with a review dispatched and not yet settled (never below 0). |
 | `perspectives_per_head` | Perspectives a head needs; 5 by default. |
 | `reviewer_autoscale` | `{min, max, current}` of the reviewer lane (`review.reviewers.autoscale`, default min 1, max 5); absent when the autoscaler is off. |
 

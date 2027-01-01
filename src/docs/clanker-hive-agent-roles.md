@@ -1502,7 +1502,8 @@ absent or cannot be read is held, never lapsed: a parse that accepted only the
 other workers held. A record the worker's own instance left behind is retaken
 at once, whatever its expiry, because the hive answers a holder's own claim as
 a renewal. The worker
-still applies the `reviewed` / `review_incomplete` and `pending_since` checks
+still applies the `reviewed` / `review_incomplete` checks and the in-flight
+skip — `pending_since` present with `pending_expired` false or absent —
 to a row that carries those fields, which is the review-queue shape another
 role reads. A lane row carries neither, so a farm pointed at a hive that
 predates the lane's `in_flight` rule or its `author` field cannot skip those
