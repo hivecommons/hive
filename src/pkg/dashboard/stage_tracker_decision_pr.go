@@ -391,9 +391,12 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// closed through the existing close-first machinery rather than only
 	// queued by a label. The unclaimed-queue release rides the same gate
 	// (hivecommons/hive#25040): the operator's takeover-free alternative,
-	// never offered where Adopt is not.
+	// never offered where Adopt is not. On a head known to edit a fenced
+	// file (it.AdoptFenced) Adopt now stays in the list but disabled with
+	// the reason, and the release stays available: it is the way out that
+	// works there (hivecommons/hive#28704).
 	if it.Adoptable && !held && !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow }) {
-		adopt := decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, true, "")
+		adopt := decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, !it.AdoptFenced, takeoverAdoptNowDisabledWorkflowPath)
 		adopt.Consequence = "the hive takes the PR over, records the adoption, and opens its own PR carrying the author's commits and sign-off; the original closes as superseded"
 		d.Options = slices.Insert(d.Options, 2, adopt)
 	}

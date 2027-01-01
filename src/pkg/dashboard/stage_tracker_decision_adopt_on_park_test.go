@@ -128,3 +128,29 @@ func TestAdoptionQueuedLeavesTheYourTurnCount(t *testing.T) {
 		t.Fatalf("an adopted item still counted as a person's wait: %q", kind)
 	}
 }
+
+// hivecommons/hive#28704: a person's PR parked at 085 with reason
+// contributor-lane:workflow-path is Adoptable, but adoption refuses to
+// publish its workflow edits. Adopt now is disabled with the reason and
+// the ways out; Release to the fix queue, the answer that works there,
+// stays enabled.
+func TestDecisionParkWorkflowFencedKeepsReleaseDisablesAdopt(t *testing.T) {
+	it := StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 1473,
+		Stage: stagelabels.NeedsDecision.Number(), StageSlug: stagelabels.NeedsDecision.Slug(), Head: "7766ead2",
+		Reason: "contributor-lane:workflow-path", Adoptable: true, AdoptFenced: true}
+	d := decisionForPR(it, nil, "sentinel", false)
+	if d == nil {
+		t.Fatal("no decision")
+	}
+	adopt := decisionOptionByAction(t, d, decisionActionAdoptNow)
+	if adopt.Enabled || adopt.ReasonIfDisabled != takeoverAdoptNowDisabledWorkflowPath {
+		t.Fatalf("fenced head's Adopt now = %+v, want disabled with the workflow-path reason", adopt)
+	}
+	if release := decisionOptionByAction(t, d, decisionActionReleaseQueue); !release.Enabled {
+		t.Fatalf("fenced head lost Release to the fix queue: %+v", d.Options)
+	}
+	it.AdoptFenced = false
+	if adopt := decisionOptionByAction(t, decisionForPR(it, nil, "sentinel", false), decisionActionAdoptNow); !adopt.Enabled {
+		t.Fatalf("an unfenced adoptable head must keep an enabled Adopt now: %+v", adopt)
+	}
+}

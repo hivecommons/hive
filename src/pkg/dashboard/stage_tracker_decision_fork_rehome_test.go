@@ -70,12 +70,19 @@ func TestForkRehomeRefusedDecisionSaysHiveTakesItOver(t *testing.T) {
 				t.Fatal("no decision")
 			}
 			if tc.fence == stageengineprstage.ContributorLaneReasonWorkflowPath {
-				if it.Adoptable {
-					t.Fatal("workflow-fenced PR is adoptable")
+				if it.Adoptable && !it.AdoptFenced {
+					t.Fatal("adoptable workflow-fenced PR is not marked adopt_fenced")
 				}
 				for _, option := range d.Options {
 					if (option.Action == decisionActionAdopt || option.Action == decisionActionAdoptNow) && option.Enabled {
 						t.Fatalf("workflow-fenced PR offers %s: %+v", option.Action, d.Options)
+					}
+				}
+				if it.Adoptable {
+					// The takeover-free release rides Adoptable and must stay
+					// on a fenced head: it is the way out that works there.
+					if release := decisionOptionByAction(t, d, decisionActionReleaseQueue); !release.Enabled {
+						t.Fatalf("workflow-fenced PR lost Release to the fix queue: %+v", d.Options)
 					}
 				}
 			}

@@ -1,1 +1,1 @@
-- Dashboard rows no longer offer an enabled adoption action for pull requests whose recorded fenced-file evidence means the hive will refuse the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Dashboard rows no longer offer an enabled Adopt now for pull requests whose recorded fenced-file evidence means the hive will refuse the adoption; the option is shown disabled with the reason, and Release to the fix queue stays available ([#28704](https://github.com/hivecommons/hive/issues/28704)).
