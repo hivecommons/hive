@@ -1193,3 +1193,4 @@ meetings.quorum.pod.tolerations[].key # see meetings.quorum.pod.node_selector.<k
 meetings.quorum.pod.tolerations[].operator # see meetings.quorum.pod.node_selector.<key>
 meetings.quorum.pod.tolerations[].value # see meetings.quorum.pod.node_selector.<key>
 hub.adjudicator_shadow_mode # the adjudicator only recommends while this is on (default); leaving it is a deliberate owner edit in hive.yaml (#28793)
+hub.adjudicator_self_tuning # off/observe/on switch for the adjudicator's threshold self-tuning, observe by default; leaving observe is a deliberate owner edit in hive.yaml (#28821)
