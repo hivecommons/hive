@@ -93,7 +93,7 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 			"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "error", err)
 		return
 	}
-	if outcome != ghpkg.VerdictBlockerClosed {
+	if outcome != ghpkg.VerdictBlockerClosed && outcome != ghpkg.VerdictBlockerRelatedIssue {
 		rec.recorded = true
 		h.noteWaitsOnBlocker(task, reason, blocker)
 	}

@@ -10,12 +10,8 @@ package github
 // its blocker, the hub records it in a form the hive already lifts on close:
 //
 //   - an open issue becomes a native GitHub "blocked by" link, which holds
-//     the issue while it is open and releases it the moment it closes (the
-//     live blocked read, then the blocked sweep taking the label off) —
-//     except the issue's own parent, which closes only after the issue itself
-//     does: that report gets the issue form of the blocked-on marker instead
-//     (hivecommons/hive#29166), which the blocked sweep ends once a pull
-//     request that belongs to the parent merges;
+//     the issue while it is open and releases it the moment it closes. An issue
+//     cannot block itself, its parent or its child;
 //   - an open pull request becomes a `<!-- hive:blocked-on pr=… -->` marker
 //     comment, which ReconcileBlockedIssues lifts once it merges or closes;
 //   - anything else records nothing: a closed target, or one that does not
@@ -97,13 +93,16 @@ const (
 	VerdictBlockerLinked VerdictBlockerOutcome = "linked"
 	// VerdictBlockerAlreadyLinked: the native link already existed.
 	VerdictBlockerAlreadyLinked VerdictBlockerOutcome = "already_linked"
-	// VerdictBlockerMarked: a blocked-on marker comment was posted — the pr=
-	// form for a pull request, the issue= form for the issue's own parent.
+	// VerdictBlockerMarked: a blocked-on marker comment was posted in pr=
+	// form for a pull request.
 	VerdictBlockerMarked VerdictBlockerOutcome = "marked"
 	// VerdictBlockerAlreadyMarked: the marker comment already existed.
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
 	// VerdictBlockerClosed: the blocker is already closed; nothing recorded.
 	VerdictBlockerClosed VerdictBlockerOutcome = "closed"
+	// VerdictBlockerRelatedIssue: the blocker is the issue itself, its parent
+	// or its child. No link or marker is written.
+	VerdictBlockerRelatedIssue VerdictBlockerOutcome = "related_issue"
 	// VerdictBlockerOwnFix: the named pull request closes the issue itself.
 	// That is work in progress, not a block: nothing is recorded, and a
 	// `blocked` label the hive put on for the report is taken off.
@@ -169,21 +168,12 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 		}
 		return VerdictBlockerMarked, nil
 	}
-	// The issue's own parent is the one open issue a native link can never
-	// release: the parent closes only after this issue does, and this issue is
-	// parked blocked. The marker the blocked sweep can end goes on instead
-	// (hivecommons/hive#29166).
-	if isParent, err := c.blockerIsOwnParent(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number); err != nil {
-		return "", fmt.Errorf("reading the parent of %s/%s#%d: %w", owner, repoName, number, err)
-	} else if isParent {
-		posted, err := c.postBlockedOnMarkerComment(ctx, owner+"/"+repoName, number, blockedOnIssueMarker(bOwner+"/"+bRepo, blocker.Number), verdictBlockerParentMarkerComment(bOwner+"/"+bRepo, blocker.Number))
-		if err != nil {
-			return "", err
-		}
-		if !posted {
-			return VerdictBlockerAlreadyMarked, nil
-		}
-		return VerdictBlockerMarked, nil
+	nothing, err := c.blocksNothing(ctx, blockedIssueTarget{repo: owner + "/" + repoName, number: number}, blockedOnRef{repo: bOwner + "/" + bRepo, number: blocker.Number, issue: true})
+	if err != nil {
+		return "", fmt.Errorf("checking the relationship of %s/%s#%d to %s: %w", owner, repoName, number, blocker.String(), err)
+	}
+	if nothing {
+		return VerdictBlockerRelatedIssue, nil
 	}
 	existing, err := c.fetchBlockedBy(ctx, owner, repoName, number)
 	if err != nil {
@@ -259,7 +249,7 @@ func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedI
 	owner, name := client.splitRepo(t.repo)
 	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
 	outcome, err := client.writeVerdictBlocker(ctx, owner, name, t.number, blocker)
-	if err != nil || outcome == VerdictBlockerClosed {
+	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerRelatedIssue {
 		logger.Info("blocked sweep: the blocker a worker named was not recorded; asking a person", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome), "error", err)
 		return false
 	}
@@ -278,13 +268,6 @@ const verdictBlockerCommentLead = "Hive: a contributor's agent reported this iss
 func verdictBlockerMarkerComment(prRepo string, pr int) string {
 	return BlockedOnMarker(prRepo, pr) + "\n" +
 		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, an open pull request. The `%s` label is lifted when it merges or closes.", prRepo, pr, BlockedLabel)
-}
-
-// verdictBlockerParentMarkerComment is the comment that carries the blocked-on
-// marker for the issue's own parent a blocked verdict named.
-func verdictBlockerParentMarkerComment(parentRepo string, parent int) string {
-	return blockedOnIssueMarker(parentRepo, parent) + "\n" +
-		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, this issue's own parent. The `%s` label is lifted when a pull request that belongs to the parent merges, or the parent closes.", parentRepo, parent, BlockedLabel)
 }
 
 // postBlockedOnPRMarker posts comment, which must carry BlockedOnMarker(prRepo,
