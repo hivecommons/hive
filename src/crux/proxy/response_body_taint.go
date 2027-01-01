@@ -153,9 +153,9 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 		if len(parts) == 1 {
 			return true
 		}
-		return isPathRef(parts[1:]) && parts[len(parts)-1] != "summary"
+		return isPathRef(parts[1:])
 	case "statuses":
-		return isPathRef(parts[1:]) && parts[len(parts)-1] != "summary"
+		return isPathRef(parts[1:])
 	case "comments":
 		switch len(parts) {
 		case 1:

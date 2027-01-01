@@ -38,6 +38,13 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		"/repos/o/r/commits/feature/response-taint/status",
 		"/repos/o/r/statuses/main",
 		"/repos/o/r/statuses/feature/response-taint",
+		// A ref can itself be named "summary" (a branch or tag an
+		// attacker pushes); such reads carry the same authored text and
+		// must stay observed.
+		"/repos/o/r/commits/summary",
+		"/repos/o/r/commits/feature/summary",
+		"/repos/o/r/statuses/summary",
+		"/repos/o/r/statuses/feature/summary",
 		// Single review read: carries the review body text (#29307).
 		"/repos/o/r/pulls/7/reviews/9",
 		// Collection, search and release reads (#29347).
@@ -88,11 +95,9 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		{"GET", "/repos/o/r/releases/123/assets"},
 		{"GET", "/repos/o/r/releases/tags/v1.0.0/assets"},
 		{"GET", "/repos/o/r/discussions/7/reactions"},
-		{"GET", "/repos/o/r/commits/deadbeef/status/summary"},
 		{"GET", "/repos/o/r/commits//status"},
 		{"GET", "/repos/o/r/statuses"},
 		{"GET", "/repos/o/r/statuses/"},
-		{"GET", "/repos/o/r/statuses/deadbeef/summary"},
 		{"GET", "/search/labels?q=bug"},
 		// GraphQL has its own class (isUntrustedBodyGraphQLRead); the REST
 		// class stays REST GET only.
