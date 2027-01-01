@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
@@ -169,4 +170,35 @@ func stageTrackerWorkflows(cfg *config.Config, lookup workflowProfileLookup, qua
 		out.Repos[repo] = block
 	}
 	return out
+}
+
+var stageTrackerDefaultLineage = sync.OnceValue(func() *workflowmodel.Lineage {
+	return hivedefault.Model().Metadata.Lineage
+})
+
+// stageTrackerApplyForgeWarnings checks each repository once per snapshot.
+func stageTrackerApplyForgeWarnings(items []StageTrackerItem, cfg *config.Config, lookup workflowProfileLookup) {
+	if cfg == nil {
+		return
+	}
+	defaultLineage := stageTrackerDefaultLineage()
+	warnings := make(map[string][]string)
+	for i := range items {
+		item := &items[i]
+		repo := item.Repo
+		if lines, checked := warnings[repo]; checked {
+			item.ForgeWarnings = lines
+			continue
+		}
+		lineage := defaultLineage
+		if binding, bound := cfg.WorkflowBindingFor(repo); bound && lookup != nil {
+			if boundProfile, err := lookup(binding.Name, binding.Version); err == nil && boundProfile != nil {
+				lineage = boundProfile.Lineage
+			}
+		}
+		for _, warning := range workflowAssumptionWarnings(cfg, repo, lineage) {
+			item.ForgeWarnings = append(item.ForgeWarnings, warning.Detail)
+		}
+		warnings[repo] = item.ForgeWarnings
+	}
 }

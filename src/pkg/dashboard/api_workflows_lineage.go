@@ -61,12 +61,20 @@ func workflowLineageWarnings(cfg *config.Config, repo string, m *workflowmodel.M
 			Detail:   "source and assumptions not recorded",
 		})
 	}
+	return workflowAssumptionWarnings(cfg, repo, m.Metadata.Lineage)
+}
+
+func workflowAssumptionWarnings(cfg *config.Config, repo string, lineage *workflowmodel.Lineage) []workflowmodel.Diagnostic {
+	out := []workflowmodel.Diagnostic{}
+	if lineage == nil {
+		return out
+	}
 	kind := forge.Kind(cfg.ForgeKindForRepo(repo))
 	whose := "this repository's forge"
 	if strings.TrimSpace(repo) == "" {
 		whose = "this hive's forge"
 	}
-	for _, a := range m.Metadata.Lineage.Assumptions {
+	for _, a := range lineage.Assumptions {
 		if forge.ReportsFact(kind, forge.Fact(a.Fact)) {
 			continue
 		}
