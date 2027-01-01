@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/crux"
@@ -413,8 +415,9 @@ func (p *GitHubProxy) inspectGitHubWriteEgress(agentName string, req *http.Reque
 	}
 	// Bodies hive relays are scrubbed with logscrub; bodies an agent writes
 	// through the proxy are not, so a real token pasted into a comment would be
-	// published (#19445). Deny on a secret shape, naming only the category.
-	if category, found := logscrub.FindSecret(text); found {
+	// published (#19445, #29244). Deny on any credential shape logscrub masks,
+	// naming only the category.
+	if category, found := findGitHubWriteCredentialShape(text, req.URL.Path); found {
 		p.logger.Warn("credential shape in GitHub write body - denying", "agent", agentName, "source", source, "category", category)
 		return "credential shape in write body: " + category, DenyReasonCredentialShape, true, true
 	}
@@ -495,6 +498,110 @@ func githubWriteBodyMayLeak(method, path string) bool {
 		strings.Contains(path, "/comments") ||
 		strings.Contains(path, "/reviews") ||
 		strings.Contains(path, "/git/")
+}
+
+// isGitCodeObjectRESTPath reports whether path targets a code- or ref-bearing
+// Git Data REST endpoint (/repos/<owner>/<repo>/git/{blobs,trees,refs}).
+// Heuristic credential scanning is skipped there to avoid false positives on
+// source code, while published prose on /git/commits and /git/tags stays scanned.
+func isGitCodeObjectRESTPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/repos/")
+	if !ok {
+		return false
+	}
+	parts := strings.SplitN(rest, "/", 4)
+	if len(parts) < 4 || parts[2] != "git" {
+		return false
+	}
+	sub := parts[3]
+	return sub == "blobs" || strings.HasPrefix(sub, "blobs/") ||
+		sub == "trees" || strings.HasPrefix(sub, "trees/") ||
+		sub == "refs" || strings.HasPrefix(sub, "refs/")
+}
+
+// Named fixture patterns mirror the three heuristic shapes in
+// src/crux/logscrub/handler.go (apiKeyPattern, bearerTokenPattern,
+// basicAuthPattern). Tails are strictly bounded and checked against the full
+// credential character class at both ends so a real secret cannot be smuggled
+// behind a fixture prefix (e.g. sk-test-<realtoken>).
+const fixtureWordPattern = `test|fixture|example|placeholder|dummy|fake|sample|mock`
+
+var (
+	namedAPIKeyFixturePattern = regexp.MustCompile(`(?i)sk-(?:` + fixtureWordPattern + `)(?:-(?:key|token|secret|fixture|test)){0,2}(?:-[0-9]{1,4})?`)
+	namedBearerFixturePattern = regexp.MustCompile(`(?i)\bBearer\s+(?:(?:` + fixtureWordPattern + `)[-_]?token(?:[-_]?(?:1234567890|1234|[0-9]{1,4}))?|your[-_]?token[-_]?here)`)
+	namedBasicFixturePattern  = regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?basic\s+(?:dXNlcjpwYXNz|dXNlcjpwYXNzd29yZA==|dXNlcm5hbWU6cGFzc3dvcmQ=|Zm9vOmJhcg==)`)
+)
+
+func isAPIKeyBodyChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') ||
+		b == '.' || b == '_' || b == '-'
+}
+
+func isBearerTokenBodyChar(b byte) bool {
+	return isAPIKeyBodyChar(b) || b == '~' || b == '+' || b == '/' || b == '='
+}
+
+func isBasicAuthBodyChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') ||
+		b == '+' || b == '/' || b == '_' || b == '=' || b == '-'
+}
+
+func replaceBoundedMatches(s string, re *regexp.Regexp, replacement string, checkStart bool, isBodyChar func(byte) bool) string {
+	matches := re.FindAllStringIndex(s, -1)
+	if len(matches) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if checkStart && start > 0 && isBodyChar(s[start-1]) {
+			continue
+		}
+		if end < len(s) && isBodyChar(s[end]) {
+			continue
+		}
+		b.WriteString(s[last:start])
+		b.WriteString(replacement)
+		last = end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func stripNamedCredentialFixtures(text string) string {
+	s := replaceBoundedMatches(text, namedAPIKeyFixturePattern, "<fixture>", true, isAPIKeyBodyChar)
+	s = replaceBoundedMatches(s, namedBearerFixturePattern, "Bearer <fixture>", false, isBearerTokenBodyChar)
+	s = replaceBoundedMatches(s, namedBasicFixturePattern, "<fixture>", false, isBasicAuthBodyChar)
+	return s
+}
+
+// findGitHubWriteCredentialShape applies the two-tier credential-shape check
+// to an agent-written GitHub write body: exact shapes on every leak-capable
+// path, plus any heuristic shape logscrub masks on prose-bearing bodies
+// (issues, PRs, comments, reviews, GraphQL, git commits/tags) after exempting
+// bounded named test fixtures. logscrub.ScrubStringCounted already exempts
+// bearerPlaceholderPattern. When multiple heuristic categories match, the
+// alphabetically first category is returned.
+func findGitHubWriteCredentialShape(text, path string) (string, bool) {
+	if category, found := logscrub.FindSecret(text); found {
+		return category, true
+	}
+	if isGitCodeObjectRESTPath(path) {
+		return "", false
+	}
+	scanText := stripNamedCredentialFixtures(text)
+	_, counts := logscrub.ScrubStringCounted(scanText, logscrub.WithMarkers())
+	if len(counts) == 0 {
+		return "", false
+	}
+	cats := make([]string, 0, len(counts))
+	for cat := range counts {
+		cats = append(cats, cat)
+	}
+	slices.Sort(cats)
+	return cats[0], true
 }
 
 func isGitReceivePack(path string) bool {

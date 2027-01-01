@@ -1,0 +1,1 @@
+- Deny heuristic credential shapes (`api-key`, `bearer-token`, `basic-auth`) in agent-written GitHub prose bodies at the egress proxy while preserving placeholder and named fixture exemptions (#29244)
