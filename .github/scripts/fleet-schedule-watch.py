@@ -165,10 +165,17 @@ def marker_run(body):
 
 def render_report(watch, runs, failed_jobs, commented_run):
     """The tracking issue body: full state, safe to re-edit in place."""
+    # The Fix repository declaration routes the per-task push credential to
+    # the watched repository when a task session takes this issue
+    # (hivecommons/hive#29468): the fix belongs there, while the issue lives
+    # here because the watched repository may have issues disabled. Prose
+    # naming the target is not read, so the line must be explicit.
     lines = [
         f"Scheduled runs of [`{watch.name}`]"
         f"(https://github.com/{watch.repo}/blob/main/.github/workflows/"
         f"{watch.workflow}) in {watch.repo} are failing.",
+        "",
+        f"Fix repository: {watch.repo}",
         "",
         f"Why this run must not go unseen: {watch.why}.",
         "",
