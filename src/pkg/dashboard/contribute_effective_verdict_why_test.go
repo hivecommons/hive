@@ -27,7 +27,7 @@ func TestContributeOperationsEffectiveVerdictsShowWhy(t *testing.T) {
 		src.WriteString("\n")
 	}
 	script := `
-function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];});}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
 var effectiveVerdictLabels=[["good","Good"],["mixed","Mixed"],["poor","Poor"],["not_enough_data","Not enough data"]];
 var effectiveVerdictColumns={merged_prs:"merged PRs"};
 var mount={innerHTML:""};
