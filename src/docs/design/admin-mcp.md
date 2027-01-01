@@ -535,6 +535,13 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
   socket's first request only), and `forward_ms`, from it starting on the request to
   sending it upstream — a slow spell's seconds show up in one of the two logs' fields or in
   neither, which is what names the waiting part.
+  A forwarded record also carries `upstream_ms`, from sending the request upstream to the
+  answer's headers coming back, and the Go API's own `queue_ms` and `app_ms`, read from that
+  answer's `Server-Timing`, so one proxy record splits a request's time by itself.
+  The proxy keeps the 20 slowest requests of at least one second from the last 7 days in
+  `slowest-requests.json` beside its log, reloaded at start, and prints each one that enters
+  that list as a warn-level `slow request` line, which `log_read` on the `proxy` source with
+  `min_level` `warn` returns (`src/proxy/slow_requests.js`, hivecommons/hive#28839).
 - **Auth outcome.** `auth` is `public` (a route that needs no sign-in), `ok` (admitted on a
   route that needs it), `failed` (credentials presented and refused) or `none` (no
   credentials on a route that needs them). The auth proxy's own records use the same

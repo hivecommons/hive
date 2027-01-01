@@ -5,8 +5,9 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { installOutputLog } from './output_log.js';
+import { installOutputLog, outputDir } from './output_log.js';
 import { createRequestLogger, logLevelled } from './request_log.js';
+import { createSlowRequestRecorder, parseServerTiming, SLOW_REQUESTS_FILE } from './slow_requests.js';
 
 // Keep everything this proxy prints as the "proxy" log source (#11944); it
 // still goes to the container's stdout/stderr unchanged.
@@ -699,7 +700,12 @@ app.disable('x-powered-by');
 // sessions, gateway refusals and proxy error paths that never reach the Go
 // request log behind it (#26032). First in the chain so nothing the proxy
 // answers itself escapes it.
-const requestLog = createRequestLogger();
+// The slowest requests, with where each one waited, kept next to the proxy
+// log so the next slow spell is on record unattended (hivecommons/hive#28839).
+const slowRequests = createSlowRequestRecorder({
+  file: path.join(outputDir(process.env), SLOW_REQUESTS_FILE),
+});
+const requestLog = createRequestLogger({ onRecord: (rec) => slowRequests.observe(rec) });
 app.use(requestLog.middleware);
 
 function parseSnapshotFrameAncestors(raw) {
@@ -1149,6 +1155,13 @@ const apiProxy = createProxyMiddleware({
       } else {
         proxyReq.removeHeader('X-Hive-Internal');
       }
+    },
+    // hivecommons/hive#28839: when the Go API's answer headers arrive, note
+    // the time and its own queue;dur/app;dur, so the request record splits
+    // the wait between this proxy, the hop and the hive.
+    proxyRes(proxyRes, req) {
+      req.hiveUpstreamAt = Date.now();
+      req.hiveUpstreamTiming = parseServerTiming(proxyRes.headers['server-timing']);
     },
     error(err, req, res) {
       logLevelled('error', `[proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
