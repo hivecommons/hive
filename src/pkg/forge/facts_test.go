@@ -1,6 +1,9 @@
 package forge
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // TestAdapterFacts pins what each adapter reports (hivecommons/hive#28760):
 // the answer to "does this forge offer this fact?" comes from the adapters
@@ -21,6 +24,13 @@ func TestAdapterFacts(t *testing.T) {
 		{KindGitHub, FactMergeBlockReason, true},
 		{KindGitLab, FactMergeBlockReason, false},
 		{KindGitea, FactRequiredChecks, false},
+		// Every adapter's merge path accepts all three neutral merge
+		// strategies (hivecommons/hive#28729), so a stream may declare
+		// any of them on any forge.
+		{KindGitHub, FactMergeStrategyMerge, true},
+		{KindGitLab, FactMergeStrategySquash, true},
+		{KindGitea, FactMergeStrategyRebase, true},
+		{KindForgejo, FactMergeStrategyMerge, true},
 		// The empty kind defaults to GitHub, the same default NewForge takes.
 		{Kind(""), FactApprovalsByRole, true},
 		// An unknown kind reports nothing.
@@ -39,9 +49,12 @@ func TestAdapterFacts(t *testing.T) {
 		}
 	}
 	// Facts returns a copy a caller cannot mutate the adapter through.
+	// Gitea reports the label approval fact plus every merge strategy
+	// (gitea_forge.go).
 	f := Facts(KindGitea)
-	if len(f) != 1 || f[0] != FactApprovalsByLabel {
-		t.Fatalf("Facts(gitea) = %v", f)
+	want := append([]Fact{FactApprovalsByLabel}, mergeStrategyFacts...)
+	if !slices.Equal(f, want) {
+		t.Fatalf("Facts(gitea) = %v, want %v", f, want)
 	}
 	f[0] = FactApprovalsByRole
 	if Facts(KindGitea)[0] != FactApprovalsByLabel {
