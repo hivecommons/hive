@@ -11,7 +11,7 @@ scope:
   lanes: []
 ---
 
-Do not hand-edit `src/docs` file:line citations (including `src/docs/api-reference.md` and `src/docs/api-reference/*.md`).
+Do not hand-edit `src/docs` file:line citations.
 
 When CI's citation guard reports drift, run `python3 src/scripts/check-docs-citations.py --fix` first. The API reference pages cite files without line numbers, so `check-api-reference-citations.sh` has nothing to re-anchor: fix a DRIFT, LINENO or LONGROW report by hand. It re-anchors other `.go` citations by their backticked Go declaration anchor. When a citation has a single anchor with no top-level declaration, it also places a struct field that exactly one line declares, or a qualified name or call such as `r.fleet.Restart(ctx, name)` that exactly one line contains outside a comment. It also places a bare name that exactly one line calls outside a comment, or — when several lines call it — the only call within ten lines of the cited range, which is what re-anchors call-site citations against a pinned external module's port drift (#28430). Fall back to a manual edit only for citations it still reports as `DRIFT` / `UNRESOLVED`, and run it only when CI tells you citations drifted.
 
