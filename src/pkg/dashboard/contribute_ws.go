@@ -7035,7 +7035,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// tooling failure is the contributor's to fix; a reasonless
 				// or nothing-checkable report is refused, not blamed.
 				blockedWithoutReason = isBlockedVerdictReasonless(verdictReason)
-				blockedNothingCheckable = strings.TrimSpace(msg.PRURL) == "" && isBlockedVerdictNothingCheckable(verdictReason)
+				blockedNothingCheckable = strings.TrimSpace(msg.PRURL) == "" && !isBlockedVerdictToolingFailure(verdictReason) && isBlockedVerdictNothingCheckable(verdictReason)
 				verdict = downgraded
 				if completedTask != nil {
 					go h.releaseToolingBlockedIssue(completedTask, s.contributor.profile.GitHubUsername, verdictReason)

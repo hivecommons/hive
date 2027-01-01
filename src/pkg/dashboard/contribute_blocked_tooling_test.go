@@ -399,6 +399,13 @@ func TestBlockedVerdictNothingCheckable_Classifier(t *testing.T) {
 		"CI is red on the base branch",
 		"please re-run the failed CI jobs",
 		"waiting on an external vendor to renew the certificate",
+		// A hive-step ask names a step the hive's blocked sweep takes itself
+		// (hivecommons/hive#27719): checkable, so not refused — the JS copy's
+		// isHiveStepBlockedReason, here as blocker.HiveStepFor. Without the
+		// check, "please update the branch with its base" matches no
+		// checkable regex and the hub would refuse a report the relay kept.
+		"please update the branch with its base",
+		"<!-- hive:request step=redispatch -->",
 	}
 	for _, reason := range named {
 		if isBlockedVerdictNothingCheckable(reason) {
@@ -417,6 +424,17 @@ func TestBlockedVerdictNothingCheckable_Classifier(t *testing.T) {
 	}
 	if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, toolingBlockedReason, ""); !ok || v != completionVerdictIdle {
 		t.Errorf("blocked + tooling-failure reason must demote on the tooling ground, got (%q, %v)", v, ok)
+	}
+	// A tooling reason whose vocabulary matches NO checkable regex ("HTTP
+	// 403") is still the tooling ground, never the nothing-checkable one: the
+	// release marker and comment must not mislabel a push refusal as a report
+	// that named nothing (the relay's detectHiveVerdicts guards
+	// nothingCheckable with !toolingFailure the same way).
+	if got := blockedReleaseMarker("HTTP 403"); got != toolingBlockedReleaseMarker {
+		t.Errorf("marker for a tooling reason that matches no checkable regex = %q, want the tooling marker", got)
+	}
+	if body := toolingBlockedReleaseComment("mrbobbytables", "HTTP 403"); !strings.HasPrefix(body, toolingBlockedReleaseMarker) || !strings.Contains(body, "contributor's own tooling") {
+		t.Errorf("release comment for a tooling reason that matches no checkable regex must keep the tooling wording, got %q", body)
 	}
 	// A report that carries a pull request beside it names that pull request
 	// (hivecommons/hive#27874, #27909): the refusal does not fire, and the

@@ -15723,7 +15723,12 @@ const BLOCKED_CHECKABLE_CI_RE = /\b(?:ci|checks?|workflows?|jobs?|builds?|pipeli
 // isNothingCheckableBlockedReason says whether a blocked verdict's reason
 // names nothing the hive can check (see BLOCKED_CHECKABLE_* above). A blocked
 // verdict about the contributor's own tooling or environment is classified
-// before this and never reaches it.
+// before this and never reaches it. An empty reason returns true here, but it
+// never decides anything on its own: the hub's synced Go copy
+// (isBlockedVerdictNothingCheckable) leaves empty to the reasonless ground,
+// which is checked first and carries its own marker (kind=no-reason) and
+// release note — both book the completion idle with the label released, so
+// only the release marker differs.
 function isNothingCheckableBlockedReason(reason) {
   reason = String(reason || '').trim();
   if (!reason) return true;
@@ -18053,10 +18058,12 @@ function markIssueBlocked(task, reason, prBesideReport) {
   // hivecommons/hive#29179, rule 3: a blocked report that names nothing the
   // hive can check is refused. No label, no marker: the issue stays workable
   // and the hub re-offers it on the short cooldown, exactly as for a
-  // tooling failure. Two exceptions: the agent may have marked the wait
-  // itself (#26504) with an outside-event marker on its own comment — that
-  // marker names the event, so the report stands and the label goes on as
-  // before — and the report may stand beside a pull request
+  // tooling failure. Two exceptions: the issue may already carry the
+  // outside-event marker (#26504; the prompt asks the agent to leave it on
+  // its own comment, and the best-effort read below is of ANY comment on
+  // the issue, so whoever left the marker, it names the event) — the report
+  // stands and the label goes on as before — and the report may stand
+  // beside a pull request
   // (prBesideReport, hivecommons/hive#27874/#27909): that pull request is
   // itself something the hive can check, so the report stands. The comment
   // read is best-effort; a failed read cannot verify a marker, and a reason
@@ -18068,7 +18075,7 @@ function markIssueBlocked(task, reason, prBesideReport) {
       console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing the hive can check (${String(reason).trim().slice(0, 160) || '(no reason)'}) — report refused, no label and no marker; the issue stays workable and is re-offered. A blocked report must name what it waits on: an issue or pull request, a person's action, an outside event or a date (hivecommons/hive#29179)`);
       return;
     }
-    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing checkable in its reason, but the agent's own comment carries the outside-event marker — keeping that marker (hivecommons/hive#26504)`);
+    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing checkable in its reason, but a comment on the issue carries the outside-event marker — keeping that marker (hivecommons/hive#26504)`);
   }
   // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
   markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',

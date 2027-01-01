@@ -23379,6 +23379,10 @@ test('#29179 isNothingCheckableBlockedReason separates a bare giving-up from a n
       'please re-run the failed CI jobs',
       'the upstream library has not released the API this needs',
       'waiting on an external vendor to renew the certificate',
+      // A hive-step ask is checkable (#27719): the blocked sweep takes the
+      // step itself, so the report is kept — the Go copy reads it through
+      // blocker.HiveStepFor.
+      'please update the branch with its base',
     ]) assert.ok(!relay.isNothingCheckableBlockedReason(r), `names something: ${JSON.stringify(r)}`);
     // A tooling failure is classified before this and never reaches it.
     assert.ok(!relay.isNothingCheckableBlockedReason(TOOLING_BLOCKED_REASON),

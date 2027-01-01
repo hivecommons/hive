@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/hivecommons/hive/pkg/blocker"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -135,9 +136,15 @@ func isBlockedVerdictReasonless(reason string) bool {
 // with an owner-action marker nothing can lift; the hub lifts it here, as it
 // does for a tooling failure. Every pattern below names something CHECKABLE;
 // a reason matching none of them is the refusal set ("cannot proceed", "too
-// complex", a bare giving-up). Keep in sync with
-// isNothingCheckableBlockedReason in bin/contributor-relay.js, which refuses
-// the report at the relay before any label is written.
+// complex", a bare giving-up). The hive-step ask is the one check that is not
+// a regex: blocker.HiveStepFor (src/pkg/blocker/step_request.go) is the Go
+// copy of the relay's isHiveStepBlockedReason, and a reason asking for one of
+// the hive's own automatic steps names something the hive can check (and do).
+// Keep in sync with isNothingCheckableBlockedReason in
+// bin/contributor-relay.js, which refuses the report at the relay before any
+// label is written. A tooling-failure reason is never refused on this ground:
+// the callers below classify it first (isBlockedVerdictToolingFailure), the
+// same guard the relay's detectHiveVerdicts has.
 var (
 	blockedCheckableItemRE    = regexp.MustCompile(`(?i)\b[\w.-]+/[\w.-]+#\d+|(?:^|[\s(])#\d+|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b`)
 	blockedCheckablePersonRE  = regexp.MustCompile(`(?i)\b(?:persons?|people|humans?|owners?|maintainers?|admins?(?:istrators?)?|operators?)\b`)
@@ -156,6 +163,14 @@ var (
 func isBlockedVerdictNothingCheckable(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
+		return false
+	}
+	// A reason that asks for one of the hive's own automatic steps (a re-run,
+	// a rebase, "update the branch with its base", a `hive:request step=`
+	// marker) names a step the blocked sweep takes itself
+	// (hivecommons/hive#27719): checkable, so not refused. The relay's
+	// isHiveStepBlockedReason is the JS copy of this check.
+	if _, ok := blocker.HiveStepFor(reason); ok {
 		return false
 	}
 	for _, re := range []*regexp.Regexp{
@@ -192,12 +207,17 @@ func reclassifyToolingBlockedVerdict(verdict, reason, reportedPR string) (string
 	return verdict, false
 }
 
-// blockedReleaseMarker is the release comment's marker for reason.
+// blockedReleaseMarker is the release comment's marker for reason. A
+// tooling-failure reason keeps the tooling marker even when its vocabulary
+// matches no checkable regex ("HTTP 403"): the tooling ground is checked
+// first, so a push refusal is never mislabelled as a report that named
+// nothing (the relay's detectHiveVerdicts guards nothingCheckable the same
+// way).
 func blockedReleaseMarker(reason string) string {
 	if isBlockedVerdictReasonless(reason) {
 		return reasonlessBlockedReleaseMarker
 	}
-	if isBlockedVerdictNothingCheckable(reason) {
+	if !isBlockedVerdictToolingFailure(reason) && isBlockedVerdictNothingCheckable(reason) {
 		return nothingCheckableBlockedReleaseMarker
 	}
 	return toolingBlockedReleaseMarker
@@ -215,7 +235,10 @@ func toolingBlockedReleaseComment(reporter, reason string) string {
 		return fmt.Sprintf("%s\nHive: %s reported this issue blocked but gave no reason, so nothing names what it would wait on. The `%s` label it applied has been removed and the issue stays actionable for other contributors.",
 			reasonlessBlockedReleaseMarker, who, blockedWorkflowLabel)
 	}
-	if isBlockedVerdictNothingCheckable(reason) {
+	// The tooling ground is checked first (see blockedReleaseMarker): a
+	// tooling reason whose vocabulary matches no checkable regex keeps the
+	// tooling comment and its credential-problem signal.
+	if !isBlockedVerdictToolingFailure(reason) && isBlockedVerdictNothingCheckable(reason) {
 		return fmt.Sprintf("%s\nHive: %s reported this issue blocked, but the reason names nothing the hive can check — no issue or pull request, person's action, outside event or date — so the report is refused. The `%s` label it applied has been removed and the issue stays actionable for other contributors. Reported reason: %s",
 			nothingCheckableBlockedReleaseMarker, who, blockedWorkflowLabel, sanitizeReportedReason(reason))
 	}
