@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.531.0)
+
+### Added
+
+- The public `/contribute` join funnel is checked every six hours from outside the hub: when the landing page is unreachable, lists no hives, or a listed hive stops answering, a scheduled canary opens or updates an issue labelled `contribute-canary` with the failing check and its output — including when the run is cancelled by its own timeout — so a join-funnel outage surfaces as an issue instead of a silent red run ([#29135](https://github.com/hivecommons/hive/pull/29135), spec in [#29125](https://github.com/hivecommons/hive/issues/29125)).
+
 ## 2027-01-01 (v6.530.6)
 
 ### Security
