@@ -75,7 +75,11 @@ const (
 // netip.Addr.IsPrivate does not report it) nor routable on the public
 // internet; several managed Kubernetes platforms number pod and service
 // networks out of it, which is exactly the estate this guard protects.
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour   = netip.MustParsePrefix("2002::/16")
+)
 
 // Additional non-globally-routable prefixes that netip.Addr predicates do not
 // classify as private or unspecified: RFC 1122 "this network" (0.0.0.0/8),
@@ -114,8 +118,24 @@ func plainForwardDenyReasonAddr(addr netip.Addr) string {
 	// An IPv4-mapped IPv6 address (::ffff:127.0.0.1) is the same host as its
 	// IPv4 form; unmap so one rule covers both spellings.
 	addr = addr.Unmap()
+	if !addr.IsValid() {
+		return plainForwardReasonUnspecified
+	}
+	if addr.Is6() {
+		b := addr.As16()
+		switch {
+		case nat64Prefix.Contains(addr):
+			if reason := plainForwardDenyReasonAddr(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})); reason != "" {
+				return reason
+			}
+		case sixToFour.Contains(addr):
+			if reason := plainForwardDenyReasonAddr(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})); reason != "" {
+				return reason
+			}
+		}
+	}
 	switch {
-	case !addr.IsValid(), addr.IsUnspecified(), thisNetworkPrefix.Contains(addr):
+	case addr.IsUnspecified(), thisNetworkPrefix.Contains(addr):
 		return plainForwardReasonUnspecified
 	case addr.IsLoopback():
 		return plainForwardReasonLoopback
