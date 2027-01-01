@@ -1417,13 +1417,16 @@ func TestIsBenignMessageForwardMergeGuard(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#15313: the kick-undeliverable WARN that says it is not
-// self-reporting must not be filed as a repeated runtime defect, while the
-// post-restart kick_failed_repeatedly report and the WARNs that do report
-// stay reportable.
+// hivecommons/hive#15313 & #29339: the pre-restart kick-undeliverable and
+// visibility-only busy-condition WARNs must not be filed as repeated runtime
+// defects, while the post-restart kick_failed_repeatedly report and the WARNs
+// that do report stay reportable.
 func TestIsBenignMessageKickUndeliverableBeforeRestart(t *testing.T) {
 	if !IsBenignMessage("kick undeliverable; busy-no-activity restart not yet attempted, not self-reporting") {
 		t.Error("pre-restart kick-undeliverable warning not benign")
+	}
+	if !IsBenignMessage("agent busy with no deliverable kick visibility condition") {
+		t.Error("visibility-only busy-condition warning not benign")
 	}
 	for _, m := range []string{
 		"kick undeliverable 4 times in a row after busy-no-activity restart did not recover the session (CLI did not reach input prompt; restarted 1m0s ago at 2026-10-29T05:00:00Z, 1 restart(s) this episode)",
