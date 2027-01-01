@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.5)
+
+### Fixed
+
+- Keep the visibility-only `agent busy with no deliverable kick visibility condition` warning out of `unclassified_error_repeated` fleet self-reports so pre-restart busy-no-activity episodes across agents do not file duplicate unclassified issues while post-restart failures continue to report under `kick_failed_repeatedly` ([#29339](https://github.com/hivecommons/hive/issues/29339)).
+
 ## 2027-01-01 (v6.529.4)
 
 ### Fixed
