@@ -1118,6 +1118,17 @@ func IsBenignMessage(msg string) bool {
 	if strings.TrimSpace(m) == "sentinel alert" {
 		return true
 	}
+	// The visibility-only busy condition WARN (src/crux/agent/busy_visibility.go
+	// refreshBusyVisibilityLocked) surfaces busy-no-activity / busy-over-ceiling
+	// to local logs and the dashboard before busyNoActivityStall restarts the
+	// pane (decision B on hivecommons/hive#12787, sibling of #15313). Because
+	// the feed keys on the message alone, multiple agents entering the
+	// condition within 10 minutes crossed the unclassified repeat threshold
+	// (hivecommons/hive#29339). Kicks that keep failing after the restart are
+	// reported under kick_failed_repeatedly instead.
+	if strings.TrimSpace(m) == "agent busy with no deliverable kick visibility condition" {
+		return true
+	}
 	// The GitHub proxy refusing a request its mode, write-surface or
 	// issue-shape policy forbids (recordViolation, crux/proxy) is sandbox
 	// enforcement working as designed: the agent gets a denial body, the
