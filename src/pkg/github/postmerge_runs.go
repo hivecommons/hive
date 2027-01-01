@@ -12,16 +12,25 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/hivecommons/hive/pkg/workflowmodel/githubactions"
+	"github.com/hivecommons/hive/pkg/workflowmodel/tekton"
 )
 
-// GitHub Actions post-merge run observer (hivecommons/hive#18645).
+// Post-merge run observer (hivecommons/hive#18645, #28725).
 //
-// ObservePostMergeRuns reads the default branch's first-parent history
-// and the runs of every GitHub Actions workflow the model binds into a
-// post-merge column, then resolves each merged PR's pipeline.status
-// through githubactions.ObservePostMerge (range attribution, #18356). The
+// ObservePostMergeRuns reads the default branch's first-parent history,
+// the runs of every GitHub Actions workflow the model binds into a
+// post-merge column and the PipelineRuns of every Tekton pipeline that
+// carries a tektonRuns block, then resolves each merged PR's
+// pipeline.status through the range attribution core (#18356): the GitHub
+// Actions half through githubactions.ObservePostMerge, the Tekton half
+// through tekton.Observe — its first caller — and both through the same
+// forge-neutral column walk (workflowmodel.ResolvePostMergeStatus). The
 // read is bounded; a merge commit older than the history window is
 // reported unknown with its reason, never guessed.
+
+// tektonLister builds the Lister a TektonObserve config asks for; a var
+// so tests can stub the cluster read.
+var tektonLister = tekton.NewLister
 
 const (
 	// postMergeHistoryPages bounds the default-branch commit listing
@@ -56,8 +65,9 @@ func ObservePostMergeRuns(ctx context.Context, client *gh.Client, req PostMergeR
 		return nil, errors.New("ObservePostMergeRuns: owner, repo and default branch are required")
 	}
 	cols := githubactions.PostMergeColumns(req.Model)
+	tektonCols := tekton.PostMergeColumns(req.Model)
 	in := githubactions.PostMergeInput{Model: req.Model, DefaultBranch: req.DefaultBranch, EnabledAt: req.EnabledAt, PRs: req.PRs}
-	if len(cols) > 0 {
+	if len(cols) > 0 || len(tektonCols) > 0 {
 		history, err := firstParentHistory(ctx, client, req.Owner, req.Repo, req.DefaultBranch)
 		if err != nil {
 			return nil, err
@@ -79,8 +89,84 @@ func ObservePostMergeRuns(ctx context.Context, client *gh.Client, req PostMergeR
 		}
 	}
 	out := make(map[int]*stageengine.PostMergeFacts, len(req.PRs))
+	if len(tektonCols) == 0 {
+		for n, st := range githubactions.ObservePostMerge(in) {
+			out[n] = &stageengine.PostMergeFacts{Status: st.Status, Column: st.Column, Reason: st.Reason}
+		}
+		return out, nil
+	}
+	return observePostMergeWithTekton(ctx, req, in, tektonCols, out)
+}
+
+// observePostMergeWithTekton combines the GitHub Actions observer's
+// verdicts with the Tekton observer's over the model's whole post-merge
+// chain (hivecommons/hive#28725). Each Tekton pipeline's PipelineRuns are
+// listed once and attributed into every post-merge state that binds it —
+// or, when its tektonRuns block names one column, only into that state.
+// A column two systems or pipelines report on takes the better-evidenced
+// verdict (workflowmodel.MergePostMergeColumnVerdicts). A Tekton read
+// that fails fails the whole observation, exactly like a GitHub Actions
+// one: pipeline.status stays unknown rather than being derived from half
+// the declared evidence.
+func observePostMergeWithTekton(ctx context.Context, req PostMergeRequest, in githubactions.PostMergeInput, tektonCols []tekton.PostMergeColumn, out map[int]*stageengine.PostMergeFacts) (map[int]*stageengine.PostMergeFacts, error) {
+	// runsByPipeline holds each pipeline's observed runs, oldest first.
+	runsByPipeline := map[string][]tekton.ObservedRun{}
+	for _, c := range tektonCols {
+		for _, p := range c.Pipelines {
+			if _, seen := runsByPipeline[p.ID]; seen {
+				continue
+			}
+			runs, err := tekton.Observe(ctx, tektonLister(*p.TektonRuns), *p.TektonRuns)
+			if err != nil {
+				return nil, err
+			}
+			runsByPipeline[p.ID] = runs
+		}
+	}
+	// tek holds the Tekton verdicts per PR and state column.
+	tek := map[int]map[string]workflowmodel.PostMergeColumnVerdict{}
+	for _, c := range tektonCols {
+		for _, p := range c.Pipelines {
+			// A tektonRuns column names the one state the runs report
+			// into; empty means every state that binds the pipeline.
+			if p.TektonRuns.Column != "" && p.TektonRuns.Column != c.ID {
+				continue
+			}
+			for n, byCol := range tekton.Attribute(c.ID, runsByPipeline[p.ID], in.History, req.EnabledAt, req.PRs) {
+				a := byCol[c.ID]
+				v := workflowmodel.PostMergeColumnVerdict{Status: a.Status, Reason: a.Reason}
+				if a.Status == workflowmodel.AttributionFailed {
+					v.Reason = fmt.Sprintf("run %s failed", a.RunID)
+				}
+				if cur, ok := tek[n][c.ID]; ok {
+					v = workflowmodel.MergePostMergeColumnVerdicts(cur, v)
+				}
+				if tek[n] == nil {
+					tek[n] = map[string]workflowmodel.PostMergeColumnVerdict{}
+				}
+				tek[n][c.ID] = v
+			}
+		}
+	}
+
+	chain := workflowmodel.PostMergeStateIDs(req.Model)
 	for n, st := range githubactions.ObservePostMerge(in) {
-		out[n] = &stageengine.PostMergeFacts{Status: st.Status, Column: st.Column, Reason: st.Reason}
+		verdicts := make(map[string]workflowmodel.PostMergeColumnVerdict, len(chain))
+		for _, cs := range st.Columns {
+			v := workflowmodel.PostMergeColumnVerdict{Status: cs.Status, Running: cs.Running, Reason: cs.Reason}
+			if cs.Status == workflowmodel.AttributionFailed {
+				v.Reason = fmt.Sprintf("run %s failed", cs.RunID)
+			}
+			verdicts[cs.Column] = v
+		}
+		for id, v := range tek[n] {
+			if cur, ok := verdicts[id]; ok {
+				v = workflowmodel.MergePostMergeColumnVerdicts(cur, v)
+			}
+			verdicts[id] = v
+		}
+		status, column, reason := workflowmodel.ResolvePostMergeStatus(chain, verdicts)
+		out[n] = &stageengine.PostMergeFacts{Status: status, Column: column, Reason: reason}
 	}
 	return out, nil
 }

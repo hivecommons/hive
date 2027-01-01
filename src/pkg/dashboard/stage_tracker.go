@@ -213,6 +213,12 @@ type StageTrackerMerged struct {
 	// merger's GitHub login; "" when not (yet) known. The SPA's merge
 	// toast reads it ("merged by 🐝 hive" / "merged by @login").
 	MergedBy string `json:"merged_by,omitempty"`
+	// PostMerge is the followed post-merge pipeline status of the merged
+	// pull request (stage_tracker_postmerge.go, hivecommons/hive#28725):
+	// what the bound workflows' post-merge runs say about it while the
+	// hive keeps looking. Absent when the repository's model declares no
+	// post-merge pipelines or the follow has not read it yet.
+	PostMerge *StageTrackerPostMerge `json:"post_merge,omitempty"`
 }
 
 // StageTrackerClosed is one recently closed, unmerged pull request.

@@ -255,6 +255,21 @@
     // only thing that marks those columns done — the final terminal
     // Done column included, which the terminal-active rule below would
     // otherwise light a second time.
+    // Pure: what an unobserved post-merge column's hover says
+    // (hivecommons/hive#28725, #28698). While the follow reads the merged
+    // pull request's post-merge pipelines, the hover names the followed
+    // pipeline.status and why it is not green; with no observation yet it
+    // says nothing reports the column. What the row says once the follow
+    // window passes is the board's half (#28657).
+    function stageTrackerPostMergeTip(item) {
+      const pm = item && item.post_merge;
+      if (pm) {
+        const status = String(pm.status || 'unknown').trim().toLowerCase();
+        const why = String(pm.reason || '').trim();
+        return ` — followed: pipeline.status is ${status}${why ? ` (${why})` : ''}`;
+      }
+      return ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)';
+    }
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -274,7 +289,7 @@
         const word = state !== 'active' ? c.label : (uncovered ? STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD : (st.short || st.label || c.label)) + (parked ? ' · ' + parked : '');
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
-          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)' : '');
+          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? stageTrackerPostMergeTip(item) : '');
         const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : '', unobserved ? 'ham-wf-unobserved' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);

@@ -156,6 +156,11 @@ type Server struct {
 	// first estimate (stage_tracker_merge_train.go).
 	mergeTrains mergeTrainMemory
 
+	// postMergeFollow remembers the followed post-merge pipeline status of
+	// merged pull requests between tracker builds
+	// (stage_tracker_postmerge.go, hivecommons/hive#28725).
+	postMergeFollow postMergeFollowRuntime
+
 	// chatGroundedInflight caps concurrent grounded chat turns
 	// (api_chat_grounded.go); created lazily by chatGroundedSlots.
 	chatGroundedOnce     sync.Once
