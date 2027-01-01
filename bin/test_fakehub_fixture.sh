@@ -80,7 +80,7 @@ if [ "$RIG_OK" = "1" ]; then
   if ! (cd "$WORK" && node -e "require('ws')" 2>/dev/null); then
     # Pinned to the version src/Dockerfile.fakehub (and the relay image)
     # ships, so the suite tests the ws the published image actually runs.
-    (cd "$WORK" && npm install --no-fund --no-audit ws@8.18.0 >/dev/null 2>&1)
+    (cd "$WORK" && npm install --no-fund --no-audit ws@8.23.4 >/dev/null 2>&1)
     export NODE_PATH="$WORK/node_modules${NODE_PATH:+:$NODE_PATH}"
   fi
   if ! (cd "$WORK" && node -e "require('ws')" 2>/dev/null); then

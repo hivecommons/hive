@@ -11,6 +11,45 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.3)
+
+### Fixed
+
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Kick failover no longer hands a healthy-but-occupied lane's kick work to standby clankers ([#29406](https://github.com/hivecommons/hive/issues/29406)): a delivered kick routes nothing to clankers, and neither does one whose lane is merely busy — a shared-pool busy bounce or a benign start race is expected backpressure retried next cycle, not a lane being down: parity, not preference.
+
+### Security
+
+- Updated the contributor relay and fake hub WebSocket dependency to `ws` 8.23.4, resolving seven high-severity denial-of-service and memory-disclosure advisories ([#29467](https://github.com/hivecommons/hive/issues/29467)).
+
+## 2027-01-01 (v6.537.2)
+
+### Fixed
+
+- While the hive boots or restarts, the dashboard now says "Hive is restarting. Reconnecting…" instead of the "Sign in with GitHub" banner, and checks again with a backoff of 2 s up to 30 s ([#29446](https://github.com/hivecommons/hive/issues/29446)). Until boot finishes, the allowlist a session is checked against has not loaded, so a valid session read as signed out and operators were asked to sign in again after every restart. The page now checks `/api/readyz` before it shows the sign-in prompt. The prompt appears only once the hive is up and the session really is signed out.
+
+## 2027-01-01 (v6.537.1)
+
+### Fixed
+
+- Hosted dashboards no longer stall for seconds every few minutes: the hub's auth-check, which runs in front of every hub-proxied dashboard request, used to read the hive's dashboard token with `kubectl` on the request once its 5-minute cache expired (one exec per concurrent request), and now answers with the last good token while a single background read refreshes it; the auth proxy also keeps the slowest requests with their proxy, hop, queue and handler times in `slowest-requests.json` and as warn-level `slow request` log lines ([#28839](https://github.com/hivecommons/hive/issues/28839)).
+
+## 2027-01-01 (v6.537.0)
+
+### Added
+
+- A workflow can declare release candidates, a third kind of work next to issues and pull requests for repositories where the release itself is the work (Bluefin's image): one record per image digest or tag the bundle names, holding the change requests it contains, with its own states, gates and board row; test results belong to the digest so a new digest starts again, a newer digest ends the candidate it replaces, and the hive promotes nothing by itself — a promotion always waits for a person, at every ACMM level ([#28730](https://github.com/hivecommons/hive/issues/28730)).
+
+## 2027-01-01 (v6.536.0)
+
+### Added
+
+- The hive can now propose standing rules from the owner's own repeated decisions: when one exact kind of item is decided the same way at least ten times over fourteen days, none taken back, the owner is offered "approve these from now on?" to accept, decline or later remove with one call (`GET /api/adjudicator/standing-rules` and its accept/decline/remove routes), gated by `hub.adjudicator_self_tuning` which starts at `observe` so nothing is proposed until the owner turns it on ([#28824](https://github.com/hivecommons/hive/issues/28824)).
+
+### Fixed
+
+- The arm64 PR image build on GitHub-hosted runners is green again: since the npm lockfiles landed ([#29423](https://github.com/hivecommons/hive/pull/29423)) the hive runtime image has 130 layers, past the classic overlay2 driver's 128-layer limit, so importing it failed with "max depth exceeded" on `ubuntu-24.04-arm` (still Docker 28 on overlay2). `docker.yml` now switches a GitHub-hosted runner that reports overlay2 to the containerd image store before Buildx starts, and puts the daemon config back if the switch fails. Self-hosted daemons are never touched. This is unrelated to standing rules; it is carried here only so this PR's arm64 lane can pass ([#28855](https://github.com/hivecommons/hive/pull/28855)).
+
 ## 2027-01-01 (v6.535.0)
 
 ### Added

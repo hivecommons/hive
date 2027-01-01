@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // The Activity monitor over admin MCP: stage_tracker_read reads the board the
@@ -646,6 +648,16 @@ func (itemDecisionOp) PreviewWithProvider(ctx context.Context, args map[string]a
 	}
 	if known && decision == "release-queue" && kind != "pr" {
 		return WritePreview{}, fmt.Errorf("release-queue releases a pull request to the fix queue; %s is an issue", target)
+	}
+	if known && kind == "pr" && (decision == "adopt" || decision == "adopt-now") {
+		// The board row's workflow fence (hivecommons/hive#28704): the
+		// endpoint re-reads the diff and refuses to adopt a head that edits
+		// a fenced file, so the preview must not promise the adoption. Only
+		// a row known fenced refuses here; the confirm re-run reads no
+		// board, so it never hits this check (#28705).
+		if fenced, _ := boolField(row.item, "adopt_fenced"); fenced {
+			return WritePreview{}, fmt.Errorf("the hive will refuse to adopt %s: the PR edits %s and the hive will not publish those edits on a branch of this repository; a maintainer pushes the fix to the PR's own branch and merges it, or closes it as superseded", target, stageengineprstage.FencedFileList)
+		}
 	}
 	body := map[string]any{"decision": decision, "comment": comment, "type": kind}
 	var effect string

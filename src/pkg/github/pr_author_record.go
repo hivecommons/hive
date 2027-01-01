@@ -104,9 +104,27 @@ type PRAuthor struct {
 	Meta  InvocationMeta
 	// Action is the audit action that decided.
 	Action string
+	// Source is the source= pair on pr_author_recorded; empty for older
+	// relay completion records and hive-created PR records.
+	Source string
 	// Refuted holds runs that reported the PR although it was opened before
 	// they started. The hive then knows only that they did not write it.
 	Refuted []InvocationMeta
+}
+
+// RelayPushed reports whether the trusted audit record identifies this PR as
+// a relay completion rather than a native hive agent PR or a declaration.
+func (p PRAuthor) RelayPushed() bool {
+	if !p.Known {
+		return false
+	}
+	switch p.Action {
+	case AuditActionPRAuthorRecorded:
+		return p.Source == PRAuthorSourceRelay
+	case AuditActionPRAttributionReconciled, auditActionRelayTaskCompleted:
+		return true
+	}
+	return false
 }
 
 // prAuthorLog is an incremental index over the audit log and its rotated
@@ -354,7 +372,9 @@ func (l *prAuthorLog) relayUser(login string) bool {
 func (l *prAuthorLog) author(repo string, number int, openedAt time.Time) PRAuthor {
 	events := l.eventsFor(repo, number)
 	var out PRAuthor
-	known := func(e prAuthorEvent) PRAuthor { return PRAuthor{Known: true, Meta: e.meta, Action: e.action} }
+	known := func(e prAuthorEvent) PRAuthor {
+		return PRAuthor{Known: true, Meta: e.meta, Action: e.action, Source: e.source}
+	}
 	for _, e := range events {
 		if e.action == AuditActionAgentPRCreated {
 			return known(e)
