@@ -243,8 +243,8 @@ func forgetRefusedVerdictBlocker(repo string, number int) {
 
 // recordRefusedVerdictBlocker writes the blocker a worker named on an issue
 // the sweep would otherwise ask a person about. The caller has asked the
-// write-back gate. False when the blocker is closed or could not be recorded:
-// a person is asked, as before.
+// write-back gate. The sweep asks a person when this returns false because
+// the blocker is closed, is the issue's own parent or child, or could not be recorded.
 func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedIssueTarget, blocker VerdictBlocker, logger *slog.Logger) bool {
 	owner, name := client.splitRepo(t.repo)
 	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
@@ -283,9 +283,8 @@ func (c *Client) postBlockedOnPRMarker(ctx context.Context, repo string, number 
 }
 
 // postBlockedOnMarkerComment posts comment, which must carry marker, on
-// repo#number unless a comment there already carries that marker. It is
-// postBlockedOnPRMarker for either marker form. Reports whether a comment was
-// posted.
+// repo#number unless a comment there already carries that marker.
+// Reports whether a comment was posted.
 func (c *Client) postBlockedOnMarkerComment(ctx context.Context, repo string, number int, marker, comment string) (bool, error) {
 	if !strings.Contains(comment, marker) {
 		return false, fmt.Errorf("blocked-on comment for %s#%d does not carry its marker", repo, number)

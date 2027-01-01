@@ -311,9 +311,9 @@ a `writeback.kinds.person_takeover_notice` override of its own, it follows
 other `supersession_notice` write still needs the opt-in label.
 
 `blocked_repair` replaces a marker-less `blocked` the hive applied with a
-`needs-human` ask, or — when the blocked verdict named an open issue or pull
-request the write-back gate refused to record as `gate_comment` (an issue a
-person filed, without the opt-in label) — records that blocker (a native
+`needs-human` ask, or — when the blocked verdict named an open blocker outside the issue's own
+parent/child relationship that the write-back gate refused to record as
+`gate_comment` (an issue a person filed, without the opt-in label) — records that blocker (a native
 "blocked by" link or one blocked-on marker comment) and asks nobody
 (see
 [`blocked`](labels-and-control-signals/reference.md#blocked)). It needs no
