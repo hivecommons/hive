@@ -981,19 +981,6 @@ func (h HubConfig) TaskMCPHistoryLimitOrDefault() int {
 	return DefaultTaskMCPHistoryLimit
 }
 
-// Adjudicator self-tuning modes (hivecommons/hive#28821), the values of
-// hub.adjudicator_self_tuning. They mirror adjudication's TuningOff,
-// TuningObserve and TuningOn; the dashboard hands the resolved mode to the
-// track record, which reads it with its own constants.
-const (
-	AdjudicatorTuningOff     = "off"
-	AdjudicatorTuningObserve = "observe"
-	AdjudicatorTuningOn      = "on"
-)
-
-// AdjudicatorTuningModes lists the accepted values of
-// hub.adjudicator_self_tuning, in order.
-var AdjudicatorTuningModes = []string{AdjudicatorTuningOff, AdjudicatorTuningObserve, AdjudicatorTuningOn}
 
 func (h HubConfig) TaskMCPKnowledgeLimitOrDefault() int {
 	if h.TaskMCPKnowledgeLimit > 0 {
@@ -1008,70 +995,6 @@ func (h HubConfig) TaskMCPDependenciesLimitOrDefault() int {
 	}
 	return DefaultTaskMCPDependenciesLimit
 }
-
-const ContributeSkipLabelsEnvVar = "HIVE_CONTRIBUTE_SKIP_LABELS"
-
-var defaultContributeSkipLabels = []string{
-	"blocked",
-	contributeAlreadyDoneLabelDefault,
-	"tracking",
-	"epic",
-	"discussion",
-	"question",
-	DefaultNeedsDecisionLabel,
-	LegacyNeedsDecisionLabel,
-	"needs-triage",
-}
-
-// DefaultContributeSkipLabels returns the default hive-wide "not contributor
-// work" label patterns. Callers receive a copy so tests and UI code cannot
-// mutate the process-wide defaults.
-func DefaultContributeSkipLabels() []string {
-	out := make([]string, len(defaultContributeSkipLabels))
-	copy(out, defaultContributeSkipLabels)
-	return out
-}
-
-func parseContributeSkipLabels(v string) []string {
-	parts := strings.Split(v, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if label := strings.TrimSpace(part); label != "" {
-			out = append(out, label)
-		}
-	}
-	return out
-}
-
-func normalizeContributeSkipLabels(labels []string, needsDecisionLabel string) []string {
-	if len(labels) == 0 {
-		labels = DefaultContributeSkipLabels()
-	}
-	out := make([]string, 0, len(labels)+1)
-	seen := map[string]struct{}{}
-	add := func(label string) {
-		label = strings.ToLower(strings.TrimSpace(label))
-		if label == "" {
-			return
-		}
-		if _, ok := seen[label]; ok {
-			return
-		}
-		seen[label] = struct{}{}
-		out = append(out, label)
-	}
-	for _, label := range labels {
-		add(label)
-	}
-	add(blockedWorkflowSkipLabel)
-	add(needsDecisionLabel)
-	return out
-}
-
-const (
-	blockedWorkflowSkipLabel  = "blocked"
-	defaultNeedsDecisionLabel = DefaultNeedsDecisionLabel
-)
 
 // ContributeNeedsDecisionLabelOrDefault resolves the label relays should apply
 // to issues that are waiting on a maintainer decision. An explicit empty string

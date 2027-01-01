@@ -896,7 +896,7 @@ Default contributor skip labels/patterns.
 
 **Release or override.** Remove label or config
 
-**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:1049`, where `DefaultContributeSkipLabels` appears)
+**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/contribute_skip_labels.go:30`, where `DefaultContributeSkipLabels` appears)
 
 #### Contributor allow/deny label filters
 

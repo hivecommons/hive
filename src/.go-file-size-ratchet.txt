@@ -38,7 +38,7 @@
 1055 pkg/config/dashboard_config.go
 1227 pkg/config/forge_config.go
 1577 pkg/config/governor_config.go
-1251 pkg/config/hub_config.go
+1190 pkg/config/hub_config.go
 865 pkg/config/load.go
 1193 pkg/config/meetings_config.go
 925 pkg/config/meetings_persona.go
@@ -58,7 +58,7 @@
 1011 pkg/dashboard/api_agent_control.go
 830 pkg/dashboard/api_agents.go
 1269 pkg/dashboard/api_ci_cost.go
-3754 pkg/dashboard/api_clanker_role_work.go
+3628 pkg/dashboard/api_clanker_role_work.go
 1384 pkg/dashboard/api_config_automerge.go
 1084 pkg/dashboard/api_config_review.go
 2903 pkg/dashboard/api_contribute.go

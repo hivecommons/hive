@@ -1,5 +1,5 @@
 methods +3
-root-files +1
+root-files +2
 your_turn_lane.go (#28821): the self-tuning pass tuneAdjudicator, run at the
 end of a board build, with its mode reader adjudicatorTuningMode and the
 stance lookup adjudicatorStance, reads Server state (the live lane config and
@@ -13,3 +13,11 @@ tuning additions pushed that file over the .go-file-size-ratchet.txt limit,
 so it stays a package-root split beside its own flow_your_turn_test.go — the
 same split-for-the-ratchet root pattern as hold_labels.go
 (hivecommons/hive#29248) rather than a subpackage move.
+clanker_role_work_reviewer_admission.go (#29460): the reviewer lane's
+admission block (reviewerLaneHeadClaimable, reviewerLaneVerdictRefusal and
+its func type and reasons table, reviewerLaneAdmission,
+reviewerLaneWithheldRow) moved verbatim out of api_clanker_role_work.go when
+this branch's tuning additions pushed that file over its .go-file-size-ratchet
+baseline, so it stays a package-root split beside its own
+clanker_role_work_reviewer_admission_test.go — the same split-for-the-ratchet
+root pattern as flow_your_turn.go above rather than a subpackage move.
