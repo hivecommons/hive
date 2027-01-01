@@ -396,5 +396,5 @@ If your Grafana sidecar only watches its own namespace, set the sidecar's
 `searchNamespace` to include `hive` (or `ALL`).
 
 `src/scripts/check-prometheusrule.sh` also checks that the dashboard is valid
-JSON and that every metric the dashboard or alerts query is one `/metrics`
-exports.
+JSON and that every `hive_*` metric the dashboard or alerts query is one
+`/metrics` exports.

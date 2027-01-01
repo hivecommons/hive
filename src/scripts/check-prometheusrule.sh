@@ -5,8 +5,9 @@
 # promtool reads plain Prometheus rule files, not the PrometheusRule CRD, so this
 # extracts spec.groups from the CRD, runs `promtool check rules` on it, then runs
 # the `promtool test rules` unit tests that force each alert to fire (#15438).
-# It then checks hive-metrics.json is valid JSON, has a datasource variable, and
-# only queries series pkg/dashboard exports (#15439).
+# It then checks that hive-metrics.json is valid JSON, has a datasource
+# variable, and that `hive_*` series used by the dashboard or alert rules are
+# exported by /metrics (#15439, #29440).
 #
 # Usage: src/scripts/check-prometheusrule.sh   (needs promtool, yq and python3 on PATH)
 set -euo pipefail
@@ -23,8 +24,8 @@ promtool check rules "$work/rules.yaml"
 cp "$dir/tests/prometheusrule_test.yaml" "$work/"
 (cd "$work" && promtool test rules prometheusrule_test.yaml)
 
-# Grafana dashboard and alert rules (#15439, #29440): every Hive metric they
-# query is one the dashboard package exports.
+# Grafana dashboard and alert rules (#15439, #29440): every `hive_*` metric
+# they query is one the dashboard package exports.
 python3 - "$dir/hive-metrics.json" "$root/src/pkg/dashboard" "$work/alerts.json" <<'PY'
 import glob, json, re, sys
 
