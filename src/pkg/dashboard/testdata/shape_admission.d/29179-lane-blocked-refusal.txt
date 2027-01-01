@@ -1,9 +1,11 @@
 methods +1
 recordLaneIssueBlockedOutcome (worker_finding_blocked_on.go, hivecommons
-/hive#29179 rule 3) books a lane worker's blocked report: the refusal of one
-whose reason names nothing the hive can check, and the blocker park a named
-report ends in. It reads the Server's unexported contributeHub,
-laneSnapshots and parkLaneIssueOnBlocker, so a subpackage move would have to
-export them; and the booking it holds moved out of recordLaneIssueOutcome
-because worker_finding.go sits at its go-file-size ratchet baseline (828)
-and may not grow.
+/hive#29179 rule 3) books a lane worker's blocked report: the tooling
+reclassification, the refusal of one whose reason names nothing the hive can
+check, and the blocker park a named report ends in. It reads the Server's
+unexported contributeHub, laneSnapshots and parkLaneIssueOnBlocker, so a
+subpackage move would have to export them; and the booking it holds moved
+out of recordLaneIssueOutcome to keep that dispatcher small (worker_finding.go
+was at its go-file-size ratchet baseline when the method was split out, and
+the v6 merge has since brought it to 771 lines, under the ratchet's 800-line
+floor, where the split keeps it).

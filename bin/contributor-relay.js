@@ -13035,7 +13035,7 @@ function runHeadlessTask(task, admittedModel) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0${noWork && noWork.nothingCheckable ? '\n\nBlocked report refused: it named nothing the hive can check; the issue stays workable (hivecommons/hive#29179)' : ''}\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0${noWork && noWork.nothingCheckable ? '\n\nBlocked report refused: it named nothing the hive can check; the issue stays workable (hivecommons/hive#29179). A blocked report must name what it waits on: an issue or pull request, a person\'s action, an outside event or a date' : ''}\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -19495,7 +19495,7 @@ function progressTick() {
     // receives is still the agent's own output and not launch chrome.
     //
     let completionSummary = noWork
-      ? `Agent returned to idle (reported ${noWork.verdict}${noWork.nothingCheckable ? '; the report named nothing the hive can check, so it was refused and the issue stays workable (hivecommons/hive#29179)' : ''})`
+      ? `Agent returned to idle (reported ${noWork.verdict}${noWork.nothingCheckable ? '; the report named nothing the hive can check, so it was refused and the issue stays workable (hivecommons/hive#29179). A blocked report must name what it waits on: an issue or pull request, a person\'s action, an outside event or a date' : ''})`
       : (verdictCompletes
         ? 'Agent reported the task complete (HIVE_VERDICT)'
         : `Agent returned to idle (no verdict emitted; pane idle for ${chromeIdleLimit} consecutive checks)`);

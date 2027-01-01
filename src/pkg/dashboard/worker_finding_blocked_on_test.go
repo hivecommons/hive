@@ -429,3 +429,31 @@ func TestLaneBlockedReportNamingNothingIsRefused(t *testing.T) {
 		t.Fatal("the row carries a finding for a refused report")
 	}
 }
+
+// The tooling ground is classified before the refusal, exactly as the ws
+// path's reclassifyToolingBlockedVerdict and the relay's detectHiveVerdicts
+// do (hivecommons/hive#11775): a lane worker's "HTTP 403" is the worker's
+// own credential failing — a reason whose vocabulary matches no checkable
+// regex — never a report that named nothing the hive can check. Booked idle
+// with the tooling note and the credential-problem signal the ws path
+// records (hivecommons/hive#24385), and nothing written to the forge.
+func TestLaneBlockedToolingReportIsNotRefused(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: "HTTP 403"}, "bob#1")
+	if got["outcome"] != completionVerdictIdle || got["withheld"] != nil {
+		t.Fatalf("answer = %v, want an idle turn for the worker's own tooling", got)
+	}
+	if note, _ := got["note"].(string); !strings.Contains(note, "tooling") || strings.Contains(note, "refused") {
+		t.Fatalf("answer note = %v, want the tooling reclassification, not a refusal", got["note"])
+	}
+	if writes := forge.all(); len(writes) != 0 {
+		t.Fatalf("a tooling report writes nothing to the forge, got %v", writes)
+	}
+	problem := s.contributeHub.CredentialProblems(time.Now())["bob"]
+	if problem == nil || !strings.Contains(problem.Reason, "403") {
+		t.Fatalf("the worker's credential problem is not on their row: %+v", problem)
+	}
+	if _, ok := s.contributeHub.simpleIssueFinding(it.Repo+"#"+strconv.Itoa(it.Number), time.Now()); ok {
+		t.Fatal("the row carries a finding for a tooling report")
+	}
+}

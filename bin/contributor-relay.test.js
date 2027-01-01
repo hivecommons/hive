@@ -23447,6 +23447,7 @@ test('#29179 end to end: a nothing-checkable blocked verdict applies no label an
     assert.strictEqual(completed[0].verdict_blocked, undefined);
     assert.strictEqual(completed[0].verdict_reason, NOTHING_CHECKABLE_REASON, 'the reason still reaches the hub log');
     assert.match(completed[0].summary, /refused/i, 'the summary tells the worker the report was refused');
+    assert.match(completed[0].summary, /must name what it waits on/i, 'the summary says what a blocked report must name');
     assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
       `no label and no marker for a refused report: ${JSON.stringify(relay.__commands)}`);
     assert.ok(logged.some(l => /names nothing the hive can check/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);

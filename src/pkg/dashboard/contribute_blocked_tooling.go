@@ -152,8 +152,10 @@ func isBlockedVerdictReasonless(reason string) bool {
 // Keep in sync with isNothingCheckableBlockedReason in
 // bin/contributor-relay.js, which refuses the report at the relay before any
 // label is written. A tooling-failure reason is never refused on this ground:
-// the callers below classify it first (isBlockedVerdictToolingFailure), the
-// same guard the relay's detectHiveVerdicts has.
+// the callers below classify it first (isBlockedVerdictToolingFailure), and so
+// does the lane path's recordLaneIssueBlockedOutcome
+// (worker_finding_blocked_on.go), the same guard the relay's
+// detectHiveVerdicts has.
 var (
 	blockedCheckableItemRE    = regexp.MustCompile(`(?i)\b[\w.-]+/[\w.-]+#\d+|(?:^|[\s(])#\d+|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b`)
 	blockedCheckablePersonRE  = regexp.MustCompile(`(?i)\b(?:persons?|people|humans?|owners?|maintainers?|admins?(?:istrators?)?|operators?)\b`)

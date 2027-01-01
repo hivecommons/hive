@@ -169,10 +169,31 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 // (hivecommons/hive#29179, rule 3): booked as blocked it would withhold the
 // issue behind a question (or an owner-action marker) naming nothing to wait
 // on; booked idle, the issue stays workable and is re-offered, and the answer
-// tells the worker why its report changed nothing. Any other blocked report is
-// booked and the issue parked on the blocker its reason names below. It
-// returns the booking recordLaneIssueOutcome hands back to the worker.
+// tells the worker why its report changed nothing. A tooling failure is
+// classified before that ground, exactly as the ws path's
+// reclassifyToolingBlockedVerdict and the relay's detectHiveVerdicts do
+// (hivecommons/hive#11775): the lane worker's own push, token or credential
+// failing is not a block on the issue and never a report that "named nothing
+// the hive can check" — it is booked idle with the tooling note and the
+// credential-problem signal the ws path records (hivecommons/hive#24385), so
+// the person whose token is broken sees it on their Operations row. Any other
+// blocked report is booked and the issue parked on the blocker its reason
+// names below. It returns the booking recordLaneIssueOutcome hands back to
+// the worker.
 func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, reason string) map[string]any {
+	if isBlockedVerdictToolingFailure(reason) {
+		if s.logger != nil {
+			s.logger.Info("lane blocked report reclassified: the worker's own tooling, not a block on the issue; the issue stays workable",
+				"repo", repo, "number", number, "reporter", login, "reason", reason)
+		}
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
+		s.contributeHub.recordContributorCredentialProblem(login, &WSTaskAssign{Repo: repo, Number: number}, reason, time.Now())
+		s.laneSnapshots().invalidate()
+		return map[string]any{
+			"outcome": completionVerdictIdle,
+			"note":    "blocked report reclassified as the worker's own tooling failure; the issue stays workable",
+		}
+	}
 	if isBlockedVerdictNothingCheckable(reason) || isBlockedVerdictReasonless(reason) {
 		if s.logger != nil {
 			s.logger.Info("lane blocked report refused: it named nothing the hive can check; the issue stays workable",
