@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -152,6 +153,15 @@ func TestRulesFactVocabularyIsComplete(t *testing.T) {
 	fi.Issue.CoveringPR = &stageengine.Ref{}
 	fi.Issue.Stalled = true
 	fi.Issue.OpenChildren = 1
+	// The time facts read the profile's windows and the item's clock.
+	timing, errs := workflowmodel.CompileTiming(&workflowmodel.TimeSpec{Zone: "UTC", Windows: []workflowmodel.Window{{ID: "always", From: "00:00", To: "24:00"}}})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	p.Time = timing
+	now := time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
+	f.Clock = workflowmodel.Clock{Now: now, EnteredAt: now.Add(-2 * time.Hour)}
+	fi.Clock = f.Clock
 
 	for name, ft := range workflowmodel.Facts {
 		var pos, neg workflowmodel.Op
@@ -165,6 +175,12 @@ func TestRulesFactVocabularyIsComplete(t *testing.T) {
 		case workflowmodel.FactSet:
 			pos, neg = workflowmodel.OpHas, workflowmodel.OpLacks
 			value = "x/*"
+		case workflowmodel.FactDuration:
+			pos, neg = workflowmodel.OpAtLeast, workflowmodel.OpUnder
+			value = "1h"
+		case workflowmodel.FactWindow:
+			pos, neg = workflowmodel.OpIn, workflowmodel.OpOutside
+			value = "always"
 		}
 		facts, state := f, "drafting"
 		if strings.HasPrefix(name, "issue.") {

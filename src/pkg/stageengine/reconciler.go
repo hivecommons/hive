@@ -193,6 +193,7 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	}
 	unlock := r.lock(f.Ref.Key())
 	defer unlock()
+	r.fillClock(&f)
 
 	d := r.deriver(f.Ref.Kind).Derive(f)
 	if d.Abstain {
@@ -298,6 +299,26 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		return tr, fmt.Errorf("stage engine: write %s: %w", f.Ref, err)
 	}
 	return tr, nil
+}
+
+// fillClock gives a workflow's time conditions the hive's own stage
+// record (hivecommons/hive#28728): when the item entered the state it is
+// recorded at and when its head last changed. Times a caller already set
+// are kept; an item with no record keeps them unknown, which is "not yet".
+func (r *reconciler) fillClock(f *Facts) {
+	if f.Clock.Now.IsZero() {
+		f.Clock.Now = f.ObservedAt
+	}
+	rec, ok := r.opts.Store.Get(f.Ref.Key())
+	if !ok {
+		return
+	}
+	if f.Clock.EnteredAt.IsZero() {
+		f.Clock.EnteredAt = rec.EnteredAt
+	}
+	if f.Clock.HeadAt.IsZero() {
+		f.Clock.HeadAt = rec.LastHeadChange()
+	}
 }
 
 // stickyActive reports whether manual label removals are honoured on this
