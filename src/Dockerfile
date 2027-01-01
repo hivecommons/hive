@@ -444,11 +444,20 @@ ARG COPILOT_VERSION=1.0.129
 # this layer by adding a platform-package install; the gap was in
 # bin/copilot-models.mjs, which never told the SDK where the CLI was.
 COPY src/deploy/image-npm-tool.cjs /usr/local/share/hive/image-npm-tool.cjs
+# Layer budget (#29449): every RUN/COPY here is one image layer, and a Docker
+# daemon with the classic image store refuses to LOAD an image whose layer
+# chain exceeds 127 ("max depth exceeded" — the arm64 freshness guard's local
+# --load rebuild fails). node:26-slim contributes 4 base layers, so the runtime
+# stage must stay well under 123. The lockfile version checks therefore run
+# INSIDE the install RUN they guard (check first, then the install it pins)
+# instead of as their own layers; test_dockerfile_npm_pins.py still requires
+# each npm ci to be led by its check, and a failed check still fails the build
+# (only the install itself keeps its WARN fallback).
 COPY src/deploy/copilot/package.json src/deploy/copilot/package-lock.json /opt/hive/npm/copilot/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot COPILOT_VERSION
-RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot "$(npm root -g)" && npm cache clean --force || \
-    echo "WARN: GitHub Copilot CLI install failed — skipping"
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot COPILOT_VERSION && \
+    { npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot \
+      && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot "$(npm root -g)" && npm cache clean --force || \
+      echo "WARN: GitHub Copilot CLI install failed — skipping"; }
 # Wrap the platform binary so it starts through glibc's ld.so (#17729): the
 # Bun single-file ET_EXEC the package ships is rejected with ENOEXEC by Linux
 # 6.12 binfmt_elf (OKE UEK8 upgrade took every copilot agent down), while the
@@ -487,15 +496,15 @@ RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
 ARG COPILOT_SDK_VERSION=1.0.8
 ARG COPILOT_SDK_V2_VERSION=2.0.6
 COPY src/deploy/copilot-sdk/package.json src/deploy/copilot-sdk/package-lock.json /opt/hive/npm/copilot-sdk/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot-sdk COPILOT_SDK_VERSION
-RUN timeout -k 15s 120s npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot-sdk \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot-sdk "$(npm root -g)" && npm cache clean --force || \
-    echo "WARN: legacy GitHub Copilot SDK install failed — skipping"
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot-sdk COPILOT_SDK_VERSION && \
+    { timeout -k 15s 120s npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot-sdk \
+      && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot-sdk "$(npm root -g)" && npm cache clean --force || \
+      echo "WARN: legacy GitHub Copilot SDK install failed — skipping"; }
 COPY src/deploy/copilot-sdk-v2/package.json src/deploy/copilot-sdk-v2/package-lock.json /opt/hive/npm/copilot-sdk-v2/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot-sdk-v2 COPILOT_SDK_V2_VERSION
-RUN timeout -k 15s 180s npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot-sdk-v2 \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot-sdk-v2 "$(npm root -g)" && npm cache clean --force || \
-    echo "WARN: Microsoft Copilot SDK install failed — skipping"
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot-sdk-v2 COPILOT_SDK_V2_VERSION && \
+    { timeout -k 15s 180s npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot-sdk-v2 \
+      && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot-sdk-v2 "$(npm root -g)" && npm cache clean --force || \
+      echo "WARN: Microsoft Copilot SDK install failed — skipping"; }
 
 # --- Layer 4: OpenAI Codex CLI (pinned; backend: codex + live model discovery) ---
 # Pinned for reproducibility; version matches src/Dockerfile.contributor —
@@ -533,10 +542,10 @@ RUN attempt=1; \
     && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
     && cline --version
 COPY src/deploy/codex/package.json src/deploy/codex/package-lock.json /opt/hive/npm/codex/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/codex CODEX_VERSION
-RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/codex \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/codex "$(npm root -g)" && npm cache clean --force || \
-    echo "WARN: OpenAI Codex CLI install failed — skipping"
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/codex CODEX_VERSION && \
+    { npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/codex \
+      && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/codex "$(npm root -g)" && npm cache clean --force || \
+      echo "WARN: OpenAI Codex CLI install failed — skipping"; }
 
 # --- ccusage (pinned; report-only token-metering parallel run, #26111) ---
 # The accepted token-metering design (docs/design/token-metering-ccusage.md)
@@ -555,12 +564,12 @@ RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --pre
 # root, and fail this step if no native binary ends up executable.
 ARG CCUSAGE_VERSION=20.0.20
 COPY src/deploy/ccusage/package.json src/deploy/ccusage/package-lock.json /opt/hive/npm/ccusage/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/ccusage CCUSAGE_VERSION
-RUN { npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/ccusage \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/ccusage "$(npm root -g)" && npm cache clean --force \
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/ccusage CCUSAGE_VERSION && \
+    { npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/ccusage \
+      && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/ccusage "$(npm root -g)" && npm cache clean --force \
       && chmod 0755 /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage \
-      && ls -l /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage; } || \
-    echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"
+      && ls -l /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage || \
+      echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"; }
 
 # --- Layer 7: Claude Code (most frequent updates) ---
 ARG CLAUDE_CODE_VERSION=2.1.358
@@ -577,9 +586,9 @@ ARG CLAUDE_CODE_VERSION=2.1.358
 # dependency wants"), and it writes into the global package dir, so the fix
 # applies to every agent UID rather than one $HOME.
 COPY src/deploy/claude-code/package.json src/deploy/claude-code/package-lock.json /opt/hive/npm/claude-code/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/claude-code CLAUDE_CODE_VERSION
-RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/claude-code \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/claude-code "$(npm root -g)" && npm cache clean --force && \
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/claude-code CLAUDE_CODE_VERSION && \
+    npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/claude-code \
+    && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/claude-code "$(npm root -g)" && npm cache clean --force && \
     node /usr/local/lib/node_modules/@anthropic-ai/claude-code/install.cjs && \
     claude --version
 
@@ -706,8 +715,8 @@ ARG QUORUM_VERSION=v0.8.0
 ARG QUORUM_SHA256=84914efbb2512a6e5bc51ba8149ab88e5011384678465a20475dc4bb53e2bcdc
 ARG QUORUM_DAVEY_VERSION=0.1.12
 COPY src/deploy/davey/package.json src/deploy/davey/package-lock.json /usr/local/lib/quorum/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /usr/local/lib/quorum QUORUM_DAVEY_VERSION
-RUN if [ -n "${QUORUM_VERSION}" ]; then \
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /usr/local/lib/quorum QUORUM_DAVEY_VERSION && \
+    if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \
       mkdir -p /usr/local/lib/quorum && \
       curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/hivecommons/quorum/releases/download/${QUORUM_VERSION}/quorum.mjs" -o /tmp/quorum.mjs && \
@@ -871,10 +880,10 @@ RUN npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi && npm ca
 # unavailable.
 ARG PI_KIRO_API_VERSION=0.3.1
 COPY src/deploy/pi-kiro-api/package.json src/deploy/pi-kiro-api/package-lock.json /opt/hive/npm/pi-kiro-api/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/pi-kiro-api PI_KIRO_API_VERSION
-RUN npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pi-kiro-api \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/pi-kiro-api "$(npm root -g)" && npm cache clean --force || \
-    echo "WARN: pi-kiro-api install failed, skipping"
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/pi-kiro-api PI_KIRO_API_VERSION && \
+    { npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pi-kiro-api \
+      && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/pi-kiro-api "$(npm root -g)" && npm cache clean --force || \
+      echo "WARN: pi-kiro-api install failed, skipping"; }
 
 # --- Layer 9: Bob CLI (IBM bobshell — backend: bob) ---
 # bobshell is NOT published to the public npm registry; it is distributed as a
@@ -929,8 +938,8 @@ ARG BOBSHELL_SHA256_ARM64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8
 # whole retry budget on its own (issue #4941).
 # The verified tarball still declares registry dependencies. Lock those too.
 COPY src/deploy/bobshell/package.json src/deploy/bobshell/package-lock.json /opt/hive/npm/bobshell/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/bobshell BOBSHELL_VERSION
-RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/bobshell BOBSHELL_VERSION && \
+    ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     case "$ARCH" in \
       amd64) BOBSHELL_SHA256="$BOBSHELL_SHA256_AMD64" ;; \
       arm64) BOBSHELL_SHA256="$BOBSHELL_SHA256_ARM64" ;; \
@@ -1227,9 +1236,9 @@ RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" 
 # release from the old package (#27031). cli-pin-bump.sh keeps the pin current.
 ARG PLUK_VERSION=0.15.0
 COPY src/deploy/pluk/package.json src/deploy/pluk/package-lock.json /opt/hive/npm/pluk/
-RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/pluk PLUK_VERSION
-RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pluk \
-  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/pluk "$(npm root -g)" && npm cache clean --force
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/pluk PLUK_VERSION && \
+    npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pluk \
+    && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/pluk "$(npm root -g)" && npm cache clean --force
 # Hive-shipped pluk pattern sets for backends the pinned pluk lacks; pluk is
 # pointed at this dir with --patterns-dir (see plukPatternsDirFor).
 COPY src/deploy/pluk-patterns/ /opt/hive/pluk-patterns/

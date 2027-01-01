@@ -348,6 +348,10 @@
         const behind = place > 1 && opts.behind ? [stageTrackerOrdinal(place) + ', behind #' + opts.behind + '.'] : [];
         return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : [], behind) };
       }
+      if (stage === STAGE_TRACKER_SIMPLE_COLUMNS[0].name && subject && subject.withheld &&
+          typeof stageTrackerOpenWord === 'function') {
+        return { words: stageTrackerOpenWord(subject), parked: '', reasons: why ? [why] : [] };
+      }
       const seat = place ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
       if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };

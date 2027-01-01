@@ -29,6 +29,14 @@ import (
 // the row pipeline works out today and computes no verdict; `evaluate` is the
 // new answer, and the setting is the roll back. The old answer's code stays
 // until the new one has run on the owner's hive.
+//
+// The soak of 2027-01-01 set the line the verdict owns on the board: a row it
+// does not ask about and does not hold keeps the presentation the row
+// pipeline settled (the review track's progress above all — its perspective
+// counts, its reviewing and passed states, its merge-admission captions),
+// because that presentation is the row's own telemetry, read from the
+// activities, and the issue is plain that nothing else may move. The verdict
+// still rides on the row for the decision endpoint and answers readiness.
 
 // StageTrackerVerdict is the one verdict of a row, as the page and the
 // decision endpoint read it. Its words are the evaluator's forge-neutral
@@ -175,6 +183,15 @@ func boardVerdictMode(s *Server) string {
 // actor, the wait, the claim, the checks count — stays as the build settled
 // it; the verdict owns the six answers it owns. A held row keeps its column:
 // the verdict's hold marker and reason carry it, and a hold is not a move.
+//
+// A row the verdict does not ask about and does not hold keeps the whole
+// presentation the row pipeline settled (hivecommons/hive#28657's soak): the
+// review track's progress — the perspective counts, the reviewing and passed
+// states, the merge-admission captions — is the row's own telemetry, read
+// from the activities, and the issue is plain that nothing else may move.
+// The verdict still rides on the row (Simple.Verdict) for the decision
+// endpoint, which reads it directly, and readiness is its answer
+// (Simple.Ready).
 func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vcap stageengine.Cap, noun string) {
 	row := it.Simple
 	if v.Stage.Abstain {
@@ -184,6 +201,13 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 		// answer and changes nothing either.
 		return
 	}
+	// Whether the row the pipeline built asks, captured before the verdict
+	// states its own answer: a row nobody asks about keeps its presentation,
+	// and a row the pipeline asked but the verdict does not is a
+	// disagreement the owner settled, where the verdict's words replace the
+	// ask.
+	asked := row.NeedsDecision || row.Approve != ""
+	approve, sendBack, security := row.Approve, row.SendBack, row.Security
 	row.NeedsDecision = v.Ask != nil
 	row.Approve, row.SendBack, row.Security = "", false, false
 	row.Ready = v.Ready
@@ -206,7 +230,6 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 		row.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateAsks), Ask: string(v.Ask.Kind), Line: question}
 		return
 	}
-	row.Surface = verdictSurface(nil, it.Kind == "pr")
 	switch {
 	case v.Hold != nil && v.Hold.By == "person":
 		if row.Marker == "" {
@@ -220,8 +243,23 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 		row.Why, row.WhyFull = forgeNounWords(v.Hold.Reason, noun), ""
 		row.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateOutsideWait), Line: forgeNounWords(v.Hold.Reason, noun)}
 	default:
+		if !asked {
+			// The row pipeline settled this row's presentation and the
+			// verdict has no ask and no hold for it: the row stands as
+			// built, so the board renders the same answer in both modes.
+			row.Approve, row.SendBack, row.Security = approve, sendBack, security
+			return
+		}
+		// The pipeline asked and the verdict does not: one of the
+		// disagreements the owner settled before the wiring, so the
+		// verdict's answer words replace the ask. A wait the row's own
+		// progress owes (its checks, its mergeability, its soak, its turn in
+		// the merge queue) is motion, not a block: the one rule's line
+		// between moving and waiting-outside, so the row does not render
+		// "blocked" while it is merely moving along.
 		row.Marker = ""
-		row.Blocked = v.Next.Kind == stageengine.ActionWait && v.Next.WaitFor != ""
+		row.Blocked = verdictWaitIsOutside(v)
+		row.Surface = verdictSurface(nil, it.Kind == "pr")
 		row.Answer, row.Actions = forgeNounWords(v.Next.Reason, noun), nil
 		row.Why, row.WhyFull = forgeNounWords(v.Row.Why, noun), ""
 		row.Fact = forgeNounWords(v.Row.Fact, noun)
@@ -241,11 +279,30 @@ func verdictOutcomeState(v stageengine.Verdict) askpolicy.State {
 		if v.Next.WaitFor == "person" || v.Next.WaitFor == "unhold" {
 			return askpolicy.StateOwnerWait
 		}
-		return askpolicy.StateOutsideWait
+		if verdictWaitIsOutside(v) {
+			return askpolicy.StateOutsideWait
+		}
+		return askpolicy.StateMoving
 	case stageengine.ActionDone:
 		return askpolicy.StateDone
 	}
 	return askpolicy.StateMoving
+}
+
+// verdictWaitIsOutside reports a verdict wait on something outside the item's
+// own progress, in the one rule's sense of waiting-outside (a named blocker,
+// a red base, a shared CI incident, a freeze): a wait for the item's own
+// checks, mergeability, soak or turn in the merge queue is motion, and a row
+// the verdict re-answers renders it as moving, never as blocked.
+func verdictWaitIsOutside(v stageengine.Verdict) bool {
+	if stageengine.ActionKind(v.Next.Kind) != stageengine.ActionWait || v.Next.WaitFor == "" {
+		return false
+	}
+	switch v.Next.WaitFor {
+	case "blocker", "base-ci", "ci-incident", "freeze":
+		return true
+	}
+	return false
 }
 
 // verdictApproveAction is the row's lead action for a verdict ask: the same

@@ -1,8 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -48,5 +53,81 @@ func TestTrustedApprovalStandsInBlockedByDecisionRequested(t *testing.T) {
 	}
 	if _, ok := trustedApprovalStandsIn(aggregate(head), "org/repo", pr, trusted); ok {
 		t.Fatal("a swarm verdict that asked a person to decide must not be satisfied by the trusted-approval stand-in")
+	}
+}
+
+func TestClassifyMergeEligibility_UnverifiedTrailerCannotWaiveSentinel(t *testing.T) {
+	pr := github.PullRequest{
+		Number:         29437,
+		Author:         "untrusted-user",
+		HiveAttributed: true,
+		HiveAgent:      "scanner",
+		Labels:         []string{"sentinel-alert"},
+		Mergeable:      github.MergeableYes,
+		MergeableState: "clean",
+		CIStatus:       "success",
+	}
+
+	bucket, verdict, _ := classifyMergeEligibility(pr, false, "hivecommons/hive", mergeGates{})
+	if bucket != mergeBucketSkip {
+		t.Fatalf("bucket = %v, want skip (verdict %+v)", bucket, verdict)
+	}
+	if !strings.Contains(verdict.Reason, blockLabelSentinel) {
+		t.Fatalf("verdict reason = %q, want sentinel block", verdict.Reason)
+	}
+	if hiveAuthoredPR(pr, false) {
+		t.Fatal("unverified PR-body attribution counted as hive-authored")
+	}
+}
+
+func TestClassifyMergeEligibility_AuditVerifiedTrailerKeepsHiveRouting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	now := time.Now().UTC()
+	line := `{"ts":"` + now.Format(time.RFC3339) + `","user":"relay","action":"agent_pr_created","detail":"repo=hivecommons/hive, number=29437, author=relay-user, reused=false","agent":"scanner"}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owners := auditPRAgentsOpened("hivecommons", now.Add(-auditPRAttributionWindow), path)
+	verified := owners["hivecommons/hive#29437"] != ""
+
+	pr := github.PullRequest{
+		Number:         29437,
+		Author:         "relay-user",
+		HiveAttributed: true,
+		HiveAgent:      "forged",
+		Labels:         []string{"sentinel-alert"},
+		Mergeable:      github.MergeableNo,
+		MergeableState: "blocked",
+		CIStatus:       "failure",
+		FailingChecks:  []string{"build"},
+	}
+
+	bucket, verdict, _ := classifyMergeEligibility(pr, false, "hivecommons/hive", mergeGates{hiveAuthored: verified})
+	if bucket != mergeBucketFailing {
+		t.Fatalf("bucket = %v, want failing (verified=%v, verdict %+v)", bucket, verified, verdict)
+	}
+	if !verified || !hiveAuthoredPR(pr, verified) {
+		t.Fatal("agent_pr_created did not verify the relay-opened PR")
+	}
+}
+
+func TestHiveMergeAuthoredByIdentityUsesOnlyConfiguredBotLogins(t *testing.T) {
+	cfg := &config.Config{
+		Project: config.ProjectConfig{AIAuthor: "operator"},
+		GitHub: config.GitHubConfig{
+			AdditionalBotLogins: []string{"second-hive[bot]"},
+		},
+	}
+	for _, tc := range []struct {
+		author string
+		want   bool
+	}{
+		{author: "second-hive[bot]", want: true},
+		{author: "operator", want: false},
+	} {
+		if got := hiveMergeAuthoredByIdentity(cfg, github.PullRequest{Author: tc.author}); got != tc.want {
+			t.Errorf("hiveMergeAuthoredByIdentity(%q) = %v, want %v", tc.author, got, tc.want)
+		}
 	}
 }
