@@ -120,6 +120,9 @@ type Spec struct {
 	Pipelines   []Pipeline   `json:"pipelines,omitempty"`
 	Coverage    Coverage     `json:"coverage"`
 	Intake      Intake       `json:"intake,omitzero"`
+	// Time declares time conditions, schedules and freeze windows
+	// (timing.go). Nil on a workflow that declares none.
+	Time *TimeSpec `json:"time,omitempty"`
 }
 
 // Intake declares how the model's request form is read beyond the state

@@ -25,6 +25,15 @@ func workflowRuleObservations(f Facts) map[string]string {
 	return out
 }
 
+// holdsEvalFactIn evaluates a rule predicate under bundle p: time facts
+// read p's windows and f.Clock, every other fact goes to holdsEvalFact.
+func holdsEvalFactIn(p *workflowmodel.Profile, f EvalFacts, opener Opener, pred workflowmodel.Predicate) bool {
+	if workflowmodel.IsTimeFact(pred.Fact) {
+		return p.HoldsTime(pred, f.Clock)
+	}
+	return holdsEvalFact(f, opener, pred)
+}
+
 func holdsEvalFact(f EvalFacts, opener Opener, p workflowmodel.Predicate) bool {
 	if p.Fact == "labels" {
 		if f.Labels == nil {

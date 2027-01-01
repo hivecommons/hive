@@ -76,6 +76,34 @@ func (d modelDeriver) Kind() stagelabels.Item { return d.kind }
 const ReasonNotCovered = "workflow: not covered"
 
 func (d modelDeriver) Derive(f Facts) Decision {
+	return d.freeze(d.derive(f), f)
+}
+
+// freeze keeps an item where it is while a freeze window the workflow
+// declares is open (hivecommons/hive#28728). It holds back only what the
+// hive would move on its own: a closed or merged item, a hold, triage and
+// a hand-off to a person still show, and an item with no stage yet may
+// take its first one.
+func (d modelDeriver) freeze(dec Decision, f Facts) Decision {
+	if dec.Abstain || !f.Open || f.Merged || dec.Human != nil || len(f.Park.Holds) > 0 || !canOverrideStage(dec.Stage) {
+		return dec
+	}
+	window := d.p.Frozen(f.clock().Now)
+	if window == "" {
+		return dec
+	}
+	current := stagelabels.Current(f.Labels)
+	if current == stagelabels.None || current.Number() == dec.Stage.Number() {
+		return dec
+	}
+	return abstain(frozenReason(d.p, window, current))
+}
+
+func frozenReason(p *workflowmodel.Profile, window string, at stagelabels.Stage) string {
+	return fmt.Sprintf("workflow %s@%s: freeze window %s is open; the item stays at %s", p.Name, p.Version, window, at)
+}
+
+func (d modelDeriver) derive(f Facts) Decision {
 	if f.Ref.Kind != d.kind {
 		return abstain(reasonKindMismatch)
 	}
@@ -147,7 +175,7 @@ func (d modelDeriver) resolveBuiltin(dec Decision, f Facts) Decision {
 }
 
 func (d modelDeriver) match(f Facts) (*workflowmodel.Rule, string) {
-	return matchRule(d.p, d.kind, func(p workflowmodel.Predicate) bool { return holds(f, p) })
+	return matchRule(d.p, d.kind, func(p workflowmodel.Predicate) bool { return holdsIn(d.p, f, p) })
 }
 
 func matchRule(p *workflowmodel.Profile, kind stagelabels.Item, holds func(workflowmodel.Predicate) bool) (*workflowmodel.Rule, string) {
@@ -254,6 +282,15 @@ func intakeState(p *workflowmodel.Profile, f Facts) string {
 		}
 	}
 	return intake
+}
+
+// holdsIn evaluates a rule predicate under profile p: time facts read
+// p's windows and the item's clock, every other fact goes to holds.
+func holdsIn(p *workflowmodel.Profile, f Facts, pred workflowmodel.Predicate) bool {
+	if workflowmodel.IsTimeFact(pred.Fact) {
+		return p.HoldsTime(pred, f.clock())
+	}
+	return holds(f, pred)
 }
 
 // holds evaluates one predicate from the workflowmodel.Facts vocabulary.
@@ -497,7 +534,7 @@ func Explain(p *workflowmodel.Profile, kind stagelabels.Item, f Facts) (Decision
 			tr.Evaluated = true
 			tr.Matched = true
 			for _, pr := range r.When {
-				pt := explainPredicate(f, pr)
+				pt := explainPredicateIn(md.p, f, pr)
 				if !pt.Holds {
 					tr.Matched = false
 				}
@@ -516,6 +553,15 @@ func Explain(p *workflowmodel.Profile, kind stagelabels.Item, f Facts) (Decision
 }
 
 func explainPredicate(f Facts, p workflowmodel.Predicate) PredicateTrace {
+	return explainPredicateIn(nil, f, p)
+}
+
+func explainPredicateIn(prof *workflowmodel.Profile, f Facts, p workflowmodel.Predicate) PredicateTrace {
+	if workflowmodel.IsTimeFact(p.Fact) {
+		pt := PredicateTrace{Fact: p.Fact, Op: string(p.Op), Value: p.Value, Holds: prof.HoldsTime(p, f.clock())}
+		pt.Actual, pt.Known = prof.DescribeTime(p, f.clock())
+		return pt
+	}
 	pt := PredicateTrace{Fact: p.Fact, Op: string(p.Op), Value: p.Value, Holds: holds(f, p)}
 	switch workflowmodel.Facts[p.Fact] {
 	case workflowmodel.FactBool:
