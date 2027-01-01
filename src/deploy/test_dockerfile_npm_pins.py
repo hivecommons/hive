@@ -16,6 +16,14 @@ NPM = re.compile(
 )
 HELPER = "/usr/local/share/hive/image-npm-tool.cjs"
 
+# Layer budget for a Dockerfile's final stage: every RUN/COPY/ADD is one image
+# layer, the base image adds its own on top, and a Docker daemon with the
+# classic image store refuses to load a chain deeper than 127 layers
+# ("max depth exceeded" — hit by the arm64 freshness guard's local --load
+# rebuild after #29423 pushed src/Dockerfile's runtime stage to 126 layers on
+# a 4-layer base). 120 leaves single digits of room for base-image growth.
+MAX_FINAL_STAGE_LAYERS = 120
+
 
 def instructions(text):
     """Yield Dockerfile instructions with continuations and heredocs joined."""
@@ -57,12 +65,20 @@ def read_lock(root, source):
 
 def check_file(root, file):
     args, copies, checks = {}, {}, {}
+    stage_layers = []
+    last_number = 0
     for number, instruction in instructions(file.read_text()):
         kind, _, body = instruction.replace("\t", " ", 1).partition(" ")
         body = body.strip()
+        last_number = number
         if kind.upper() == "FROM":
             args, copies, checks = {}, {}, {}
-        elif kind.upper() == "ARG":
+            stage_layers.append(0)
+        if kind.upper() in {"RUN", "COPY", "ADD"} and stage_layers:
+            # Only the final stage is ever loaded into a daemon; count its
+            # layer-creating instructions for the budget check below.
+            stage_layers[-1] += 1
+        if kind.upper() == "ARG":
             name, sep, version = body.partition("=")
             if sep:
                 args[name.strip()] = version.strip().strip("\"'")
@@ -77,7 +93,11 @@ def check_file(root, file):
         elif kind.upper() == "RUN" or (
             kind.upper() == "ONBUILD" and body.upper().startswith("RUN ")
         ):
-            helper = re.fullmatch(rf"node {re.escape(HELPER)} check (\S+) (\w+)", body)
+            # The check may lead the very RUN that installs (check first, then
+            # npm ci) — src/Dockerfile keeps them in one layer to stay under
+            # the daemon's 127-layer chain limit — so match a prefix, not the
+            # whole body; the check still has to start the RUN.
+            helper = re.match(rf"node {re.escape(HELPER)} check (\S+) (\w+)", body)
             legacy = re.match(
                 r"""node -e 'const lock=require\("([^"]+)/package-lock.json"\); const pinned=lock.packages\["node_modules/([^"]+)"\].version; if\(pinned!==process.env\.(\w+)\)""",
                 body,
@@ -93,6 +113,21 @@ def check_file(root, file):
                     check_install(root, install, copies, checks, args)
                 except (KeyError, OSError, ValueError) as error:
                     yield f"{file.relative_to(root)}:{number}: {error}"
+    # A Docker daemon with the classic image store refuses to LOAD an image
+    # whose layer chain exceeds 127 ("max depth exceeded"); the arm64
+    # freshness guard in docker.yml rebuilds the PR image with --load, so an
+    # oversized final stage fails CI there with no pointer to the cause. Base
+    # images add a handful of layers on top (node:26-slim is 4), so keep the
+    # final stage itself under this budget with room for base growth.
+    if stage_layers and stage_layers[-1] > MAX_FINAL_STAGE_LAYERS:
+        yield (
+            f"{file.relative_to(root)}:{last_number}: final stage creates "
+            f"{stage_layers[-1]} layers (RUN/COPY/ADD), over the "
+            f"{MAX_FINAL_STAGE_LAYERS} budget: a daemon with the classic image "
+            "store refuses to load an image whose layer chain exceeds 127 "
+            "(max depth exceeded). Merge instructions or move setup into an "
+            "earlier stage."
+        )
 
 
 def check_install(root, install, copies, checks, args):
