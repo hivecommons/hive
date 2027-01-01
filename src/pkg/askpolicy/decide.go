@@ -1,6 +1,7 @@
 package askpolicy
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -49,6 +50,8 @@ const (
 	// reserves to a person: its auto-merge switch, or a level below the
 	// one where the hive merges.
 	ReasonPersonMerges = "Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6)."
+
+	reasonPersonMergesACMMCap = "Ready: a person merges it because this repository is at L%d."
 
 	reasonRiskHigh       = "High risk: "
 	reasonSentinelUnread = "A security flag stands on this pull request: it needs your security sign-off."
@@ -186,7 +189,11 @@ func (s Settings) decidePR(f Facts) *Ask {
 		// Not a lane's reason: below the level where the hive merges no lane
 		// runs to give one, so the caller stated it from the repository's own
 		// level and switch. The kind is the one the lane gives where it runs.
-		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: ReasonPersonMerges, MergeKind: MergeKindAutoMergeOff}
+		reason := ReasonPersonMerges
+		if f.PersonMergesACMMLevel > 0 {
+			reason = fmt.Sprintf(reasonPersonMergesACMMCap, f.PersonMergesACMMLevel)
+		}
+		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reason, MergeKind: MergeKindAutoMergeOff}
 	}
 	return nil
 }
