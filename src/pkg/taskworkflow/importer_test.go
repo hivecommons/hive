@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/hivecommons/hive/crux/logscrub"
 )
 
 func readImportFixture(t *testing.T, name, as string) ImportFileInput {
@@ -414,6 +416,9 @@ func TestImportHelpers(t *testing.T) {
 		{"region", "us-east-1", false},
 		{"region", "-----BEGIN RSA PRIVATE KEY-----", true},
 		{"build", "github_pat_ABCDEFGHIJKLMNOPQRSTUVWX", true},
+		{"build", "glp" + "at-" + strings.Repeat("a", 20), true},
+		{"build", "glp" + "at-xxx", false},
+		{"build", "glp" + "at-not-a-name", false},
 		{"build", "nightly", false},
 	} {
 		if got := looksSecret(c.name, c.value); got != c.want {
@@ -428,6 +433,35 @@ func TestImportHelpers(t *testing.T) {
 	}
 	if _, ok := intOf(1.5); ok {
 		t.Error("intOf fraction")
+	}
+}
+
+func TestSecretValueResCoveredByLogscrub(t *testing.T) {
+	// One runtime-assembled credential sample per secretValueRes entry so any
+	// new shape added to the importer must also be scrubbed by logscrub.
+	samples := []string{
+		"gh" + "p_" + strings.Repeat("a", 20),
+		"github_" + "pat_" + strings.Repeat("a", 20),
+		"AKIA" + strings.Repeat("A", 16),
+		"xox" + "b-1234567890-abcdef",
+		"sk-" + strings.Repeat("a", 20),
+		"glp" + "at-" + strings.Repeat("a", 20),
+		"-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----",
+		"eyJ" + strings.Repeat("a", 20) + "." + strings.Repeat("b", 20) + "." + strings.Repeat("c", 20),
+	}
+	if len(samples) != len(secretValueRes) {
+		t.Fatalf("samples (%d) != secretValueRes (%d); update this test when adding a credential shape", len(samples), len(secretValueRes))
+	}
+	for i, sample := range samples {
+		if !secretValueRes[i].MatchString(sample) {
+			t.Fatalf("sample %d (%q) does not match secretValueRes[%d] (%s)", i, sample, i, secretValueRes[i])
+		}
+		if !looksSecret("param", sample) {
+			t.Fatalf("looksSecret(\"param\", %q) = false, want true", sample)
+		}
+		if got := logscrub.ScrubString(sample); !strings.Contains(got, "[REDACTED]") {
+			t.Fatalf("logscrub.ScrubString(%q) = %q, want [REDACTED] (every importer secret shape must be scrubbed by logscrub)", sample, got)
+		}
 	}
 }
 

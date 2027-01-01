@@ -733,6 +733,7 @@ repository names and URLs. Before any audit sink sees an entry, the detail and
 the typed `repo` are masked with `[REDACTED]` for:
 
 - GitHub tokens (`ghs_`, `ghp_`, `gho_`, `ghu_`, `ghr_`, `github_pat_`);
+- GitLab tokens (`glpat-`);
 - JWTs and AWS access keys;
 - private-key blocks;
 - `Bearer` values;
