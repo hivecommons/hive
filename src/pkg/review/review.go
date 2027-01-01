@@ -747,7 +747,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		if agg.AuthorModel == "" {
 			agg.AuthorModel = r.AuthorModel
 		}
-		if agg.ReviewModel == "" {
+		if namesReviewModelBetter(r.ReviewModel, agg.ReviewModel) {
 			agg.ReviewModel = r.ReviewModel
 		}
 		if agg.HarnessName == "" {

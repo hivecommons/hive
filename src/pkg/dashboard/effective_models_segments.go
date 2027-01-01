@@ -122,8 +122,8 @@ func enrichEffectiveModelPRs(prs []ghpkg.PullRequest, runs []TaskRunRecord, arti
 			}
 		}
 		if agg, ok := aggByPR[key]; ok {
-			if pr.ReviewModel == "" && strings.TrimSpace(agg.ReviewModel) != "" {
-				pr.ReviewModel = strings.TrimSpace(agg.ReviewModel)
+			if rm := strings.TrimSpace(agg.ReviewModel); pr.ReviewModel == "" && rm != modelfamily.Unknown {
+				pr.ReviewModel = rm
 			}
 			if pr.ReviewHarnessName == "" && strings.TrimSpace(agg.HarnessName) != "" {
 				pr.ReviewHarnessName = strings.TrimSpace(agg.HarnessName)

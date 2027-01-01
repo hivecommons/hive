@@ -181,7 +181,7 @@ func (c *Engine) clearPRChangeRequestsApprovedByTrustedHuman(ctx context.Context
 		}
 		opts.Page = resp.NextPage
 	}
-	return c.clearAppChangeRequestsApprovedByTrustedHuman(ctx, owner, repo, number, head, standingGitHubReviews(seen)), nil
+	return c.clearAppChangeRequestsApprovedByTrustedHuman(ctx, owner, repo, number, head, hgithub.StandingGitHubReviews(seen)), nil
 }
 
 // clearAppChangeRequestsApprovedByTrustedHuman dismisses the hive's standing

@@ -608,7 +608,7 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	// `ready` from here to its answer: who is waiting, what was kept for
 	// another contributor, and the hand-out it booked.
 	turn := h.rotationRelayBegin(c)
-	return h.rotationRelaySettle(c, turn, h.selectTaskInTurn(c), time.Now())
+	return h.simpleAnswered(c, h.rotationRelaySettle(c, turn, h.selectTaskInTurn(c), time.Now()))
 }
 
 // selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
@@ -1545,7 +1545,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			}
 			// hivecommons/hive#13093: this contributor released the item
 			// without shipping recently; others may take it, not them.
-			if h.inReclaimCooldown(identityOf(c), itemKey) {
+			if h.inReclaimCooldown(identityOf(c), itemKey) || h.simplePassedOver(c, itemKey, time.Now()) {
 				filtered[filterReclaimCooldown]++
 				return
 			}
@@ -2315,7 +2315,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			draft, draftVerdict, draftErr := h.unfinishedDraftFor(gateCtx, cand.repoFull, cand.number, cand.forge, ownUsername, time.Now())
 			if draftErr == nil && draftVerdict == unfinishedDraftCannotPush {
 				// This relay only: other relays are still offered the issue.
-				h.bookReclaimCooldown(identityOf(c), cand.ref.Key())
+				h.bookRefusedHandout(identityOf(c), cand.ref.Key())
 				filtered[filterReclaimCooldown]++
 				h.logger.Info("[contribute-ws] skip: the issue's unfinished draft is on a branch this relay cannot push to",
 					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
@@ -2580,7 +2580,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// again, and repeats every minute. Keep the pair apart for the
 			// reclaim window; other contributors are judged on their own.
 			if _, human := claims.ParseHumanClaimReason(result.Reason); human && err == nil {
-				h.bookReclaimCooldown(identityOf(c), chosen.ref.Key())
+				h.bookRefusedHandout(identityOf(c), chosen.ref.Key())
 				// #23609: record the person's claim so the Ready-work
 				// queue and every later ready treat the issue as held.
 				h.recordRefusedHumanClaim(chosen.repoFull, chosen.number, result.Reason)

@@ -432,6 +432,7 @@ func (h *ContributeWSHub) bookReclaimCooldownAt(identity, itemKey string, at tim
 	if h.simpleWorkflow() {
 		// No wait for the contributor either: the turn is counted instead.
 		h.simpleBookIssueTurn(itemKey, at)
+		h.simpleTurns.note(itemKey, identity, at)
 		return
 	}
 	h.completedMu.Lock()
