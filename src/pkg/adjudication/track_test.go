@@ -324,16 +324,16 @@ func TestReportWindowAndOrder(t *testing.T) {
 	observe(t, tr, after(0), "", "1", "2", "3")
 	recommendAt(t, tr, "1", Hold, after(0))
 	for _, id := range []string{"2", "3"} {
-		rec := Record{Repo: "o/r", ID: id, Type: TypeIssue, Recommendation: Hold, Revision: "r1", At: after(24 * time.Hour)}
+		rec := Record{Repo: "o/r", ID: id, Type: TypeIssue, Recommendation: Hold, Revision: "r1", At: after(24 * 60)}
 		if err := tr.Recommended(rec, Kind{Type: TypeIssue, Ask: "Why?"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rec := Record{Repo: "o/r", ID: "4", Type: TypeIssue, Recommendation: Close, Revision: "r1", At: after(24 * time.Hour)}
+	rec := Record{Repo: "o/r", ID: "4", Type: TypeIssue, Recommendation: Close, Revision: "r1", At: after(24 * 60)}
 	if err := tr.Recommended(rec, Kind{Type: TypeIssue, Ask: "Where?"}); err != nil {
 		t.Fatal(err)
 	}
-	got := tr.Report(after(25*time.Hour), 3)
+	got := tr.Report(after(25*60), 3)
 	if len(got.Days) != 2 || got.Days[0].Day != "2026-12-31" || got.Days[1].Day != "2026-12-30" {
 		t.Fatalf("days = %+v, want the newest day first", got.Days)
 	}
