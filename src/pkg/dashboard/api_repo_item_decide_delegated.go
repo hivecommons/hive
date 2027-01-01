@@ -22,7 +22,6 @@ import (
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/intent"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -1224,7 +1223,7 @@ func (s *Server) delegatedChangesRequestedBy(ctx context.Context, api *gh.Client
 	}
 	for _, rv := range ghpkg.StandingGitHubReviews(reviews) {
 		login := rv.GetUser().GetLogin()
-		if reviewgate.NormalizeState(rv.GetState(), false) != reviewgate.StateChangesRequested || s.deps.GHClient.IsHiveAuthorLogin(login) {
+		if !ghpkg.IsChangesRequestedReviewState(rv.GetState()) || s.deps.GHClient.IsHiveAuthorLogin(login) {
 			continue
 		}
 		switch strings.ToUpper(rv.GetAuthorAssociation()) {

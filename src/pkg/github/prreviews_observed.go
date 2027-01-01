@@ -248,3 +248,10 @@ func StandingGitHubReviews(reviews []*gh.PullRequestReview) map[string]*gh.PullR
 	}
 	return out
 }
+
+// IsChangesRequestedReviewState reports whether a GitHub review state is a
+// change request under reviewgate's normalization, so callers outside
+// pkg/github do not need their own reviewgate dependency.
+func IsChangesRequestedReviewState(state string) bool {
+	return reviewgate.NormalizeState(state, false) == reviewgate.StateChangesRequested
+}
