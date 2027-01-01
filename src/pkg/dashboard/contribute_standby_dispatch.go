@@ -18,6 +18,11 @@ import (
 
 const (
 	taskUnavailableModeCeiling = "mode_ceiling"
+	// taskUnavailableLanePaused refuses a lane that is neither paused by
+	// the governor nor degraded with failover_on_degraded on
+	// (hivecommons/hive#29294). The wire value predates the degraded
+	// trigger and is kept so existing clients keep matching it; the error
+	// text names both conditions.
 	taskUnavailableLanePaused  = "standby_lane_not_paused"
 	taskUnavailablePrivateRepo = "private_repo"
 )
@@ -93,8 +98,14 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	if agentCfg.Standby == nil || !agentCfg.Standby.IsStandbyEnabled() {
 		return nil, fmt.Errorf("%s", standbypkg.ReasonStandbyDisabled)
 	}
-	if !h.standbyLaneCurrentlyPaused(lane) {
-		return nil, fmt.Errorf("%s: lane %q is not paused by the governor", taskUnavailableLanePaused, lane)
+	// A lane's queue is handed to standby contributors while the governor
+	// pauses it (the original trigger) or while the lane-health latch marks
+	// it degraded and its standby block opted into failover_on_degraded
+	// (hivecommons/hive#29294). Everything downstream — qualification,
+	// floors, caps, suspension, hold-gated completion — is the same path
+	// either way.
+	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) {
+		return nil, fmt.Errorf("%s: lane %q is not paused by the governor and not degraded for failover", taskUnavailableLanePaused, lane)
 	}
 	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
@@ -156,9 +167,12 @@ func (h *ContributeWSHub) requireStandbyRepoVisibility(cfg *config.Config, repoF
 }
 
 // AutoDispatchStandby runs S8's opt-in automatic path for lanes currently
-// paused by the governor. It deliberately reuses DispatchStandby, so the manual
-// path remains the single implementation of qualification, caps, floors,
-// suspension checks, task packaging and hold-gated completion.
+// paused by the governor, plus lanes the lane-health latch marked degraded
+// whose standby block opted into failover_on_degraded
+// (hivecommons/hive#29294) — the caller passes Server.standbyDispatchLanes'
+// answer, which is exactly that set. It deliberately reuses DispatchStandby,
+// so the manual path remains the single implementation of qualification,
+// caps, floors, suspension checks, task packaging and hold-gated completion.
 func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return

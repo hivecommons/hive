@@ -61,6 +61,28 @@ type StandbyConfig struct {
 	// this block safe to adopt before the dispatch path exists (S5): a hive
 	// can enable standby, see the counts S4 renders, and dispatch nothing.
 	DailyCapPerContributor int `yaml:"daily_cap_per_contributor,omitempty" json:"daily_cap_per_contributor,omitempty"`
+	// FailoverOnDegraded lets Hive hand this lane's queue to qualified
+	// standby contributors while the lane is DEGRADED — its provider guards
+	// fired: the inference budget latch, or the provider headroom below the
+	// autoscale floor — rather than only while the governor pauses it
+	// (hivecommons/hive#29294). Without it a lane that spent its provider
+	// budget parks its work while standby clankers sit idle, because
+	// suppression is the only standby trigger.
+	//
+	// Default off, like AutoDispatch: failover is an opt-in per lane, and
+	// every other standby rule (floors, caps, suspension, hold-gated
+	// completion) still applies to the donated work. The manual dispatch
+	// control and auto_dispatch both honour it; auto dispatch additionally
+	// requires AutoDispatch.
+	FailoverOnDegraded bool `yaml:"failover_on_degraded,omitempty" json:"failover_on_degraded,omitempty"`
+}
+
+// StandbyFailoverOnDegraded resolves the lane's failover-on-degraded
+// switch. A nil block is off. It says only that a degraded lane's queue MAY
+// be handed to standby contributors; whether the lane is degraded is the
+// lane-health monitor's verdict, not the config's.
+func (s *StandbyConfig) StandbyFailoverOnDegraded() bool {
+	return s != nil && s.FailoverOnDegraded
 }
 
 // IsStandbyEnabled resolves the lane's standby switch. A nil block is off.

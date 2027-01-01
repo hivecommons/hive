@@ -2106,6 +2106,7 @@ agents:
     standby:
       enabled: false                 # default
       auto_dispatch: false           # default; automatic attempts while paused
+      failover_on_degraded: false    # default; also hand over while the lane is DEGRADED, not just paused
       min_model_capability: T1       # default T1 — the STRONGEST floor
       daily_cap_per_contributor: 0   # default 0 — nothing is dispatched
 
@@ -2122,8 +2123,9 @@ hub:
 
 | Field | Meaning |
 |---|---|
-| `standby.enabled` | Offer this lane's queue when it is paused for budget. Default off. **`true` with an empty `hub.standby_contributors` fails the load** — a lane that is on with nobody approved is a misconfiguration you should see at boot, not a setting that sits inert. |
-| `standby.auto_dispatch` | Whether Hive may automatically offer this lane's queue while the governor has paused it for budget. Default off. Manual dispatch still requires `standby.enabled`, the lane's caps and floors, and the same paused-lane state. |
+| `standby.enabled` | Offer this lane's queue when it is paused for budget, or, with `failover_on_degraded`, while the lane is degraded. Default off. **`true` with an empty `hub.standby_contributors` fails the load** — a lane that is on with nobody approved is a misconfiguration you should see at boot, not a setting that sits inert. |
+| `standby.auto_dispatch` | Whether Hive may automatically offer this lane's queue while the governor has paused it for budget, or while the lane is degraded when `failover_on_degraded` is on. Default off. Manual dispatch still requires `standby.enabled`, the lane's caps and floors, and the same paused-lane (or degraded failover) state. |
+| `standby.failover_on_degraded` | Whether a **degraded** lane — its provider guards fired for two consecutive published status cycles: the inference budget latch, or headroom below the autoscale floor on the usage provider the lane's backend spends (a backend that maps to no provider reads no headroom) — may hand its queue to standby contributors the same way a paused one does ([#29294](https://github.com/hivecommons/hive/issues/29294)). Default off. Every other standby rule (floors, caps, suspension, hold-gated completion) applies unchanged; automatic dispatch additionally requires `auto_dispatch`. The lane recovers after two clean cycles, and in-flight donated work is never taken back mid-run. Without it a lane that spent its provider budget parks its work while standby clankers sit idle. |
 | `standby.min_model_capability` | The lane's floor: the weakest capability tier a donated configuration may have and still be offered this lane's work. `T1`, `T2` or `T3` — the [RFC #6825](../../docs/rfc-6825-capability-aware-contributor-task-assignment.md) vocabulary — defaulting to **T1**, the strongest. `unknown` is **rejected at load**: it is the absence of a tier, not a weak one, and a lane floored at unknown is a lane anything clears. |
 | `standby.daily_cap_per_contributor` | How many donated tasks one approved contributor may be dispatched on this lane per rolling day. Default **0**, and 0 means *nothing is dispatched* — the dispatch paths exist (manual, plus automatic opt-in per lane), and 0 is what keeps the block safe to adopt: nothing flows until you raise it. Negative fails the load; a value above 50 is clamped with a logged warning. |
 | `hub.standby_contributors` | The approved GitHub logins. Approval is durable and lives in config; a relay declaring standby is *volunteering*, which grants nothing. A login here grants nothing else either: not a trust tier, not a role, not a credential. |
