@@ -58,7 +58,9 @@
         // hover must say "Needs human decision", not borrow the column's
         // "Awaiting merge admission" text (hivecommons/hive#14821, #14822
         // read as 080 with "Next move: human").
-        const tipStage = (state === 'active' && curStage.label) ? curStage : st;
+        const withheldOpen = state === 'active' && n === 0 && item && item.kind === 'issue' &&
+          item.withheld && item.simple && item.simple.stage === 'Open';
+        const tipStage = (state === 'active' && curStage.label && !withheldOpen) ? curStage : st;
         let word = state === 'active' && STAGE_TRACKER_ACTIVE_WORD[cur] ? STAGE_TRACKER_ACTIVE_WORD[cur] : (st.short || st.label || String(n));
         if (state === 'active' && n === 50) word = 'CI + Review';
         if (state === 'active' && n === 10 && cur === 10 && typeof stageTrackerTrackingWord === 'function') { const tw = stageTrackerTrackingWord(item); if (tw) word = tw; }

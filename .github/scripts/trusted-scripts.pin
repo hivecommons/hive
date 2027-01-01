@@ -13,7 +13,7 @@
 100755 76328db8737fa5a8ab73e1f161fd83dde25543b6 src/scripts/check-no-image-attestations.sh
 100755 ba96e431fd11ad22ef8d4560c85035b77bd86cd3 src/scripts/check-notice-drift.sh
 100755 7e040e83f2bd6553d25f3b1abf974bda48ecd401 src/scripts/check-podman-contract.sh
-100755 5a04f2f02ec35f0a734a50c4fbd140603f9c1f12 src/scripts/check-prometheusrule.sh
+100755 4a65e12106fc032c51b6b30478720999a264225d src/scripts/check-prometheusrule.sh
 100755 9a461b7ee9d8c68f4a9ef9e2d74bdeea34b0e527 src/scripts/check-release-lines.sh
 100755 3e9a9f8dc51071c4c0aa0bdfe05483214005ea68 src/scripts/check-release-sha-ancestry.sh
 100755 60e7dfc5c918012ac537b2025140ad7afd96a884 src/scripts/check-roadmap-lines.sh

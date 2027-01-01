@@ -25,7 +25,7 @@ var enums = map[string][]string{
 	"Origin":         {string(workflowmodel.OriginIngested)},
 	"GuardKind":      {string(workflowmodel.GuardRequiredChecks), string(workflowmodel.GuardReviewPolicy), string(workflowmodel.GuardEnvironmentApproval), string(workflowmodel.GuardManual), string(workflowmodel.GuardExternal)},
 	"Confidence":     {string(workflowmodel.ConfidenceInferred)},
-	"ItemKind":       {string(workflowmodel.KindIssue), string(workflowmodel.KindPR)},
+	"ItemKind":       {string(workflowmodel.KindIssue), string(workflowmodel.KindPR), string(workflowmodel.KindCandidate)},
 	"DerivationMode": {string(workflowmodel.DerivationBuiltin), string(workflowmodel.DerivationRules), string(workflowmodel.DerivationOverrides)},
 	"Op":             {string(workflowmodel.OpIs), string(workflowmodel.OpNot), string(workflowmodel.OpHas), string(workflowmodel.OpLacks), string(workflowmodel.OpTrue), string(workflowmodel.OpFalse), string(workflowmodel.OpAtLeast), string(workflowmodel.OpUnder), string(workflowmodel.OpIn), string(workflowmodel.OpOutside)},
 	"RoleKind":       {string(workflowmodel.RolePermission), string(workflowmodel.RoleFrozenSet), string(workflowmodel.RoleAuthorKind), string(workflowmodel.RoleBot)},

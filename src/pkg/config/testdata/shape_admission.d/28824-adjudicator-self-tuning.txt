@@ -1,0 +1,15 @@
+HubConfig.fields +1
+HubConfig.methods +1
+root-files +1
+Why this belongs on HubConfig and in the package root and not in a
+subpackage: the growth is the one setting the standing-rules layer is gated
+by, hub.adjudicator_self_tuning, and the two resolvers that read it. The
+field is the AdjudicatorSelfTuning string beside the adjudicator's existing
+adjudicator_shadow_mode field; the method is AdjudicatorSelfTuningMode (the
+effective mode: an unset or misspelled switch observes, the same fail-safe
+default decisions.one_rule.mode set), which carries AdjudicatorShadow over
+from hub_config.go into the new root file so every reader of the
+adjudicator's switches sits in one place. The file is three constants and
+two HubConfig methods with no state, no store and no collaborators a
+subpackage would own; the store the switch gates lives in pkg/standingrules
+and the routes in pkg/dashboard (hivecommons/hive#28824).
