@@ -53,9 +53,15 @@ jobs:
           path: ${{ runner.temp }}/canary.txt
 
   create-issue-on-failure:
-    # cancelled() too, so a timed-out canary run still files the issue instead
-    # of dying silently (same finding as the artifact step above).
-    if: (failure() || cancelled()) && github.event_name == 'schedule'
+    # Any non-success canary outcome, not just failure(): a run killed by its
+    # own timeout is cancelled, and a canary skipped because the hermetic test
+    # job failed on schedule (canary needs: [test]) leaves failure() and
+    # cancelled() both false — either way the standing signal would die
+    # silently (#29135). On a schedule run a skipped canary can only mean the
+    # test job failed; the repository guard keeps forks from filing on a
+    # skipped canary. Same shape as create-issue-on-coverage-drop in
+    # coverage-hourly.yml.
+    if: always() && github.repository == 'hivecommons/hive' && github.event_name == 'schedule' && needs.canary.result != 'success'
     needs: [canary]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -79,12 +85,14 @@ jobs:
             const body = `Scheduled /contribute funnel canary failed on ${context.sha}.\n\nRun: ${runUrl}\n\n\`\`\`\n${out}\n\`\`\`\n\nPart of #28125 / #29125.`;
             const prefix = '[Contribute funnel canary]';
             // Title carries the failure mode, not a hardcoded guess: a landing
-            // outage, an empty listing and a run that never completed (test
-            // flake upstream, or the canary job cancelled) are different triage
-            // paths than a dead hive.
-            const first = out.split('\n').find(l => /^(UNREACHABLE|landing unavailable|no hives listed)/.test(l));
+            // outage, an empty listing, a run cut short by the script's own
+            // deadline and a run that never completed (test flake upstream, or
+            // the canary job cancelled) are different triage paths than a
+            // dead hive.
+            const first = out.split('\n').find(l => /^(UNREACHABLE|NOT PROBED|landing unavailable|no hives listed)/.test(l));
             const reason = !first ? 'canary did not complete (no output captured)'
-              : first.startsWith('UNREACHABLE') ? 'listed hive unreachable' : first;
+              : first.startsWith('UNREACHABLE') ? 'listed hive unreachable'
+              : first.startsWith('NOT PROBED') ? 'probe incomplete (deadline)' : first;
             const title = `${prefix} ${reason} on ${context.sha.substring(0, 7)}`;
             const existing = await github.paginate(github.rest.issues.listForRepo, {owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'contribute-canary', per_page: 100});
             const dup = existing.find(i => i.title.startsWith(prefix));

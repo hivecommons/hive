@@ -8,13 +8,21 @@
 # always quoted and never evaluated.
 #
 # Env: HIVE_LANDING_URL (default https://hive.hivecommons.dev/contribute),
-#      HIVE_CANARY_RETRY_DELAY seconds between attempts (default 20).
+#      HIVE_CANARY_RETRY_DELAY seconds between attempts (default 20),
+#      HIVE_CANARY_DEADLINE seconds for the whole run (default 1500).
 # Exit: 0 all healthy, 1 any failure.
 set -uo pipefail
 
 LANDING="${HIVE_LANDING_URL:-https://hive.hivecommons.dev/contribute}"
 DELAY="${HIVE_CANARY_RETRY_DELAY:-20}"
 ATTEMPTS=3
+PROBE_TIMEOUT=10
+# Whole-run deadline, default 25 min under the workflow's 30-min job timeout:
+# a job that hits timeout-minutes is cancelled, and the failure-report steps
+# do not run on a cancelled run (#29135). Stop probing in time to always
+# finish with a recorded list; a hive past the deadline is reported as
+# NOT PROBED, never silently dropped.
+DEADLINE="${HIVE_CANARY_DEADLINE:-1500}"
 
 resp="$(curl -sS --max-time 15 -w '\n%{http_code}' "$LANDING" 2>/dev/null)"
 code="${resp##*$'\n'}"
@@ -33,10 +41,18 @@ if [ "${#bases[@]}" -eq 0 ]; then
 fi
 
 failed=0
+# Worst case for one hive: every attempt runs the full --max-time and every
+# gap sleeps the full retry delay.
+per_hive=$((ATTEMPTS * PROBE_TIMEOUT + (ATTEMPTS - 1) * DELAY))
 for base in "${bases[@]}"; do
+  if [ $((SECONDS + per_hive)) -gt "$DEADLINE" ]; then
+    echo "NOT PROBED $base (run deadline ${DEADLINE}s reached)"
+    failed=1
+    continue
+  fi
   status=000
   for ((i = 1; i <= ATTEMPTS; i++)); do
-    status="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$base/api/contribute/status" 2>/dev/null)"
+    status="$(curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null -w '%{http_code}' "$base/api/contribute/status" 2>/dev/null)"
     [ "$status" = 200 ] && break
     [ "$i" -lt "$ATTEMPTS" ] && sleep "$DELAY"
   done

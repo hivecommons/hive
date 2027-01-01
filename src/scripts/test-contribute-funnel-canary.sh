@@ -37,7 +37,8 @@ LANDING_URL="https://landing.example/contribute"
 run_case() { # name want_exit want_substring
   local name="$1" want="$2" sub="$3" out got
   out="$(PATH="$TMP/bin:$PATH" FAKE="$TMP/fake" LANDING="$LANDING_URL" \
-    HIVE_LANDING_URL="$LANDING_URL" HIVE_CANARY_RETRY_DELAY=0 bash "$SCRIPT" 2>&1)"
+    HIVE_LANDING_URL="$LANDING_URL" HIVE_CANARY_RETRY_DELAY=0 \
+    HIVE_CANARY_DEADLINE="${CASE_DEADLINE:-1500}" bash "$SCRIPT" 2>&1)"
   got=$?
   if [ "$got" != "$want" ]; then
     echo "FAIL $name: expected exit $want, got $got"; echo "$out"; fails=$((fails + 1)); return
@@ -75,6 +76,12 @@ run_case "http link ignored" 0 ""
 
 setup; links a.example > "$TMP/fake/landing.body"; echo 302 > "$TMP/fake/a.example.seq"
 run_case "redirect is a failure" 1 "UNREACHABLE https://a.example"
+
+# A zero deadline leaves no budget for any probe: every hive must be recorded
+# as NOT PROBED and the run must still exit 1 with the list, not hang or pass.
+setup; links a.example b.example > "$TMP/fake/landing.body"
+echo 200 > "$TMP/fake/a.example.seq"; echo timeout > "$TMP/fake/b.example.seq"
+CASE_DEADLINE=0 run_case "deadline stops probing" 1 "NOT PROBED https://b.example"
 
 [ "$fails" -eq 0 ] || { echo "$fails case(s) failed"; exit 1; }
 echo "all cases passed"
