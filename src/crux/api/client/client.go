@@ -205,7 +205,7 @@ func (r *Runtime) snapshot(name string, fast bool) (*crux.Process, error) {
 	}
 	var snap api.Snapshot
 	if err := r.call(http.MethodGet, path, nil, &snap); err != nil {
-		return nil, err
+		return nil, agentNotFound(name, err)
 	}
 	return decodeSnapshot(snap)
 }
