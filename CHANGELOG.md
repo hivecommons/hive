@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.526.0)
+
+### Added
+
+- A workflow can now treat time as a condition under `spec.time`: `state.age` tests how long an item has been in its state according to the hive's own stage record (optionally restarting on a new commit), `time.window` tests weekly or absolute windows read in a named time zone, and freeze windows stop the hive from moving items on its own while a person's act still shows. An unknown time counts as "not yet", and the ACMM cap is unchanged ([#28728](https://github.com/hivecommons/hive/issues/28728)).
+
 ## 2027-01-01 (v6.525.3)
 
 ### Changed
