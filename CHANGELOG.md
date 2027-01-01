@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.5)
+
+### Fixed
+
+- Contributor verdicts no longer record a block between a parent issue and its child, and existing parent blocks clear without waiting for a related pull request to merge ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
 ## 2027-01-01 (v6.530.4)
 
 ### Security
