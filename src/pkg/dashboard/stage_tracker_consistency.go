@@ -442,8 +442,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if stageTrackerWaitDeadlinePast(*it, now) {
 			rules = append(rules, conflictRuleWaitDeadlinePast)
 		}
-		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision && !simple.parked() &&
-			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
+		if stageTrackerWithheldActionableIdle(*it, simple) {
 			rules = append(rules, conflictRuleActionableIdle)
 		}
 		if it.Kind == "pr" {
@@ -460,6 +459,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
+	stageTrackerProjectWithheldToOpen(resp.Items)
 	// A row built from a fact past its named maximum age, or restored from
 	// disk and not yet verified, is marked not current before anything
 	// downstream reads its ask (hivecommons/hive#27710).

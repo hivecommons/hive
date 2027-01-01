@@ -11,6 +11,7 @@ A progress strip per open issue and pull request showing which step of the pipel
 
 Fed by `GET /api/stage-tracker`.
 Every issue and pull request follows the same pipeline, named once in the column header above the list: `Open → Actionable (010) → Claimed (020) → PR in progress (030/040) → CI / Review (050) → Merge gate (060/080/095/100) → ✓ merged`.
+The native stage label remains visible in the payload, but an issue the admission ladder withholds from workers is drawn in `Open · <reason>` rather than `Actionable` unless a more specific state already shows a live claim or covering pull request.
 Each entry is a title line over a thin chevron strip.
 Only the current step is coloured: it is filled amber and carries the step name in words;
 once the PR is merged the final ✓ chevron is the lit one, in green.
@@ -376,7 +377,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   Where that payload is absent the header keeps the train's own form, counting the rows outside the train that wait for a slot on its base: *8 PRs · front #7 · 5 more waiting for a refresh slot*.
   What the server calls the row's fact (`simple.fact`: *draft*, *red*, *conflicts*, *fix owed*, *red, decision deferred*, *released to agents*, *owner must choose an option* and the like) is no longer on the chevron: the hover says it as a sentence (*A check is red.*, *The branch has conflicts.*, *A fix is owed.*, *Owner must choose an option.*)
   with the row's reason.
-  *decided, still held: failure cooldown* reads *Actionable · hold*, with the reason in the hover.
+  *decided, still held: failure cooldown* reads *Open · withheld from agents* — *Open · hold* when a hold label holds it too — with the reason in the hover.
   A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in the merge queue, behind #6.*
   — the place stays, and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   When signals disagree the first of these wins: a conflict (*PR in progress*);
@@ -439,7 +440,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The claimant's face is on the stage chevron only.
   An issue a bot opened keeps the issue icon.
 - **On hold and blocked say so in the chevron**, in place of the column's own fact at any column while the row is current: *Open · hold*, *Review · hold*, *Open · blocked*.
-  The same goes for the Detailed row, with one exception: a parent blocked on its own open child issues reads *Actionable · blocked* in the Simple view, while the Detailed row keeps `Tracking · 3/4` ([#27312](https://github.com/hivecommons/hive/issues/27312)).
+  The same goes for the Detailed row, with one exception: a parent blocked on its own open child issues reads *Open · umbrella* — *Open · tracker* for a tracker — in the Simple view, while the Detailed row keeps `Tracking · 3/4` ([#27312](https://github.com/hivecommons/hive/issues/27312)).
   A held row's hover says who parked it, when, and the reason given with `/hive hold` (*On hold since Dec 20, 2026 by ann: the counts are read first.*).
   A pull request held only by a label of the hive's own (`ready-for-review`, `decision-needed`) is not *On hold*: it asks, with what it waits for and a **Release** button for anyone with write access, and `ready-for-review` does not keep workers off the fixes its review asks for ([#28341](https://github.com/hivecommons/hive/issues/28341)).
   A blocked row says why in one plain sentence, in the hover and beside its marker: *Waiting for #194 to be done.*, *Waiting for #335, then #336.*, *Waiting until 5 Feb 2027.*, *Waiting for you: create the self-signed certificate.*
@@ -522,7 +523,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   Open moves to Actionable, Actionable to Claimed, Claimed to PR in progress.
   When the row is current and an issue's next step is not being taken right now (it is blocked, parked, left out by a filter, a tracker, an undecided proposal, offered to nobody, or claimed for longer than the claimed stage's dwell with no open pull request) the row wears *You: decide* with **Let hive decide**, whatever the reason.
   A person's `hold` is left alone, and so is an issue that its own workflow closes after the next passing run: its next step is that run.
-  **A wait that ends by itself does not ask either** ([#27312](https://github.com/hivecommons/hive/issues/27312)): an issue that waits for another open issue or pull request, for an outside event (the `outside-event` blocked marker), or for its own open child issues reads *Open · blocked* (*Actionable · blocked* for a tracker or a decomposed parent) with its one line (*Waiting for #554, then #562.*, *Waiting for its 12 open child issues (0 of 12 done).*)
+  **A wait that ends by itself does not ask either** ([#27312](https://github.com/hivecommons/hive/issues/27312)): an issue that waits for another open issue or pull request, for an outside event (the `outside-event` blocked marker), or for its own open child issues reads *Open · blocked* (*Open · umbrella* or *Open · tracker* for a tracker or a decomposed parent) with its one line (*Waiting for #554, then #562.*, *Waiting for its 12 open child issues (0 of 12 done).*)
   and no button, because the hive moves it when that is done.
   Such a wait asks only when it is not healthy: the pull request it waits for merged or closed and the block is still on, two issues wait for each other, the wait for an issue or pull request is older than 14 days (*It has waited 15 days.*), the wait for an outside event is older than 60 days (*Waiting for the vendor's release.
   It has waited 61 days.*), nothing recorded says what it waits for, or it waits for you (the `owner-action` marker, *Waiting for you: create the certificate.*).
@@ -538,7 +539,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   **Let hive decide** comes back when something else holds the issue.
   In the dialog, a button that would only post that answer reads **Say this on the issue**.
   An issue you already decided does not ask again for the same reason: its chevron reads *Actionable*, with *Released to agents.*
-  in its hover, or *Actionable · hold* with what still holds it in the hover.
+  in its hover, or *Open · withheld from agents* — *Open · hold* when a hold label holds it too — with what still holds it in the hover.
   One that was worked on before also offers **Approve**, which hands it out as it is.
   An issue whose title or opening lines ask to grant, change or expose a credential or a security control is never moved this way.
   A mention or a `security` label is not enough.

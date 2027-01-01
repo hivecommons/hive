@@ -786,6 +786,64 @@ func TestCIQueueSkipsHeldPersonAuthoredPR(t *testing.T) {
 	}
 }
 
+// A held PR whose only hive marker is the PR-body attribution trailer is the
+// person's: the trailer is unverified input the PR's author can write, the
+// ci-failing.json PersonAuthored stamp the lane mirrors stopped trusting it
+// (hivecommons/hive#29437), and a lane that still read it would treat a
+// person's held PR as the hive's (#29094).
+func TestCIQueueSkipsHeldTrailerAttributedPR(t *testing.T) {
+	now := time.Now()
+	heldTrailer := ciQueueRedPR(29437, now.Add(-time.Hour))
+	heldTrailer.Author = "carol"
+	heldTrailer.HiveAttributed = true
+	heldTrailer.HiveAgent = "scanner-1"
+	s := ciQueueTestServer(t)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Held: []ghpkg.PullRequest{heldTrailer}},
+	}}
+
+	resp := ciQueueList(t, s, "alice")
+	for _, item := range resp.Items {
+		if item.Number == heldTrailer.Number {
+			t.Fatalf("a held PR only the body trailer attributes is offered: %+v", resp.Items)
+		}
+	}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": heldTrailer.Number}); rec.Code != http.StatusConflict {
+		t.Fatalf("claim of a trailer-only held PR = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+// A held PR the relay opened on a person's credentials is the hive's to
+// repair: the relay's own record (the audit trail's agent_pr_created rows,
+// the same verified source the ci-failing.json stamp reads) recognises it
+// past the trailer, so the CI lane keeps offering it (hivecommons/hive#29437).
+func TestCIQueueOffersHeldRelayOpenedPersonPR(t *testing.T) {
+	now := time.Now()
+	held := ciQueueRedPR(29438, now.Add(-time.Hour))
+	held.Author = "carol"
+	s := ciQueueTestServer(t)
+	// The client the lane reads the relay record through; the lookup answers
+	// from a stub, as the installed reviewThreadOwners lookup would from the
+	// audit trail.
+	ts := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(ts.Close)
+	client := ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, s.logger)
+	client.SetRelayOpenedPRLookup(func(repo string, number int) bool { return number == held.Number })
+	s.deps.GHClient = client
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Held: []ghpkg.PullRequest{held}},
+	}}
+
+	resp := ciQueueList(t, s, "alice")
+	for _, item := range resp.Items {
+		if item.Number == held.Number {
+			return
+		}
+	}
+	t.Fatalf("held relay-opened person PR not offered: %+v", resp.Items)
+}
+
 // A held red contributor PR the hive adopted in place (stage 074) is the hive's
 // fix lane's branch, so the CI lane keeps offering it, as the ci-failing.json
 // PersonAuthored stamp does (hivecommons/hive#29094).

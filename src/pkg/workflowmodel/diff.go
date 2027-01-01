@@ -241,10 +241,10 @@ func labelItems(m *Model) []item {
 
 func ruleItems(m *Model) []item {
 	var out []item
-	for i, r := range m.Spec.Derivation.Rules {
+	rule := func(prefix string, r Rule, i int) {
 		key := r.ID
 		if key == "" {
-			key = fmt.Sprintf("rules[%d]", i)
+			key = fmt.Sprintf("%srules[%d]", prefix, i)
 		}
 		preds := make([]string, len(r.When))
 		for j, p := range r.When {
@@ -253,6 +253,16 @@ func ruleItems(m *Model) []item {
 		out = append(out, item{key: key, fields: []field{
 			{"kind", string(r.Kind)}, {"state", r.State}, {"when", strings.Join(preds, "; ")}, {"reason", r.Reason},
 		}})
+	}
+	for i, r := range m.Spec.Derivation.Rules {
+		rule("", r, i)
+	}
+	// The candidate rules are rules too (#28730): a change to them shows in
+	// the diff, not just the candidate states they reach.
+	if m.Spec.Candidates != nil {
+		for i, r := range m.Spec.Candidates.Rules {
+			rule("candidates.", r, i)
+		}
 	}
 	return out
 }

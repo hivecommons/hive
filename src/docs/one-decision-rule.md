@@ -572,6 +572,17 @@ in force for the repository ("a person merges it because this repository is
 at L5", [#28678](https://github.com/hivecommons/hive/issues/28678)), and the
 verdict's forge-neutral words ("change request") are shown with the
 repository's forge's own noun. The evaluator's own words never name a forge.
+
+A row the verdict does not ask about and does not hold keeps the presentation
+the row pipeline settled — the review track's progress above all: its
+perspective counts, its reviewing and passed states, its merge-admission
+captions — because that presentation is the row's own telemetry, read from
+the activities, and nothing else may move. The verdict still rides on the row
+(`simple.verdict`) for the "Let hive decide" dialog and the approval gates,
+and answers readiness. Only where the pipeline asked and the verdict does not
+(one of the disagreements the owner settled before the wiring) do the
+verdict's answer words replace the ask.
+
 The old answer's code stays until the new answer has run on the owner's
 hive; the copies in the page follow it out then.
 

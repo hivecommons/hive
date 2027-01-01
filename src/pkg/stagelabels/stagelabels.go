@@ -228,29 +228,20 @@ type Definition struct {
 	Issue, PR bool
 }
 
-// Item is the kind of forge item a stage is written to.
-type Item int
-
-const (
-	// IssueItem: an issue. Only Issue:true stages (010–045; 015 is the
-	// untriaged actionable issue, 017 the issue parked on its author by
-	// the prior-art gate, 018 the unclaimed proposal / design issue, 045
-	// the issue parked on a person) may land on it.
-	IssueItem Item = iota
-	// PRItem: a pull request. Only PR:true stages (050–100) may land on it.
-	PRItem
-)
-
-// String is "issue" or "pr".
+// String names the item kind.
 func (k Item) String() string {
-	if k == PRItem {
+	switch k {
+	case PRItem:
 		return "pr"
+	case CandidateItem:
+		return "candidate"
 	}
 	return "issue"
 }
 
 // Applies reports whether the stage may be written to an item of kind k.
-// None applies everywhere (it clears the stage).
+// None applies everywhere (it clears the stage); no numbered stage applies
+// to a candidate, which carries no forge label.
 func (s Stage) Applies(k Item) bool {
 	if s == None {
 		return true
@@ -259,24 +250,23 @@ func (s Stage) Applies(k Item) bool {
 	if !ok {
 		return false
 	}
-	if k == PRItem {
+	switch k {
+	case PRItem:
 		return d.PR
+	case CandidateItem:
+		return false
+	default:
+		return d.Issue
 	}
-	return d.Issue
 }
 
-// For returns the stage to write on an item of kind k when the caller wants
-// s. An applicable stage is returned unchanged. 085 needs-decision asked of
-// an issue clamps to its issue-side twin 045 (the park survives, on the
-// issue's own stage); any other PR-only stage asked of an issue clamps to
-// 040-covered-by-pr (the PR exists, that is all the issue says). An
-// issue-only stage asked of a PR has no PR meaning and yields None.
-// Unknown stages yield None.
+// For returns the applicable stage for k. PR-only stages clamp to the
+// issue's covered-by-PR state, and candidates never receive a stage.
 func (s Stage) For(k Item) Stage {
 	if s.Applies(k) {
 		return s
 	}
-	if k == PRItem || !s.Known() {
+	if k == PRItem || k == CandidateItem || !s.Known() {
 		return None
 	}
 	if s == NeedsDecision {
