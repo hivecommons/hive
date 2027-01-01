@@ -1,0 +1,4 @@
+fields +1
+set-methods +1
+root-files +1
+SetPerspectivesFor (#28661) hands the relay the per-repository perspective set resolved from each repository's bound workflow, next to the hive-wide SetPerspectives. It reads and writes Client's own perspective fields (perspectives, perspectivesFor) and backs perspectivesForRepo, which the root package's verdict relay files call, so a subpackage would have to export those internals; it stays a Set* method on Client in the package root. It sits in its own file, review_perspectives.go, because client.go is frozen at its file-size-ratchet baseline (#29117) and may not grow.

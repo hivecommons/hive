@@ -19,6 +19,8 @@ const (
 	// open "now" and mean its own day.
 	lateAfter = 12 * time.Hour
 	day       = 24 * time.Hour
+	// imageBudget bounds all picture downloads of one edition.
+	imageBudget = 2 * time.Minute
 )
 
 // Settings are the owner's choices, read before every edition.
@@ -46,8 +48,20 @@ type Publisher struct {
 	// merged items are wanted. ok is false while the hive has just started
 	// and does not know its open work yet; the edition then waits.
 	Collect func(ctx context.Context, start, end time.Time, withOpen bool) (c Collected, ok bool)
-	Now     func() time.Time
-	Logger  *slog.Logger
+	// Writer, when set, words the stories with a model before the edition
+	// is stored. It is asked only for an edition that is about to be
+	// published, so a stored edition is never written again.
+	Writer func() *Writer
+	Now    func() time.Time
+	Logger *slog.Logger
+	// Images and Limits, when set, give stories their real pictures before
+	// the edition is stored (hivecommons/hive#28915).
+	Images ImageSource
+	Limits func() ImageLimits
+	// GenerateImage and ImageModelSettings, when enabled, make optional
+	// illustrations for public stories without a real picture (#28916).
+	GenerateImage      ImageGenerator
+	ImageModelSettings func() ImageModelSettings
 }
 
 // Run publishes what is due until ctx ends.
@@ -157,6 +171,25 @@ func (p *Publisher) PublishDue(ctx context.Context) []string {
 			continue
 		}
 		e := Build(Input{Date: date, Start: start, End: end, Now: now, Repos: c.Repos, Items: c.Items, Late: late})
+		if p.Writer != nil {
+			e = p.Writer().Write(ctx, e)
+		}
+		if p.Limits != nil {
+			attachCtx, cancel := context.WithTimeout(ctx, imageBudget)
+			Attach(attachCtx, &e, p.Images, p.Store, p.Limits(), c.Repos)
+			cancel()
+		}
+		if p.ImageModelSettings != nil && p.GenerateImage != nil {
+			if imSet := p.ImageModelSettings(); imSet.Enabled {
+				var lim ImageLimits
+				if p.Limits != nil {
+					lim = p.Limits()
+				}
+				genCtx, cancel := context.WithTimeout(ctx, imageBudget)
+				AttachGenerated(genCtx, &e, p.GenerateImage, p.Store, imSet, lim, c.Repos)
+				cancel()
+			}
+		}
 		switch err := p.Store.Publish(e); {
 		case errors.Is(err, ErrPublished):
 		case err != nil:

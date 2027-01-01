@@ -99,7 +99,7 @@ func TestPerspectiveSetResolution(t *testing.T) {
 		if s.Len() != len(DefaultPerspectives) || !s.Known(PerspectiveSecurity) {
 			t.Fatalf("zero set = %v", s.List())
 		}
-		if s.Focus(PerspectiveCorrectness) != defaultFocus[PerspectiveCorrectness] {
+		if s.Focus(PerspectiveCorrectness) != DefaultFocus(PerspectiveCorrectness) {
 			t.Fatal("zero set lost the built-in focus")
 		}
 	})
@@ -123,7 +123,7 @@ func TestPerspectiveSetResolution(t *testing.T) {
 		if s.Focus(PerspectiveStyle) != "follow CONVENTIONS.md" {
 			t.Fatalf("override lost: %q", s.Focus(PerspectiveStyle))
 		}
-		if s.Focus(PerspectiveSecurity) != defaultFocus[PerspectiveSecurity] {
+		if s.Focus(PerspectiveSecurity) != DefaultFocus(PerspectiveSecurity) {
 			t.Fatal("blank override did not fall back to the built-in")
 		}
 	})

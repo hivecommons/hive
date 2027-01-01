@@ -39,6 +39,25 @@ const (
 	holdLabel = "hold"
 )
 
+// NeutralChangeRequestNoun is the forge-neutral noun a presentation layer
+// uses where it cannot name the repository's forge: the evaluator's words
+// say "change request", and the page swaps in the forge's own noun
+// (hivecommons/hive#28657).
+const NeutralChangeRequestNoun = "change request"
+
+// ChangeRequestNoun is what this forge calls a change request in its own
+// words, for a page that renders forge-neutral verdict words on a row of
+// this forge's repository.
+func (k Kind) ChangeRequestNoun() string {
+	switch k {
+	case KindGitHub, KindGitea, KindForgejo:
+		return "pull request"
+	case KindGitLab:
+		return "merge request"
+	}
+	return NeutralChangeRequestNoun
+}
+
 var (
 	// ErrHoldActive is returned when a change request carries the hold gate label.
 	ErrHoldActive = errors.New("forge: merge refused: hold label is active")
@@ -79,7 +98,18 @@ type Repo struct {
 	// Parent is the "owner/name" slug of the repo this one is a fork of;
 	// empty when it is not a fork or the forge did not say.
 	Parent string `json:"parent,omitempty"`
+	// Visibility says who can read the repo (VisibilityPublic, ...); empty
+	// when the forge did not say, which a caller must not read as private.
+	Visibility string `json:"visibility,omitempty"`
 }
+
+// Repo visibilities. Internal is readable by every signed-in user of the
+// instance or enterprise, so it is not private.
+const (
+	VisibilityPublic   = "public"
+	VisibilityInternal = "internal"
+	VisibilityPrivate  = "private"
+)
 
 // Issue is a forge-neutral issue. It maps GitHub issues and GitLab issues onto
 // one shape. Fields absent on a given forge are left at their zero value.
@@ -240,9 +270,9 @@ type IssueRef struct {
 
 // IssueCreator is the OPTIONAL forge-neutral issue-create seam the audit
 // campaign's authorized publisher (#8353) files through. It is kept off the
-// core Forge interface because the GitHub, Gitea and Forgejo adapters
-// implement it and GitLab does not; a caller that needs it type-asserts and
-// refuses cleanly when absent.
+// core Forge interface so a read-only adapter stays small; every adapter
+// implements it today, and a caller that needs it type-asserts and refuses
+// cleanly when absent.
 type IssueCreator interface {
 	// CreateIssue files a new issue in repo and returns its reference. The
 	// publisher's mutation journal and marker lookup are its idempotency

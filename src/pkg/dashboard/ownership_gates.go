@@ -89,9 +89,15 @@ func blockedIssueOwnership(in issueOwnershipInput, env ownershipEnv) (Ownership,
 // GitHub still reports unfinished after its job finished (a confirmed CI
 // reporting stall). Held
 // PRs keep their hold-source decision.
+//
+// One wait does not stop them: a row whose review the accepted approver's
+// GitHub approval answered (githubApprovalWaiting) waits on the hive merging
+// the pull request, so a merge no Hive lane makes still needs its own
+// decision, and the gates run to give it one (hivecommons/hive#28620
+// review).
 func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg config.DashboardIssueBandsConfig, env ownershipEnv) Ownership {
 	out := decidePROwnership(pr, held, env)
-	if held || !ownershipGateMayDecide(out) {
+	if held || (!ownershipGateMayDecide(out) && !githubApprovalWaiting(&out)) {
 		return out
 	}
 	if parked, ok := prParkGateOwnership(pr, cfg, env); ok {
@@ -125,10 +131,10 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 		return stalled
 	}
 	// A PR the merge gate holds at 080 on a failed workflow run that no
-	// required check reports (ownership_merge_gate_failed_run.go): nothing in
-	// the hive re-runs or fixes it, so a person does. Only where nothing
-	// made it your turn, as above.
-	if failed, ok := mergeGateFailedRunOwnership(pr, env); ok && !out.YourTurn {
+	// required check reports (mergeHeldOwnership): nothing in the hive re-runs
+	// or fixes it, so a person does. Only where nothing made it your turn, as
+	// above.
+	if failed, ok := mergeHeldOwnership(pr, env); ok && !out.YourTurn {
 		return failed
 	}
 	// Last: a hive PR stalled at 070 that nothing in the hive is moving

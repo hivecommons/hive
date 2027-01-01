@@ -18,39 +18,14 @@ import (
 
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/outputschema"
+	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/review/reviewtext"
 	"github.com/hivecommons/hive/pkg/sentinel"
 )
 
-const (
-	PerspectiveCorrectness     Perspective = "correctness"
-	PerspectiveSecurity        Perspective = "security"
-	PerspectiveIntentAlignment Perspective = "intent-alignment"
-	PerspectiveStyle           Perspective = "style"
-	PerspectiveDocsCurrency    Perspective = "docs-currency"
-	// PerspectivePlanMatch scores a PR against the approved plan wave it
-	// claims to implement (hivecommons/hive#8317). Built in but NOT in
-	// DefaultPerspectives: it runs only when review.plan_match.enabled is set,
-	// because it needs the run trailers (#8310) and a plan to compare against,
-	// and a hive without either would pay a perspective for nothing.
-	PerspectivePlanMatch Perspective = "plan_match"
-	// PerspectiveFinalReview is the opt-in last pass before merge
-	// (review.final_review, hivecommons/hive#21582). Built in but NOT in
-	// DefaultPerspectives. The swarm holds it back until every other
-	// perspective has approved the head (holdFinalReview), and an aggregate
-	// is approve only once it has approved too (finalReviewSatisfied).
-	PerspectiveFinalReview Perspective = "final_review"
-)
-
-var DefaultPerspectives = []Perspective{
-	PerspectiveCorrectness,
-	PerspectiveSecurity,
-	PerspectiveIntentAlignment,
-	PerspectiveStyle,
-	PerspectiveDocsCurrency,
-}
-
-type Perspective string
+// The perspective vocabulary (Perspective, PerspectiveSet and their constants)
+// is aliased in perspective_set.go from pkg/perspectives, the leaf package the
+// workflow compiler also validates against (#28661).
 
 type Verdict string
 
@@ -385,6 +360,9 @@ type AggregateOptions struct {
 	// actually configured rather than a hardcoded five -- a hive that reviews
 	// with three could otherwise never reach unanimity at all.
 	Perspectives PerspectiveSet
+	// PerspectivesFor resolves the perspective set for one repository (e.g.
+	// from its bound workflow). Nil uses Perspectives for every repository.
+	PerspectivesFor func(repo string) PerspectiveSet
 	// ModelStamps fills author_model / review_model on reports that omitted
 	// them, from what the planner recorded when it dispatched the review
 	// (ModelStampsFromState). Nil leaves reports as written.
@@ -437,12 +415,10 @@ type Aggregate struct {
 	CloseRecommended    bool   `json:"close_recommended"`
 	DecisionRequested   bool   `json:"decision_requested,omitempty"`
 	DecisionQuestion    string `json:"decision_question,omitempty"`
-	// DecisionEscalated: the aggregate was recorded under
-	// SelfAuthoredDecisionPolicy=escalate, the operator's standing rule that
-	// every decision question is a person's. A change request another
-	// perspective asked for on the same head does not go ahead of it
-	// (changesFirst).
-	DecisionEscalated bool `json:"decision_escalated,omitempty"`
+	// NotedChangeRequests are the perspectives whose change request reads as
+	// notes (NonBlockingChangeRequest). changesFirst puts them ahead of a
+	// question for a person.
+	NotedChangeRequests []Perspective `json:"noted_change_requests,omitempty"`
 	// DecisionFinding names what the review found that makes the decision
 	// question a person's to answer — a duplicate, a finding at or above
 	// the human threshold, a risk-class question (workflow, security, …)
@@ -666,7 +642,14 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 	return &report, nil
 }
 
+// AggregateReports combines one repository's perspective reports for a single
+// PR head into an Aggregate. Callers using opts.PerspectivesFor must group
+// reports by repository before calling, because opts.Perspectives is resolved
+// from reports[0].Repo.
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
+	if len(reports) > 0 {
+		opts.Perspectives = opts.perspectivesForRepo(reports[0].Repo)
+	}
 	if judged, failed := splitHiveSideFailures(reports); len(failed) > 0 {
 		return reviewErrorAggregate(judged, failed, opts, aggregateJudgedReports)
 	}
@@ -711,6 +694,7 @@ func aggregatePlainReports(reports []PerspectiveReport, opts AggregateOptions) A
 		// read (review-verdicts.json, stage comments) so it is auditable.
 		agg.Reasons = append(agg.Reasons, PermissionsTighteningReason)
 	}
+	agg.NotedChangeRequests = notedChangeRequests(reports, opts.BlockAt)
 	return agg
 }
 
@@ -763,7 +747,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		if agg.AuthorModel == "" {
 			agg.AuthorModel = r.AuthorModel
 		}
-		if agg.ReviewModel == "" {
+		if namesReviewModelBetter(r.ReviewModel, agg.ReviewModel) {
 			agg.ReviewModel = r.ReviewModel
 		}
 		if agg.HarnessName == "" {
@@ -937,11 +921,6 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		agg.RequiresHuman = true
 		agg.DecisionRequested = true
 		agg.DecisionQuestion = decisionQuestion
-		// The operator's escalate rule keeps the question a person's ahead
-		// of any change request a sibling perspective asked for, so the
-		// mark survives into the artifact and Normalize reads it too
-		// (changesFirst, hivecommons/hive#28794).
-		agg.DecisionEscalated = strings.EqualFold(strings.TrimSpace(opts.SelfAuthoredDecisionPolicy), "escalate")
 		return agg
 	}
 	if seenVerdicts[VerdictReject] {
@@ -1810,10 +1789,11 @@ func collectForPRs(dir string, opts AggregateOptions, prs []PullRequest) (Artifa
 			return Artifact{}, err
 		}
 		// Reports on disk are accepted for every built-in perspective plus
-		// whatever this hive configured, not the selected set alone: a
-		// perspective toggled off after its report landed must not make the
+		// whatever this repo's workflow configured and whatever was already
+		// recorded on this head, not the selected set alone: a perspective
+		// toggled off or changed after its report landed must not make the
 		// whole collect fail on a file the hive itself wrote.
-		report, err := ValidateReportFor(raw, opts.Perspectives.acceptingBuiltins())
+		report, err := ValidateReportFor(raw, reportSetFor(raw, opts))
 		if err != nil {
 			return Artifact{}, fmt.Errorf("%s: %w", name, err)
 		}
@@ -2055,12 +2035,15 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 			// collect reads it from expire, the record of the ask must not.
 			item.Owed = unionPerspectives(prev.Owed, item.Owed)
 		}
-		if seen && retainsOverIncomplete(prev.Verdict) && item.Verdict == VerdictIncomplete && !item.ReviewError {
+		if seen && (retainsOverIncomplete(prev.Verdict) || recordedApproveCovered(prev)) && item.Verdict == VerdictIncomplete && !item.ReviewError {
 			// A re-review can arrive one perspective at a time. Missing
 			// reports do not withdraw a settled non-approve verdict (human
 			// decision and its question, fix cycle, or reject): doing so sends
 			// a settled head back to 050 — requires_human from 085, and
 			// changes_requested/reject from the fix path — on the same head.
+			// Likewise, a complete approve already recorded for this head
+			// stays valid if the workflow's perspective set later changes, so
+			// approved pull requests are not reviewed again (#28661).
 			// Keep its timestamp too, so partial coverage cannot extend the
 			// retention window or make a deliberate revisit look complete.
 			continue
@@ -2483,12 +2466,10 @@ func finalReviewSatisfied(got map[Perspective]Verdict, set PerspectiveSet) bool 
 	return got[PerspectiveFinalReview] == VerdictApprove
 }
 
+// joinPerspectives renders a perspective list; the implementation lives in
+// pkg/perspectives (JoinPerspectives) beside the vocabulary it formats.
 func joinPerspectives(ps []Perspective) string {
-	parts := make([]string, 0, len(ps))
-	for _, p := range ps {
-		parts = append(parts, string(p))
-	}
-	return strings.Join(parts, ", ")
+	return perspectives.JoinPerspectives(ps)
 }
 
 func sortReasons(reasons []string) {

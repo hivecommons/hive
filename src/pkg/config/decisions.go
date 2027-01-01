@@ -32,6 +32,14 @@ type DecisionsConfig struct {
 	// hive asks a person (hivecommons/hive#27691). Unset means the rule
 	// reports what it would change and changes nothing.
 	OneRule *OneRuleConfig `yaml:"one_rule,omitempty" json:"one_rule,omitempty"`
+	// BoardVerdict (`decisions.board_verdict`) picks the answer the activity
+	// monitor's board and the decision endpoint show (hivecommons/hive#28657):
+	// `legacy` keeps the answers the row pipeline works out today, `evaluate`
+	// takes the ask, the buttons, the hold, readiness and the row's words from
+	// the one forge-neutral verdict (stageengine.Evaluate). Default `legacy`
+	// until the new answer has run on the owner's hive; the setting is the
+	// roll back.
+	BoardVerdict string `yaml:"board_verdict,omitempty" json:"board_verdict,omitempty"`
 }
 
 // FixLoopDecisionsConfig (`decisions.fix_loop:`) gates the fix-loop stall

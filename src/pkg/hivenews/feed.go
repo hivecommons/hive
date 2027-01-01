@@ -42,11 +42,18 @@ type Card struct {
 	Why        string    `json:"why"`
 	Repos      []string  `json:"repos"`
 	Private    bool      `json:"private,omitempty"`
-	Counts     Counts    `json:"counts"`
-	Items      []Item    `json:"items"`
+	// WrittenBy is "model" when the story's words were written by the
+	// hive's model, as Story.WrittenBy: the card carries the same mark as
+	// the Newspaper view.
+	WrittenBy string `json:"written_by,omitempty"`
+	Counts    Counts `json:"counts"`
+	Items     []Item `json:"items"`
 	// Picture is the drawn SVG and Source the "How we know" line, as in Art.
 	Picture string `json:"picture"`
 	Source  string `json:"source,omitempty"`
+	// Photo is the real picture of the story the card tells, or of the one
+	// item the card is about; Photo.Day names the edition holding the copy.
+	Photo *Photo `json:"photo,omitempty"`
 
 	comparison *Comparison
 }
@@ -301,6 +308,9 @@ func (r *feedReader) cards(i int) []Card {
 			if key := itemKey(it); !above[key] && below[key] != it.State {
 				c := itemCard(it, s.Theme, s.Private, names)
 				c.At = notAfter(c.At, e.End)
+				if s.Photo != nil && s.Photo.Number == it.Number && strings.EqualFold(s.Photo.Repo, it.Repo) {
+					c.Photo = dayPhoto(*e, s.Photo)
+				}
 				if len(s.Items) == 1 {
 					c.comparison = s.Comparison
 				}
@@ -340,7 +350,7 @@ func sortCards(cards []Card) []Card {
 func storyCard(e Edition, s Story) Card {
 	c := Card{
 		Key: "story:" + e.Date + ":" + s.ID, Kind: CardStory, Theme: s.Theme, ThemeTitle: themeOf(s.Theme).title,
-		Headline: s.Headline, Summary: s.Summary, Why: s.Why, Repos: s.Repos, Private: s.Private, Counts: s.Counts, Items: s.Items, comparison: s.Comparison,
+		Headline: s.Headline, Summary: s.Summary, Why: s.Why, Repos: s.Repos, Private: s.Private, WrittenBy: s.WrittenBy, Counts: s.Counts, Items: s.Items, comparison: s.Comparison,
 	}
 	for _, it := range s.Items {
 		if it.At.After(c.At) {
@@ -348,7 +358,20 @@ func storyCard(e Edition, s Story) Card {
 		}
 	}
 	c.At = notAfter(c.At, e.End)
+	c.Photo = dayPhoto(e, s.Photo)
 	return c
+}
+
+// dayPhoto is a copy of a story's photo that says which edition holds it.
+func dayPhoto(e Edition, p *Photo) *Photo {
+	if p == nil || !ImageFileName.MatchString(p.File) {
+		return nil
+	}
+	c := *p
+	if c.Day == "" {
+		c.Day = e.Date
+	}
+	return &c
 }
 
 func itemCard(it Item, theme string, private bool, names map[string]string) Card {

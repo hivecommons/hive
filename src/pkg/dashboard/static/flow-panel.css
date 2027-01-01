@@ -73,11 +73,18 @@
 }
 /* Room for the longest sentence, so a new one does not move the page. */
 .flow-panel p.flow-say { min-height: 3em; margin: var(--sp-0); font-size: var(--fs-md); }
-/* The one button, under the sentence it belongs to (issue 28744; the number
+@media (max-width: 640px) { .flow-panel p.flow-say { min-height: 4.75em; } }
+/* The Start a fix button beside it, and its answer line. */
+.flow-panel [data-flow-start-fix] { margin-top: var(--sp-2); }
+.flow-fix-note { margin-left: var(--sp-3); color: var(--text-muted); }
+/* The upgrade button, under the sentence it belongs to (issue 28744; the number
    is bare: the panel's theme-variable test reads any hex-looking # as a color). */
 .flow-panel .flow-upgrade { margin-top: var(--sp-3); }
 /* A button's own display would show it while it is hidden. */
 .flow-panel .hv-btn[hidden] { display: none; }
+/* Auto's bounds (plan step 3): a form, so flex would otherwise beat hidden. */
+.flow-panel form.flow-auto-form[hidden] { display: none; }
+.flow-panel .flow-form input[type="text"] { width: 12em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
@@ -110,6 +117,13 @@
 .flow-adj-table th, .flow-adj-table td { padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-0); text-align: left; vertical-align: top; border-bottom: var(--line-width) solid var(--line-subtle); }
 .flow-adj-table thead th { color: var(--text-muted); font-weight: var(--fw-medium); }
 .flow-adj-table tbody th { font-weight: inherit; }
+/* The change log under the targets (issue 28692, plan step 2): one line per
+   applied advice, its Undo beside it. Tokens only, like the rest. */
+.flow-changes { margin-top: var(--sp-5); }
+.flow-change-list { margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); list-style: none; }
+.flow-change { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-3) var(--sp-0); border-top: var(--line-width) solid var(--line-subtle); }
+.flow-change:first-child { border-top: none; }
+.flow-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* Its height is set once by flow-panel.js, and the rows scroll inside. */
 .flow-turn { margin: var(--sp-4) var(--sp-0); }
 .flow-turn-list { margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); overflow-y: auto; list-style: none; overflow-anchor: none; }

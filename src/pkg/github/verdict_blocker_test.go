@@ -120,7 +120,8 @@ func (f *verdictBlockerFake) server(t *testing.T) *httptest.Server {
 
 func TestRecordVerdictBlocker_OpenIssueLinksOnceByID(t *testing.T) {
 	f := &verdictBlockerFake{blockers: map[string]map[string]any{
-		"ublue-os/server#450": {"id": 987654, "number": 450, "state": "open"},
+		"ublue-os/server#450":          {"id": 987654, "number": 450, "state": "open"},
+		"projectbluefin/testsuite#975": {"id": 9750, "number": 975, "state": "open"},
 	}}
 	c := newTestClient(t, f.server(t), "projectbluefin", []string{"testsuite"})
 	ref := VerdictBlocker{Repo: "ublue-os/server", Number: 450}
@@ -198,6 +199,23 @@ func TestRecordVerdictBlocker_RejectsBadInput(t *testing.T) {
 	c := newTestClient(t, f.server(t), "o", []string{"r"})
 	if _, err := c.RecordVerdictBlocker(context.Background(), "o/r", 1, VerdictBlocker{Repo: "o/r", Number: 0}); err == nil {
 		t.Fatal("a zero blocker number must error")
+	}
+}
+
+func TestRecordVerdictBlocker_ParentAndChildWriteNothing(t *testing.T) {
+	f := &verdictBlockerFake{blockers: map[string]map[string]any{
+		"o/r#2": {"id": 22, "number": 2, "state": "open"},
+		"o/r#5": {"id": 55, "number": 5, "state": "open", "parent_issue_url": "https://api.github.com/repos/o/r/issues/2"},
+	}}
+	c := newTestClient(t, f.server(t), "o", []string{"r"})
+	for _, pair := range [][2]int{{5, 2}, {2, 5}} {
+		got, err := c.RecordVerdictBlocker(context.Background(), "o/r", pair[0], VerdictBlocker{Repo: "o/r", Number: pair[1]})
+		if err != nil || got != VerdictBlockerRelatedIssue {
+			t.Fatalf("#%d waiting on #%d: got %q, err=%v, want related_issue", pair[0], pair[1], got, err)
+		}
+	}
+	if len(f.links) != 0 || len(f.posted) != 0 {
+		t.Fatalf("parent and child must write nothing, links=%v posted=%v", f.links, f.posted)
 	}
 }
 

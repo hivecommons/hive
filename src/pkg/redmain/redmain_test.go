@@ -47,6 +47,39 @@ func TestTrackerPerRepoThreshold(t *testing.T) {
 	}
 }
 
+// Current is the fact without the breaker's threshold: a base that has just
+// turned red is dated and its cause named at once, while Active still waits
+// (hivecommons/hive#28743).
+func TestTrackerCurrentHasNoThreshold(t *testing.T) {
+	tr := NewTracker()
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {
+		URL: "u1", CompletedAt: t0, Suspect: 123, SuspectURL: "https://github.test/acme/widget/pull/123",
+	}}, t0)
+	f := tr.Current("acme/widget")
+	if f == nil || f.Check != "unit" || !f.Since.Equal(t0) || f.RunURL != "u1" || f.Suspect != 123 || f.SuspectURL != "https://github.test/acme/widget/pull/123" {
+		t.Fatalf("Current = %+v, want the fact the first observation already has", f)
+	}
+	if f := tr.Active("acme/widget", 0, t0.Add(time.Minute)); f != nil {
+		t.Fatalf("the breaker must still wait its threshold: %+v", f)
+	}
+	if f := tr.Current("ACME/Widget"); f == nil || f.Check != "unit" {
+		t.Fatalf("Current = %+v, want the case-insensitive repo lookup", f)
+	}
+	// The longest-red check wins here too.
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {}, "lint": {}}, t0.Add(time.Hour))
+	if f := tr.Current("acme/widget"); f == nil || f.Check != "unit" {
+		t.Fatalf("Current = %+v, want the longest-red check", f)
+	}
+	// Green clears it at once, and an unobserved repo reports nothing.
+	tr.Observe("acme/widget", "main", nil, t0.Add(2*time.Hour))
+	if f := tr.Current("acme/widget"); f != nil {
+		t.Fatalf("green main still reports %+v", f)
+	}
+	if f := tr.Current("acme/green"); f != nil {
+		t.Fatalf("an unobserved repo reports %+v", f)
+	}
+}
+
 func TestTrackerKeepsFirstRedAndClearsOnGreen(t *testing.T) {
 	tr := NewTracker()
 	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {URL: "run-1"}}, t0)
@@ -239,5 +272,25 @@ func TestActiveCarriesSettledSHA(t *testing.T) {
 	}
 	if (&Fact{SettledSHA: "  "}).ShortSHA() != "" || (*Fact)(nil).ShortSHA() != "" {
 		t.Fatal("blank or nil SHA must give no short SHA")
+	}
+}
+
+// The suspect — the pull request that merged the commit the red settled at —
+// rides the run into the fact, so the Flow panel can name the likely cause
+// (hivecommons/hive#28743).
+func TestActiveCarriesSuspect(t *testing.T) {
+	tr := NewTracker()
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {
+		URL: "u1", SHA: "abc1234", CompletedAt: t0, Suspect: 123, SuspectURL: "https://github.test/acme/widget/pull/123",
+	}}, t0)
+	f := tr.Active("acme/widget", time.Hour, t0.Add(2*time.Hour))
+	if f == nil || f.Suspect != 123 || f.SuspectURL != "https://github.test/acme/widget/pull/123" {
+		t.Fatalf("Active = %+v, want the suspect PR #123", f)
+	}
+	// An observation without one (the commit had no merged pull request)
+	// clears it: the cause is left out, never left stale.
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {URL: "u2", SHA: "abc1234", CompletedAt: t0.Add(3 * time.Hour)}}, t0.Add(3*time.Hour))
+	if f = tr.Active("acme/widget", time.Hour, t0.Add(3*time.Hour)); f == nil || f.Suspect != 0 || f.SuspectURL != "" {
+		t.Fatalf("Active = %+v, want the suspect gone", f)
 	}
 }

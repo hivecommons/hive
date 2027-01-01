@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -90,12 +91,18 @@ const hiveNewsConfigPath = "/api/config/news"
 // hiveNewsSettingsBody is the body of hiveNewsConfigPath. Every field is a
 // pointer: a PUT changes only what it sends.
 type hiveNewsSettingsBody struct {
-	Enabled        *bool   `json:"enabled"`
-	PublishAt      *string `json:"publishAt"`
-	WindowH        *int    `json:"windowH"`
-	ShowHighlights *bool   `json:"showHighlights"`
-	ShowThemes     *bool   `json:"showThemes"`
-	ShowProjects   *bool   `json:"showProjects"`
+	Enabled                 *bool    `json:"enabled"`
+	PublishAt               *string  `json:"publishAt"`
+	WindowH                 *int     `json:"windowH"`
+	ShowHighlights          *bool    `json:"showHighlights"`
+	ShowThemes              *bool    `json:"showThemes"`
+	ShowProjects            *bool    `json:"showProjects"`
+	ImageModelEnabled       *bool    `json:"imageModelEnabled"`
+	ImageModel              *string  `json:"imageModel"`
+	ImageModelSpendLimitUSD *float64 `json:"imageModelSpendLimitUsd"`
+	ImageModelGateway       string   `json:"imageModelGateway,omitempty"`
+	ImageModelCostEach      float64  `json:"imageModelCostEach,omitempty"`
+	ImageModelEndpointReady bool     `json:"imageModelEndpointReady"`
 }
 
 // hiveNewsSettingsMu guards cfg.Dashboard.News: a save writes it while the
@@ -107,9 +114,16 @@ func hiveNewsSettingsView(cfg *config.Config) hiveNewsSettingsBody {
 	defer hiveNewsSettingsMu.RUnlock()
 	enabled, at, window, show := cfg.NewsEnabled(), cfg.NewsPublishAt(), int(cfg.NewsWindow()/time.Hour), cfg.NewsShownSections()
 	clock := fmt.Sprintf("%02d:%02d", int(at.Hours()), int(at.Minutes())%60)
+	imEnabled := cfg.NewsImageModelEnabled()
+	imModel := cfg.NewsImageModel()
+	imLimit := cfg.NewsImageModelSpendLimitUSD()
+	endpoint, _, gwName := cfg.NewsImageModelEndpoint()
 	return hiveNewsSettingsBody{
 		Enabled: &enabled, PublishAt: &clock, WindowH: &window,
 		ShowHighlights: &show.Highlights, ShowThemes: &show.Themes, ShowProjects: &show.Projects,
+		ImageModelEnabled: &imEnabled, ImageModel: &imModel, ImageModelSpendLimitUSD: &imLimit,
+		ImageModelGateway: gwName, ImageModelCostEach: cfg.NewsImageModelCostPerImageUSD(),
+		ImageModelEndpointReady: endpoint != "",
 	}
 }
 
@@ -123,11 +137,26 @@ func applyHiveNewsSettings(news *config.DashboardNewsConfig, body hiveNewsSettin
 	if body.WindowH != nil && (*body.WindowH < 1 || *body.WindowH > config.MaxNewsWindowH) {
 		return fmt.Errorf("an edition covers 1 to %d hours", config.MaxNewsWindowH)
 	}
+	if body.ImageModelSpendLimitUSD != nil {
+		v := *body.ImageModelSpendLimitUSD
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.01 || v > 100 {
+			return errors.New("the image spending limit must be between $0.01 and $100")
+		}
+	}
 	if body.PublishAt != nil {
 		news.PublishAt = strings.TrimSpace(*body.PublishAt)
 	}
 	if body.WindowH != nil {
 		news.WindowH = *body.WindowH
+	}
+	if body.ImageModelEnabled != nil {
+		news.ImageModelEnabled = *body.ImageModelEnabled
+	}
+	if body.ImageModel != nil {
+		news.ImageModel = strings.TrimSpace(*body.ImageModel)
+	}
+	if body.ImageModelSpendLimitUSD != nil {
+		news.ImageModelSpendLimitUSD = *body.ImageModelSpendLimitUSD
 	}
 	for _, f := range []struct{ to, from **bool }{
 		{&news.Enabled, &body.Enabled}, {&news.ShowHighlights, &body.ShowHighlights},
@@ -195,7 +224,10 @@ func hiveNewsSettingsHandler(s *Server) http.HandlerFunc {
 				"enabled", strconv.FormatBool(*view.Enabled), "publish_at", *view.PublishAt, "window_h", strconv.Itoa(*view.WindowH),
 				"show_highlights", strconv.FormatBool(*view.ShowHighlights),
 				"show_themes", strconv.FormatBool(*view.ShowThemes),
-				"show_projects", strconv.FormatBool(*view.ShowProjects)), "")
+				"show_projects", strconv.FormatBool(*view.ShowProjects),
+				"image_model_enabled", strconv.FormatBool(*view.ImageModelEnabled),
+				"image_model", *view.ImageModel,
+				"image_model_spend_limit_usd", strconv.FormatFloat(*view.ImageModelSpendLimitUSD, 'f', 2, 64)), "")
 		}
 		jsonResponse(w, hiveNewsSettingsView(cfg))
 	}
@@ -231,7 +263,7 @@ func hiveNewsPickedWindow(q url.Values, now time.Time, loc *time.Location) (star
 
 // hiveNewsOnDemandHandler builds an edition for a window the reader picked.
 // Nothing is stored.
-func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
+func hiveNewsOnDemandHandler(s *Server, store *hivenews.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)
 		if !set.Enabled {
@@ -260,6 +292,9 @@ func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
 		}
 		// The reader picks a window, but the page is the same one, so the
 		// edition carries its pictures like a published one (#28912).
+		if store != nil {
+			store.Borrow(&e)
+		}
 		resp := hiveNewsOnDemandResponse{Edition: *e.Illustrated(), RecordShort: true}
 		// Since lists newest first, so the last entry is the oldest merge.
 		if record := s.mergedLedger().Since(time.Time{}, now); len(record) > 0 {
@@ -278,6 +313,12 @@ type hiveNewsSearchResponse struct {
 	// Results are the matching stories, newest edition first; each carries
 	// its edition date and story id so it opens the story in its edition.
 	Results []hivenews.SearchResult `json:"results"`
+	// Project and Theme echo the narrowing that was asked for (#28978).
+	Project string `json:"project,omitempty"`
+	Theme   string `json:"theme,omitempty"`
+	// Choices are the projects and themes that occur in the archived
+	// editions: the only values the reader is offered to narrow by.
+	Choices hivenews.SearchChoices `json:"choices"`
 }
 
 func hiveNewsSettings(s *Server) hivenews.Settings {
@@ -298,7 +339,7 @@ func registerHiveNewsRoutes(s *Server) {
 	settings := hiveNewsSettingsHandler(s)
 	s.mux.HandleFunc("GET "+hiveNewsConfigPath, settings)
 	s.mux.HandleFunc("PUT "+hiveNewsConfigPath, settings)
-	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s))
+	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s, store))
 	s.mux.HandleFunc("GET /api/news", func(w http.ResponseWriter, _ *http.Request) {
 		set := hiveNewsSettings(s)
 		var cfg *config.Config
@@ -350,7 +391,11 @@ func registerHiveNewsRoutes(s *Server) {
 			return
 		}
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
-		results := hivenews.SearchStore(store, query)
+		filter := hivenews.SearchFilter{
+			Project: strings.TrimSpace(r.URL.Query().Get("project")),
+			Theme:   strings.TrimSpace(r.URL.Query().Get("theme")),
+		}
+		results := hivenews.SearchStore(store, query, filter)
 		if results == nil {
 			results = []hivenews.SearchResult{}
 		}
@@ -358,7 +403,7 @@ func registerHiveNewsRoutes(s *Server) {
 			results = results[:hiveNewsSearchLimit]
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results})
+		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results, Project: filter.Project, Theme: filter.Theme, Choices: hivenews.StoreChoices(store)})
 	})
 	s.mux.HandleFunc("GET /api/news/feed", func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)
@@ -382,6 +427,33 @@ func registerHiveNewsRoutes(s *Server) {
 			jsonResponse(w, page)
 		}
 	})
+	// A copy is served only for an edition that lists it, to the same readers
+	// as the edition. The original file is never linked.
+	s.mux.HandleFunc("GET /api/news/{year}/{month}/{day}/image/{file}", func(w http.ResponseWriter, r *http.Request) {
+		file := r.PathValue("file")
+		if !hiveNewsSettings(s).Enabled || !hivenews.ImageFileName.MatchString(file) {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		date := r.PathValue("year") + "-" + r.PathValue("month") + "-" + r.PathValue("day")
+		e, err := store.Get(date)
+		if err != nil || !slices.ContainsFunc(e.Stories, func(st hivenews.Story) bool { return st.Photo != nil && st.Photo.File == file }) {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		data, err := store.Image(date, file)
+		if err != nil {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", hivenews.MIME(file))
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		_, _ = w.Write(data)
+	})
+	registerHiveNewsRFCRoutes(s, store) // hive_news_rfc.go (#28900)
 }
 
 // recentHiveNews is what the hive recorded from start until now, for the
@@ -440,8 +512,127 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		Collect: func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
 			return collectHiveNews(ctx, s, start, end, withOpen, false, true)
 		},
+		Writer: hiveNewsWriter(s),
 		Now:    time.Now,
 		Logger: s.logger,
+		Images: hiveNewsImageSource(s),
+		Limits: func() hivenews.ImageLimits {
+			var cfg *config.Config
+			if s != nil && s.deps != nil {
+				cfg = s.deps.Config
+			}
+			hiveNewsSettingsMu.RLock()
+			defer hiveNewsSettingsMu.RUnlock()
+			per, one, total := cfg.NewsImageLimits()
+			return hivenews.ImageLimits{PerEdition: per, MaxBytes: one, TotalBytes: total}
+		},
+		GenerateImage: hiveNewsImageGenerator(s),
+		ImageModelSettings: func() hivenews.ImageModelSettings {
+			var cfg *config.Config
+			if s != nil && s.deps != nil {
+				cfg = s.deps.Config
+			}
+			hiveNewsSettingsMu.RLock()
+			defer hiveNewsSettingsMu.RUnlock()
+			return hivenews.ImageModelSettings{
+				Enabled:       cfg.NewsImageModelEnabled(),
+				Model:         cfg.NewsImageModel(),
+				SpendLimitUSD: cfg.NewsImageModelSpendLimitUSD(),
+				CostPerImage:  cfg.NewsImageModelCostPerImageUSD(),
+			}
+		},
+	}
+}
+
+func hiveNewsImageGenerator(s *Server) hivenews.ImageGenerator {
+	return func(ctx context.Context, model, prompt string) ([]byte, float64, error) {
+		if s == nil || s.deps == nil || s.deps.Config == nil {
+			return nil, 0, errors.New("config unavailable")
+		}
+		hiveNewsSettingsMu.RLock()
+		endpoint, apiKey, _ := s.deps.Config.NewsImageModelEndpoint()
+		costEach := s.deps.Config.NewsImageModelCostPerImageUSD()
+		hiveNewsSettingsMu.RUnlock()
+		if endpoint == "" {
+			return nil, 0, errors.New("no model gateway or LiteLLM endpoint is configured for image generation")
+		}
+		return hivenews.GenerateOpenAIImage(ctx, http.DefaultClient, endpoint, apiKey, model, prompt, costEach)
+	}
+}
+
+// hiveNewsImageSource reads pictures through the forge layer and fetches only
+// from the hosts the forge serves attachments from. A hive whose forge has no
+// picture reader keeps the drawn pictures.
+func hiveNewsImageSource(s *Server) hivenews.ImageSource {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return hivenews.ImageSource{}
+	}
+	reader := forge.NewGitHubItemImageReader(s.deps.GHClient)
+	return hivenews.ImageSource{
+		List: func(ctx context.Context, repo string, number int) ([]hivenews.ImageRef, error) {
+			refs, err := reader.ItemImages(ctx, repo, number)
+			out := make([]hivenews.ImageRef, 0, len(refs))
+			for _, r := range refs {
+				out = append(out, hivenews.ImageRef{URL: r.URL, Alt: r.Alt})
+			}
+			return out, err
+		},
+		Get: hivenews.HTTPGet(forge.GitHubImageFetchHost),
+	}
+}
+
+// HiveNewsModel resolves, for one edition, the model that words the
+// stories; nil means there is none and the plain stories stand. cmd/hive
+// supplies it from the hive's meetings model (meetings.llm), so this
+// package never makes the model call itself.
+type HiveNewsModel func(cfg *config.Config) hivenews.Completer
+
+// SetHiveNewsModel installs the model resolver Hive News words its stories
+// with (nil removes it). It may be called after the publisher has started:
+// the resolver is read at each edition.
+func (s *Server) SetHiveNewsModel(fn HiveNewsModel) {
+	if fn == nil {
+		s.hiveNewsModel.Store(nil)
+		return
+	}
+	s.hiveNewsModel.Store(&fn)
+}
+
+// hiveNewsWriter words the stories with the model SetHiveNewsModel
+// installed, charged to a daily budget of its own
+// (dashboard.news.model_daily_tokens). The model is resolved at each
+// edition; with none the writer has no model and the plain stories stand.
+// Stories of private repositories also keep their plain words unless the
+// owner turned dashboard.news.model_writes_private on.
+func hiveNewsWriter(s *Server) func() *hivenews.Writer {
+	budget := &hivenews.Budget{}
+	return func() *hivenews.Writer {
+		if s == nil || s.deps == nil || s.deps.Config == nil {
+			return nil
+		}
+		cfg := s.deps.Config
+		// The settings save replaces cfg.Dashboard.News under
+		// hiveNewsSettingsMu; read the pair under the same lock so an
+		// edition never sees a torn budget and private opt-in.
+		hiveNewsSettingsMu.RLock()
+		daily, writesPrivate := cfg.NewsModelDailyTokens(), cfg.NewsModelWritesPrivate()
+		hiveNewsSettingsMu.RUnlock()
+		if daily <= 0 {
+			return nil
+		}
+		// The allowance is set under the Budget's own lock, like every
+		// other write to it, so the type keeps its promise of being safe
+		// for concurrent use.
+		budget.SetDaily(daily)
+		resolve := s.hiveNewsModel.Load()
+		if resolve == nil || *resolve == nil {
+			return nil
+		}
+		model := (*resolve)(cfg)
+		if model == nil {
+			return nil
+		}
+		return &hivenews.Writer{Model: model, Budget: budget, WritesPrivate: writesPrivate}
 	}
 }
 

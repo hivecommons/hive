@@ -35,13 +35,16 @@ const (
 	prNo      = 2
 
 	// transcriptLevel is the ACMM level every transcript's header pins as the
-	// level its script ran under. The engine itself takes no level yet, but
+	// level its script ran under. The transition engine takes no level, but
 	// the scripts assume L6: their pull request steps feed the engine a merge
 	// lane's reason, and merge lanes stage pull requests only at L6; below L5
 	// the label writes the transcripts record would not go through either.
-	// The level becomes an input with the evaluator (#28656); until then the
-	// header is the record of the assumption, and the scenarios at the other
-	// levels and for restricted openers (#28679) wait on it.
+	// The header is the record of that assumption. The scenarios at the
+	// other levels and for restricted openers (#28679) are pinned beside it:
+	// scenarios_test.go runs that table next to the engine, calling the
+	// functions that apply the level and the opener, and
+	// evaluator_scenarios_test.go runs the rows whose answer is the
+	// evaluator's (#28656), which takes the level and the opener as its cap.
 	transcriptLevel = "L6"
 )
 
@@ -57,7 +60,7 @@ func registered(t *testing.T) map[string]*workflowmodel.Model {
 		}
 		out[key] = m
 	}
-	add(hivedefault.Generate())
+	add(hivedefault.Model())
 	entries, errs := curated.Load()
 	if len(errs) > 0 {
 		t.Fatal(errs)

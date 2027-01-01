@@ -469,8 +469,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.bodyDigest = review.PullRequestBodyDigest(issue.Title, issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
-		unread := s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.BlockedReasonUnread(issue.Repo, issue.Number, now)
-		stageTrackerApplyBlockedReason(&it, qualifyRepo(issue.Repo), issue.Body, bucketReason, unread, status.GitHubBaseURL, prState)
+		stageTrackerApplyBlockedReason(&it, qualifyRepo(issue.Repo), issue.Body, bucketReason, status.GitHubBaseURL, prState)
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {
@@ -577,7 +576,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.failingChecks = append([]string(nil), pr.FailingChecks...)
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
-		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
+		it.ciUnsettled, it.ciJobSince = it.Head != "" && pr.CIChecksRunning, stageTrackerJobSince(pr)
 		it.ciGreen = it.Head != "" && !it.ciRed && !pr.CIChecksRunning && strings.EqualFold(pr.CIStatus, "success")
 		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
@@ -713,17 +712,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		stageTrackerMarkStalledCheck(it.CIActivity, verdict)
 		if it.CIActivity != nil {
 			allowed := s.deps != nil && s.deps.GHClient.HeldRunsAllowed(activityPR.Repo, pr.Number, pr.HeadSHA)
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
 		}
 		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
-		// The rule's facts cannot read the repository's own level or
-		// auto-merge switch, and below the level where the hive merges no
-		// merge lane runs to state one: said here, a ready row asks for its
-		// merge instead of promising a queue that never takes it
-		// (hivecommons/hive#28678).
-		it.personMerges = s.stageTrackerHumanMerges(repoName)
+		stageTrackerSetRepoMergePolicy(&it, cfg, repoName)
 		it.laneTakesAuthor = it.laneTakesAuthor || s.mergeLaneTrustsAuthor(activityPR.Repo, pr.Author)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
@@ -736,12 +731,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			a.Repo = activityPR.Repo
 			currentAggregate = &a
 		}
-		// A person's recorded approval decision on this head answers the
-		// verdict that asked it, so the row must not ask again
-		// (hivecommons/hive#25370). recordedReviewAnswer applies the same
-		// approval-kind, decision-source filter the ownership pass does, so
-		// a changes_requested directive never clears the ask.
+		// A person's recorded approval decision, or the accepted approver's GitHub
+		// Approve (hivecommons/hive#28611), on this head answers the verdict that
+		// asked it (hivecommons/hive#25370). recordedReviewAnswer applies the
+		// ownership pass's approval-kind, decision-source filter.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
+		it.reviewAnswered = it.reviewAnswered || stageTrackerApprovalAnswersReview(it, pr, rec, currentAggregate) // #28611
 		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
 			it.RequestedChanges = currentAggregate.RequestedChanges
@@ -948,6 +943,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveMergeBlockers(resp.Items)
 	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
+	// After the one rule settled which rows ask, the one verdict has the
+	// final word while decisions.board_verdict picks the new answer
+	// (hivecommons/hive#28657); the decision endpoint reads the row it leaves.
+	stageTrackerVerdictPass(s, &resp)
 	// After the one rule settled which rows ask: only those carry the
 	// adjudicator's recommendation (hivecommons/hive#28737).
 	s.stageTrackerApplyRecommendations(resp.Items)
@@ -960,6 +959,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// filled once here so every avatar hover is a client-side map lookup.
 	s.enrichStageTrackerPeople(resp.People)
 	s.stageTrackerApplyPriority(resp.Items)
+	stageTrackerApplyForgeWarnings(resp.Items, cfg, s.workflowProfileLookup())
 	// After the priority reasons: they rank the members of a merge train.
 	s.stageTrackerApplyHeadOverlap(&resp, qualifyRepo)
 	s.stageTrackerApplyTrainHandout(&resp, qualifyRepo, now)
@@ -1645,26 +1645,6 @@ func stageTrackerSinceUnblock(it *StageTrackerItem, rec stagelabels.Record, hasR
 	}
 	t := rec.UnblockedAt
 	it.StageSince = &t
-}
-
-// stageTrackerRelistStaleCI asks for one fresh check-run listing of a head
-// whose CI snapshot still claims a check running or queued after
-// dashboard.stage_tracker.ci_activity_stale_m (default 10). The cycle's
-// listing can outlive the checks it describes — the GraphQL batch skips a
-// clean repository, an ETag replays — and nothing else re-reads a head
-// whose PR has not changed; promptargs#467 rendered `CI 2/3 · running` for
-// eight hours after every check had passed (hivecommons/hive#17508). The
-// listing is coalesced and budget-aware; it lands in the webhook CI
-// evidence store for the next build.
-func (s *Server) stageTrackerRelistStaleCI(pr github.PullRequest, now time.Time) bool {
-	if s == nil || s.deps == nil || s.deps.GHClient == nil || pr.HeadSHA == "" {
-		return false
-	}
-	maxAge := s.deps.Config.StageTrackerCIActivityStale()
-	if !github.CIActivityStale(pr.CIActivity, now, maxAge) {
-		return false
-	}
-	return s.deps.GHClient.RequestHeadCIRelist(pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, maxAge)
 }
 
 // stageTrackerApplyIssueChurn rewrites an actionable issue row the

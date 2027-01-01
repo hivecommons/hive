@@ -1875,17 +1875,28 @@ nous:
 
 # Workflow models (hivecommons/hive#17620, docs/design/workflow-models.md).
 # Repositories are bound to a model on Settings → Repos (project.workflow_bindings).
-# A binding always changes the Activity Monitor's columns for that repository;
-# `enabled` decides whether the bound model's rules also derive its stages and
-# whether the model's labels are provisioned in the repository. Owners can flip
-# it from Settings → Workflows → Library (PUT /api/workflows/enabled) without
-# editing this file; the change applies on the next derivation pass.
+# Binding a repository turns its workflow on: the bound model's rules derive
+# its stages and the model's labels are provisioned in it (#28680). `enabled`
+# is the hive-wide emergency stop: `false` stops every bound workflow at once,
+# and a binding then only changes the Activity Monitor's columns. Owners can
+# flip it from Settings → Workflows → Library (PUT /api/workflows/enabled)
+# without editing this file; the change applies on the next derivation pass.
+# A hive whose file has bindings and no `enabled` key ran with it off before
+# #28680, so it is pinned to `false` on load and saved that way.
 # workflow:
-#   enabled: false           # false (default): bindings are columns only
+#   enabled: true            # default; false is the emergency stop
 #   label_gc: true           # delete labels a previous binding provisioned once nothing wears them
 #   sticky_label_removal: true  # a whose-turn label a person removes stays off until the item's state changes or a new commit lands (Settings → Repos; applied live)
+#   per_workflow:            # one workflow's own label_gc, sticky_label_removal and handoff_retry,
+#                            # keyed by the bound model's name; anything left out takes the value above (#28680)
+#     cncf-techdocs-assessment:
+#       label_gc: false      # clean-up of the labels this workflow provisioned
+#       sticky_label_removal: true
+#       handoff_retry:
+#         max_attempts: 5    # each field left out takes workflow.dispatch.handoff_retry's
+#   unbound_path: true       # true (default): a repository with no workflow of its own runs beside the workflow path; false: it runs through the built-in hive-default file (same behaviour, stopped by enabled: false; applied live)
 #   dispatch:                # hand model states to agents (docs/design/workflow-models.md#agent-dispatch)
-#     enabled: true          # default; also needs enabled: true above
+#     enabled: true          # default; also stopped by enabled: false above
 #     profiles:              # keys are <workflow>/<profile>, scoped to that workflow (#28666);
 #                            # a bare <profile> key applies to every workflow without its own entry
 #       cncf-techdocs-assessment/techdocs-drafter:

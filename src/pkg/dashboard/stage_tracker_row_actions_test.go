@@ -280,7 +280,7 @@ func TestStageTrackerRowActionsWiring(t *testing.T) {
 		`function hamSelectClick(`, `function hamRowMenu(`, `function hamSelClear(`, `function hamSelAction(`,
 		`el.addEventListener('contextmenu'`, `e.key === 'F10'`, `e.key === 'ContextMenu'`,
 		`role="menu" aria-label="Row actions"`, `role="menuitem"`,
-		`.ham-menu { position: fixed;`, `.ham-row.ham-selected {`, `.ham-selbar {`,
+		`.ham-menu { position: fixed;`, `.ham-row.ham-selected, .ham-sub.ham-selected {`, `.ham-selbar {`,
 		`'/items/' + n + '/hold'`, `'/items/' + n + '/decision'`, `'/send-to-human'`, `'/api/repos/rescan'`,
 	} {
 		if !strings.Contains(html, want) {

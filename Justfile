@@ -1721,6 +1721,7 @@ contribute-hive backend="" mode="docker": check-version
       export HIVE_AGENT_CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/hive/agent-build"
       mkdir -p "$HIVE_AGENT_CACHE_DIR"
       source "${SCRIPT_DIR}/../config/backends.conf" 2>/dev/null || true
+      source "${SCRIPT_DIR}/lib/git-identity.sh"
       CMD=$(backend_binary "$BACKEND" 2>/dev/null || echo "$BACKEND")
       # _shell variant: this flag string is pasted into a tmux send-keys shell
       # line below, and the claude deny list (#4938) contains (),* — raw, they
@@ -1732,7 +1733,11 @@ contribute-hive backend="" mode="docker": check-version
       PERM_ENV=""
       case "$BACKEND" in
         claude|litellm)
-          PERM_FLAG=$(claude_family_local_perm_flag_shell)
+          CLAUDE_ATTRIBUTION_SETTINGS=""
+          if strip_ai_coauthors_enabled; then
+            CLAUDE_ATTRIBUTION_SETTINGS="$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS"
+          fi
+          PERM_FLAG=$(claude_family_local_perm_flag_shell "$CLAUDE_ATTRIBUTION_SETTINGS")
           ;;
         copilot)
           PERM_FLAG=$(copilot_local_perm_flag_shell)
@@ -1956,7 +1961,6 @@ contribute-hive backend="" mode="docker": check-version
       # through GIT_AUTHOR_*/GIT_COMMITTER_*, on the launch line for the pane
       # (same reason as above) and exported for the relay's headless children.
       # Fields the host already configures are left alone.
-      source "${SCRIPT_DIR}/lib/git-identity.sh"
       read -r _GH_ID _GH_LOGIN < <(gh api user --jq '"\(.id) \(.login)"' 2>/dev/null || true) || true
       GIT_IDENTITY_SET=""
       while IFS= read -r _kv; do
@@ -3110,6 +3114,9 @@ contribute-hive backend="" mode="docker": check-version
       # only so the value stays out of the runtime argv.
       QUOTA_POOL_ARGS=()
       INSTANCE_STATE_ARGS=()
+      if [[ "${HIVE_RELAY_IMAGE_UPDATE_RESTART:-}" == "1" ]]; then
+        INSTANCE_STATE_ARGS+=(-e HIVE_RELAY_IMAGE_UPDATE_RESTART=1)
+      fi
       if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
         INSTANCE_STATE_ARGS+=(
           -e HIVE_CONTRIBUTOR_CONFIG_DIR=/home/dev/.config/hive
@@ -3696,6 +3703,7 @@ contribute-hive backend="" mode="docker": check-version
         # only writes its launcher script, and this shell runs that instead.
         NEXT_LAUNCHER="$0.next"
         RENDER_STATUS=0
+        export HIVE_RELAY_IMAGE_UPDATE_RESTART=1
         HIVE_SKIP_VERSION_CHECK=true HIVE_LAUNCHER_RENDER="${NEXT_LAUNCHER}" \
           "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}" || RENDER_STATUS=$?
         # No script: it failed, or the checkout has no render step and the call

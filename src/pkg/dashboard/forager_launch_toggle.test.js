@@ -46,3 +46,9 @@ test('the switch is off unless dashboard.forager_launch is true', () => {
   assert.doesNotMatch(switchEl(render({ forager_launch: false })), /config-toggle-switch on/);
   assert.match(switchEl(render({ forager_launch: true })), /config-toggle-switch on/);
 });
+
+test('the help explains why pre-releases do not lift the launch gate', () => {
+  const html = load().renderGovDashboardForagerLaunch({});
+  assert.match(html, /Keep it off until a full Forager release with forager-web is published/);
+  assert.match(html, /installer skips pre-releases/);
+});

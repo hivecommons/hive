@@ -12,24 +12,78 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/github/replaycache"
 )
 
 const (
 	webhookSecretEnvVar = "GITHUB_WEBHOOK_SECRET"
 	webhookSecretPath   = "/data/saas/webhook-secret.key"
 	webhookMaxBodyBytes = 256 * 1024
-	webhookPushRetries  = 3
 )
 
-// webhookRetryDelay is the backoff between spoke config-push retries, and
-// webhookPushTimeout bounds each push attempt. Both are vars (not consts) so
-// tests can shorten them — a test that forces a connection-level failure would
-// otherwise wait the full 30s timeout per retry (minutes total). Production
-// keeps the defaults.
-var (
-	webhookRetryDelay  = 5 * time.Second
-	webhookPushTimeout = 30 * time.Second
+// Hub-side replay memory for GitHub deliveries (hivecommons/hive#29272).
+//
+// The hub mints a fresh relay signature (and so a fresh relay timestamp) on
+// every relay, so the spoke's skew window and replay memory cannot bound a
+// GitHub delivery replayed to the hub: once the spoke forgets the delivery
+// ID, the next replay arrives freshly signed and is accepted again. The hub
+// therefore remembers each delivery it has dispatched and drops a second
+// arrival of it.
+//
+// The key is the SHA-256 of the raw body, not X-GitHub-Delivery: GitHub's
+// X-Hub-Signature-256 covers only the body, so a replay with a rewritten
+// delivery ID (or event name, or a re-cased signature hex) still verifies,
+// and keying on any header would let that replay through. Distinct GitHub
+// deliveries carry distinct bodies (each names its own object state), so two
+// deliveries with different IDs still both process; a missing delivery
+// header changes nothing.
+//
+// Trade-off with GitHub's redeliver flow and hub restarts: the memory is
+// in-memory only and records a delivery only once its signature verifies and
+// the hub dispatches it. A redelivery of something the hub never accepted
+// (hub down, 5xx, signature secret mid-rotation) always processes, and a hub
+// restart clears the memory, so recovery after an outage is unaffected. A
+// redelivery of a delivery the hub DID accept is dropped for
+// hubWebhookReplayTTL — one hour, long enough to turn an unbounded replay into
+// at most one re-dispatch per captured delivery per hour, short enough that
+// an operator re-sending a delivery a spoke missed only waits out the hour
+// (the drop is logged with its delivery ID). When a burst exceeds
+// hubWebhookReplayMax the oldest entry is evicted, which can only let a
+// replay through, never reject a fresh delivery.
+const (
+	hubWebhookReplayTTL = time.Hour
+	hubWebhookReplayMax = 16384
 )
+
+// hubWebhookReplayCache is the hub's GitHub-delivery memory, the shared
+// replaycache.Cache (pkg/github/replaycache) the spoke also uses. The zero
+// value is ready.
+type hubWebhookReplayCache struct {
+	seen replaycache.Cache
+}
+
+// firstDispatch records body as dispatched at now and reports whether it was
+// new.
+func (c *hubWebhookReplayCache) firstDispatch(body []byte, now time.Time) bool {
+	sum := sha256.Sum256(body)
+	return c.seen.FirstSeen(hex.EncodeToString(sum[:]), now, hubWebhookReplayTTL, hubWebhookReplayMax)
+}
+
+// hubDispatchedWebhookEvent reports whether handleGitHubWebhook acts on event,
+// so only deliveries with an effect take a slot in the replay memory.
+func hubDispatchedWebhookEvent(event string) bool {
+	switch event {
+	case "installation", "installation_repositories",
+		"pull_request", "pull_request_review", "pull_request_review_comment", "check_suite", "check_run", "workflow_run", "workflow_job", "status", "issue_comment", "issues", "push":
+		return true
+	}
+	return false
+}
+
+// webhookPushTimeout bounds each spoke webhook relay attempt. It is a var (not
+// a const) so tests can shorten it. Production keeps the default.
+var webhookPushTimeout = 30 * time.Second
 
 type installationEvent struct {
 	Action       string `json:"action"`
@@ -92,6 +146,15 @@ func (s *HubServer) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) 
 	if !verifyWebhookSignature(body, sig, secret) {
 		s.logger.Warn("webhook signature verification failed")
 		http.Error(w, `{"error":"invalid signature"}`, http.StatusUnauthorized)
+		return
+	}
+
+	// Recorded only after the signature verifies, so unsigned traffic cannot
+	// fill or evict the memory (#29272).
+	if hubDispatchedWebhookEvent(event) && !s.webhookDeliveriesSeen.firstDispatch(body, time.Now()) {
+		s.logger.Info("dropping replayed webhook delivery", "event", event, "delivery", r.Header.Get("X-GitHub-Delivery"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"duplicate"}`))
 		return
 	}
 
@@ -346,84 +409,6 @@ func (s *HubServer) findHivesByOrgRepos(org string, repos []string) []*RegistryE
 		return orgMatches
 	}
 	return matches
-}
-
-func (s *HubServer) pushGitHubConfigToSpoke(hive *RegistryEntry, appID, installationID int64) {
-	privateKey := s.loadAppPrivateKey(hive)
-	if privateKey == "" {
-		s.logger.Warn("could not load app private key for spoke push", "hive_id", hive.ID)
-	}
-
-	payload := map[string]interface{}{
-		"app_id":          appID,
-		"installation_id": installationID,
-	}
-	if privateKey != "" {
-		payload["private_key"] = privateKey
-	}
-
-	body, err := json.Marshal(payload)
-	if err != nil {
-		s.logger.Error("failed to marshal config payload", "error", err)
-		return
-	}
-
-	spokeURL := strings.TrimRight(hive.DashboardURL, "/") + "/api/config/github"
-	authToken := s.loadSpokeAuthToken(hive)
-
-	var lastErr error
-	for attempt := 1; attempt <= webhookPushRetries; attempt++ {
-		if attempt > 1 {
-			s.logger.Info("retrying spoke config push", "hive_id", hive.ID, "attempt", attempt)
-			time.Sleep(webhookRetryDelay)
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), webhookPushTimeout)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, spokeURL, bytes.NewReader(body))
-		if err != nil {
-			cancel()
-			s.logger.Error("failed to create spoke request", "error", err)
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if authToken != "" {
-			req.Header.Set("Authorization", "Bearer "+authToken)
-		}
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			cancel()
-			lastErr = err
-			s.logger.Warn("spoke config push failed", "hive_id", hive.ID, "attempt", attempt, "error", err)
-			continue
-		}
-
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		cancel()
-
-		if resp.StatusCode >= http.StatusBadRequest {
-			s.logger.Error("spoke rejected config push",
-				"hive_id", hive.ID,
-				"status", resp.StatusCode,
-				"body", string(respBody),
-			)
-			return
-		}
-
-		s.logger.Info("github app config pushed to spoke",
-			"hive_id", hive.ID,
-			"status", resp.StatusCode,
-			"response", string(respBody),
-		)
-		return
-	}
-
-	s.logger.Error("spoke config push failed after retries",
-		"hive_id", hive.ID,
-		"attempts", webhookPushRetries,
-		"last_error", lastErr,
-	)
 }
 
 const sharedKeyNamespace = "hive-shared"

@@ -67,11 +67,22 @@ func TestSimpleWorkflowOffersTheHivesOwnStaleDraft(t *testing.T) {
 		s.deps.Config.Hub.PRWaitOwnDraftIdle = ""
 	})
 
-	t.Run("detailed mode keeps drafts off the lane", func(t *testing.T) {
+	t.Run("detailed mode offers the hive's own stale draft", func(t *testing.T) {
 		simpleMode(s, false)
 		defer simpleMode(s, true)
+		if v := verdict(draft(stale, nil)); !v.admitted || !v.finishDraft {
+			t.Fatalf("detailed mode: %+v, want it offered as a draft to finish", v)
+		}
+		// The hive-authored rework lane is what carries the draft there
+		// (issue #29304): with it off, detailed mode keeps drafts off the
+		// lane again.
+		laneOff := false
+		s.deps.Config.Contribute.HiveAuthoredRework = &laneOff
+		defer func() {
+			s.deps.Config.Contribute.HiveAuthoredRework = nil
+		}()
 		if v := verdict(draft(stale, nil)); v.admitted {
-			t.Fatalf("detailed mode: %+v, want no offer", v)
+			t.Fatalf("detailed mode with the rework lane off: %+v, want no offer", v)
 		}
 	})
 
@@ -117,5 +128,9 @@ func TestNothingToChangeGreenCaptionNamesReview(t *testing.T) {
 	}
 	if it.Actor != "the hive" || it.StageActor == nil || it.StageActor.Kind != StageActorHive {
 		t.Fatalf("next mover = %q %+v, want the hive", it.Actor, it.StageActor)
+	}
+	// A missing sign-off is not answered by green checks (hivecommons/hive#29175).
+	if it = realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, stagelabels.LaneReasonDCOMissing); strings.Contains(it.Caption, noChangeWaitReview) {
+		t.Fatalf("caption over a missing sign-off = %q", it.Caption)
 	}
 }

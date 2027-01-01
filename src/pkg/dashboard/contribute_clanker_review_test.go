@@ -198,6 +198,14 @@ func TestClankerReviewerGetsReviewQueueOffer(t *testing.T) {
 	hub, s := clankerReviewTestHub(t)
 	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"), reviewEntry(clankerReviewTestRepo, 12, "bbb222"))
 	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	conn.capabilities.RelayVersion = "v6.469.0"
+	if got := hub.selectTaskOrEval(conn); got == nil || got.Reason != "relay_update_required" {
+		t.Fatalf("outdated relay received a review lane response without update guidance: %+v", got)
+	}
+	if claim, ok := s.clankerLaneClaims().liveClaim(clankerReviewRole, clankerReviewTestRepo, 11); ok {
+		t.Fatalf("outdated relay claimed review work: %+v", claim)
+	}
+	conn.capabilities.RelayVersion = relayAICreditRepairFloor
 	msg := hub.selectTaskOrEval(conn)
 	if msg == nil || msg.Type != clankerReviewAssignType {
 		t.Fatalf("want %s, got %+v", clankerReviewAssignType, msg)
@@ -274,6 +282,7 @@ func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
 	if offer == nil || offer.Type != clankerReviewAssignType {
 		t.Fatalf("no offer: %+v", offer)
 	}
+	conn.model = "claude-sonnet-5-5"
 	sess := &wsSession{h: hub, contributor: conn}
 	sess.handleClankerReviewResult(WSMessage{
 		Type: clankerReviewResultType, TaskID: offer.TaskID, Repo: offer.Repo, Number: offer.Number,
@@ -284,7 +293,7 @@ func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
 	}
 	got := calls[0]
 	if got.Login != "alice" || got.Repo != clankerReviewTestRepo || got.Number != 11 || got.HeadSHA != "aaa111" ||
-		got.Report != `{"verdict":"approve"}` || got.Body != "looks right" {
+		got.Report != `{"verdict":"approve"}` || got.Body != "looks right" || got.ReviewModel != "claude-sonnet-5-5" {
 		t.Fatalf("submitted %+v", got)
 	}
 	if _, ok := s.clankerLaneClaims().liveClaim(clankerReviewRole, clankerReviewTestRepo, 11); ok {

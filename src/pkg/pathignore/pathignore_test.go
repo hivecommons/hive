@@ -313,7 +313,7 @@ func TestCompileRejectsControlCharacters(t *testing.T) {
 }
 
 func TestCompileRejectsRegexpCompileError(t *testing.T) {
-	// globToRegexp passes a closed character class through verbatim, so a
+	// globToRegexp passes a class the regex parser rejects through verbatim, so a
 	// reversed range survives every earlier guard in compileOne and must be
 	// rejected by regexp.Compile, wrapped as an "invalid pattern" error.
 	_, err := Compile([]string{"[z-a]"})
@@ -413,5 +413,53 @@ func TestHiveignoreProtectsItself(t *testing.T) {
 	patterns, invalid := ParseFile(".hiveignore\napps/sandbox/**\n")
 	if len(patterns) != 1 || patterns[0] != "apps/sandbox/**" || len(invalid) != 1 || invalid[0].Line != 1 {
 		t.Errorf("ParseFile = %q, %+v; want only apps/sandbox/** kept and line 1 invalid", patterns, invalid)
+	}
+}
+
+func TestCharacterClassesNeverMatchSlash(t *testing.T) {
+	// hivecommons/hive#29327: a caret-negated class and a positive class
+	// naming "/" (directly or through a range) used to cross a directory
+	// boundary; every class spelling must behave like "[!...]".
+	for _, pat := range []string{
+		"apps/a[^0-9]b.yaml",
+		"apps/a[!0-9]b.yaml",
+		"apps/a[x/]b.yaml",
+		"apps/a[.-0]b.yaml",
+		"apps/a[/]b.yaml",
+	} {
+		m := mustCompile(t, pat)
+		if m.Match("apps/a/b.yaml") {
+			t.Errorf("%q matched apps/a/b.yaml across a directory boundary", pat)
+		}
+	}
+	cases := []struct {
+		pat, path string
+		want      bool
+	}{
+		{"apps/a[^0-9]b.yaml", "apps/axb.yaml", true},
+		{"apps/a[^0-9]b.yaml", "apps/a5b.yaml", false},
+		{"apps/a[x/]b.yaml", "apps/axb.yaml", true},
+		{"apps/a[.-0]b.yaml", "apps/a.b.yaml", true},
+		{"apps/a[.-0]b.yaml", "apps/a0b.yaml", true},
+		// A backslash is a path separator in both patterns and paths, so
+		// "[\]" is "[/]" and must not cross the boundary either.
+		{`apps/a[\]b.yaml`, `apps/a\b.yaml`, false},
+	}
+	for _, c := range cases {
+		if got := mustCompile(t, c.pat).Match(c.path); got != c.want {
+			t.Errorf("Compile(%q).Match(%q) = %v, want %v", c.pat, c.path, got, c.want)
+		}
+	}
+}
+
+func TestTrailingDoubleStarConsumesBothStars(t *testing.T) {
+	// hivecommons/hive#29327: "**" not followed by "/" must not translate
+	// its second "*" again as "[^/]*".
+	got, err := globToRegexp("apps/**")
+	if err != nil {
+		t.Fatalf("globToRegexp(apps/**) error: %v", err)
+	}
+	if got != "apps/.*" {
+		t.Errorf("globToRegexp(apps/**) = %q, want %q", got, "apps/.*")
 	}
 }

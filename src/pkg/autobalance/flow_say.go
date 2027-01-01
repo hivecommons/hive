@@ -2,6 +2,7 @@ package autobalance
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,9 +28,6 @@ const (
 	FlowSayUnder     = "under"      // merges are under target for another reason
 	FlowSayOver      = "over"       // merges are over target
 	FlowSayOnTarget  = "on-target"
-
-	flowSuggestSlower = " Suggest running producers less often."
-	flowSuggestFaster = " Suggest running producers more often."
 )
 
 // FlowSentence is that sentence. About is one of the FlowSay constants.
@@ -46,7 +44,7 @@ type FlowSentence struct {
 // off: it then says how things are and suggests nothing.
 func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	said := sayFlow(r, t, advise)
-	said.Source = flowSource(said.About, r, t)
+	said.Source = flowSource(said.About, r, t) + r.eachSource(said)
 	return said
 }
 
@@ -59,7 +57,7 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	s := r.Stages
 	switch {
 	case r.BaseRed:
-		return FlowSentence{About: FlowSayBase, Line: "The base branch is failing its checks, so nothing can merge until that is fixed."}
+		return FlowSentence{About: FlowSayBase, Line: flowBaseRedLine(r.BaseRedDetail)}
 	case r.Budget.UsedUp(r.Now):
 		return FlowSentence{About: FlowSayBudget, Line: flowBudgetLine(r.Budget, r.Now)}
 	case !r.StartedAt.IsZero() && r.Now.Before(r.StartedAt.Add(FlowRestartHold)):
@@ -75,11 +73,17 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	case limit == FlowLimitReadyNotMerging:
 		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
 	case limit == FlowLimitMerge:
-		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
+		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet" + r.each(FlowLimitMerge) + "."}
 	case limit == FlowLimitReview:
-		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
+		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review" + r.each(FlowLimitReview) + "."}
 	case limit == FlowLimitCI:
-		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
+		// The split of the time, where Buzzsaw reports it, says more than a
+		// job's wait beside a change's total, so it takes the sentence's place.
+		wait := r.RunnerWait.line()
+		if r.CISplit != nil {
+			wait = r.CISplit.line()
+		}
+		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them" + r.each(FlowLimitCI) + "." + wait}
 	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
 		return FlowSentence{About: FlowSayTooMuch, Line: fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
@@ -94,6 +98,93 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	return FlowSentence{About: FlowSayOnTarget, Line: "On target. Nothing needs you."}
 }
 
+// each is what the sentence adds when the stage it names is measured.
+func (r FlowReadings) each(limit string) string {
+	t, ok := r.Times[limit]
+	if !ok {
+		return ""
+	}
+	return ", " + flowAbout(t.Minutes) + " each"
+}
+
+// eachSource is where the times in a sentence are from, "" when it says none.
+func (r FlowReadings) eachSource(said FlowSentence) string {
+	limit := map[string]string{FlowSayMerging: FlowLimitMerge, FlowSayReview: FlowLimitReview, FlowSayChecks: FlowLimitCI}[said.About]
+	out := ""
+	// A change that is approved and does not merge is said without a time.
+	if t, ok := r.Times[limit]; ok && strings.Contains(said.Line, r.each(limit)) {
+		out = " " + t.words(map[string]string{FlowLimitMerge: "merging", FlowLimitReview: "review", FlowLimitCI: "checks"}[limit])
+	}
+	if said.About == FlowSayChecks {
+		if r.CISplit != nil {
+			out += r.CISplit.source()
+		} else {
+			out += r.RunnerWait.source()
+		}
+	}
+	return out
+}
+
+// FlowWait is how long a job waits for a runner, in the one repository that is
+// measured. A change has many jobs, some side by side, so it is said beside the
+// time a change spends in checks and never taken off it.
+type FlowWait struct {
+	Repo        string  `json:"repo"`
+	Minutes     float64 `json:"minutes"`
+	Jobs        int     `json:"jobs"`
+	WindowHours int     `json:"window_hours,omitempty"`
+	Record      string  `json:"record"`
+}
+
+// FlowCISplit is how a change's time in checks divides, in the one repository
+// that is measured: the part spent waiting for a runner and the part with a job
+// running (hivecommons/hive#28911, from hivecommons/buzzsaw#561). The two need
+// not sum to the whole: between attempts, with nothing queued and nothing
+// running, time is neither. Where Buzzsaw reports it, it takes the place of
+// FlowWait, which says a job's wait only because the split was not known.
+type FlowCISplit struct {
+	Repo           string  `json:"repo"`
+	WallMinutes    float64 `json:"wall_minutes"`
+	WaitingMinutes float64 `json:"waiting_minutes"`
+	RunningMinutes float64 `json:"running_minutes"`
+	Changes        int     `json:"changes"`
+	WindowHours    int     `json:"window_hours,omitempty"`
+	Record         string  `json:"record"`
+}
+
+// line is what the card's sentence says about it: both numbers are Buzzsaw's,
+// off the same changes, so the one is honestly a part of the other.
+func (c *FlowCISplit) line() string {
+	if c == nil {
+		return ""
+	}
+	return " In " + c.Repo + " a change spends " + flowAbout(c.WallMinutes) + " in checks, " + flowAbout(c.WaitingMinutes) + " of it waiting for a runner."
+}
+
+// source is where the split is from. The last sentence keeps the two parts from
+// being read as wall minus waiting.
+func (c *FlowCISplit) source() string {
+	if c == nil {
+		return ""
+	}
+	return fmt.Sprintf(" The split of checks: %s waiting for a runner and %s running, of %s in checks, medians of %s in %s%s, from %s. Waiting and running need not sum to the whole.",
+		flowDuration(c.WaitingMinutes), flowDuration(c.RunningMinutes), flowBareMinutes(c.WallMinutes), flowCount(c.Changes, "change", "changes"), c.Repo, flowWindow(c.WindowHours), c.Record)
+}
+
+func (w *FlowWait) line() string {
+	if w == nil {
+		return ""
+	}
+	return " A job in " + w.Repo + " waits " + flowAbout(w.Minutes) + " for a runner."
+}
+
+func (w *FlowWait) source() string {
+	if w == nil {
+		return ""
+	}
+	return fmt.Sprintf(" A job's wait: median of %s in %s%s, from %s.", flowCount(w.Jobs, "job", "jobs"), w.Repo, flowWindow(w.WindowHours), w.Record)
+}
+
 // flowBudgetLine is the sentence about a used-up forge request budget
 // (hivecommons/hive#28747). The clock is UTC and says so, as the repo's other
 // copy about a forge reset does, so it is not read as the reader's own;
@@ -106,22 +197,30 @@ func flowBudgetLine(b *FlowBudget, now time.Time) string {
 	return line
 }
 
-// flowNext ends the sentence about the work in progress: the suggestion, or why there is
-// none right now.
+// flowBaseRedLine is the sentence about a red base branch
+// (hivecommons/hive#28743). With a likely cause known it names it — "the
+// operator reads the failing checks, finds the change that broke it" is what
+// the sentence does for them — and where the cause is not known it stops at
+// the problem.
+func flowBaseRedLine(d *FlowBaseRed) string {
+	line := "The base branch is failing its checks, so nothing can merge until that is fixed."
+	if d != nil && d.Suspect != "" {
+		line += " Probably " + d.Suspect + "."
+	}
+	return line
+}
+
+// flowNext ends the sentence about the work in progress: why nothing is
+// suggested right now. The suggestion itself is the panel's one button beside
+// the sentence (plan step 2), so the sentence stops at the problem.
 func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 	switch {
 	case r.Drain:
 		return " Producers are paused."
 	case !advise:
 		return ""
-	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
-		return " How often producers run changed less than an hour ago, so wait for the effect."
-	}
-	switch AdviseFlow(r, t).State {
-	case FlowSlower:
-		return flowSuggestSlower
-	case FlowFaster:
-		return flowSuggestFaster
+	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(r.cooldown())):
+		return " How often producers run changed in the last " + flowWaitWords(r.cooldown()) + ", so wait for the effect."
 	}
 	if r.InWork > t.InWorkMax && r.InWorkHourAgo != nil && r.InWork < *r.InWorkHourAgo {
 		return " It is coming down."
@@ -151,7 +250,11 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 	}
 	switch about {
 	case FlowSayBase:
-		return "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+		src := "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+		if d := r.BaseRedDetail; d != nil && d.Suspect != "" {
+			src += " The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit."
+		}
+		return src
 	case FlowSayBudget:
 		if r.Budget != nil && r.Budget.Limit > 0 {
 			return fmt.Sprintf("%d of %d requests left in this window, from the forge's own answer.", r.Budget.Remaining, r.Budget.Limit)

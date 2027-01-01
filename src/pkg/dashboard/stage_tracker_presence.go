@@ -66,7 +66,8 @@ type StageTrackerPresence struct {
 // tracker's "adopt?" and the sweep's adoption are one verdict
 // (automerge.AutoAdoption).
 type stageTrackerAdoptionClock struct {
-	Enabled bool
+	Enabled          bool
+	MaintainerPolicy string
 	automerge.AdoptionClock
 }
 
@@ -76,7 +77,8 @@ func (s *Server) stageTrackerAdoptionClock() stageTrackerAdoptionClock {
 		stage = s.deps.Config.Governor.Labels.Stage
 	}
 	return stageTrackerAdoptionClock{
-		Enabled: s.stageAdoptionEnabled(),
+		Enabled:          s.stageAdoptionEnabled(),
+		MaintainerPolicy: s.stageTrackerMaintainerPolicy(),
 		AdoptionClock: automerge.AdoptionClock{
 			GraceOnline:            stage.EffectiveContributorGraceOnline(),
 			GraceOffline:           stage.EffectiveContributorGraceOffline(),
@@ -121,6 +123,12 @@ func stageTrackerWaitingOn(it StageTrackerItem, stage stagelabels.Stage) string 
 	switch stage {
 	case stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor, stagelabels.PossiblyExisting:
 		return strings.TrimSpace(it.Author)
+	case stagelabels.NeedsDecision:
+		// Parked because the hive may not finish it on its author's branch:
+		// whether the author is still there is what the row must not guess.
+		if stageTrackerForkRefusedPark(it) {
+			return strings.TrimSpace(it.Author)
+		}
 	case stagelabels.None:
 		if it.AuthorKind == authorKindClanker {
 			return strings.TrimSpace(it.Author)
@@ -194,7 +202,7 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 		out.LastSeen = &t
 	}
 	start := time.Time{}
-	if started := rec.TakeoverClock(); hasRec && started.Started && !started.Since.IsZero() {
+	if started := rec.TakeoverClock(); hasRec && stage != stagelabels.NeedsDecision && started.Started && !started.Since.IsZero() {
 		start = started.Since
 	} else if it.StageSince != nil {
 		start = *it.StageSince
@@ -217,7 +225,14 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 	if hasRec && (rec.AdoptionBlocked(head) != "" || rec.ForkRehomeRefused(head)) {
 		// Held (maintainer_policy ask / never, or a fork head the hive
 		// cannot push to): the adoption text says so; the engine will not
-		// adopt on its own.
+		// adopt on its own — except once an open ask question has a
+		// deadline, which the relay line then names like any takeover
+		// clock (hivecommons/hive#29304: an offline maintainer's relay).
+		if rec.AdoptionBlocked(head) == stagelabels.AdoptBlockedAuthorMaintainer && clock.MaintainerPolicy == config.AdoptionMaintainerPolicyAsk {
+			if at, ok := automerge.AskTakeoverAt(rec, head, clock.AdoptionClock, p, hasPresence); ok {
+				out.Next, out.AdoptAt = presenceNextAdopt, &at
+			}
+		}
 		return out
 	}
 	v := automerge.AutoAdoption(rec, head, clock.AdoptionClock, now, p, hasPresence)

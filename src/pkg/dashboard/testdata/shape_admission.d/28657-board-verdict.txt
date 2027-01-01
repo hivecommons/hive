@@ -1,0 +1,2 @@
+root-files +1
+stage_tracker_verdict.go (#28657) is the board's verdict pass over the settled rows: it states each finished row's facts to stageengine.Evaluate and, while decisions.board_verdict picks the new answer, sets the row's ask, buttons, hold, readiness and words from the verdict. It reads the row pipeline's unexported helpers and types (StageTrackerResponse, StageTrackerItem, Server.workflowProfileForRepo, the simple row's word grammar), so a subpackage move would have to export them — an intentional, review-visible addition rather than a subpackage move.

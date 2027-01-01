@@ -1,0 +1,6 @@
+root-files +1
+flow_limits.go holds what limits the flow: the Not moving count, moved out of
+flow_balance.go so that the count and the old items of the stages ask one
+function, and the times the card's sentence says about the stage it names. All
+of it reads unexported board rows, and it adds no Server method
+(hivecommons/hive#28911).

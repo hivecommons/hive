@@ -322,6 +322,17 @@ type StageTrackerSimple struct {
 	// asks, and the same three-entry menu on every row
 	// (askpolicy.RowActions). The page draws this and nothing of its own.
 	Surface *askpolicy.RowActionSet `json:"surface,omitempty"`
+	// Verdict is the one evaluator's answer for the row
+	// (hivecommons/hive#28657, stageengine.Evaluate), set while
+	// decisions.board_verdict picks the new answer: the ask, the buttons,
+	// the hold, readiness, the next action and the row's forge-neutral
+	// words, from the same answer the decision endpoint reads. The decision
+	// endpoint and the page read it; neither works anything out.
+	Verdict *StageTrackerVerdict `json:"verdict,omitempty"`
+	// Ready is the verdict's readiness: every technical gate is green, the
+	// review is done, and only a person's answer (or the repository's cap)
+	// can keep it from merging. Set only from the verdict.
+	Ready bool `json:"ready,omitempty"`
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 	// Own is true when the decision or the marker is the issue's, not PR's:
@@ -637,7 +648,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
 // follow the resolved rows. An issue riding its PR is added only for a question
 // of its own: the PR's own row carries the PR's wait. A question whose only row
-// reads "checking" is on neither list until that row is current.
+// reads "checking" is on neither list yet. The rule may list a row without one.
 func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	waits := map[string]bool{}
 	id := func(kind, repo string, number int) string { return kind + "|" + repo + "#" + strconv.Itoa(number) }
@@ -654,7 +665,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 		}
 		own := id(it.Kind, it.Repo, it.Number)
 		switch {
-		case !it.Simple.NeedsDecision || underChecking[i]:
+		case !it.Simple.NeedsDecision && !(it.Simple.Outcome != nil && it.Simple.Outcome.Listed) || underChecking[i]:
 			it.WaitingOnYou, it.WaitKind = false, ""
 			drop[own] = true
 		case it.Simple.PR == 0 || it.Simple.Own:
@@ -952,52 +963,6 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleDecisionDeferred, deferred && !terminal)
 	note(conflictRuleRedPastPR, redRewritten)
 	return out, rules
-}
-
-// simpleReviewFact is what a finished review said: "passed" once it approved,
-// or once a person answered what it asked; "asks a person" until then.
-func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question string) string {
-	by, via := stageTrackerHumanGateAnswerer(it)
-	if question != "" || review.State == reviewStateHumanDecision && !it.reviewAnswered && by == "" && via == "" {
-		return simpleFactAsksPerson
-	}
-	return simpleFactPassed
-}
-
-// simpleStageFor is the column of a stage before any signal outranks it.
-func simpleStageFor(stage int, pr bool) string {
-	switch stageByNumber(stage) {
-	case stagelabels.None, stagelabels.Excluded:
-		if pr {
-			return simpleStagePR
-		}
-		return simpleStageOpen
-	case stagelabels.Claimed:
-		return simpleStageClaimed
-	case stagelabels.PRInProgress, stagelabels.CoveredByPR, stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor, stagelabels.AdoptedByHive:
-		return simpleStagePR
-	case stagelabels.ReviewPending:
-		return simpleStageReview
-	case stagelabels.NeedsDecision:
-		if pr {
-			return simpleStageReview
-		}
-		return simpleStageActionable
-	case stagelabels.Reviewed, stagelabels.AwaitingMergeAdmission, stagelabels.ReadyForHumanMerge, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
-		return simpleStageMerge
-	}
-	if stage >= stageTrackerHumanGateTerminal {
-		return simpleStageMerge
-	}
-	return simpleStageActionable
-}
-
-// simpleCount is "12/14", or "" when nothing was counted.
-func simpleCount(done, total int) string {
-	if total <= 0 {
-		return ""
-	}
-	return strconv.Itoa(done) + "/" + strconv.Itoa(total)
 }
 
 // stageTrackerRowQuestion is the question a requires_human verdict asks on the

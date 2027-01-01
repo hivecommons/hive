@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,15 +213,33 @@ func TestCustomersInferenceModelBackends(t *testing.T) {
 func TestRunCustomersInferenceIsOffByDefault(t *testing.T) {
 	t.Setenv(config.EnvCustomersEnabled, "")
 	t.Setenv(config.EnvCustomersInferenceEnabled, "")
+	calls := 0
+	orig := customersInferenceModelFor
+	customersInferenceModelFor = func(context.Context, *config.Config, string, time.Time, *slog.Logger) (customers.Completer, bool) {
+		calls++
+		return nil, false
+	}
+	t.Cleanup(func() { customersInferenceModelFor = orig })
+
 	b := &boot{}
 	b.customers.Store(wireTestCustomers(t))
 	cfg := &config.Config{}
 	cfg.Meetings.LLM.Mode = config.MeetingsLLMModeNone
-	// Off, nil config, nil store: none of these may call anything or panic.
+	// Off, nil config, nil store: none of these may open the model route.
 	b.runCustomersInference(context.Background(), cfg)
 	b.runCustomersInference(context.Background(), nil)
 	b.customers.Store(nil)
 	on := true
 	cfg.Customers.Inference.Enabled = &on
 	b.runCustomersInference(context.Background(), cfg)
+	if calls != 0 {
+		t.Fatalf("a disabled or store-less pass opened the model route %d times, want 0", calls)
+	}
+	// The control: with a store and inference on, the same pass does reach the
+	// model route, so the zero above is the guard's doing and not the seam's.
+	b.customers.Store(wireTestCustomers(t))
+	b.runCustomersInference(context.Background(), cfg)
+	if calls != 1 {
+		t.Fatalf("an enabled pass opened the model route %d times, want 1", calls)
+	}
 }

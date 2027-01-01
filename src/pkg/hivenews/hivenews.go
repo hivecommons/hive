@@ -109,9 +109,15 @@ type Story struct {
 	Private bool     `json:"private,omitempty"`
 	Counts  Counts   `json:"counts"`
 	Items   []Item   `json:"items"`
+	// Photo is a real picture from the work, copied with the edition. When
+	// it is nil, or cannot be shown, the drawn picture stands.
+	Photo *Photo `json:"photo,omitempty"`
 	// Comparison is the measurement behind a story that says something got
 	// better or worse. The plain builder makes no comparison and leaves it nil.
 	Comparison *Comparison `json:"comparison,omitempty"`
+	// WrittenBy is "model" when the story's words were written by the hive's
+	// model; empty for the plain words Build makes.
+	WrittenBy string `json:"written_by,omitempty"`
 
 	// weight ranks stories; rest marks a "more of the same" story, which
 	// cannot open the page: it only makes sense after the ones before it.

@@ -556,8 +556,7 @@ func TestReviewBacklogFilesIntroducedAndTouchedItemsBlockedOnItsPR(t *testing.T)
 }
 
 // The sweep lifts `blocked` once the tracked PR is merged (one note, marker
-// included), strips `help wanted` while it is open, and leaves issues whose
-// PR cannot be read alone.
+// included) or does not exist, and strips `help wanted` while it is open.
 func TestReconcileBlockedIssues(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
@@ -634,7 +633,7 @@ func TestReconcileBlockedIssues(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 8 || res.Unblocked != 3 || res.AskedHuman != 1 || res.Stripped != 3 || res.Errors != 1 {
+	if res.Items != 8 || res.Unblocked != 4 || res.AskedHuman != 1 || res.Stripped != 3 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	mu.Lock()
@@ -646,6 +645,8 @@ func TestReconcileBlockedIssues(t *testing.T) {
 		"DELETE /repos/o/r/issues/20/labels/help wanted",
 		"GET /repos/o/r/issues/30/comments",
 		"DELETE /repos/o/r/issues/30/labels/blocked",
+		// #40 waits for a pull request that does not exist.
+		"DELETE /repos/o/r/issues/40/labels/blocked",
 		"GET /repos/o/r/issues/60/comments",
 		"DELETE /repos/o/r/issues/60/labels/help wanted",
 		"GET /repos/o/r/issues/70/comments",
@@ -667,7 +668,6 @@ func TestReconcileBlockedIssues(t *testing.T) {
 	}
 	for _, never := range []string{
 		"DELETE /repos/o/r/issues/20/labels/blocked",
-		"DELETE /repos/o/r/issues/40/",
 		"/repos/o/r/issues/50",
 		"DELETE /repos/o/r/issues/60/labels/blocked",
 		"GET /repos/o/r/issues/30/timeline",
@@ -828,24 +828,16 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 	if r := rows[1]; r.Bucket != workBucketFiltered || r.Reason != "blocked until 2026-10-21T21:20:00Z" || !r.RecheckAfter.Equal(at) || !r.OpsTracking {
 		t.Fatalf("deadline row = %+v", r)
 	}
-	if r := rows[2]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || !r.RecheckAfter.IsZero() || r.OpsTracking || r.ReviewBacklog || r.OpenBlockedBy != 0 {
-		t.Fatalf("bare row = %+v", r)
+	// The label alone blocks nothing: #2 is work, and its row does not carry it.
+	found := false
+	for _, issue := range result.Issues.Items {
+		found = found || issue.Number == 2 && !hasBlockedLabel(issue.Labels)
+	}
+	if _, filtered := rows[2]; filtered && rows[2].Bucket == workBucketFiltered || !found {
+		t.Fatalf("bare label: row = %+v, actionable = %+v", rows[2], result.Issues.Items)
 	}
 	if r := rows[3]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || !r.ReviewBacklog || r.OpenBlockedBy != 2 {
 		t.Fatalf("backlog row = %+v", r)
-	}
-	// A blocked-on marker the sweep read from #2's comments names the
-	// row's blocker on the next enumeration (projectbluefin/finpilot#624).
-	noteBlockedOnSeen(repo, 2, "other/actions", 697)
-	t.Cleanup(func() { forgetBlockedOnSeen(repo, 2) })
-	result, err = c.EnumerateActionable(context.Background())
-	if err != nil {
-		t.Fatalf("EnumerateActionable: %v", err)
-	}
-	for _, row := range result.WorkDetailsByRepo[repo].Issues {
-		if row.Number == 2 && row.Reason != "blocked on other/actions#697" {
-			t.Fatalf("row reason after a comment marker = %q", row.Reason)
-		}
 	}
 }
 
@@ -1410,11 +1402,11 @@ func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
 			t.Errorf("unexpected call %q in:\n%s", never, joined)
 		}
 	}
-	if got := blockedFilterReasonFor("o/r", 95, "Needs the shared workflow fix."); got != "blocked on other/actions#697" {
+	if got := BlockedOnSeenReason("o/r", 95); got != "blocked on other/actions#697" {
 		t.Errorf("row reason for a comment marker = %q, want blocked on other/actions#697", got)
 	}
-	if got := blockedFilterReasonFor("o/r", 85, "Waiting on the vendor."); got != "blocked" {
-		t.Errorf("row reason with no marker = %q, want the bare label", got)
+	if got := BlockedOnSeenReason("o/r", 85); got != "" {
+		t.Errorf("row reason with no marker = %q, want none", got)
 	}
 }
 
@@ -1436,14 +1428,14 @@ func TestUnblockForgetsCommentMarker(t *testing.T) {
 	defer srv.Close()
 	c := testClient(t, srv.URL)
 	noteBlockedOnSeen("o/r", 7, "o/r", 3)
-	if got := blockedFilterReasonFor("O/R", 7, ""); got != "blocked on o/r#3" {
+	if got := BlockedOnSeenReason("O/R", 7); got != "blocked on o/r#3" {
 		t.Fatalf("reason = %q", got)
 	}
 	if err := c.unblockIssue(context.Background(), "o/r", 7); err != nil {
 		t.Fatal(err)
 	}
-	if got := blockedFilterReasonFor("o/r", 7, ""); got != "blocked" {
-		t.Fatalf("reason after unblock = %q, want the bare label", got)
+	if got := BlockedOnSeenReason("o/r", 7); got != "" {
+		t.Fatalf("reason after unblock = %q, want none", got)
 	}
 }
 
@@ -1587,6 +1579,9 @@ type blockedSuccessorFake struct {
 	// commentsStatus maps "owner/repo#N" to the HTTP status its comment
 	// listing answers with instead of the comments.
 	commentsStatus map[string]int
+	// timelines maps "owner/repo#N" to the JSON of its issue timeline; an
+	// issue absent from the map answers 404, as before.
+	timelines map[string]string
 	// graphQLStatus, when set, is the HTTP status the GraphQL endpoint
 	// answers with; graphQLReply, when set, is the body it answers with
 	// instead of the duplicate-of data.
@@ -1599,7 +1594,7 @@ type blockedSuccessorFake struct {
 }
 
 func newBlockedSuccessorFake() *blockedSuccessorFake {
-	return &blockedSuccessorFake{issues: map[string]string{}, comments: map[string][]string{}, duplicateOf: map[string]string{}, moved: map[string]string{}, pulls: map[string]string{}, commentsStatus: map[string]int{}, posts: map[string][]string{}}
+	return &blockedSuccessorFake{issues: map[string]string{}, comments: map[string][]string{}, duplicateOf: map[string]string{}, moved: map[string]string{}, pulls: map[string]string{}, commentsStatus: map[string]int{}, timelines: map[string]string{}, posts: map[string][]string{}}
 }
 
 func (f *blockedSuccessorFake) server(t *testing.T) *httptest.Server {
@@ -1660,6 +1655,14 @@ func (f *blockedSuccessorFake) server(t *testing.T) *httptest.Server {
 				return
 			}
 			_, _ = io.WriteString(w, issue)
+		case len(parts) == 5 && parts[4] == "timeline" && r.Method == http.MethodGet:
+			timeline, ok := f.timelines[ref]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"message":"Not Found"}`)
+				return
+			}
+			_, _ = io.WriteString(w, timeline)
 		case len(parts) == 5 && parts[4] == "comments" && r.Method == http.MethodGet:
 			if status := f.commentsStatus[ref]; status != 0 {
 				w.WriteHeader(status)
@@ -2113,7 +2116,7 @@ func TestBlockedOnSeenKeepsIssueForm(t *testing.T) {
 	if res := ReconcileBlockedIssues(context.Background(), c, result, nil); res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
-	reason := blockedFilterReasonFor("o/r", 40, "")
+	reason := BlockedOnSeenReason("o/r", 40)
 	if reason != "blocked on issue o/r#100" {
 		t.Fatalf("remembered reason = %q, want the issue form", reason)
 	}
@@ -2134,7 +2137,7 @@ func TestBlockedOnSeenKeepsIssueForm(t *testing.T) {
 	// The PR form is unchanged.
 	noteBlockedOnSeenRef("o/r", 41, blockedOnRef{repo: "o/r", number: 3})
 	t.Cleanup(func() { forgetBlockedOnSeen("o/r", 41) })
-	if got := blockedFilterReasonFor("o/r", 41, ""); got != "blocked on o/r#3" {
+	if got := BlockedOnSeenReason("o/r", 41); got != "blocked on o/r#3" {
 		t.Fatalf("PR-form reason = %q", got)
 	}
 }
@@ -2142,7 +2145,7 @@ func TestBlockedOnSeenKeepsIssueForm(t *testing.T) {
 // A pr= blocked-on marker that names an issue (projectbluefin/testsuite#1259
 // named issue #909 with pr=) used to 404 on every pass and never lift. The
 // sweep now reads such a blocker as the issue it is: a closed one lifts the
-// block, an open one holds it, and a number that is neither stays an error.
+// block, an open one holds it, and a number that is neither holds nothing.
 func TestReconcileBlockedIssuesPRMarkerNamingAnIssue(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
@@ -2179,12 +2182,12 @@ func TestReconcileBlockedIssuesPRMarkerNamingAnIssue(t *testing.T) {
 			{Repo: "o/r", Number: 60, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#7"},
 			// pr= names an open issue: still blocked, and not an error.
 			{Repo: "o/r", Number: 61, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#8"},
-			// pr= names nothing at all: today's error, block kept.
+			// pr= names nothing at all: nothing holds the issue.
 			{Repo: "o/r", Number: 62, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#9"},
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 3 || res.Unblocked != 1 || res.Errors != 1 {
+	if res.Items != 3 || res.Unblocked != 2 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	mu.Lock()
@@ -2195,8 +2198,8 @@ func TestReconcileBlockedIssuesPRMarkerNamingAnIssue(t *testing.T) {
 			t.Errorf("missing call %q in:\n%s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "DELETE /repos/o/r/issues/61/labels/blocked") || strings.Contains(joined, "DELETE /repos/o/r/issues/62/labels/blocked") {
-		t.Errorf("a block that still holds was lifted:\n%s", joined)
+	if strings.Contains(joined, "DELETE /repos/o/r/issues/61/labels/blocked") || !strings.Contains(joined, "DELETE /repos/o/r/issues/62/labels/blocked") {
+		t.Errorf("want the block on #62 lifted and the one on #61 kept:\n%s", joined)
 	}
 }
 
@@ -2296,12 +2299,9 @@ func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
 	if !strings.Contains(joined, "DELETE /repos/o/r/issues/80/labels/help wanted") {
 		t.Errorf("help wanted not stripped on the owner-action block:\n%s", joined)
 	}
-	// The next enumeration reads the reason from the sweep's memory.
+	// The next enumeration reads the reason itself.
 	want := "blocked owner-action: grant the hub app contents:write on o/other"
-	if got := c.blockedReasonFor("o/r", 80, ""); got != want {
+	if got := blockedReasonRead(c, "o/r", 80, ""); got != want {
 		t.Fatalf("enumeration reason = %q, want %q", got, want)
-	}
-	if got := c.blockedReasonFor("o/r", 83, ""); got != blockedFilterReasonPrefix {
-		t.Fatalf("unknown issue reason = %q, want bare blocked", got)
 	}
 }

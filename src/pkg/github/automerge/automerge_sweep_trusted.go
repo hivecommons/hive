@@ -1462,7 +1462,7 @@ func (c *Engine) hasOutstandingChangesRequested(ctx context.Context, owner, repo
 	}
 	c.noteStageReviews(owner, repo, number, seen)
 	var out changeRequestStanding
-	for _, review := range standingGitHubReviews(seen) {
+	for _, review := range hgithub.StandingGitHubReviews(seen) {
 		if reviewgate.NormalizeState(review.GetState(), false) != reviewgate.StateChangesRequested {
 			continue
 		}

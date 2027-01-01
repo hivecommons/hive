@@ -1773,59 +1773,6 @@ func spekProjectName(repo string) string {
 	return name
 }
 
-func copyPreviousSpektacularProject(identity, runKey, worktree string) (bool, error) {
-	runRoot := filepath.Join(currentAgentWorkspaceRoot(), identity, "runs", sanitizeRunPromptPath(runKey))
-	entries, err := os.ReadDir(runRoot)
-	if err != nil {
-		return false, nil
-	}
-	type candidate struct {
-		path string
-		mt   time.Time
-	}
-	var candidates []candidate
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "work" {
-			continue
-		}
-		src := filepath.Join(runRoot, entry.Name(), ".spektacular")
-		info, statErr := os.Stat(src)
-		if statErr == nil && info.IsDir() {
-			candidates = append(candidates, candidate{path: src, mt: info.ModTime()})
-		}
-	}
-	if len(candidates) == 0 {
-		return false, nil
-	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].mt.After(candidates[j].mt) })
-	return true, copyDir(candidates[0].path, filepath.Join(worktree, ".spektacular"))
-}
-
-func copyDir(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		mode := os.FileMode(0o644)
-		if info, statErr := d.Info(); statErr == nil {
-			mode = info.Mode().Perm()
-		}
-		return os.WriteFile(target, data, mode)
-	})
-}
-
 func (e *SpekHubExecutor) cloneAuthArgs(ctx context.Context, repo, dir string) ([]string, string, func(), error) {
 	if e.CloneAuth == nil {
 		return nil, "", func() {}, nil

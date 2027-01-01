@@ -12,11 +12,12 @@
 #
 #   agent-git-hook.sh <hook-name> [the hook's own arguments]
 #
-#   commit-msg  removes a Signed-off-by naming a tool or a model
+#   prepare-commit-msg and commit-msg remove a Signed-off-by naming a tool or a model
 #               (bin/lib/ai-trailers.sh) from the message of a commit the
 #               committer authored, and says which. Every other line is left
 #               as written. It never refuses a commit; when no sign-off is
 #               left it says so, and the DCO check is what judges that.
+#               prepare-commit-msg also runs when git commit uses --no-verify.
 #   pre-push    the last gate for a worker that pushes straight to the forge:
 #               refuses the push when one of the outgoing commits the committer
 #               both authored and committed still carries such a line (made
@@ -157,7 +158,7 @@ if [[ "$HOOK_NAME" == "pre-push" && "$FILTER_READY" == 1 ]]; then
       exit 1
     fi
   fi
-elif [[ "$HOOK_NAME" == "commit-msg" && "$FILTER_READY" == 1 ]]; then
+elif [[ "$FILTER_READY" == 1 && ( "$HOOK_NAME" == "prepare-commit-msg" || "$HOOK_NAME" == "commit-msg" ) ]]; then
   strip_commit_message "${1:-}"
 fi
 

@@ -275,3 +275,18 @@ func TestCIFailureSignalStore_DedupCooldownAndSnapshot(t *testing.T) {
 		t.Fatalf("signal must expire after the TTL, count = %d", got)
 	}
 }
+
+// A repeat delivery that lacks the head branch (e.g. after the PR cache was
+// invalidated) keeps the stored HeadRef, so a forward-merge sync signal never
+// loses the field the fix-lane skip keys on (#29094).
+func TestCIFailureSignalStoreRecordKeepsHeadRef(t *testing.T) {
+	s := newCIFailureSignalStore()
+	sig := CIFailureSignal{Repo: "o/r", Number: 9, HeadSHA: "abc", HeadRef: "sync/v6-to-v7", Check: "dco"}
+	s.Record(sig)
+	sig.HeadRef = ""
+	s.Record(sig)
+	got := s.ForPR("o/r", 9)
+	if len(got) != 1 || got[0].HeadRef != "sync/v6-to-v7" {
+		t.Fatalf("HeadRef not kept on a duplicate refresh: %+v", got)
+	}
+}

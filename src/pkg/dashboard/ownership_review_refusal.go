@@ -3,7 +3,9 @@ package dashboard
 import (
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -19,6 +21,23 @@ import (
 // rule's decision. Every other 085 reason (a fork guard, held workflow runs,
 // a reviewer's requires_human, a sign-off or merge method refusal) stays a
 // decision.
+
+// stageRecordFor is the stage store's record for a pull request, with a short
+// repo name qualified by org; no GitHub call. ok is false when the store is
+// not wired, the number is unset, or the store has no record. The ownership
+// readers (stageReasonFor, prStageReasonFor, stageApproverFor,
+// abandonedPRFor) share this lookup.
+func stageRecordFor(org string, pr github.PullRequest) (stagelabels.Record, bool) {
+	store := adoptedPushStore()
+	if store == nil || pr.Number <= 0 {
+		return stagelabels.Record{}, false
+	}
+	repo := strings.TrimSpace(pr.Repo)
+	if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
+		repo = strings.TrimSpace(org) + "/" + repo
+	}
+	return store.Get(stagelabels.Key(repo, pr.Number))
+}
 
 // prParkReasonFor is the ownership pass's read of the stage store's reason
 // for a PR the store has at stage/085-needs-decision, or "" for any other
@@ -37,15 +56,7 @@ func prParkReasonFor(org string) func(pr github.PullRequest) string {
 // prParkReasonFor (085) and prMergeGateReasonFor (080) are its two readers.
 func prStageReasonFor(org string, stage stagelabels.Stage) func(pr github.PullRequest) string {
 	return func(pr github.PullRequest) string {
-		store := adoptedPushStore()
-		if store == nil || pr.Number <= 0 {
-			return ""
-		}
-		repo := strings.TrimSpace(pr.Repo)
-		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
-			repo = strings.TrimSpace(org) + "/" + repo
-		}
-		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		rec, ok := stageRecordFor(org, pr)
 		if !ok || rec.Stage != stage {
 			return ""
 		}
@@ -65,15 +76,7 @@ func prStageReasonFor(org string, stage stagelabels.Stage) func(pr github.PullRe
 // does.
 func stageReasonFor(org string) func(pr github.PullRequest) string {
 	return func(pr github.PullRequest) string {
-		store := adoptedPushStore()
-		if store == nil || pr.Number <= 0 {
-			return ""
-		}
-		repo := strings.TrimSpace(pr.Repo)
-		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
-			repo = strings.TrimSpace(org) + "/" + repo
-		}
-		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		rec, ok := stageRecordFor(org, pr)
 		if !ok {
 			return ""
 		}
@@ -165,4 +168,32 @@ func withoutLabel(labels []string, name string) []string {
 		}
 	}
 	return out
+}
+
+// OwnershipReasonMergeGateFailedRun: the merge gate holds the PR at 080 on its
+// current head and only a person clears it (hivecommons/hive#25791).
+const OwnershipReasonMergeGateFailedRun = "merge_gate_failed_run"
+
+func init() {
+	ownershipReasonVerbs[OwnershipReasonMergeGateFailedRun] = OwnershipVerbReview
+}
+
+// prMergeGateReasonFor is prParkReasonFor for stage 080.
+func prMergeGateReasonFor(org string) func(pr github.PullRequest) string {
+	return prStageReasonFor(org, stagelabels.AwaitingMergeAdmission)
+}
+
+// mergeHeldOwnership is the your-turn decision for a PR whose 080 reason the
+// one rule reads as held for a person (askpolicy.ApplyReason, Facts.MergeHeld),
+// the answer the Activity monitor's row shows. A draft, or a PR with a hold or
+// needs-human label, keeps its own decision.
+func mergeHeldOwnership(pr github.PullRequest, env ownershipEnv) (Ownership, bool) {
+	if env.prMergeGateReason == nil || pr.Draft || escalation.HasNeedsHumanLabel(pr.Labels) || github.HasHoldLabel(pr.Labels) {
+		return Ownership{}, false
+	}
+	wait := askpolicy.OwnerWaitOf(askpolicy.ApplyReason(askpolicy.Facts{Kind: askpolicy.KindPR}, env.prMergeGateReason(pr)))
+	if wait == nil || !wait.Listed {
+		return Ownership{}, false
+	}
+	return yourTurn(OwnershipReasonMergeGateFailedRun, wait.Line()+". No required check is red, so no fixer acts on it. Open the failed run on GitHub: if the failure is not this change's (an outage or a flaky job), re-run its failed jobs; otherwise push a fix, or close or hold the PR."), true
 }

@@ -43,9 +43,10 @@ const (
 	contributorSweepEvery = 5 * time.Minute
 )
 
-// externalAgentTools is the endpoint's state. The policy (rate limits, audit,
-// kill switch) and the queue's memory of claims are process-local, like the
-// enrollments they serve; the claims themselves are on GitHub.
+// externalAgentTools is the endpoint's state. The policy's rate limits and
+// audit ring and the queue's memory of claims are process-local, like the
+// enrollments they serve; the claims themselves are on GitHub, and the kill
+// switch set is saved on the data volume (contributor_mcp_killswitch.go).
 type externalAgentTools struct {
 	policy *contributortrust.Policy
 
@@ -68,6 +69,7 @@ func (s *Server) newExternalAgentTools() *externalAgentTools {
 		detail := auditDetail(kv...)
 		s.audit.LogRecord(e.Agent, "external_agent_"+string(e.Action), detail, e.Agent, e.Repo, e.Issue)
 	}
+	s.persistExternalAgentKillSwitch(t.policy.Kill)
 	return t
 }
 
@@ -252,6 +254,7 @@ func (s *Server) registerExternalAgentToolRoutes(enabled func(http.ResponseWrite
 			jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+	s.registerExternalAgentKillRoutes(enabled)
 }
 
 // externalAgentGrant is the repositories every enrolled agent gets: the public

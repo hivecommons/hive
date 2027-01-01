@@ -34,6 +34,7 @@ func TestStageTrackerPriorityChip(t *testing.T) {
 		{"starred issue with a high-priority label", `{ kind: 'issue', number: 7, priority_reasons: ['starred', 'high_priority'] }`, chip(lead + "starred by a user whose stars count; carries a high-priority label")},
 		{"end-user issue with a high-priority label", `{ kind: 'issue', number: 8, end_user_issue: true, priority_reasons: ['end_user', 'high_priority'] }`, chip(lead + "filed by an end-user customer; carries a high-priority label")},
 		{"end_user reason on a row without the end-user chip", `{ kind: 'pr', number: 4, priority_reasons: ['end_user'] }`, chip(lead + "filed by an end-user customer")},
+		{"issue a blocked item waits for", `{ kind: 'issue', number: 10, priority_reasons: ['unblocks'] }`, chip(lead + "a blocked item waits for it")},
 		{"unknown reason is shown escaped", `{ kind: 'pr', number: 3, priority_reasons: ['<b>'] }`, chip(lead + "&lt;b&gt;")},
 		{"end-user issue whose only reason is end_user", `{ kind: 'issue', number: 8, end_user_issue: true, priority_reasons: ['end_user'] }`, ""},
 		{"empty reasons", `{ kind: 'issue', number: 5, priority_reasons: [] }`, ""},
@@ -77,10 +78,10 @@ func TestStageTrackerPriorityChip(t *testing.T) {
 	if !strings.Contains(phone, "stageTrackerPriorityChipHtml(item)") {
 		t.Fatalf("the phone card must render the priority chip:\n%s", phone)
 	}
-	if !strings.Contains(html, `.ham-badge.ham-badge-priority {`) {
+	if !strings.Contains(html, `.ham-badge.ham-badge-customer, .ham-badge.ham-badge-priority {`) {
 		t.Fatal("the priority chip has no style rule")
 	}
-	if !strings.Contains(html, `.ham-phone-state .ham-badge-priority {`) {
+	if !strings.Contains(html, `.ham-phone-state .ham-badge-customer, .ham-phone-state .ham-badge-priority {`) {
 		t.Fatal("the phone card's priority chip has no phone-scale rule")
 	}
 }

@@ -159,6 +159,41 @@ func TestHiveNewsSearchAcrossEditions(t *testing.T) {
 	}
 }
 
+// The search narrows by project and theme passed as parameters, offers only
+// the choices the archive holds, and an empty query lists the choices
+// without results (#28978).
+func TestHiveNewsSearchNarrowing(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	mk := func(date, repo, theme string) hivenews.Edition {
+		return hivenews.Edition{Version: hivenews.SchemaVersion, Date: date, Headline: "news",
+			Stories: []hivenews.Story{{ID: "story-1", Theme: theme, Headline: "Docker work", Repos: []string{repo},
+				Items: []hivenews.Item{{Repo: repo, Number: 1, State: hivenews.StateMerged, Title: "Docker work"}}}}}
+	}
+	store := hivenews.NewStore(hiveNewsDir)
+	for _, e := range []hivenews.Edition{mk("2026-12-30", "org/a", hivenews.ThemeFix), mk("2026-12-29", "org/b", hivenews.ThemeFeature)} {
+		if err := store.Publish(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]int{
+		"/api/news/search?q=docker":                             2,
+		"/api/news/search?q=docker&project=org/a":               1,
+		"/api/news/search?q=docker&theme=feature":               1,
+		"/api/news/search?q=docker&project=org/a&theme=feature": 0,
+		"/api/news/search?q=docker&project=org/a&theme=fix":     1,
+		"/api/news/search?q=docker&project=nobody/none":         0,
+		"/api/news/search?q=&project=org/a":                     0,
+	} {
+		var resp hiveNewsSearchResponse
+		if code := getNews(t, s, path, &resp); code != http.StatusOK || len(resp.Results) != want {
+			t.Errorf("GET %s = %d with %d results, want %d", path, code, len(resp.Results), want)
+		}
+		if len(resp.Choices.Projects) != 2 || len(resp.Choices.Themes) != 2 {
+			t.Errorf("GET %s choices = %+v", path, resp.Choices)
+		}
+	}
+}
+
 func TestHiveNewsRoutesRefuse(t *testing.T) {
 	s := hiveNewsFixture(t, time.Now())
 	for path, want := range map[string]int{
@@ -228,9 +263,11 @@ const nav = { hidden: false };
 // News is switched off.
 global.window = { _hiveRole: 'read' };
 // hiveNewsStyle adds /hive-news.css through createElement/head; the stub
-// records the ask so the test can pin that the sheet is requested once.
+// records the ask so the test can pin that the sheet is requested once. The
+// picture copy registers a capturing error listener on document at load, so a
+// broken photo is removed and the drawn picture under it shows.
 const made = [];
-global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) }, addEventListener() {} };
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
@@ -240,7 +277,7 @@ const art = { pictures: { s0: '<svg id="p0"></svg>' }, signs: { fix: '<svg id="s
 const edition = date => ({ date, art, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
   lead: 's0', highlights: ['s1'], themes: [{ theme: 'fix', title: 'Problems and fixes', stories: ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'] }],
   repos: [{ repo: 'o/r', counts: { merged: 1 }, stories: ['s0', 's9'] }, { repo: 'o/quiet', counts: {}, stories: [] }],
-  stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n))) });
+  stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n, n === 1 ? { written_by: 'model' } : null))) });
 const archive = ['2026-12-30', '2026-12-29', '2025-11-02'].map(date => ({ date, headline: 'Head ' + date }));
 let newest = '2026-12-30', list = archive;
 global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { enabled: true, edition: edition(newest), archive: list } : edition(p.slice('/api/news/'.length).replace(/\//g, '-')) });
@@ -254,12 +291,19 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(out.includes('s0 &lt;b&gt;') && !out.includes('<b>'), 'text is escaped');
   assert.ok(!out.includes('javascript:') && out.includes('href="https://forge.test/1"'), 'only web links are links');
   assert.equal(out.split('🔒 private').length - 1, 1);
+  assert.equal(out.split('>written by an AI model<').length - 1, 1, 'a story the model wrote is marked in the Newspaper');
   for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
   assert.equal(out.split('<svg id="p0"></svg>').length - 1, 1, 'the story carries its picture');
   assert.ok(out.includes('<svg id="sign-fix"></svg>Problems and fixes'), 'the section heading carries its sign');
   assert.ok(out.includes('How we know</strong> Measured &lt;i&gt;'), 'a comparison shows its source, escaped');
   assert.ok(out.includes('Show 2 more stories'));
   assert.ok(out.includes('No news from: quiet.'));
+  // A machine-made picture says so next to the picture and in its alt text.
+  const genOut = hiveNewsStoryHTML(story('sg', { photo: { file: 'a'.repeat(32) + '.png', alt: 'Sunset', generated: true, model: 'gpt-image-1' } }), { fix: 'Fixes' });
+  assert.ok(genOut.includes('Picture made by a machine (gpt-image-1)'), 'credit shown next to machine-made picture');
+  assert.ok(genOut.includes('alt="Picture made by a machine (gpt-image-1): Sunset"'), 'alt text notes machine and model');
+  const realOut = hiveNewsStoryHTML(story('sr', { photo: { file: 'b'.repeat(32) + '.png', alt: 'Real screenshot' } }), { fix: 'Fixes' });
+  assert.ok(!realOut.includes('Picture made by a machine'), 'real picture has no machine credit');
   // The archive's folds are pinned by their data-keep keys, not their labels:
   // hiveNewsDate renders the month name through formatDashboardDateTime, which
   // this test stubs as a pass-through (5ced1222), so the label text is not the
@@ -296,6 +340,26 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.equal(draws, before, 'before the first edition a refresh draws nothing either');
   assert.ok(host.innerHTML.includes('There is no edition yet'));
 
+  // The controls above the paper (#28978) are drawn by the script, not
+  // served in the initial HTML: the 1 MiB budget that HTML is capped at
+  // (#23619) has no room for them. They are inserted before the results
+  // box, once, with the ids, classes and actions the static markup carried.
+  let chromeHtml = '', chromeWhere = '', chromeDraws = 0;
+  els['hive-news-results'] = { hidden: true, innerHTML: '', insertAdjacentHTML: (where, html) => { chromeDraws++; chromeWhere = where; chromeHtml = html; } };
+  hiveNewsControls();
+  assert.equal(chromeDraws, 1, 'the controls are drawn');
+  assert.equal(chromeWhere, 'beforebegin', 'they stand above the results box');
+  assert.ok(chromeHtml.includes('id="hive-news-search"') && chromeHtml.includes('data-input-action="hiveNewsSearchInput"'), 'the search box carries its input action');
+  assert.ok(chromeHtml.includes('aria-controls="hive-news-results"'), 'the search box says what it controls');
+  assert.ok(chromeHtml.includes('id="hive-news-search-count"') && chromeHtml.includes('aria-live="polite"'), 'the result count is announced');
+  assert.ok(chromeHtml.includes('id="hive-news-narrow"') && chromeHtml.includes(' hidden>'), 'the narrowing row starts hidden');
+  assert.ok(chromeHtml.includes('id="hive-news-project"') && chromeHtml.includes('id="hive-news-theme"') && chromeHtml.includes('data-change-action="hiveNewsSearchInput"'), 'a pick searches again');
+  assert.ok(chromeHtml.includes('data-action="hiveNewsClearNarrow" data-arg0="project"') && chromeHtml.includes('data-action="hiveNewsClearNarrow" data-arg0="theme"'), 'each choice clears on its own');
+  assert.ok(chromeHtml.includes('data-action="hiveNewsView" data-arg0="paper"') && chromeHtml.includes('data-action="hiveNewsView" data-arg0="feed"'), 'the view switch is drawn');
+  els['hive-news-search'] = { value: '' }; // what the inserted markup brings
+  hiveNewsControls();
+  assert.equal(chromeDraws, 1, 'a second call draws nothing');
+
   // Search (#28899): the box above the page lists matching stories from
   // every stored edition, and a result opens its story in its edition.
   els['hive-news-search'] = { value: ' docker ' };
@@ -325,10 +389,47 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   await hiveNewsOpenStory('2026-12-29', 's2');
   assert.equal(switched, 'paper', 'a result opened from the Feed switches to the Newspaper');
   global.hiveNewsView = viewBefore;
+  // Narrowing (#28978): the pick goes to the API as parameters, the lists
+  // hold what the archive holds, and each choice clears on its own.
+  const projectSel = { value: '', innerHTML: '' }, themeSel = { value: '', innerHTML: '' };
+  const projectClear = { hidden: true }, themeClear = { hidden: true }, narrow = { hidden: true };
+  els['hive-news-project'] = projectSel; els['hive-news-theme'] = themeSel;
+  els['hive-news-project-clear'] = projectClear; els['hive-news-theme-clear'] = themeClear;
+  els['hive-news-narrow'] = narrow;
+  const asked = [];
+  global.fetch = async p => { asked.push(p); return { ok: true, json: async () => ({ results: [], choices: {
+    projects: [{ value: 'org/a', title: 'org/a' }], themes: [{ value: 'fix', title: 'Problems fixed' }] } }) }; };
+  await hiveNewsSearch();
+  assert.equal(narrow.hidden, false, 'the narrowing lists show once the archive has choices');
+  assert.ok(projectSel.innerHTML.includes('<option value="org/a">org/a</option>') && themeSel.innerHTML.includes('Problems fixed'));
+  assert.equal(asked[0], '/api/news/search?q=docker', 'no pick, no parameter');
+  projectSel.value = 'org/a'; themeSel.value = 'fix';
+  await hiveNewsSearch();
+  assert.equal(asked[1], '/api/news/search?q=docker&project=org%2Fa&theme=fix', 'both picks are passed as parameters');
+  assert.equal(projectClear.hidden, false); assert.equal(themeClear.hidden, false);
+  assert.ok(resultsBox.innerHTML.includes('No story matches in this project and theme.'), 'an empty narrowed search says so');
+  await hiveNewsClearNarrow('theme');
+  assert.equal(themeSel.value, '', 'the theme is cleared');
+  assert.equal(projectSel.value, 'org/a', 'the project stays');
+  assert.equal(asked[2], '/api/news/search?q=docker&project=org%2Fa', 'clearing one choice keeps the other');
+  assert.equal(themeClear.hidden, true);
+  global.fetch = pageFetch;
   // An emptied box hides the results again.
   els['hive-news-search'].value = '';
   await hiveNewsSearch();
   assert.equal(resultsBox.hidden, true);
+  assert.equal(searchCount.textContent, '');
+  // An answer that arrives after the box was emptied is not drawn.
+  let answer;
+  global.fetch = () => new Promise(done => { answer = done; });
+  els['hive-news-search'].value = 'docker';
+  const late = hiveNewsSearch();
+  els['hive-news-search'].value = '';
+  await hiveNewsSearch();
+  answer({ ok: true, json: async () => ({ results: [{ edition_date: '2026-12-30', story_id: 's1', headline: 'Late', snippet: 'S' }] }) });
+  await late;
+  assert.equal(resultsBox.hidden, true, 'a late answer does not bring the results back');
+  assert.equal(resultsBox.innerHTML, '');
   assert.equal(searchCount.textContent, '');
   global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
   await hiveNewsLoad();
@@ -364,19 +465,19 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 			t.Errorf("%s without the owner role = %d, want 403", method, code)
 		}
 	}
-	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`} {
+	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`, `{"imageModelSpendLimitUsd":0}`, `{"imageModelSpendLimitUsd":-1}`} {
 		if code, _ := callNews(t, s, http.MethodPut, hiveNewsConfigPath, bad, true); code != http.StatusBadRequest {
 			t.Errorf("PUT %s = %d, want 400", bad, code)
 		}
 	}
-	if !s.deps.Config.NewsEnabled() {
-		t.Fatal("a rejected save changed the live config")
+	if !s.deps.Config.NewsEnabled() || s.deps.Config.NewsImageModelEnabled() {
+		t.Fatal("a rejected save changed the live config or image model was not off by default")
 	}
 
 	// A save is marked, so a reload parked behind a governor cycle keeps it.
 	seq := config.DashboardSaveSeq()
 	code, raw := callNews(t, s, http.MethodPut, hiveNewsConfigPath,
-		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false}`, true)
+		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false,"imageModelEnabled":true,"imageModel":"dall-e-3","imageModelSpendLimitUsd":0.25}`, true)
 	if code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", code, raw)
 	}
@@ -386,6 +487,9 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 	cfg := s.deps.Config
 	if set := hiveNewsSettings(s); set.Enabled || set.PublishAt != 8*time.Hour+30*time.Minute || set.Window != 7*24*time.Hour {
 		t.Errorf("settings after the save = %+v", set)
+	}
+	if !cfg.NewsImageModelEnabled() || cfg.NewsImageModel() != "dall-e-3" || cfg.NewsImageModelSpendLimitUSD() != 0.25 {
+		t.Errorf("image model settings = enabled:%v model:%q limit:%v", cfg.NewsImageModelEnabled(), cfg.NewsImageModel(), cfg.NewsImageModelSpendLimitUSD())
 	}
 	if got := cfg.NewsShownSections(); got != (config.NewsSections{Highlights: true, Projects: true}) {
 		t.Errorf("sections = %+v", got)
@@ -554,6 +658,7 @@ global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInter
 const card = (n, over) => Object.assign({ key: 'k' + n, kind: 'item', at: new Date(1e12 + n * 1e6).toISOString(), theme: 'fix', theme_title: 'Problems and fixes', headline: 'H' + n + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, picture: '<svg></svg>', items: [{ repo: 'o/r', number: n, title: 'T', url: 'https://forge.test/' + n, state: 'merged' }] }, over);
 let cards = [9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => card(n)), asked = [], fail = false;
 cards[1] = card(8, { kind: 'story', private: true, items: [{ repo: 'o/r', number: 80, title: 'bad', url: 'javascript:alert(1)', state: 'open' }, { repo: 'o/r', number: 81, title: 'T', state: 'merged' }] });
+cards[2] = card(7, { kind: 'story', written_by: 'model' });
 global.fetch = async p => { asked.push(p); if (fail) throw new Error('down'); const after = new URL(p, 'http://x').searchParams.get('after'); const from = after ? cards.findIndex(c => c.key === after) + 1 : 0; const got = cards.slice(from, from + 3); return { ok: true, json: async () => ({ cards: got, next: from + 3 < cards.length ? got[2].key : '' }) }; };
 `+paper+feed+`
 const drawn = () => [...list.innerHTML.matchAll(/data-news-card="([^"]*)"/g)].map(m => m[1]);
@@ -571,6 +676,7 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   assert.deepEqual(drawn(), ['k9', 'k8', 'k7']);
   assert.ok(!list.innerHTML.includes('<b>') && !list.innerHTML.includes('javascript:'), 'text is escaped and only web links are links');
   assert.equal(list.innerHTML.split('🔒 private').length - 1, 1);
+  assert.equal(list.innerHTML.split('>written by an AI model<').length - 1, 1, 'a model-written story is marked in the Feed too');
   assert.ok(list.innerHTML.includes('Read the 2 items behind this story') && list.innerHTML.includes('Open #9 in r'));
   assert.equal(list.attrs['aria-busy'], 'false');
 
@@ -640,4 +746,51 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   fail = false; await hiveNewsFeedMore(); assert.equal(drawn().length, 6);
 })().catch(err => { console.error(err); process.exit(1); });
 `)
+}
+
+// A copy of a real picture is served only when the edition lists it, with
+// a type from its content, and nothing else under the folder is reachable.
+func TestHiveNewsServesOnlyListedPictures(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	store := hivenews.NewStore(hiveNewsDir)
+	png := append([]byte("\x89PNG\r\n\x1a\n"), 1, 2, 3)
+	listed, unlisted := strings.Repeat("a", 32)+".png", strings.Repeat("b", 32)+".png"
+	for _, f := range []string{listed, unlisted} {
+		if err := store.SaveImage("2026-12-30", f, png); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := hivenews.Edition{Version: hivenews.SchemaVersion, Date: "2026-12-30", Stories: []hivenews.Story{{ID: "a", Photo: &hivenews.Photo{File: listed, Alt: "x"}}}}
+	if err := store.Publish(e); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerHiveNewsRoutes(&Server{mux: mux, deps: s.deps, logger: s.logger})
+	get := func(path string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		return rr
+	}
+	base := "/api/news/2026/12/30/image/"
+	if rr := get(base + listed); rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "image/png" || rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("listed: %d %v", rr.Code, rr.Header())
+	}
+	for _, p := range []string{base + unlisted, base + "..%2f30.json", base + "x.png", "/api/news/2026/12/29/image/" + listed} {
+		if rr := get(p); rr.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d", p, rr.Code)
+		}
+	}
+}
+
+// The narrowing lists stay out of sight until there is something to narrow:
+// their display rule outranks the browser's own rule for hidden, so the sheet
+// has to say it (#28978).
+func TestHiveNewsNarrowRowHides(t *testing.T) {
+	css, err := os.ReadFile("static/hive-news.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), ".hive-news-narrow[hidden] { display: none; }") {
+		t.Fatal("hive-news.css does not hide .hive-news-narrow[hidden]")
+	}
 }

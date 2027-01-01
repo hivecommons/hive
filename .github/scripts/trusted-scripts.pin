@@ -1,13 +1,13 @@
 100755 c69613f1ac6f123aa53a0c0ffc80db1859241070 src/scripts/betty-latency-report.sh
 100755 6ccd6a372fbdf93b1706628b7a45cbdb9b2969ba src/scripts/check-action-pins.sh
-100755 dbd89850a9f09a7b090497c57b3057d9420e1410 src/scripts/check-api-reference-citations.sh
+100755 49f8ab5172131e68b045651ca4caa92ff0dec927 src/scripts/check-api-reference-citations.sh
 100755 0b39959b7bf221334175e665318585a47a4363bf src/scripts/check-branch-protection.sh
 100644 4b52dcdcca132cfb89074ca77b1e294e957d51d7 src/scripts/check-buzzsaw-pin.sh
 100755 3a1f3086e23cdc7f958860895895ac310986dc4b src/scripts/check-changelog-fragment.sh
 100755 65391cddef3ede22fcb3580d85fb3668027643a6 src/scripts/check-cli-model-lists.sh
 100755 624e538b4f050f6f901f80488965a9e53e46276e src/scripts/check-crux-drift.sh
 100755 f9b7d52378c730b7b21a822e6491cbe23c5ef49b src/scripts/check-dco-trailers.sh
-100755 ef8d45f42172e27f84ab7d7d63cb6f67be15aa01 src/scripts/check-docs-citations.py
+100755 41f06694380dddf76581c0d34a4615c8d85bb235 src/scripts/check-docs-citations.py
 100755 f58cbc4e74d247d7fe102fff5e6ff6693e2c6cf5 src/scripts/check-docs-links.py
 100755 65e8593d520e542c5989de06687de2dfdf79cf02 src/scripts/check-go-file-size-ratchet.sh
 100755 76328db8737fa5a8ab73e1f161fd83dde25543b6 src/scripts/check-no-image-attestations.sh
@@ -28,6 +28,7 @@
 100755 d864f129f9032a7554c08af8e883fd36a22e0d76 src/scripts/cli-pin-signoff.sh
 100755 c9f92f1c2ae74c772d52503ec726c2871cb0747b src/scripts/comment-merged-refs.sh
 100755 58097de06b417a7c97e0085c4992439cead9ed61 src/scripts/compile-changelog.sh
+100755 27f3bd743cc414336b41353c6cbff2a5d1b40aa1 src/scripts/contribute-funnel-canary.sh
 100755 536bd02ac12a598ba407bcbcdb8210dce5fe2751 src/scripts/crux-publish.sh
 100755 77aa88e3b50dbada8212b8633e941e733dd40095 src/scripts/crux-tag-target.sh
 100644 d7a949b577ca917d746c8a1da065636d8e0c37f9 src/scripts/dashboard-mobile-shots.mjs
@@ -71,7 +72,7 @@
 100755 d49cad667f7c7a70915936b5081de6518ad42ea5 src/scripts/resolve-gopkg-in-sources.sh
 100644 2c75338f6b347851e586dcde0f0c45d4ace6451a src/scripts/skin-preview-shots.mjs
 100755 cec264e23c4b7b45ee0185cc44a3dc0d0cc7703c src/scripts/test-check-action-pins.sh
-100755 b2161789169574991d6d3c411093004fee300fb8 src/scripts/test-check-api-reference-citations.sh
+100755 34fa0c5b48634aa830790cbe854c04e2e4f7a162 src/scripts/test-check-api-reference-citations.sh
 100755 9fc9e0afab997fbb5699bf09eb90b4b245ed2080 src/scripts/test-check-branch-protection.sh
 100644 49b0bec339254997794d4ebf80d208ef0fa1687d src/scripts/test-check-buzzsaw-pin.sh
 100755 2aaa8406b274be1223ff44f5d1a78898bbd657fb src/scripts/test-check-changelog-fragment.sh
@@ -90,6 +91,7 @@
 100755 62af4a489d0de5f871478e7b34b82f1873f210a8 src/scripts/test-cli-pin-signoff.sh
 100755 66b32943b51930931a4f5aef3642f9bd25084a9d src/scripts/test-comment-merged-refs.sh
 100755 28205e8e100e4e956ecdcc25f990f0127d69cf0f src/scripts/test-compile-changelog.sh
+100755 d34687b37d967414668cb8c629cf9d24d336ac1e src/scripts/test-contribute-funnel-canary.sh
 100755 b688726061f10f86106ddbb645fdcebba9c1a308 src/scripts/test-crux-publish-keep.sh
 100755 22e6af5d4e292d840ed34072791b9d9a9172c4af src/scripts/test-crux-tag-target.sh
 100755 144e755249952a3df4f48b92d1058979e983c803 src/scripts/test-derive-release-version.sh

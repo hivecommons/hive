@@ -99,6 +99,8 @@ type ciRerunAttempt struct {
 	repo    string
 	run     int64
 	attempt int
+	// job is the one job asked for, 0 for the run's failed jobs.
+	job int64
 }
 
 // SetCIRerunRequestEnabled applies auto_merge.ci_rerun.request_workflow.
@@ -129,6 +131,13 @@ func (c *Client) rerunOrRequest(ctx context.Context, owner, repo string, number 
 // rerunOrRequestReport is rerunOrRequest that also reports whether the re-run
 // was only asked for: the run has not started then, and may never.
 func (c *Client) rerunOrRequestReport(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun, direct func() error) (bool, error) {
+	return c.rerunOrRequestJobReport(ctx, owner, repo, number, run, 0, direct)
+}
+
+// rerunOrRequestJobReport is rerunOrRequestReport for one job of run (jobID
+// above 0), a finished run with a job GitHub left unfinished
+// (ci_reporting_recovery.go).
+func (c *Client) rerunOrRequestJobReport(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun, jobID int64, direct func() error) (bool, error) {
 	full := owner + "/" + repo
 	refusal := c.ciRerunLastRefusal(full)
 	if refusal == nil {
@@ -138,7 +147,7 @@ func (c *Client) rerunOrRequestReport(ctx context.Context, owner, repo string, n
 		}
 		refusal = err
 	}
-	requested, err := c.requestCIRerun(ctx, owner, repo, number, run)
+	requested, err := c.requestCIRerun(ctx, owner, repo, number, run, jobID)
 	if err != nil {
 		return false, err
 	}
@@ -175,9 +184,9 @@ func (c *Client) ciRerunLastRefusal(repo string) error {
 // re-run cannot be asked for: requests are off, the workflow is not there,
 // GitHub refused the request, or ciRerunRequestMaxAsks of them did not get the
 // run going. A read or a request that failed is errCIRerunRequestRetry.
-func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun) (bool, error) {
+func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun, jobID int64) (bool, error) {
 	full := owner + "/" + repo
-	key := ciRerunAttempt{repo: full, run: run.GetID(), attempt: run.GetRunAttempt()}
+	key := ciRerunAttempt{repo: full, run: run.GetID(), attempt: run.GetRunAttempt(), job: jobID}
 	now := time.Now()
 	c.sharedCIRerunMu.Lock()
 	enabled := c.ciRerunRequest.enabled
@@ -219,9 +228,11 @@ func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number 
 	if run.GetRunAttempt() > ciRerunRequestMaxPerRun {
 		return false, errCIRerunRequestLimit
 	}
-	body := map[string]any{"event_type": CIRerunRequestEventType, "client_payload": map[string]any{
-		"pr": number, "head_sha": run.GetHeadSHA(), "run_id": run.GetID(),
-	}}
+	payload := map[string]any{"pr": number, "head_sha": run.GetHeadSHA(), "run_id": run.GetID()}
+	if jobID > 0 {
+		payload["job_id"] = jobID
+	}
+	body := map[string]any{"event_type": CIRerunRequestEventType, "client_payload": payload}
 	req, err := c.client.NewRequest(http.MethodPost, "repos/"+full+"/dispatches", body) // writeback:gated: every caller consulted WritebackAllowed(KindCIRerun) or its own gate
 	if err != nil {
 		return false, fmt.Errorf("asking %s in %s for a re-run: %w", ciRerunRequestWorkflow, full, err)

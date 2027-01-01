@@ -431,6 +431,18 @@ func (o statusOptions) stageStore() *stagelabels.Store {
 	return s.stageStoreOrShared()
 }
 
+// producerRotationSnapshot resolves the rotation expectation the repo rows
+// flag from (repo_visits.go, hivecommons/hive#28769): the hub's server's
+// visit ledger, when the build has one. A build without a hub (agent-only
+// snapshots, tests) records no visits and flags nothing.
+func (o statusOptions) producerRotationSnapshot(cfg *config.Config, mode string, now time.Time) producerRotation {
+	var s *Server
+	if o.hub != nil {
+		s = o.hub.server
+	}
+	return buildProducerRotation(cfg, mode, s.repoVisits(), now)
+}
+
 // ownershipEnvAdjust hands the options the your-turn decision reads to its
 // environment.
 func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
@@ -495,6 +507,10 @@ func BuildFrontendStatus(
 	}
 	repos := buildReposWithForge(cfg, actionable, govState, forge)
 	generatedAt := time.Now().UTC()
+	// The producer rotation flag (#28769): which managed repositories no
+	// producer has visited within their expected rotation, from the visit
+	// ledger the turn reports feed.
+	attachProducerRotation(repos, options.producerRotationSnapshot(cfg, strings.ToLower(string(govState.Mode)), generatedAt), generatedAt)
 	attachRepoMergeVerdicts(repos, options.mergeVerdicts)
 	// Before the your-turn decision: it reads the stage the write-back gate
 	// kept off GitHub (frontendPullRequest), as the card and bands do.
@@ -531,6 +547,7 @@ func BuildFrontendStatus(
 		APIBudget:             apiBudgetFromRateLimits(ghRateLimits),
 		AgentMetrics:          agentMetrics,
 		OverviewCoverage:      buildOverviewCoverage(agentMetrics, cfg),
+		PerRepoCoverage:       buildPerRepoCoverage(agentMetrics, cfg),
 		Hold:                  buildHold(actionable),
 		FleetRun:              fleetRun,
 		IssueToMerge:          issueToMerge,
@@ -622,47 +639,8 @@ func overviewKPIIncomplete(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-// buildOverviewCoverage builds the Overview tile's coverage payload from the
-// quality agent's metrics. A measured reading carries the percentage; a
-// degraded one (the badge's "unknown"/"stale" message, or an unreadable
-// badge, #28644) keeps the tile with that status instead of letting it
-// silently vanish, so a reader can tell a lost measurement from a feature
-// that was never configured. nil — no tile at all — only when no badge is
-// configured.
-func buildOverviewCoverage(agentMetrics map[string]any, cfg *config.Config) *FrontendOverviewCoverage {
-	quality, _ := agentMetrics[qualityAgentName].(map[string]any)
-	if quality == nil {
-		return nil
-	}
-	target, ok := overviewMetricInt(quality["coverageTarget"])
-	if !ok || target <= 0 {
-		target = coverageTarget
-	}
-	source, _ := quality["coverageSource"].(string)
-	if strings.TrimSpace(source) == "" {
-		source = qualityCoverageSource
-	}
-	coverage, hasCoverage := overviewMetricInt(quality["coverage"])
-	if !hasCoverage {
-		status, _ := quality[coverageStatusKey].(string)
-		status = strings.TrimSpace(status)
-		if status == "" {
-			return nil
-		}
-		return &FrontendOverviewCoverage{
-			Target: target,
-			Source: source,
-			Repo:   overviewCoverageRepo(cfg),
-			Status: status,
-		}
-	}
-	return &FrontendOverviewCoverage{
-		Coverage: coverage,
-		Target:   target,
-		Source:   source,
-		Repo:     overviewCoverageRepo(cfg),
-	}
-}
+// buildOverviewCoverage moved to coverage_payload.go, beside the per-repo
+// coverage payload builders it shares the quality agent's metrics with.
 
 func overviewMetricInt(v any) (int, bool) {
 	switch n := v.(type) {
@@ -2746,6 +2724,10 @@ func referenceRepoSourceURL(derivedFrom, base string) string {
 
 func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult, govState governor.State, forge forgeOpenCounter) []FrontendRepo {
 	repos := make([]FrontendRepo, 0, len(cfg.Project.Repos))
+	// The running roles whose coverage each repo row reports (#28769), the
+	// per-repo transpose of the role-repos answer: resolved once, before the
+	// loop, so every card answers against the same roster.
+	coverageRoles := repoCoverageRoles(cfg)
 	repoRows := make(map[string]string, len(cfg.Project.Repos)*2)
 	qualify := func(repoName string) string {
 		if cfg.Project.Org != "" && !strings.Contains(repoName, "/") {
@@ -2857,6 +2839,8 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 			ForgeURL:             forgeURL,
 			OpenPRsMode:          string(cfg.RepoOpenPRsSetting(repoName)),
 			OpenPRsModeEffective: string(cfg.RepoOpenPRsMode(repoName)),
+			RoleCoverage:         buildRepoRoleCoverage(cfg, coverageRoles, repoName),
+			CoverageHeld:         repoCoverageHeld(cfg, full),
 		}
 		if cp, ok := github.CIPressureFor(repoName); ok {
 			r.CIPressure = &cp
@@ -2944,25 +2928,6 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 	}
 
 	return repos
-}
-
-func repoRowKey(rows map[string]string, repo string) string {
-	if key, ok := rows[repo]; ok {
-		return key
-	}
-	return repo
-}
-
-func repoMode(govState governor.State, repoName, full string) string {
-	if len(govState.RepoModes) == 0 {
-		return ""
-	}
-	for _, key := range []string{repoName, full} {
-		if mode, ok := govState.RepoModes[key]; ok {
-			return strings.ToLower(string(mode))
-		}
-	}
-	return ""
 }
 
 // BuildPlanning computes the governor PLANNING metric block from bead metadata

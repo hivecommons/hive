@@ -119,6 +119,11 @@
 #                                   hub claim unique across the fleet.
 #   HIVE_REVIEWER_FARM_AGENT_CMD    executable that receives the review prompt as $1.
 #                                   Default: agent-launch.sh --exec claude -p
+#   HIVE_REVIEW_MODEL               model name recorded and shown with every review
+#                                   this farm delivers. Default: ANTHROPIC_MODEL
+#                                   when the default claude launch runs a full
+#                                   model id, else none (recorded as unknown).
+#                                   It does not choose the model.
 #   HIVE_CLANKER_BROKER_URL         opt-in credential broker mode: the base URL
 #                                   of bin/clanker-broker.js (http://host:port).
 #                                   The worker then holds no token (the token
@@ -1044,7 +1049,8 @@ Hard rules:
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
 - Sign off only as the committer (git commit -s does that); never add a
-  Signed-off-by line for a model or a tool.
+  Signed-off-by line for a model, a tool or another person (including a
+  third-party DCO remediation), and never state an approval you cannot cite.
 - For a pull-request item, commit to its branch only when the PR was authored
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
@@ -1530,6 +1536,8 @@ run_review() {
       review_turn_env "$turn_dir" "$turn_broker_dir" "$repo" || exit 78
     fi
     [[ -z "$scratch" ]] || export TMPDIR="$scratch"
+    HIVE_REVIEW_MODEL="$(review_turn_model "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" "${HIVE_REVIEWER_FARM_AGENT_CMD:-}")"
+    export HIVE_REVIEW_MODEL
     exec env "${turn_env[@]}" "${agent_cmd[@]}"
   ) <&0 &
   AGENT_PID=$!
@@ -2281,6 +2289,9 @@ hand_over_to_lane_worker() {
   fi
   if [[ -n "${HIVE_REVIEWER_FARM_AGENT_BIN:-}" ]]; then
     export HIVE_SCANNER_AGENT_BIN="$HIVE_REVIEWER_FARM_AGENT_BIN"
+  fi
+  if [[ -n "${HIVE_REVIEW_MODEL:-}" ]]; then
+    export HIVE_REVIEW_MODEL
   fi
   [[ -n "${FARM_WORKER_ONCE:-}" ]] && once_arg=(--once)
   exec "$BIN_DIR/scanner-worker.sh" run ${once_arg[@]+"${once_arg[@]}"}

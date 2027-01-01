@@ -401,6 +401,8 @@ type StageTrackerHop struct {
 
 // StageTrackerItem is one open issue or PR on the tracker.
 type StageTrackerItem struct {
+	// ForgeWarnings describe workflow assumptions the item's forge cannot supply.
+	ForgeWarnings  []string              `json:"forge_warnings,omitempty"`
 	CIActivity     *StageTrackerActivity `json:"ci_activity,omitempty"`
 	ReviewActivity *StageTrackerActivity `json:"review_activity,omitempty"`
 	CodeActivity   *StageTrackerActivity `json:"code_activity,omitempty"`
@@ -505,8 +507,8 @@ type StageTrackerItem struct {
 	// PriorityReasons says why the hive hands this item out before others
 	// (hub.priority_items, hivecommons/hive#26224): "starred" (a user whose
 	// role counts starred it - not necessarily the viewer), "end_user" (an
-	// end-user customer's issue) and/or "high_priority" (a label that counts
-	// as high priority). Absent on an ordinary item. It describes the offer
+	// end-user customer's issue) "high_priority" (a label that counts as
+	// high priority) and/or "unblocks" (a blocked item waits for it). Absent on an ordinary item. It describes the offer
 	// order only: a held, withheld or gated row keeps its hold.
 	PriorityReasons []string `json:"priority_reasons,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
@@ -569,13 +571,9 @@ type StageTrackerItem struct {
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
 	laneMergeKind                           askpolicy.MergeKind
-	// personMerges: the hive may not merge on the item's repository — the
-	// level in force there is below the one where the hive merges, or the
-	// repository's auto-merge switch is off (stageTrackerHumanMerges). Below
-	// that level no merge lane runs to say it, so the build states it and a
-	// ready row asks for its merge instead of joining a merge queue that
-	// never takes it (hivecommons/hive#28678). Server-side only.
-	personMerges bool
+	// Repository merge policy used by the ask rule. Server-side only.
+	personMerges          bool
+	personMergesACMMLevel int
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:
@@ -865,11 +863,11 @@ type StageTrackerItem struct {
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
+	// ciJobSince is when the newest job still going on the head started.
+	ciJobSince *time.Time
 	// ciUnsettled is the listing's "CI has not settled" (pr.CIChecksRunning):
-	// at least one non-meta check on the head still runs, including when
-	// another already failed. Unexported: the adopt offering gate reads it,
-	// so a run that has not settled cannot be taken over mid-run
-	// (hivecommons/hive#24922).
+	// a non-meta check on the head still runs, also when another failed. The
+	// adopt gate reads it: no takeover mid-run (hivecommons/hive#24922).
 	ciUnsettled bool
 	// ciGreen is the listing's settled green on the current head: no check
 	// runs, none failed and the status is success. Unexported: the "nothing
@@ -918,11 +916,6 @@ type StageTrackerItem struct {
 	// each other (stage_tracker_quiet_wait.go).
 	blockedOpenRefs int
 	blockedCycle    bool
-	// blockedReasonUnread: the row wears `blocked`, nothing at hand says what
-	// it waits for, and the blocked sweep has not read its comments since the
-	// hive started. It waits for that read instead of asking
-	// (stage_tracker_blocked_reason.go).
-	blockedReasonUnread bool
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -935,10 +928,10 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
-	// reviewAnswered is true when a person's recorded decision stands on this
-	// head after the review verdict that asked it (the same ledger ownership
-	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
-	// an answered question is not asked again.
+	// reviewAnswered is true when a person's recorded decision, or the accepted
+	// approver's GitHub Approve (hivecommons/hive#28611), stands on this head
+	// after the review verdict that asked it. Unexported:
+	// stageTrackerReviewDecisionAnsweredHere reads it.
 	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job

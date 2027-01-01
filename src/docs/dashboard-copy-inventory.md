@@ -1021,8 +1021,20 @@ nothing.
   and the search box over every stored edition
   (*Search every edition…*,
   its result count,
-  *No story in any edition matches.*).
-  New (hivecommons/hive#28901, search hivecommons/hive#28899)
+  *No story in any edition matches.*,
+  the narrowing lists
+  *Project*,
+  *All projects*,
+  *Theme*,
+  *All themes*,
+  and their clear buttons
+  *Clear project*,
+  *Clear theme*,
+  *No story matches in this project and theme.*).
+  A story written by the hive's model is marked
+  *written by an AI model*
+  (hivecommons/hive#28898).
+  New (hivecommons/hive#28901, search hivecommons/hive#28899, narrowing hivecommons/hive#28978)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
 
@@ -1037,10 +1049,32 @@ nothing.
   *Why it matters*,
   the bar
   (*3 new*),
+  the model-written mark
+  (*written by an AI model*,
+  hivecommons/hive#28898),
   and the end of the list
   (*That is all the news there is.*).
 - **Words** — one card ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsFeedPage`, `TestFeedPagesJoinWithoutGapOrRepeat`
+
+### `hive-news-rfc.js` (`hiveNewsRFCControls`, `hiveNewsRFCDialog`) and `DraftRFC` (Go, `pkg/hivenews`)
+
+- **Reaches** — a story and the bar under *Hive News*, new with hivecommons/hive#28900:
+  *Start an RFC*,
+  *Select*,
+  *2 stories selected*,
+  *Start an RFC from them*,
+  *Clear*,
+  the draft dialog
+  (*Pick a repository*,
+  *Publish*,
+  *1 story from a private project is left out: …*,
+  *Your changes were replaced, because the text may not name a private project there.*,
+  *Your RFC is filed: …*,
+  *An open issue with this title was there already, so no new one was filed: …*)
+  and the headings of the drafted text.
+- **Words** — the dialog's explanation ≤ 45
+- **Held by** — `TestHiveNewsRFCPage`, `TestDraftRFC`
 
 ### Go `nextStepOwnerActions` (`stage_tracker_next_step.go`)
 
@@ -1236,7 +1270,9 @@ nothing.
   *Who has been on this* with one line a person:
   *alice reviewed it for security 2 h ago (…). Commit abc1234. 3 actions in all.* /
   *worked on a fix* /
-  *claimed it*;
+  *claimed it*, then
+  *Attempts to fix it (2)* with one line a turn, newest first:
+  *cyd with opus: pushed, still red on unit 30 min ago.*;
   *Loading…*,
   *Could not load this. Close it and open it again to retry.*,
   *Nothing is recorded for this item yet.* The
@@ -1257,7 +1293,7 @@ nothing.
   *fix owed* (the review or a maintainer asked for changes on this head, [#28794](https://github.com/hivecommons/hive/issues/28794)),
   *fix pushed*,
   *stuck: needs you* (at
-  *PR in progress*: the one state outside a finished review that asks),
+  *PR in progress*, only with `decisions.one_rule.mode: off`),
   *re-running a check*,
   *12/14* (1); the Simple chevron shows the fact only where `stageTrackerSimpleLabel` keeps it
 - **Held by** — `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState`, `TestStageTrackerChevronSaysWhoIsNext`
@@ -1374,7 +1410,8 @@ nothing.
 
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
-- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip;
+- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip, the whole line in the skin's warning yellow (`--status-warn`, class `ham-simple-why-you`) with its links the same colour and underlined ([#28611](https://github.com/hivecommons/hive/issues/28611));
+  the other lines below keep the plain text colour;
   the Open-wait line of the row below, drawn whole, on an Open row that asks nobody;
   and, on any row whose review checked a maintainer's requested changes, a line with the count
   (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
@@ -1388,6 +1425,7 @@ nothing.
   *· 2/5* qualifiers and every hover sentence (a dropped fact, a re-running train member's place) are the `stageTrackerSimpleLabel` row's — the column or the merge-queue word that says more, plus at most one short fact
   (*Merge queue · 2nd*,
   *Soaking · 4m left*,
+  a bare *Soaking* when the soak's time left is unknown and the soak is not over,
   *Merging*,
   *Merged*)
 - **Words** — ≤ 3
@@ -1445,7 +1483,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `boundsOf`, `boundsView`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`, `applyView`, `applyAdvice`, `changeView`, `drawChanges`, `undoChange`) and `SayFlow`, `AdviseFlow`, `BoundFlowChanges`, `AdviseFlowReviewers`, `FlowChangeLog` (Go, `pkg/autobalance`) and the apply and undo routes' refusals (`flow_apply.go`, `flow_auto_reviewers.go`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1464,7 +1502,12 @@ Each number says how it stands against its usual (`usualWords`), or nothing whil
 - *Usual: 22, the average for 20:00 to 23:00 over the last 30 days, 28 days of data, from the hive's record of merges.
   Worked out Dec 30, 21:05.* (its hover, and a line in Details)
 - *Not enough history yet to say what is usual for Producing, Open. It is known from Jan 7, 10:00.* (Details)
-- *Of the 62 items in work the oldest, change 7 of acme/console, is open 6 days, and half of them 12 hours or longer.* (the hover of the Working number, and Details)
+- *Age of the 62 in work, without 80 outside Working.* (the hovers of Open and Working, and Details)
+- *This leaves out items on hold, blocked, stuck or waiting for a person.*
+- *The oldest, change 7 of acme/console, is open 6 days.*
+- *Median age since opening: 12 hours for 62 items, ▲ 20% above usual.*
+- *Usual: 600 min, average of 82 hourly medians for 20:00 to 23:00 over the last 30 days, 28 days of data, from the hive's flow record.*
+- *Not enough history yet for this median.*
 
 Under the four numbers a thin track has three steps of dots (`trackSteps`, `dotsFor`, `dotSeconds`) and no words but its hovers:
 
@@ -1474,13 +1517,15 @@ Under the four numbers a thin track has three steps of dots (`trackSteps`, `dots
 - *Not known how many changes merged in the last hour.*
 - *Slower dots, longer time: CI takes 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
 - *They bunch because more came to CI than left it in the last hour, 30 and 12, from the hive's flow record.*
-- *A stopped square is an old item. Click Working to see where.*
+- *Stopped squares are old items, 2 now. Click Working to see where.*
+- *The stopped square is an old item. Click Working to see where.* (for one)
 
 A card narrowed by the choices draws its dots from the choice's own rates.
 Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStages`), five or the workflow's own columns.
 
 - *Ready for a worker 4 · time not known yet*
 - *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours ◎ slowest*
+- *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours · 25 minutes waiting for a runner, 9 minutes running* (where Buzzsaw reports the split)
 - *Review 5 · about 12 minutes each · usual is 15 minutes · oldest at least 3 hours ■ one is old*
 
 One sentence stands above them:
@@ -1496,17 +1541,34 @@ Where the figures are from is in each hover and under *How we know*:
 
 - *Now: 32, the rows the hive can move, from the activity monitor.*
 - *Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
-- *Oldest there: change 12 of acme/console, opened 2 days ago. Half of them have stood there 30 minutes or longer.*
+- *A job in acme/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw.*
+- *In acme/console a change spends 34 minutes in checks: 25 minutes waiting for a runner and 9 minutes running, the medians of 212 changes over 7 days, from Buzzsaw. The two need not sum to the whole.*
+- *A job's wait: median of 840 jobs in acme/console over 7 days, from Buzzsaw.*
+- *The split of checks: 25 minutes waiting for a runner and 9 minutes running, of 34 in checks, medians of 212 changes in acme/console over 7 days, from Buzzsaw. Waiting and running need not sum to the whole.* (the sentence's)
+- *It is change 3 of acme/docs, one of 14 items in Review, from the hive's flow record.*
+- *Oldest there: change 12 of acme/console, opened 2 days ago.*
+- *Oldest since opening: issue 9, open 4 days.*
+- *Median time here now: 30 minutes for 30 items, ▼ 50% below usual.*
+- *Median age since opening: 1 hour for 31 items, ▬ about usual.*
 - *Time on hold, blocked or waiting for a person does not count.*
 - *What is usual is known from Jan 7, 10:00.*
 
-The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
-the one button *Request upgrade* (its words in The Flow card's upgrade words below).
+The card shows the switch *Off / Advise / Auto*, one sentence and, when the hive offers it,
+a button beside the sentence:
+*Start a fix* while the base branch is red (its words below),
+*Run producers less often / Run producers more often* while the advice moves
+producers and the hive stands behind the plan (its words below; in Auto the
+button is away and a note of what Auto did stands there instead) or
+*Request upgrade* (its words in The Flow card's upgrade words below).
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - *Merging is the limit: 14 changes are approved but not merging.*
+- *Merging is the limit: 14 changes are ready but not merged yet, about 5 minutes each.* (without the time while it is not known)
 - *On target. Nothing needs you.*
-- *Review is the limit: 21 changes are in review.*
+- *Review is the limit: 21 changes are in review, about 40 minutes each.* (without the time while it is not known)
+- *Checks are the limit: 32 changes wait for them, about 40 minutes each. A job in acme/console waits about 12 minutes for a runner.*
+- *Checks are the limit: 32 changes wait for them, about 40 minutes each. In acme/console a change spends about 34 minutes in checks, about 25 minutes of it waiting for a runner.* (where Buzzsaw reports the split)
+- *The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.* (the likely cause is left out where the hive does not know it, hivecommons/hive#28743)
 - *The hive has used up its requests to the forge. It goes on at 15:42Z.*
 - *The one rule is off, so what is in work is not counted.*
 
@@ -1525,10 +1587,19 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 The sentence's hover and the first line of Details say:
 
 - *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
+- *How we know: A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last.
+  The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit.
+  Read Dec 30, 21:05.*
+  (the base-branch sentence's, with a likely cause named;
+  the second sentence is left out where the hive does not know it, hivecommons/hive#28743)
 
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
+- *Failing on the base branch: build, lint.*
+- *Red since Dec 30, 06:16.*
+- *Likely cause: #123.*
+- *Fix under way: tracking issue #77 and change #124.* (each line is left out where the hive does not know it, hivecommons/hive#28743)
 - the running build against its target, its lines in The Flow card's upgrade words below
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
@@ -1556,6 +1627,99 @@ Details also has four target boxes, form notes and two validation messages.
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
 
+Details also has, while the switch is on Auto, the bounds form and Auto's own lines, with the switch's Auto position carrying its own hover (hivecommons/hive#28692, plan step 3):
+
+- *The hive applies the advice itself, one step at a time, within bounds. Only at level 5 and 6* (the switch's Auto position, its hover)
+- *Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.* (Details, unless Auto is held)
+- *Auto is held to Advise: the lowest level in force on the watched repositories is 4, and Auto needs 5.* (Details and the answer's `auto_held`; the switch keeps the owner's choice)
+- *Auto may move quality, scanner.* (Details, the producers the bounds name)
+- *Auto may move every producer the advice names.* (Details, with none set)
+- *Producers Auto may move* (the box's label)
+- *The producers Auto may move, by name. Empty is every one the advice names* (its hover)
+- *all* (its placeholder)
+- *At least every* (a box's label, in minutes)
+- *The least time between turns Auto leaves in place* (its hover)
+- *at most every* (a box's label, in minutes)
+- *The most time between turns Auto leaves in place* (its hover)
+- *Wait after a change* (a box's label, in minutes)
+- *How long Auto waits after a change before another* (its hover)
+- *Save Auto’s bounds* (its button)
+- *At least every must be a number of minutes from 1 to 1440.* (a validation message, its label leading it)
+- *flow controller changed quality in busy from 3h to 4h, Dec 31, 10:00. Undo it in Details.* (the note where the advice's button was, from the change log's newest entry by the flow controller)
+- *Reviewers may change too* (the reviewer-capacity box in the bounds, off by default)
+- *Add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits. Off by default* (its hover)
+- *It may also add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits.* (Details, after the producers line, with the box on)
+- *flow controller changed the most reviewers from 4 to 5, Dec 31, 10:00. Undo it in Details.* (the note, and the change log's words, for a move of reviewer capacity)
+- *Review is the limit: 3 changes wait for a reviewer and all 4 reviewers are running.* (the change log's why for one more reviewer, `AdviseFlowReviewers`)
+- *No change waits for a reviewer, so one reviewer the hive added goes back.* (the change log's why for one fewer)
+- *the most reviewers is 3 now, not 4, so somebody changed it since* (an undo refused, framed by the Not undone prefix)
+
+The *Start a fix* button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
+
+- *Start a fix* — files or reuses the shared tracking issue and kicks the agent it is routed to; the owner's click is the only one the endpoint accepts
+- *Files the shared tracking issue for the failing checks and kicks the agent that fixes CI* (its hover)
+- *Starting a fix…*
+- *Tracking issue filed: #77. ci-maintainer was kicked.* (the endpoint's answer line beside the button)
+- *Tracking issue filed for each of the checks: #77. ci-maintainer was kicked.* (with more than one check; the answer names the first issue only, and says why the agent was not kicked when it was not)
+- *Tracking issue already open: #77. …* (the opening when the tracker was reused or brought up to date, also on a second click)
+- *No tracking issue filed. …* (the opening when a gate refused every check)
+- *filing [shared-ci] tracking issues is switched off (shared_ci_issues.enabled: false)* (the endpoint's refusal while the switch is off, shown beside the button)
+- *the base branch is not failing its checks* (its refusal when the board it reads no longer names a red base, as when a refresh raced the click)
+- *the forge is not connected* (its refusal when the forge cannot be asked)
+- *the hive's configuration is unavailable* (its refusal when the hive cannot decide)
+- *the tracking issue could not be filed; the hive's log says why* (its refusal when every check's lookup failed, so nothing could be filed)
+- *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
+
+The advice's button beside the sentence, while the advice moves producers and
+the hive stands behind the plan (hivecommons/hive#28692). It never shows beside
+*Start a fix*: that sentence is about the base branch, and this one about the
+work in progress. Nor does a narrowed card offer it: the plan it would apply is
+the whole hive's. The owner's click is the only one the endpoint accepts:
+
+- *Run producers less often / Run producers more often* — one click applies the whole plan, every movable producer one step, by the id the hive gave it; the words say which way the advice says to move
+- *Changes how often the producers run, one step, as the advice says. It is recorded and can be undone* (its hover)
+- *Changing how often producers run…*
+- *Changed how often 3 producers run. Details says what, and it can be undone.* (the endpoint's answer line beside the button; producer runs with one)
+- *no current suggestion* (its refusal, shown beside the button, when the hive has no plan: the advice went quiet and no balancer suggestion stands)
+- *suggestion is stale* (its refusal, shown beside the button, when the id names no plan the hive stands behind any more, as when the advice changed since the answer was read; a stale one carries the current suggestion back)
+- *suggestion has no cadence changes* (its refusal, shown beside the button, when every mode the plan named was removed since the board was built)
+
+The change log in Details, under the targets (hivecommons/hive#28692), newest
+first, one *Undo* an entry. The log is kept for 30 days, but the answer that
+feeds Details carries only the last 7 days of it, so a week is what can appear:
+
+- *Changes* (its title)
+- *local changed quality in busy from 3h to 4h, Dec 31, 10:00.* (one entry: who asked, each producer in which governor mode, from which value to which, and when; someone when the hive does not say who, nothing when the entry names no change; the why the advice recorded rides along whole after the sentence)
+- *Undone by local.* (an entry's ending once it was put back; without who it says only Undone.)
+- *Undo* — puts the from-values back, one click; the owner's like the apply
+- *Puts back what ran before. The hive refuses if somebody changed a value since* (its hover)
+- *Putting back what ran before…* (on the card's status line)
+- *Undone. The numbers follow with the next refresh.* (an Undo's answer, same line)
+- *Not undone: this change was already undone* (a second click on an entry already put back, same line)
+- *Not undone: no such change* (the entry is no longer in the log, same line)
+- *Not undone: strategist runs 4h in busy now, not 2h, so somebody changed it since* (an Undo's refusal when a value moved since the apply, same line)
+- *Not undone: busy no longer has a cadence for strategist, so somebody changed it since* (the same refusal when the mode lost the entry altogether)
+
+Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
+Each hour can also be sent as the notification *Hive: the last hour* ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Settings → Notifications → *Hourly flow summary* decides when it is sent:
+
+- *Off*
+- *Every hour*
+- *Only an hour under the merge target*
+
+- *15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.*
+- *16:00 to 17:00 UTC: 31 merged, over the target of 30. Average 18.2 per hour.*
+  (an hour over the upper target; *on target* says neither)
+- *The base branch was failing its checks.* (added to an hour's entry when it applies)
+- *The forge request budget was used up.* (same)
+- *The hive restarted.* (same)
+- *Changed: quality from 3h to 4h, by the owner.* (the end of every hour's entry; several changes are separated by semicolons)
+- *Changed: scanner from 15m to 1h, by the hive; scanner from 1h to pause, by drain mode.* (an ending with several changes: a plan the owner applied says by the hive, an undo says by the owner, and drain mode pausing or restoring a producer says by drain mode)
+- *Changed: minimum merges per hour from none to 20, by the owner.* (a flow target)
+  (*none* for a value not set)
+- *Nothing changed.* (the end of an hour's entry without a change)
+
 Loading and failure messages:
 
 - *Reading the numbers…*
@@ -1563,10 +1727,10 @@ Loading and failure messages:
 - *The Flow panel could not be loaded. Reload the page to try again.*
 
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
-New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
+New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
-- **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+- **Words** — 2 sentences; notes and refusals ≤ 12; one sentence an entry of the change log
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint), `flow_apply_undo_test.go` (the advice's button, the change log and undo), `pkg/autobalance/flow_changes_test.go`
 
 ### The Flow card's upgrade words
 

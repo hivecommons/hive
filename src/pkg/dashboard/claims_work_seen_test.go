@@ -33,11 +33,11 @@ func TestTwoWorkersWithoutAPullRequestAskTheOwner(t *testing.T) {
 	now := time.Now()
 	// The funnel a task_failed or idle no-PR completion books its turn
 	// through (bookReclaimCooldown in simple mode).
-	hub.simpleBookIssueTurn(key, now)
+	hub.bookReclaimCooldownAt("alice", key, now)
 	if hub.simpleIssueSpent(key, now) {
 		t.Fatal("one worker is not a loop")
 	}
-	hub.simpleBookIssueTurn(key, now)
+	hub.bookReclaimCooldownAt("bob", key, now)
 	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, now)
 	items := []StageTrackerItem{it}
 	s.stageTrackerApplyWorkerFindings(items, now)

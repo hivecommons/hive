@@ -2,6 +2,7 @@ package hivenews
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -23,6 +24,103 @@ type SearchResult struct {
 	MatchedNames []string `json:"matched_names,omitempty"`
 }
 
+// SearchFilter narrows search results to one project and/or one theme
+// (#28978). An empty field narrows nothing. The filter is applied to each
+// story before the query is, so the same query with the same filter always
+// gives the same results.
+type SearchFilter struct {
+	// Project is a repository name such as "acme/hive"; a story is kept when
+	// it is from that repository.
+	Project string
+	// Theme is a theme key such as "fix"; a story is kept when it has it.
+	Theme string
+}
+
+func (f SearchFilter) matches(st *Story) bool {
+	if f.Theme != "" && st.Theme != f.Theme {
+		return false
+	}
+	if f.Project == "" {
+		return true
+	}
+	for _, r := range st.Repos {
+		if r == f.Project {
+			return true
+		}
+	}
+	for _, it := range st.Items {
+		if it.Repo == f.Project {
+			return true
+		}
+	}
+	return false
+}
+
+// SearchChoice is one value a reader can narrow by.
+type SearchChoice struct {
+	// Value is what is passed back as the parameter.
+	Value string `json:"value"`
+	// Title is the words the reader sees.
+	Title string `json:"title"`
+}
+
+// SearchChoices are the projects and themes that occur in the given
+// editions, so only values that can match something are offered (#28978).
+// Projects are sorted by name; themes follow the order the page shows them.
+type SearchChoices struct {
+	Projects []SearchChoice `json:"projects"`
+	Themes   []SearchChoice `json:"themes"`
+}
+
+// ChoicesOf lists the projects and themes of the editions' stories.
+func ChoicesOf(editions []Edition) SearchChoices {
+	repos := map[string]bool{}
+	seen := map[string]bool{}
+	for i := range editions {
+		for j := range editions[i].Stories {
+			st := &editions[i].Stories[j]
+			seen[st.Theme] = true
+			for _, r := range st.Repos {
+				repos[r] = true
+			}
+			for _, it := range st.Items {
+				repos[it.Repo] = true
+			}
+		}
+	}
+	out := SearchChoices{Projects: []SearchChoice{}, Themes: []SearchChoice{}}
+	for r := range repos {
+		if r != "" {
+			out.Projects = append(out.Projects, SearchChoice{Value: r, Title: r})
+		}
+	}
+	sort.Slice(out.Projects, func(a, b int) bool { return out.Projects[a].Value < out.Projects[b].Value })
+	for _, t := range themes {
+		if seen[t.theme] {
+			out.Themes = append(out.Themes, SearchChoice{Value: t.theme, Title: t.title})
+		}
+	}
+	return out
+}
+
+// StoreChoices is ChoicesOf over every readable edition of the store.
+func StoreChoices(store *Store) SearchChoices {
+	if store == nil {
+		return ChoicesOf(nil)
+	}
+	archive, err := store.Archive()
+	if err != nil {
+		return ChoicesOf(nil)
+	}
+	var all []Edition
+	for _, line := range archive {
+		if e, err := store.Get(line.Date); err == nil {
+			all = append(all, e)
+		}
+	}
+	return ChoicesOf(all)
+}
+
 // Search returns the stories of the given editions that match the query,
 // newest edition first and in story order within an edition — the same
 // input always gives the same results in the same order (#28899).
@@ -33,16 +131,23 @@ type SearchResult struct {
 // headline, summary, why-it-matters, or any item's title, repo or number.
 // A query with no terms matches nothing. Editions must be passed newest
 // first; SearchStore does that.
-func Search(editions []Edition, query string) []SearchResult {
+func Search(editions []Edition, query string, filter ...SearchFilter) []SearchResult {
 	terms := searchTerms(query)
 	if len(terms) == 0 {
 		return nil
+	}
+	var f SearchFilter
+	if len(filter) > 0 {
+		f = filter[0]
 	}
 	var out []SearchResult
 	for i := range editions {
 		e := &editions[i]
 		for j := range e.Stories {
 			st := &e.Stories[j]
+			if !f.matches(st) {
+				continue
+			}
 			if res, ok := searchStory(st, terms); ok {
 				res.EditionDate = e.Date
 				out = append(out, res)
@@ -56,7 +161,7 @@ func Search(editions []Edition, query string) []SearchResult {
 // with the same matching rules as Search. An edition that cannot be read
 // is skipped rather than failing the whole search: one damaged file must
 // not blank the newspaper's memory.
-func SearchStore(store *Store, query string) []SearchResult {
+func SearchStore(store *Store, query string, filter ...SearchFilter) []SearchResult {
 	if store == nil {
 		return nil
 	}
@@ -70,7 +175,7 @@ func SearchStore(store *Store, query string) []SearchResult {
 		if err != nil {
 			continue
 		}
-		out = append(out, Search([]Edition{e}, query)...)
+		out = append(out, Search([]Edition{e}, query, filter...)...)
 	}
 	return out
 }

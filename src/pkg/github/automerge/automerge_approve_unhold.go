@@ -6,6 +6,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 )
 
 // One human step per agent PR at ACMM L5 (RFC #13617 Proposal 2,
@@ -165,44 +166,24 @@ func (c *Engine) approveAndUnholdConsent(ctx context.Context, owner, repo string
 // review of head, and whether the App already posted a Hive queue approval
 // on head. Comment-only reviews never count.
 func (c *Engine) currentHeadApprovals(ctx context.Context, owner, repo string, number int, head string) (map[string]bool, bool, error) {
-	latest := make(map[string]*gh.PullRequestReview)
+	reviews, err := hgithub.ListPullRequestReviews(ctx, c.gh, owner, repo, number, 0)
+	if err != nil {
+		return nil, false, err
+	}
 	queuedOnHead := false
-	opts := &gh.ListOptions{PerPage: 100}
-	for {
-		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, owner, repo, number, opts)
-		if err != nil {
-			return nil, false, err
-		}
-		for _, review := range reviews {
-			if review == nil {
-				continue
-			}
-			state := strings.ToUpper(review.GetState())
-			if c.isHiveAppReviewAuthor(review) {
-				if state == "APPROVED" && review.GetCommitID() == head && parseHiveQueueReview(review.GetBody()) != "" {
-					queuedOnHead = true
-				}
-				continue
-			}
-			if !c.isPersonLogin(review.GetUser()) {
-				continue
-			}
-			if state != "APPROVED" && state != "CHANGES_REQUESTED" && state != "DISMISSED" {
-				continue
-			}
-			login := strings.ToLower(hgithub.SafeGetLogin(review.GetUser()))
-			if prev, ok := latest[login]; !ok || !review.GetSubmittedAt().Before(prev.GetSubmittedAt().Time) {
-				latest[login] = review
-			}
-		}
-		if resp.NextPage == 0 {
+	for _, review := range reviews {
+		if c.isHiveAppReviewAuthor(review) && strings.EqualFold(review.GetState(), "APPROVED") &&
+			review.GetCommitID() == head && parseHiveQueueReview(review.GetBody()) != "" {
+			queuedOnHead = true
 			break
 		}
-		opts.Page = resp.NextPage
 	}
 	approved := make(map[string]bool)
-	for login, review := range latest {
-		if strings.EqualFold(review.GetState(), "APPROVED") && review.GetCommitID() == head {
+	for login, review := range hgithub.StandingGitHubReviews(reviews) {
+		if c.isHiveAppReviewAuthor(review) || !c.isPersonLogin(review.GetUser()) {
+			continue
+		}
+		if reviewgate.NormalizeState(review.GetState(), false) == reviewgate.StateApproved && review.GetCommitID() == head {
 			approved[login] = true
 		}
 	}

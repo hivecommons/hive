@@ -64,12 +64,21 @@ type Options struct {
 	// label the current binding no longer declares may be deleted from the
 	// repository (workflow.label_gc). nil means true.
 	WorkflowLabelGC func() bool
+	// WorkflowLabelGCFor, when set, replaces WorkflowLabelGC with the
+	// answer for the workflow that provisioned the label (its name, the part
+	// before @version) (hivecommons/hive#28680).
+	WorkflowLabelGCFor func(workflow string) bool
 	// StickyLabels remembers whose-turn labels a person removed, and
 	// StickyLabelRemoval, read on every pass, says whether to honour that
 	// (workflow.sticky_label_removal). Either nil leaves the old behaviour:
 	// the reconciler re-adds a removed label. hivecommons/hive#20979.
 	StickyLabels       *StickyLabels
 	StickyLabelRemoval func() bool
+	// StickyLabelRemovalFor, when set, replaces StickyLabelRemoval with a
+	// per-workflow answer: workflow is the name of the model deriving the
+	// item ("" for none). An item whose workflow has it off forgets what
+	// was recorded for it, and only it (hivecommons/hive#28680).
+	StickyLabelRemovalFor func(workflow string) bool
 	// StickyRemovalActor resolves who took a label off an item, from the
 	// item's label timeline, when the reconciler records a new manual
 	// removal. nil, an empty actor or an error leaves the removal recorded
@@ -184,6 +193,7 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	}
 	unlock := r.lock(f.Ref.Key())
 	defer unlock()
+	r.fillClock(&f)
 
 	d := r.deriver(f.Ref.Kind).Derive(f)
 	if d.Abstain {
@@ -248,7 +258,7 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		want = keepStage(want, stagelabels.Current(f.Labels), f.Labels)
 	}
 	pass := stickyPass(f, d)
-	sticky := r.stickyActive()
+	sticky := r.stickyActive(key, d)
 	if sticky {
 		var dropped, recorded []string
 		want.ModelLabels, dropped, recorded = r.opts.StickyLabels.Filter(key, f.Merged, f.Labels, want.ModelLabels, pass, f.ObservedAt, r.opts.Now())
@@ -291,10 +301,43 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	return tr, nil
 }
 
-// stickyActive reports whether manual label removals are honoured this pass.
-// Turning the setting off forgets what was recorded.
-func (r *reconciler) stickyActive() bool {
+// fillClock gives a workflow's time conditions the hive's own stage
+// record (hivecommons/hive#28728): when the item entered the state it is
+// recorded at and when its head last changed. Times a caller already set
+// are kept; an item with no record keeps them unknown, which is "not yet".
+func (r *reconciler) fillClock(f *Facts) {
+	if f.Clock.Now.IsZero() {
+		f.Clock.Now = f.ObservedAt
+	}
+	rec, ok := r.opts.Store.Get(f.Ref.Key())
+	if !ok {
+		return
+	}
+	if f.Clock.EnteredAt.IsZero() {
+		f.Clock.EnteredAt = rec.EnteredAt
+	}
+	if f.Clock.HeadAt.IsZero() {
+		f.Clock.HeadAt = rec.LastHeadChange()
+	}
+}
+
+// stickyActive reports whether manual label removals are honoured on this
+// pass for the item keyed key, derived as d. Turning the setting off forgets
+// what was recorded: for the item alone when the setting is per workflow,
+// for every item otherwise.
+func (r *reconciler) stickyActive(key string, d Decision) bool {
 	if r.opts.StickyLabels == nil {
+		return false
+	}
+	if r.opts.StickyLabelRemovalFor != nil {
+		workflow := ""
+		if d.ModelProfile != nil {
+			workflow = d.ModelProfile.Name
+		}
+		if r.opts.StickyLabelRemovalFor(workflow) {
+			return true
+		}
+		r.opts.StickyLabels.Forget(key)
 		return false
 	}
 	if r.opts.StickyLabelRemoval != nil && !r.opts.StickyLabelRemoval() {

@@ -31,7 +31,7 @@ func TestForagerLaunchOpRegistered(t *testing.T) {
 		t.Fatalf("%s is not registered", WriteOpDashboardForagerLaunch)
 	}
 	desc := foragerLaunchOp{}.Description()
-	for _, want := range []string{"/api/config/dashboard", "Off (the default)", "v0.1.0-rc1", "full Forager release with forager-web"} {
+	for _, want := range []string{"/api/config/dashboard", "Off (the default)", "installer skips pre-releases", "full Forager release with forager-web"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("description lacks %q", want)
 		}
@@ -49,7 +49,7 @@ func TestForagerLaunchEnablePreviewAndConfirm(t *testing.T) {
 		t.Fatalf("body = %s: only forager_launch may be sent", got)
 	}
 	effects := strings.Join(preview.Effects, "\n")
-	for _, want := range []string{"dashboard.forager_launch: off → on", "Or use a terminal", "names only this hive", "v0.1.0-rc1", "config_dashboard_settings audit entry"} {
+	for _, want := range []string{"dashboard.forager_launch: off → on", "Or use a terminal", "names only this hive", "installer skips pre-releases", "config_dashboard_settings audit entry"} {
 		if !strings.Contains(effects, want) {
 			t.Errorf("effects lack %q:\n%s", want, effects)
 		}

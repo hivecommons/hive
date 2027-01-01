@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -45,6 +46,7 @@ const (
 	CodeUnknownGate      = "unknown-gate"
 	CodeUnknownEvent     = "unknown-event"
 	CodeNoVersion        = "no-version"
+	CodeUnknownEngine    = "unknown-engine-contract"
 	CodeInferred         = "inferred-element"
 	// CodeGateNotEnforced warns that a gate declares merge rules the hive
 	// does not enforce yet: merging follows the hive-wide auto_merge and
@@ -57,7 +59,18 @@ const (
 	// CodeBadStageLabel refuses a state stageLabel outside its number
 	// band, on an unnumbered state or in a retired spelling (#19611).
 	CodeBadStageLabel = "bad-stage-label"
+	// CodeBadReviewPerspective refuses an invalid or duplicate review
+	// perspective in spec.review.perspectives (#28661).
+	CodeBadReviewPerspective = "bad-review-perspective"
+	// CodeBadTime is a spec.time declaration or time predicate the engine
+	// cannot read.
+	CodeBadTime = "bad-time"
 )
+
+// CurrentEngineContract changes when a shipped workflow needs a new
+// golden transcript because the engine changes its facts or verdicts,
+// including the application of the ACMM cap.
+const CurrentEngineContract = "1"
 
 // ErrCompile wraps a compile refused by error diagnostics.
 var ErrCompile = errors.New("workflow model does not compile")
@@ -68,10 +81,21 @@ type Profile struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Hash    string `json:"hash"`
+
+	// Lineage is descriptive forge metadata for consumers of the compiled profile.
+	Lineage *Lineage `json:"-"`
+	// Engine is the effective contract. It is derived from the model.
+	Engine string `json:"-"`
 	// Mode is the derivation mode.
 	Mode DerivationMode `json:"mode"`
 	// HiveLifecycle is Model.RunsHiveLifecycle.
 	HiveLifecycle bool `json:"-"`
+	// BuiltIn is true for the workflow the binary ships, which declares
+	// provenance built-in. Its states and labels are the engine's own, so the
+	// engine names no model state and provisions no labels for it. A copy
+	// declares another provenance, and the store never answers a saved model
+	// as built in, whatever its file says.
+	BuiltIn bool `json:"-"`
 	// Initial is the model's initial state.
 	Initial string `json:"initial,omitempty"`
 	// InputLabels are label predicates, including patterns, that represent
@@ -105,11 +129,16 @@ type Profile struct {
 	// state to (dispatch.go). Empty for hive-default and for a model with
 	// no agent grants.
 	Dispatch map[string]DispatchTarget `json:"dispatch,omitempty"`
+	// Review holds the workflow's declared review perspectives and focus
+	// text (#28661). Empty means the hive's own setting applies.
+	Review Review `json:"review,omitzero"`
 	// Diagnostics are the warnings left after a successful compile.
 	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 	// replyEffects maps state id → NormalizeReply(verb) → the transition
 	// the verb releases (replies.go). Derived; never serialised.
 	replyEffects map[string]map[string]ReplyEffect
+	// Time is the compiled spec.time; nil when the workflow declares none.
+	Time *Timing `json:"-"`
 	// stopped is Stopped; set by StoppedProfile only.
 	stopped string
 }
@@ -170,7 +199,14 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p.Engine = CurrentEngineContract
+	switch m.Spec.Engine {
+	case "", CurrentEngineContract:
+	default:
+		// Warn during the transition release so existing workflows keep running.
+		c.warnf(CodeUnknownEngine, "spec.engine", "engine contract %q is unsupported; using contract %q (supported: %q)", m.Spec.Engine, c.p.Engine, CurrentEngineContract)
+	}
 	for _, e := range m.Spec.Events {
 		if c.p.HiveLifecycle && e.Fact.Value == m.Spec.Labels.Prefix+"*" {
 			continue // the engine's own stage labels are not outside evidence
@@ -214,10 +250,66 @@ func (c *compiler) run() {
 	c.exits()
 	c.roles()
 	c.events()
+	c.timing()
 	c.derivation()
 	c.dispatch()
+	c.review()
 	c.inferred()
 	c.gatesNotEnforced()
+}
+
+// ReviewPerspectives returns the workflow's declared perspective names and
+// focus overrides, and reports whether the workflow declares any.
+func (p *Profile) ReviewPerspectives() (names []string, focus map[string]string, ok bool) {
+	if p == nil || len(p.Review.Perspectives) == 0 {
+		return nil, nil, false
+	}
+	names = make([]string, 0, len(p.Review.Perspectives))
+	focus = make(map[string]string, len(p.Review.Perspectives))
+	for _, rp := range p.Review.Perspectives {
+		names = append(names, rp.Name)
+		if rp.Focus != "" {
+			focus[rp.Name] = rp.Focus
+		}
+	}
+	return names, focus, true
+}
+
+func (c *compiler) review() {
+	ps := c.m.Spec.Review.Perspectives
+	if len(ps) == 0 {
+		return
+	}
+	names := make([]string, 0, len(ps))
+	focus := make(map[string]string, len(ps))
+	seen := make(map[string]bool, len(ps))
+	out := make([]ReviewPerspective, 0, len(ps))
+	for _, rp := range ps {
+		name := strings.ToLower(strings.TrimSpace(rp.Name))
+		if name == "" {
+			c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives entry has an empty name")
+			return
+		}
+		if seen[name] {
+			c.errorf(CodeBadReviewPerspective, name, "duplicate review perspective %q", name)
+			return
+		}
+		seen[name] = true
+		names = append(names, name)
+		if strings.TrimSpace(rp.Focus) != "" {
+			focus[name] = rp.Focus
+		}
+		out = append(out, ReviewPerspective{Name: name, Focus: rp.Focus})
+	}
+	// The perspective rules live in pkg/perspectives (a leaf package) rather
+	// than pkg/review: review imports pkg/config, config imports
+	// pkg/stageengine and stageengine imports this package, so importing
+	// review from here would close an import cycle.
+	if _, err := perspectives.NewPerspectiveSet(names, focus); err != nil {
+		c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives: %v", err)
+		return
+	}
+	c.p.Review = Review{Perspectives: out}
 }
 
 // columns checks every top-level state sits in exactly one column and
@@ -279,6 +371,9 @@ func (c *compiler) numbers() {
 	seen := map[string]string{}
 	for _, s := range c.m.Spec.States {
 		n := s.Lifecycle.Number
+		if stagelabels.IsWorkflowStageNumber(n) && s.Lifecycle.StageLabel == "" {
+			c.errorf(CodeBadStageLabel, s.ID, "state %q needs a stageLabel for workflow stage number %d", s.ID, n)
+		}
 		if label := s.Lifecycle.StageLabel; label != "" {
 			if n == 0 {
 				c.errorf(CodeBadStageLabel, s.ID, "state %q declares stageLabel %q but no stage number", s.ID, label)
@@ -427,6 +522,9 @@ func (c *compiler) events() {
 	byFact := map[string]string{}
 	for _, e := range m.Spec.Events {
 		ids[e.ID] = true
+		if IsTimeFact(e.Fact.Fact) {
+			c.errorf(CodeBadTime, e.ID, "event %q tests %s; time facts are read by derivation rules only", e.ID, e.Fact.Fact)
+		}
 		c.predicate(e.ID, e.Fact)
 		k := e.Fact.Fact + "|" + string(e.Fact.Op) + "|" + e.Fact.Value
 		if prev, dup := byFact[k]; dup {
@@ -457,19 +555,47 @@ func (c *compiler) predicate(subject string, p Predicate) {
 		return
 	}
 	valid := map[FactType][]Op{
-		FactBool:   {OpTrue, OpFalse},
-		FactScalar: {OpIs, OpNot},
-		FactSet:    {OpHas, OpLacks},
+		FactBool:     {OpTrue, OpFalse},
+		FactScalar:   {OpIs, OpNot},
+		FactSet:      {OpHas, OpLacks},
+		FactDuration: {OpAtLeast, OpUnder},
+		FactWindow:   {OpIn, OpOutside},
 	}[ft]
 	for _, op := range valid {
 		if op == p.Op {
 			if ft != FactBool && p.Value == "" {
 				c.errorf(CodeBadOp, subject, "fact %q %s needs a value", p.Fact, p.Op)
+				return
 			}
+			c.timePredicate(subject, ft, p)
 			return
 		}
 	}
 	c.errorf(CodeBadOp, subject, "fact %q is %s; operator %q does not apply", p.Fact, ft, p.Op)
+}
+
+// timing compiles spec.time.
+func (c *compiler) timing() {
+	t, errs := CompileTiming(c.m.Spec.Time)
+	for _, e := range errs {
+		c.errorf(CodeBadTime, "spec.time", "%s", e)
+	}
+	c.p.Time = t
+}
+
+// timePredicate checks a time predicate's value: a positive age, or a
+// window spec.time declares.
+func (c *compiler) timePredicate(subject string, ft FactType, p Predicate) {
+	switch ft {
+	case FactDuration:
+		if _, err := ParseAge(p.Value); err != nil {
+			c.errorf(CodeBadTime, subject, "fact %q %s %q: %v", p.Fact, p.Op, p.Value, err)
+		}
+	case FactWindow:
+		if c.m.Spec.Time == nil || !windowDeclared(c.m.Spec.Time, p.Value) {
+			c.errorf(CodeBadTime, subject, "fact %q %s names window %q, which spec.time.windows does not declare", p.Fact, p.Op, p.Value)
+		}
+	}
 }
 
 // derivation checks the mode and compiles the rules.
@@ -480,9 +606,9 @@ func (c *compiler) derivation() {
 		if len(d.Rules) > 0 {
 			c.warnf(CodeBadMode, "", "derivation is builtin; %d rules are ignored", len(d.Rules))
 		}
-	case DerivationRules:
+	case DerivationRules, DerivationOverrides:
 		if len(d.Rules) == 0 {
-			c.errorf(CodeNoRules, "", "derivation is rules but spec.derivation.rules is empty")
+			c.errorf(CodeNoRules, "", "spec.derivation.mode %q needs at least one rule", d.Mode)
 		}
 		for i, r := range d.Rules {
 			subject := r.ID
@@ -496,12 +622,15 @@ func (c *compiler) derivation() {
 				c.warnf(CodeNoRules, subject, "rule %s has no predicates and matches everything after it is reached", subject)
 			}
 			for _, p := range r.When {
+				if d.Mode == DerivationOverrides && p.Fact == "author.login" {
+					c.errorf(CodeUnknownFact, subject, "rule %s must use author.kind instead of author.login in overrides mode", subject)
+				}
 				c.predicate(subject, p)
 			}
 		}
 		c.p.Rules = append([]Rule(nil), d.Rules...)
 	default:
-		c.errorf(CodeBadMode, "", "spec.derivation.mode %q is not builtin or rules", d.Mode)
+		c.errorf(CodeBadMode, "", "spec.derivation.mode %q is not builtin, rules, or overrides", d.Mode)
 	}
 }
 
@@ -525,7 +654,7 @@ func (c *compiler) inferred() {
 }
 
 // gatesNotEnforced warns about every gate that asks for more than a single
-// release: nothing evaluates minApprovals yet, so merging follows the
+// approval: nothing evaluates minApprovals yet, so merging follows the
 // hive-wide settings and the gate's own count is ignored.
 func (c *compiler) gatesNotEnforced() {
 	for _, g := range c.m.Spec.Gates {

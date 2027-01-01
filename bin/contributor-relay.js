@@ -90,6 +90,12 @@ const DEFAULT_NEEDS_DECISION_LABEL = 'needs-decision';
 // commands shim's row shape and reasoning binding. See bin/lib/relay-audit.js.
 const relayAudit = require('./lib/relay-audit.js');
 const fixPush = require('./lib/fix-push.js');
+// The checkout-retirement rule (#29083 step 3), shared with the task-pod
+// runner that owns the checkouts in the remote-task split (#29118 review).
+const {
+  checkoutHoldsNothingUnpushed: checkoutHoldsNothingUnpushedIn,
+  createCheckoutRetirement,
+} = require('./lib/checkout-retirement.js');
 const {
   parsePiModelSelection,
   redactPiCredentials,
@@ -678,6 +684,12 @@ const TASK_WORKSPACE_DIR = process.env.HIVE_WORKSPACE_DIR || process.cwd();
 // mode the relay's cwd is the operator's own hive checkout, and a sweep that
 // fell back to it would stash the operator's work.
 const TASK_CHECKOUT_ROOT = (process.env.HIVE_WORKSPACE_DIR || '').trim();
+// hivecommons/hive#29083 step 3: after each task exit, remove the workspace
+// checkouts that hold nothing that is not pushed (retirePushedCheckouts).
+// Off by default — a human's relay workspace is theirs; the generated relay
+// manifests of bin/clanker-relay-brokered-k8s.sh set it, and so can an
+// operator whose relay scanner serves many repositories.
+const RETIRE_CHECKOUTS_ON_EXIT = String(process.env.HIVE_RELAY_RETIRE_CHECKOUTS || '').trim() === '1';
 // ── Remote-task mode (hivecommons/hive#26330) ───────────────────────────────
 //
 // Opt-in split of this relay across two pods (src/docs/clanker-isolation.md):
@@ -1096,6 +1108,9 @@ let autoUpdateLastAppliedSha = null;
 // a fresh relay starts knowing it was re-execed; the re-exec path also sets
 // this flag in-process while handing over.
 let autoUpdateReexecing = process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC === '1';
+// Only the launcher's restart branch sets this, after committing to the
+// new image. An ordinary launch with auto-update enabled is just a join.
+const imageUpdateRestart = process.env.HIVE_RELAY_IMAGE_UPDATE_RESTART === '1';
 // The relay watch-log mirror (bin/lib/contributor-relay-log.js), kept so the
 // auto-update handoff can stop it: the re-execed build opens - and truncates -
 // the same file, and the forwarding parent must not keep writing into it.
@@ -2512,7 +2527,7 @@ if (REMOTE_TASKS) {
 const FIX_PR_KIND = 'fix-pr';
 // Every follow-up commit must be signed off or the PR bounces to no-dco
 // (hivecommons/hive#14605).
-const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer — commit with `git commit -s`, and run `git rebase --signoff` before pushing if any new commit lacks one. Sign off only as the committer; never add a Signed-off-by line for a model or a tool.';
+const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer — commit with `git commit -s`, and run `git rebase --signoff` before pushing if any new commit lacks one. Sign off only as the committer; never add a Signed-off-by line for a model, a tool or another person (including a third-party DCO remediation), and never state an approval you cannot cite.';
 // A fix-pr running as the primary interactive task completes like an issue
 // task, so it needs the same sentinel (hivecommons/hive#21712). Parallel and
 // preempt fixes settle on the exit code or the markers below instead.
@@ -3198,7 +3213,11 @@ function readRelayControlRequest() {
   if (!control || control.schema !== RELAY_CONTROL_SCHEMA) return null;
   if (control.pid !== process.pid || control.started_at !== relayStartedAt) return null;
   if (typeof control.directive !== 'string') return null;
-  return { directive: control.directive, requested_at: typeof control.requested_at === 'string' ? control.requested_at : '' };
+  return {
+    directive: control.directive,
+    requested_at: typeof control.requested_at === 'string' ? control.requested_at : '',
+    updateRestart: control.directive === 'drain' && control.requested_by === 'launcher-auto-update' && control.update_restart === true,
+  };
 }
 
 function readRelayControlDirective() {
@@ -5909,19 +5928,56 @@ function hubListFromEnv(env) {
   return hubList.map((url, i) => ({ share: shares[i], url, token: tokenList[i] || tokenList[0], disabled: disabled[i], contributorId: contributorIds[i] || '', repoScope: scopes[i], scopeVersion, auditLevel: auditLevels[i] }));
 }
 
-function stopHub(hub, reason) {
+const RELAY_UPDATE_CLOSE = 'relay restarting for update';
+// A single relay can serve several hives. Carry only its authenticated
+// sockets across an update, so a first connection to another hive cannot
+// look like a return. The successor claims the same pid record before
+// consuming this one-shot display hint. No token or task data travels.
+const updateReceipt = RELAY_PID_FILE + '.update';
+function updateHiveKey(hub) {
+  return createHash('sha256').update(hub.sourceURL).digest('hex');
+}
+
+function recordUpdateConnections() {
+  const connections = hubs.filter(h => h.authenticated && h.connectionId)
+    .map(h => [updateHiveKey(h), h.connectionId]);
+  if (!connections.length) return;
+  try {
+    fs.writeFileSync(updateReceipt, JSON.stringify(connections), { flag: 'wx', mode: 0o600 });
+  } catch (_) { /* display only */ }
+}
+
+function consumeUpdateConnections() {
+  try {
+    const stat = fs.lstatSync(updateReceipt);
+    if (!stat.isFile() || stat.size > 65536 || !(imageUpdateRestart || autoUpdateReexecing)) return;
+    const connections = new Map(JSON.parse(fs.readFileSync(updateReceipt, 'utf8')));
+    for (const hub of hubs) {
+      const previous = connections.get(updateHiveKey(hub));
+      if (typeof previous === 'string' && /^[a-f0-9]{16}$/.test(previous)) {
+        hub.reconnectReason = 'relay_update';
+        hub.previousConnectionId = previous;
+      }
+    }
+  } catch (_) { /* absent or unreadable receipt */ }
+  finally { try { fs.unlinkSync(updateReceipt); } catch (_) {} }
+}
+
+function stopHub(hub, reason, closeReason = 'profile switch') {
   if (!hub) return;
   console.log(`Disconnecting from ${hub.url}${reason ? ` (${reason})` : ''}`);
   if (hub.reconnectTimer) { clearTimeout(hub.reconnectTimer); hub.reconnectTimer = null; }
   if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
   invalidateReadyRetry(hub, reason || 'hub stopped');
   if (hub.ws) {
-    try { hub.ws.removeAllListeners(); hub.ws.close(1000, 'profile switch'); } catch (_) {
+    try { hub.ws.removeAllListeners(); hub.ws.close(1000, closeReason); } catch (_) {
       try { hub.ws.terminate(); } catch (_) {}
     }
     hub.ws = null;
   }
   hub.authenticated = false;
+  hub.reconnectReason = undefined;
+  hub.previousConnectionId = undefined;
   hub.standbyAcked = false;
   hub.readyOutstanding = false;
   hub.connectGeneration++;
@@ -10492,7 +10548,14 @@ function buildHeadlessArgv(prompt) {
     : [];
   const mlxArgs = BACKEND === 'pi' && PI_SELECTION.provider === 'mlx'
     ? ['--extension', path.join(__dirname, 'mlx-pi-extension.js')] : [];
-  const flagArgs = [...permArgs, ...modelArgs, ...mlxArgs, ...reasoningArgs, ...agyEffortArgs, ...reasoningEffortArgs, ...claudeEffortArgs];
+  // Keep the settings in sync with claudeAttributionSettingsJSON in
+  // src/crux/agent/claude_attribution.go and HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS
+  // in bin/lib/git-identity.sh. That shell file also defines the off values.
+  const stripCredit = !/^(false|0|off|no)$/i.test((process.env.HIVE_AGENT_STRIP_AI_COAUTHORS || '').trim());
+  const attributionArgs = isClaudeFamilyBackend() && stripCredit
+    ? ['--settings', '{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}']
+    : [];
+  const flagArgs = [...permArgs, ...modelArgs, ...mlxArgs, ...reasoningArgs, ...agyEffortArgs, ...reasoningEffortArgs, ...claudeEffortArgs, ...attributionArgs];
   // Sub-command-first CLIs parse their options on the sub-command, not the
   // root binary, so the one-shot token has to lead (see flagsAfterCommand).
   const args = spec.flagsAfterCommand
@@ -11068,7 +11131,11 @@ function spawnParallelFix(msg, hub) {
   const { bin, args } = built;
   console.log(`fix-pr ${fixPRLabel(msg)}: spawning a parallel fix session (${parallelFixes.size + 1}/${FIX_PR_MAX_PARALLEL}); the primary task keeps running`);
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
-  const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
+  // workspace is where this session's prompt told its agent to work
+  // (resolveTaskPrompt baked activeWorkspaceDir into it above): the checkout
+  // retirement keeps that checkout through the session (#29083), and a park
+  // can move activeWorkspaceDir before the session finishes.
+  const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now(), workspace: activeWorkspaceDir };
   parallelFixes.set(msg.task_id, entry);
   writeRelayStatus();
   // The hub takes a fix back when it hears no task_progress for one lease
@@ -12420,6 +12487,16 @@ function remoteTaskPromptNote(task) {
 // via startRemoteHeadlessRun) appends the broker note BEFORE building the
 // argv, so this field and command/stdin carry one and the same prompt and the
 // note cannot exist in one and miss the other.
+//
+// `work_repo` is the repository the task's WORK happens in (taskWorkRepo: the
+// fix repository of a #28829 fix-repo task, `repo` otherwise) — the one the
+// prompt's checkout, base-branch and push instructions name. The task pod
+// keys its whole checkout lifecycle on it (the pre-task clone, the leftovers
+// stash and the #29083 retirement's keep set), while `repo` stays the issue's
+// repository, which is what claims and completions key the hub's ledger on
+// (#29118 review: a fix-repo task deferred to the primary slot reaches task
+// pods, and a keep set keyed on the issue's repository names no checkout the
+// live run works).
 function remoteTaskBundle(task, built, prompt) {
   const env = {
     HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
@@ -12443,6 +12520,7 @@ function remoteTaskBundle(task, built, prompt) {
     task_gen: task.task_gen,
     kind: task.kind,
     repo: task.repo,
+    work_repo: taskWorkRepo(task),
     number: task.number,
     title: task.title,
     prompt,
@@ -12869,7 +12947,8 @@ function runHeadlessTask(task, admittedModel) {
       // for an unattended run and must reach Hive as an actionable failure,
       // rather than being flattened to an opaque exit code.
       const diagnostic = outTail.map(line => line.trim()).filter(Boolean).slice(-1)[0];
-      const diagnosticSuffix = diagnostic ? `: ${diagnostic.slice(0, 500)}` : '';
+      const named = headlessErrorLine(outTail) || diagnostic;
+      const diagnosticSuffix = named ? `: ${named.slice(0, 500)}` : '';
       const reason = startupTimedOut
         ? `headless ${BACKEND} child printed no output within ${formatDuration(HEADLESS_STARTUP_DEADLINE_MS)} and was killed; likely a bad credential or an unreachable provider route`
         : wasTimedOut
@@ -14221,7 +14300,8 @@ function stopRelayForReexec() {
   // The new build opens (and truncates) the same watch log; stop writing it.
   if (relayLogMirror) { relayLogMirror.stop(); relayLogMirror = null; }
   // Drop the hub connections; the new build reconnects on its own.
-  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec'));
+  recordUpdateConnections();
+  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec', hub.authenticated ? RELAY_UPDATE_CLOSE : 'profile switch'));
   // Release everything the new build re-claims at startup - the instance pid
   // record above all, or its claim would refuse against this process.
   cleanup();
@@ -14775,6 +14855,7 @@ const RELAY_SECRET_PATTERNS = [
   // a prefix of a longer future token and leak its tail (#4267). The 10-char
   // floor and underscore support match pkg/logscrub.
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
+  { category: 'gitlab-token', pattern: /glpat-[A-Za-z0-9_-]{20,}/g },
   // A task MCP launch token (taskmcp.LeaseTokenPrefix); same shape as the
   // leaseTokenRedactor in pkg/logscrub, signature capped at 43 chars.
   { category: 'hive-mcp-lease', pattern: /hive_mcp_v1\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]{0,43})?/g },
@@ -16489,6 +16570,88 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
   }
 }
 
+// retirePushedCheckouts removes the checkouts a relay scanner no longer needs
+// (hivecommons/hive#29083, step 3). The RULE — what a checkout must prove
+// before it may go, and the async, fail-closed sweep that walks the workspace
+// — lives in bin/lib/checkout-retirement.js, shared with the task-pod runner
+// of the brokered deployment (bin/clanker-relay-task.js): in the remote-task
+// split (#26330) the relay container spawns no CLI and never clones, so the
+// checkouts this fleet fills its disk with live in the task pods, and the
+// retirement must run there (#29118 review). What stays here is the relay's
+// half: the opt-in flag, the workspace root (the EXPLICITLY set
+// HIVE_WORKSPACE_DIR, never the local-mode cwd fallback — the same guarantee
+// taskCheckoutDir makes; a human's relay workspace is theirs, so the default
+// keeps every checkout), the git binding that strips the relay-only secrets
+// (#25110), and the keep set below.
+//
+// Runs from stopAgentForTaskExit, after the agent is stopped and its
+// leftovers are preserved: that is the one moment the trees are quiescent and
+// the relay is between tasks. `task` is the exiting task (the caller's
+// opts.task, or currentTask), so its own checkout is kept. The sweep is
+// async and serialized like the lib's comment spells out, so the hub can hand
+// the relay new work mid-sweep without its checkout being pulled from under
+// it.
+const checkoutRetirement = createCheckoutRetirement({
+  root: TASK_CHECKOUT_ROOT,
+  runGit: runCheckoutGit,
+  chmod: dir => new Promise((resolve, reject) => {
+    execFile('chmod', ['-R', 'u+rwX', '--', dir], { encoding: 'utf8', timeout: 120000 }, err => (err ? reject(err) : resolve()));
+  }),
+});
+
+function retirePushedCheckouts(task, reason) {
+  if (!RETIRE_CHECKOUTS_ON_EXIT) return checkoutRetirement.done();
+  if (!TASK_CHECKOUT_ROOT) return checkoutRetirement.done();
+  return checkoutRetirement.sweep(reason, () => checkoutsInUse(task));
+}
+
+// checkoutsInUse lists the workspace checkouts a task the relay still holds
+// may work in: the task leaving, the current task, every parked task, every
+// live parallel fix session and a fix preempting the primary. A paused fix
+// session stays in parallelFixes until it finishes, so it is covered by the
+// same loop.
+function checkoutsInUse(task) {
+  const keep = new Set();
+  const keepCheckoutOf = (t, workspace) => {
+    const dir = taskCheckoutDir(taskWorkRepo(t), workspace);
+    if (dir) keep.add(dir);
+  };
+  if (task) keepCheckoutOf(task, activeWorkspaceDir);
+  if (currentTask) keepCheckoutOf(currentTask, activeWorkspaceDir);
+  for (const record of parkedTasks.values()) keepCheckoutOf(record.task, record.workspace);
+  // entry.workspace is where the fix's prompt told its agent the checkout is
+  // (spawnParallelFix records it at spawn time, because a park can move
+  // activeWorkspaceDir while the session runs).
+  for (const entry of parallelFixes.values()) keepCheckoutOf(entry.task, entry.workspace || activeWorkspaceDir);
+  // A fix preempting the primary (preemptInteractiveSession) runs in the
+  // primary's own pane and is tracked only in the preemptingFix variable,
+  // never in parallelFixes — without this line a sweep an earlier task exit
+  // started can delete the live fix session's checkout mid-session, exactly
+  // when it is cleanest and most fully pushed: right after the fix pushed its
+  // branch. The keep set is rebuilt per removal, so a preempt that begins
+  // while a sweep is still reading is picked up however late it starts. The
+  // live activeWorkspaceDir is the right one: preempt mode is interactive-only
+  // and a park (the only thing that moves it) is headless-only.
+  if (preemptingFix) keepCheckoutOf(preemptingFix, activeWorkspaceDir);
+  return keep;
+}
+
+// runCheckoutGit runs one git read in a checkout, with the agent's environment
+// (no relay-only secrets, #25110) and a timeout, like preserveTaskLeftovers —
+// but through gitAsync (execFile, not execFileSync): the checkout it reads is
+// nobody's at that moment, so the relay keeps answering the hub while the
+// retirement's reads run, the same trade gitAsync made for review clones
+// (hivecommons/hive#28572).
+function runCheckoutGit(dir, args) {
+  return gitAsync(['-C', dir, ...args], { env: agentChildEnv(), timeout: 15000 });
+}
+
+// checkoutHoldsNothingUnpushed is the lib's rule bound to the relay's git; the
+// sweep calls it through the same binding, and the export pins it for tests.
+function checkoutHoldsNothingUnpushed(dir) {
+  return checkoutHoldsNothingUnpushedIn(dir, runCheckoutGit);
+}
+
 // stopAgentForTaskExit ends the AGENT, not just the bookkeeping, when a task
 // stops being ours (kubestellar/hive#5353 cause B).
 //
@@ -16546,6 +16709,15 @@ function stopAgentForTaskExit(opts) {
     stopAgentForTaskExitInner(opts);
   } finally {
     taskExitDepth--;
+    // Only at the OUTERMOST exit: the agent is stopped, the leftovers are
+    // preserved, and the trees are quiescent — the moment a checkout that
+    // holds nothing unpushed can be retired (#29083). Nested exits (an exit
+    // path that itself calls stopAgentForTaskExit) sweep once, at the end.
+    // Not awaited: the sweep is async by design (see retirePushedCheckouts),
+    // so the caller's terminal report leaves before its git reads run.
+    if (taskExitDepth === 0 && RETIRE_CHECKOUTS_ON_EXIT) {
+      retirePushedCheckouts((opts && opts.task) || currentTask, (opts && opts.reason) || 'a task exit');
+    }
   }
 }
 
@@ -17577,6 +17749,24 @@ function restartBackoffMs(attempt) {
 // failure of the work: it will repeat on every task until the CLI is upgraded.
 // How many trailing CLI output lines failCurrentTask prints to the local log.
 const FAILURE_TAIL_LOCAL_LINES = 8;
+// A CLI can print its error first and end on advice ("If other sessions work and
+// this one keeps failing, start a new session."). The last line alone then says
+// nothing about what failed (hivecommons/hive#29157).
+const HEADLESS_ADVICE_RE = /^(?:if|try|please|see|for more|for help|run|check|hint|tip|note)\b/i;
+const HEADLESS_ERROR_RE = /\b(?:error|errors|failed|failure|exception|denied|invalid|refused|unauthorized|forbidden|unsupported|exceeded|unable|cannot|could not|not found|not supported)\b/i;
+
+// headlessErrorLine is the line of a failed CLI's output that names the error:
+// the last one, or, where that is advice, the nearest line above it that names
+// an error, with the advice after it. '' when no line above says more.
+function headlessErrorLine(lines) {
+  const said = (lines || []).map(line => String(line).trim()).filter(Boolean);
+  const last = said[said.length - 1] || '';
+  if (!HEADLESS_ADVICE_RE.test(last)) return last;
+  const above = said.slice(0, -1).filter(line => !HEADLESS_ADVICE_RE.test(line) && !line.startsWith('[relay:'));
+  const error = above.filter(line => HEADLESS_ERROR_RE.test(line)).pop() || above.pop();
+  return error ? `${error.slice(0, 350)} (${last.slice(0, 140)})` : '';
+}
+
 const CLI_USAGE_ERROR_RE = /\b(unrecognized|unknown|invalid) (flag|option|argument)s?\b/i;
 
 // classifyFailureAttribution (#22321, part of hivecommons/hive#22313) resolves
@@ -19389,6 +19579,9 @@ function sendAuthResponse(hub) {
   // currentTask/activeHubIndex — send() would route elsewhere.
   sendTo(hub, {
     type: 'auth_response',
+    // Display only. The hub accepts only the two known update causes.
+    reconnect_reason: hub.reconnectReason,
+    previous_connection_id: hub.previousConnectionId,
     seq: nextSeq(),
     registration_token: hub.regToken,
     cli_backend: BACKEND,
@@ -19503,6 +19696,8 @@ function handleMessage(data, hub) {
       printHelpLinksOnce(hub, msg.help_links);
       printOperatorMessageOnce(hub, msg.operator_message);
       hub.authenticated = true;
+      hub.reconnectReason = undefined;
+      hub.previousConnectionId = undefined;
       hub.authFailed = false;
       hub.refusedRetryMs = 0;
       hub.refusedReason = '';
@@ -20612,6 +20807,12 @@ function connectHub(hub) {
     }
     // #7732: a `ready` in flight on this socket died with it; the auth_ok of
     // the reconnect asks afresh.
+    // Scope the receipt to the hive that actually sent the upgrade close.
+    // Keep it across failed dials until this hive authenticates us again.
+    if (hub.authenticated && code === 1012 && String(reason) === 'hub restarting for upgrade') {
+      hub.reconnectReason = 'hive_upgrade';
+      hub.previousConnectionId = hub.connectionId || undefined;
+    }
     hub.readyOutstanding = false;
     hub.authenticated = false;
     hub.scopeAckVersion = null;
@@ -20719,6 +20920,17 @@ function handleShutdownSignal(signal) {
     return;
   }
   shuttingDown = true;
+  // SIGTERM alone, or even a pending drain, says nothing about an update.
+  // The launcher marks this run only after its final image check. Use a
+  // normal close frame so disconnect still owns all task accounting.
+  if (signal === 'SIGTERM' && relayDrained && !currentTask && !parallelFixes.size && !parkedTasks.size &&
+      readRelayControlRequest()?.updateRestart) {
+    recordUpdateConnections();
+    for (const hub of hubs) {
+      if (!hub.authenticated || hub.ws?.readyState !== WebSocket.OPEN) continue;
+      try { hub.ws.close(1000, RELAY_UPDATE_CLOSE); } catch (_) { /* best effort */ }
+    }
+  }
   if (unflushedHeldFrames.size === 0) {
     cleanup();
     exitAfterScopeClear();
@@ -20907,6 +21119,7 @@ if (CHECK_ADMISSION) {
   checkAdmission().then(allowed => { process.exitCode = allowed ? 0 : 1; });
 } else if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   module.exports = {
+    headlessErrorLine,
     __batch: () => batch,
     __batchConfig: () => BATCH_CONFIG,
     __batchCheck: batchCheck,
@@ -21251,6 +21464,13 @@ if (CHECK_ADMISSION) {
     taskCheckoutDir,
     taskWorkRepo,
     preserveTaskLeftovers,
+    // Checkout retirement (hivecommons/hive#29083 step 3).
+    retirePushedCheckouts,
+    checkoutHoldsNothingUnpushed,
+    // The sweep stopAgentForTaskExit started runs async; a test awaits this
+    // before asserting on what it removed or kept.
+    getRetireSweepDone: () => checkoutRetirement.done(),
+    RETIRE_CHECKOUTS_ON_EXIT,
     CLI_GONE_CONFIRMATIONS,
     PANE_STALL_TIMEOUT_MS,
     // Backdate the stall clock so a test can cross the timeout without
@@ -21368,6 +21588,10 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // The fix preempting the primary pane (preemptInteractiveSession): a test
+    // sets the variable the checkout-retirement keep set reads (#29083),
+    // as the interrupt path itself would on an interactive relay.
+    setPreemptingFix: (v) => { preemptingFix = v; },
     // Pull-request open permission asks (hivecommons/hive#26375).
     PR_ASK_DIR,
     PR_OPEN_ASK_CAP,
@@ -21417,6 +21641,7 @@ if (CHECK_ADMISSION) {
     getCLIState,
     setWs: (w) => { hubs[0].ws = w; },
     handleShutdownSignal,
+    consumeUpdateConnections,
     isShuttingDown: () => shuttingDown,
     unflushedHeldFrameCount: () => unflushedHeldFrames.size,
     SHUTDOWN_FLUSH_DEADLINE_MS,
@@ -21706,6 +21931,7 @@ if (CHECK_ADMISSION) {
   // against our own predecessor.
   waitForReexecHandoff();
   if (!claimRelayPidRecord()) process.exit(1);
+  consumeUpdateConnections();
   sweepFixPushCredentials();
   writeRelayPidFile();
   writeRelayStatus();

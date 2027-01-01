@@ -38,8 +38,9 @@
 #     file anyway; it now publishes it.
 #   * this workflow runs on `workflow_run`, so it executes the version of
 #     itself committed on the DEFAULT branch, never the PR's version. It
-#     downloads the artifact and commits it. It never checks out or runs any
-#     code from the PR head.
+#     downloads the artifact, validates it with the DEFAULT branch's copy of
+#     the validation script, and commits NOTICE onto the Dependabot head
+#     branch. It never executes any code from the PR head.
 #
 # The artifact is data, not code, and it is validated below before use.
 #
@@ -112,9 +113,9 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     steps:
-      # Check out the DEFAULT branch state of the PR's branch — i.e. the
-      # Dependabot branch itself, which contains only manifest/lockfile
-      # changes. Nothing from it is executed; it is the commit target.
+      # Check out the PR head branch (Dependabot's own branch, which contains
+      # only manifest/lockfile changes) strictly as the commit/push target.
+      # Nothing from this checkout is executed.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
@@ -123,6 +124,15 @@ jobs:
           # TOPUP_PUSH_TOKEN" above; same optional-PAT convention as
           # changelog-fragment-guard.yml / v5-topup.yml.
           token: ${{ secrets.TOPUP_PUSH_TOKEN != '' && secrets.TOPUP_PUSH_TOKEN || github.token }}
+
+      # Check out the default branch's copy of the validation script into a
+      # separate directory so we never execute code from the PR head checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .trusted-scripts
+          sparse-checkout: src/scripts/validate-generated-notice.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Download the regenerated NOTICE
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -133,7 +143,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Validate the regenerated NOTICE before trusting it
-        run: src/scripts/validate-generated-notice.sh /tmp/notice-artifact/NOTICE.generated
+        run: .trusted-scripts/src/scripts/validate-generated-notice.sh /tmp/notice-artifact/NOTICE.generated
 
       - name: Commit and push if NOTICE changed
         id: push

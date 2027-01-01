@@ -18,9 +18,10 @@ import (
 // The wire-contract ratchet (hivecommons/hive#28450).
 //
 // A wire contract is a literal two packages must agree on — an X-Hive-* HTTP
-// header name, a /data/... file path, or a runtime path under /tmp/.hive-*
-// or /var/run/hive* (hivecommons/hive#28606) — where one side writes it and the
-// other reads it back. When each side re-declares the literal privately,
+// header name, a /data/... file path, a runtime path under /tmp/.hive-*
+// or /var/run/hive* (hivecommons/hive#28606), or a claim-marker comment
+// literal such as "<!-- hive:claim" (hivecommons/hive#29271) — where one side
+// writes it and the other reads it back. When each side re-declares the literal privately,
 // every test on each side exercises only its own copy, so a rename on one
 // side is CI-green and the miss surfaces at runtime as silent data loss or a
 // fail-closed outage (skins refusing to install, relayed webhooks rejected,
@@ -77,6 +78,15 @@ var (
 	// /var/run/hive (uid map, ttyd socket) and /var/run/hive-<name>
 	// (hive-metrics request spools, token caches, work files; hive-quorum).
 	wireContractRunRE = regexp.MustCompile(`^/var/run/hive(-[A-Za-z0-9._-]+)?(/[A-Za-z0-9._-]+)*$`)
+	// wireContractClaimMarkerRE matches the claim-marker comment literals
+	// that carry issue claims between packages (hivecommons/hive#29271):
+	// `<!-- <prefix>` openers whose name contains "claim", such as
+	// "<!-- hive:claim", the legacy "<!-- hive-claim:" and
+	// "<!-- contributor-claim:", with or without their trailing colon, and
+	// whole markers such as "<!-- hive:issue-claim-ledger -->". One side
+	// writes the comment and another scans issue bodies for it, so a
+	// hand-copy that drifts silently releases or strands a live claim.
+	wireContractClaimMarkerRE = regexp.MustCompile(`^<!-- [a-z][a-z0-9:-]*claim[a-z0-9-]*:?( -->)?$`)
 )
 
 // wireContractLiteral reports whether value is in one of the literal
@@ -85,7 +95,8 @@ func wireContractLiteral(value string) bool {
 	return wireContractHeaderRE.MatchString(value) ||
 		wireContractPathRE.MatchString(value) ||
 		wireContractTmpRE.MatchString(value) ||
-		wireContractRunRE.MatchString(value)
+		wireContractRunRE.MatchString(value) ||
+		wireContractClaimMarkerRE.MatchString(value)
 }
 
 // wireContractOccurrence is one string-literal appearance of a contract.
@@ -241,7 +252,7 @@ func readWireContractAllowlist(t *testing.T, path string) map[string]bool {
 			continue
 		}
 		if !wireContractLiteral(line) {
-			t.Fatalf("%s:%d: allowlist entry %q must be an X-Hive-* header or a /data/..., /tmp/.hive-* or /var/run/hive* path literal", path, i+1, line)
+			t.Fatalf("%s:%d: allowlist entry %q must be an X-Hive-* header, a /data/..., /tmp/.hive-* or /var/run/hive* path literal, or a claim-marker comment literal", path, i+1, line)
 		}
 		if allowlist[line] {
 			t.Fatalf("%s:%d: duplicate allowlist entry %q", path, i+1, line)
@@ -361,6 +372,40 @@ func TestWireContractScanDetectsHandCopiedRuntimePaths(t *testing.T) {
 				t.Fatalf("hand-copied %s must be a violation", literal)
 			}
 		})
+	}
+}
+
+// TestWireContractScanDetectsHandCopiedClaimMarkers: claim-marker comment
+// literals are scanned with the same rule (hivecommons/hive#29271) — the
+// hub and dashboard once hand-copied issueclaim.MarkerPrefix, and
+// contributorqueue and hivelitequeue each declared the contributor-claim
+// prefix.
+func TestWireContractScanDetectsHandCopiedClaimMarkers(t *testing.T) {
+	for _, literal := range []string{
+		"<!-- hive:claim",
+		"<!-- hive-claim:",
+		"<!-- hive-claim",
+		"<!-- contributor-claim:",
+		"<!-- hive:issue-claim-ledger -->",
+	} {
+		t.Run(literal, func(t *testing.T) {
+			root := t.TempDir()
+			writeWireContractFixture(t, root, literal, false, false)
+			scan := scanWireContracts(t, root, map[string]bool{})
+			if _, ok := scan.violations[literal]; !ok {
+				t.Fatalf("hand-copied %s must be a violation", literal)
+			}
+		})
+	}
+}
+
+// TestWireContractClaimMarkerClass: the claim-marker class does not swallow
+// other HTML comments or rendered markers carrying a record.
+func TestWireContractClaimMarkerClass(t *testing.T) {
+	for _, value := range []string{"<!--", "<!-- -->", "<!-- hive:blocked-on", "<!-- contributor-hive-lite-reported:", "<!-- hive:claim who=x -->", "hive:claim", "<!--hive:claim"} {
+		if wireContractLiteral(value) {
+			t.Errorf("wireContractLiteral(%q) = true, want false", value)
+		}
 	}
 }
 

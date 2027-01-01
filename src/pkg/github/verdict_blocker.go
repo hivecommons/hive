@@ -9,12 +9,15 @@ package github
 // re-reported by eight agents in two weeks). When the verdict's reason names
 // its blocker, the hub records it in a form the hive already lifts on close:
 //
-//   - an open issue becomes a native GitHub "blocked by" link, which
-//     ReconcileHiveHardSuppress lifts once every native blocker is closed;
+//   - an open issue becomes a native GitHub "blocked by" link, which holds
+//     the issue while it is open and releases it the moment it closes. An issue
+//     cannot block itself, its parent or its child;
 //   - an open pull request becomes a `<!-- hive:blocked-on pr=… -->` marker
 //     comment, which ReconcileBlockedIssues lifts once it merges or closes;
-//   - anything else (closed target, unreadable target) records nothing and
-//     the block stays human-lifted, exactly as before.
+//   - anything else records nothing: a closed target, or one that does not
+//     exist, holds nothing — the live blocked read returns unblocked and the
+//     claim gate strips the label — while a target that cannot be read still
+//     counts as blocked (hivecommons/hive#29179).
 
 import (
 	"context"
@@ -90,12 +93,16 @@ const (
 	VerdictBlockerLinked VerdictBlockerOutcome = "linked"
 	// VerdictBlockerAlreadyLinked: the native link already existed.
 	VerdictBlockerAlreadyLinked VerdictBlockerOutcome = "already_linked"
-	// VerdictBlockerMarked: a blocked-on PR marker comment was posted.
+	// VerdictBlockerMarked: a blocked-on marker comment was posted in pr=
+	// form for a pull request.
 	VerdictBlockerMarked VerdictBlockerOutcome = "marked"
 	// VerdictBlockerAlreadyMarked: the marker comment already existed.
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
 	// VerdictBlockerClosed: the blocker is already closed; nothing recorded.
 	VerdictBlockerClosed VerdictBlockerOutcome = "closed"
+	// VerdictBlockerRelatedIssue: the blocker is the issue itself, its parent
+	// or its child. No link or marker is written.
+	VerdictBlockerRelatedIssue VerdictBlockerOutcome = "related_issue"
 	// VerdictBlockerOwnFix: the named pull request closes the issue itself.
 	// That is work in progress, not a block: nothing is recorded, and a
 	// `blocked` label the hive put on for the report is taken off.
@@ -160,6 +167,13 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 			return VerdictBlockerAlreadyMarked, nil
 		}
 		return VerdictBlockerMarked, nil
+	}
+	nothing, err := c.blocksNothing(ctx, blockedIssueTarget{repo: owner + "/" + repoName, number: number}, blockedOnRef{repo: bOwner + "/" + bRepo, number: blocker.Number, issue: true})
+	if err != nil {
+		return "", fmt.Errorf("checking the relationship of %s/%s#%d to %s: %w", owner, repoName, number, blocker.String(), err)
+	}
+	if nothing {
+		return VerdictBlockerRelatedIssue, nil
 	}
 	existing, err := c.fetchBlockedBy(ctx, owner, repoName, number)
 	if err != nil {
@@ -229,13 +243,13 @@ func forgetRefusedVerdictBlocker(repo string, number int) {
 
 // recordRefusedVerdictBlocker writes the blocker a worker named on an issue
 // the sweep would otherwise ask a person about. The caller has asked the
-// write-back gate. False when the blocker is closed or could not be recorded:
-// a person is asked, as before.
+// write-back gate. The sweep asks a person when this returns false because
+// the blocker is closed, is the issue's own parent or child, or could not be recorded.
 func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedIssueTarget, blocker VerdictBlocker, logger *slog.Logger) bool {
 	owner, name := client.splitRepo(t.repo)
 	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
 	outcome, err := client.writeVerdictBlocker(ctx, owner, name, t.number, blocker)
-	if err != nil || outcome == VerdictBlockerClosed {
+	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerRelatedIssue {
 		logger.Info("blocked sweep: the blocker a worker named was not recorded; asking a person", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome), "error", err)
 		return false
 	}
@@ -265,7 +279,13 @@ func verdictBlockerMarkerComment(prRepo string, pr int) string {
 // whichever wrote it. Callers consult the write-back gate first.
 // Reports whether a comment was posted.
 func (c *Client) postBlockedOnPRMarker(ctx context.Context, repo string, number int, prRepo string, pr int, comment string) (bool, error) {
-	marker := BlockedOnMarker(prRepo, pr)
+	return c.postBlockedOnMarkerComment(ctx, repo, number, BlockedOnMarker(prRepo, pr), comment)
+}
+
+// postBlockedOnMarkerComment posts comment, which must carry marker, on
+// repo#number unless a comment there already carries that marker.
+// Reports whether a comment was posted.
+func (c *Client) postBlockedOnMarkerComment(ctx context.Context, repo string, number int, marker, comment string) (bool, error) {
 	if !strings.Contains(comment, marker) {
 		return false, fmt.Errorf("blocked-on comment for %s#%d does not carry its marker", repo, number)
 	}

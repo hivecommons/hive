@@ -254,12 +254,14 @@ type Record struct {
 	DCOUnsignedOther     int    `json:"dco_unsigned_other,omitempty"`
 	DCOSquashUnsafeHive  int    `json:"dco_squash_unsafe_hive,omitempty"`
 	DCOSquashUnsafeKnown bool   `json:"dco_squash_unsafe_known,omitempty"`
+	// DCOUnsignedHead and DCOUnsignedCommits name the unsigned commits of one head.
+	DCOUnsignedHead    string   `json:"dco_unsigned_head,omitempty"`
+	DCOUnsignedCommits []string `json:"dco_unsigned_commits,omitempty"`
 	// FirstCommitAt is when the PR's earliest commit was authored, from the
 	// same commits GET; it outlives the head, which it does not depend on.
 	FirstCommitAt time.Time `json:"first_commit_at,omitzero"`
-	// DCOSplitHiveIdentity marks a split computed with the hive's own
-	// identities (project.ai_author) counted as the hive's; records cached
-	// before that (hivecommons/hive#16701) lack it and are read again once.
+	// DCOSplitHiveIdentity marks a split that counts project.ai_author as the
+	// hive's; records without it (hivecommons/hive#16701) are read again once.
 	DCOSplitHiveIdentity bool `json:"dco_split_hive_identity,omitempty"`
 	// DCOSignoffHead, DCOSquashUnsafeOther and DCOMismatchedSignoff cache
 	// the sign-off attribution split for one head (hivecommons/hive#24908):
@@ -272,10 +274,8 @@ type Record struct {
 	DCOSignoffHead       string `json:"dco_signoff_head,omitempty"`
 	DCOSquashUnsafeOther int    `json:"dco_squash_unsafe_other,omitempty"`
 	DCOMismatchedSignoff int    `json:"dco_mismatched_signoff,omitempty"`
-	// DCOHiveCommitsHead, DCOHiveCommits and DCOHiveCommitsFirst cache, for
-	// one head, the SHAs counted in DCOSquashUnsafeHive (oldest first) and
-	// whether every other commit comes after them (hivecommons/hive#27633).
-	// Set only when there are such commits; own head marker as above.
+	// DCOHiveCommits* cache, for one head, the SHAs counted in DCOSquashUnsafeHive
+	// (oldest first) and whether every other commit comes after them (#27633).
 	DCOHiveCommitsHead  string   `json:"dco_hive_commits_head,omitempty"`
 	DCOHiveCommits      []string `json:"dco_hive_commits,omitempty"`
 	DCOHiveCommitsFirst bool     `json:"dco_hive_commits_first,omitempty"`
@@ -502,9 +502,11 @@ type Record struct {
 	// rewrites the comment and clears it.
 	DecisionCommentRetired bool `json:"decision_comment_retired,omitempty"`
 	// AdoptForcedBy / AdoptForcedAt record an operator's "Adopt now": the
-	// login that forced adoption and when. The next sweep adopts by
-	// supersession at once, regardless of the author's presence and of
-	// maintainer_policy; the attempt clears it (MarkAdopted).
+	// login that forced adoption and when, or one of the hive's own markers
+	// (AdoptForcedByPersonTimer, AdoptForcedByAbandoned,
+	// AdoptForcedByGraceElapsed) when the hive recorded the mark itself. The
+	// next sweep adopts by supersession at once, regardless of the author's
+	// presence and of maintainer_policy; the attempt clears it (MarkAdopted).
 	AdoptForcedBy string    `json:"adopt_forced_by,omitempty"`
 	AdoptForcedAt time.Time `json:"adopt_forced_at,omitempty"`
 	// AdoptForcedNote is the operator's Adopt now comment, recorded on the
@@ -773,13 +775,20 @@ type Record struct {
 	// CopyOutcome is why the engine opened no copy of a head no worker may push
 	// the fix to (hivecommons/hive#28951).
 	CopyOutcome CopyOutcome `json:"copy_outcome,omitzero"`
+	// Conflict is when the pull request began to conflict with its base, over
+	// every head it had since (NoteConflict, hivecommons/hive#29180). omitzero,
+	// as above.
+	Conflict ConflictClock `json:"conflict,omitzero"`
 	// FixAttempts are the workers' turns on this pull request, over every head
 	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
 	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
 	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
 	// since the last fixed one, so the run of red commits is not capped with
-	// the list (hivecommons/hive#28269).
-	RedDropped int `json:"red_dropped,omitempty"`
+	// the list (hivecommons/hive#28269). RedDroppedAt is when the newest of
+	// them ended, so a person's later decision can leave them out
+	// (RedDroppedSince).
+	RedDropped   int       `json:"red_dropped,omitempty"`
+	RedDroppedAt time.Time `json:"red_dropped_at,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -1681,7 +1690,7 @@ func (s *Store) CountOwnComments(key string, n int) {
 // for the reason the record carries is NativeQueueHandBack; callers that hold
 // the record check it beside this function.
 func IsRegression(from, to Stage) bool {
-	if !to.Before(from) {
+	if IsWorkflowStageNumber(from.Number()) || IsWorkflowStageNumber(to.Number()) || !to.Before(from) {
 		return false
 	}
 	if to == Excluded {
@@ -4209,93 +4218,6 @@ func (s *Store) NoteHold(key string, hold *HoldProvenance) {
 // ClearHold drops the hold provenance from an existing record.
 func (s *Store) ClearHold(key string) { s.NoteHold(key, nil) }
 
-// NoteDCO caches the commit check for head on an existing record:
-// unsignedHive is the hive's share of the unsigned commits (App bot or a
-// hive identity), the rest is recorded as other. hiveIdentity says the split
-// was computed with a hive identity configured; an App-only split leaves the
-// marker unset so configuring one later triggers the one-time re-read.
-func (s *Store) NoteDCO(key, head string, total, unsigned, unsignedHive, squashUnsafeHive int, hiveIdentity bool) {
-	if head == "" {
-		return
-	}
-	unsignedHive = max(0, min(unsignedHive, unsigned))
-	squashUnsafeHive = max(0, squashUnsafeHive)
-	other := unsigned - unsignedHive
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || (r.DCOHead == head && r.DCOTotal == total && r.DCOUnsigned == unsigned && r.DCOUnsignedHive == unsignedHive && r.DCOUnsignedOther == other && r.DCOSquashUnsafeHive == squashUnsafeHive && r.DCOSquashUnsafeKnown && (r.DCOSplitHiveIdentity || !hiveIdentity)) {
-		return
-	}
-	headChanged := r.DCOHead != head
-	r.DCOHead, r.DCOTotal, r.DCOUnsigned, r.DCOUnsignedHive, r.DCOUnsignedOther, r.DCOSquashUnsafeHive = head, total, unsigned, unsignedHive, other, squashUnsafeHive
-	r.DCOSquashUnsafeKnown = true
-	if headChanged || hiveIdentity {
-		r.DCOSplitHiveIdentity = hiveIdentity
-	}
-	s.items[key] = r
-	s.dirty = true
-}
-
-// NoteDCOSignoff caches the sign-off attribution split for head on an
-// existing record (see Record.DCOSignoffHead): squashUnsafeOther commits
-// self-signed by an author other than the PR author, mismatched commits
-// signed by neither the PR author nor their own author. Written beside
-// NoteDCO in the same pass; the head marker keeps a record cached before
-// the split existed unknown rather than wrong.
-func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched int) {
-	if head == "" {
-		return
-	}
-	squashUnsafeOther, mismatched = max(0, squashUnsafeOther), max(0, mismatched)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || (r.DCOSignoffHead == head && r.DCOSquashUnsafeOther == squashUnsafeOther && r.DCOMismatchedSignoff == mismatched) {
-		return
-	}
-	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
-	s.items[key] = r
-	s.dirty = true
-}
-
-// NoteDCOHiveCommits caches the hive-signed commits of head on an existing
-// record (see Record.DCOHiveCommitsFor); a head with none clears them.
-func (s *Store) NoteDCOHiveCommits(key, head string, commits []string, first bool) {
-	if head == "" {
-		return
-	}
-	if len(commits) == 0 {
-		head, commits, first = "", nil, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || (r.DCOHiveCommitsHead == head && r.DCOHiveCommitsFirst == first && slices.Equal(r.DCOHiveCommits, commits)) {
-		return
-	}
-	r.DCOHiveCommitsHead, r.DCOHiveCommits, r.DCOHiveCommitsFirst = head, slices.Clone(commits), first
-	s.items[key] = r
-	s.dirty = true
-}
-
-// NoteFirstCommit caches when the PR's earliest commit was authored on an
-// existing record; a zero time (nothing was read this pass) changes nothing.
-func (s *Store) NoteFirstCommit(key string, at time.Time) {
-	if at.IsZero() {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || r.FirstCommitAt.Equal(at) {
-		return
-	}
-	r.FirstCommitAt = at
-	s.items[key] = r
-	s.dirty = true
-}
-
 // AuthorItem is one stored record with its key, as ByAuthor returns it.
 type AuthorItem struct {
 	Key    string
@@ -4418,41 +4340,3 @@ func (s *Store) MarkHiveHeldWarned(key string) {
 	s.items[key] = r
 	s.dirty = true
 }
-
-// RegressionComment is the one-line, idempotent comment posted on a
-// backward transition: `stage 100-merge-queue → 070-fixing: <reason>`.
-func RegressionComment(from, to Stage, reason string) string {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		reason = "state changed"
-	}
-	return RegressionCommentMarker + "\nstage " + from.String() + " → " + to.String() + ": " + reason
-}
-
-// StallComment is the one-line, idempotent note posted when an item stalls
-// in a StallNote stage: `stage 080-awaiting-merge-admission: no activity
-// for 30m0s: <lane's last skip reason>`.
-func StallComment(stage Stage, dwell time.Duration, reason string) string {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		reason = "lane has not evaluated this head"
-	}
-	body := StallCommentMarker + "\nstage " + stage.String() + ": no activity for " + dwell.String() + ": " + reason
-	if stage == PreMergeSoak {
-		body += ". " + PreMergeSoakStallNote
-	}
-	return body
-}
-
-// PreMergeSoakStallNote is appended to the stall comment at 095: the dwell
-// there is the soak window plus a grace, so overrunning it means the soak
-// has elapsed but the lane has not promoted the head to 100 / merged it —
-// a lane problem to look into, not something the author can act on.
-const PreMergeSoakStallNote = "The soak window should have elapsed but the automerge lane has not promoted this PR to the merge queue; this is likely a lane bug, not something the author can act on"
-
-// StallCommentMarker tags the stall note.
-const StallCommentMarker = "<!-- hive:stage-stalled -->"
-
-// RegressionCommentMarker tags the regression comment so a reader (or a
-// later dedupe pass) can find it.
-const RegressionCommentMarker = "<!-- hive:stage-regressed -->"

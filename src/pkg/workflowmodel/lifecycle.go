@@ -117,6 +117,8 @@ type DerivationMode string
 const (
 	DerivationBuiltin DerivationMode = "builtin"
 	DerivationRules   DerivationMode = "rules"
+	// DerivationOverrides tries ordered rules and falls back to builtin.
+	DerivationOverrides DerivationMode = "overrides"
 	// derivationStopped is a bound workflow that cannot be used
 	// (StoppedProfile). No model declares it: the compiler refuses it.
 	derivationStopped DerivationMode = "stopped"
@@ -200,6 +202,12 @@ var Facts = map[string]FactType{
 	// observers (githubactions.ObservePostMerge, #18645) resolve it under
 	// the range attribution rules; without an observation it is unknown.
 	"pipeline.status": FactScalar,
+	// state.age is how long the item has been in its state by the hive's
+	// own stage record; time.window is whether a window the workflow
+	// declares in spec.time is open (timing.go). Only derivation rules may
+	// test them.
+	FactStateAge:   FactDuration,
+	FactTimeWindow: FactWindow,
 }
 
 // Event is something that moves work: a fact the engine observes, named

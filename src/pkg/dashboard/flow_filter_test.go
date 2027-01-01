@@ -94,7 +94,8 @@ func TestFlowStagesFollowTheCard(t *testing.T) {
 		t.Errorf("usual without a history: %+v, want not known", got.Usual)
 	}
 	s.buzzsaw.mu.Lock()
-	s.buzzsaw.panel = json.RawMessage(`{"repo":"Acme/Console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"n":212}}`)
+	s.buzzsaw.panel = json.RawMessage(`{"repo":"Acme/Console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"n":212},"queue_seconds":{"p50":720,"n":840}}`)
+	s.buzzsaw.fetchedAt = time.Now()
 	s.buzzsaw.mu.Unlock()
 	if given := flowGivenTimes(s, autobalance.FlowFilter{Repo: "acme/console"}); given[flowStopCI].Samples != 212 || given[flowStopCI].WindowHours != 168 || !strings.Contains(given[flowStopCI].Record, "acme/console") {
 		t.Errorf("Buzzsaw's repository: %+v", given)
@@ -152,6 +153,130 @@ func TestFlowUsualReadingIsShared(t *testing.T) {
 	}
 	if n := reads.Load(); n != 1 {
 		t.Errorf("%d readings, want the one shared by both callers", n)
+	}
+}
+
+// The wait for a runner is said for the repository it was measured in, while the
+// measurement is fresh.
+func TestFlowRunnerWait(t *testing.T) {
+	s, ask := flowFilterServer(t)
+	set := func(readAt time.Time) {
+		s.buzzsaw.mu.Lock()
+		defer s.buzzsaw.mu.Unlock()
+		s.buzzsaw.panel, s.buzzsaw.fetchedAt = json.RawMessage(`{"repo":"acme/console","queue_seconds":{"p50":720,"n":840}}`), readAt
+	}
+	set(time.Now())
+	for query, want := range map[string]bool{"": true, "?repo=acme/console": true, "?repo=acme/docs": false} {
+		_, got := ask(http.MethodGet, query, "rita", "")
+		if w := got.Stages.Stages[2].RunnerWait; (w != nil) != want || w != nil && (w.Minutes != 12 || w.Jobs != 840) {
+			t.Errorf("%q: %+v", query, w)
+		}
+	}
+	set(time.Now().Add(-48 * time.Hour))
+	if w := flowRunnerWait(s, time.Now()); w != nil {
+		t.Errorf("two days old: %+v", w)
+	}
+}
+
+// The split of a change's time in checks is said for the repository it was
+// measured in, while the measurement is fresh, and only where Buzzsaw reports
+// it: a Buzzsaw older than the field leaves the stop to a job's wait, and the
+// card says nothing about the split (hivecommons/hive#28911).
+func TestFlowCISplit(t *testing.T) {
+	s, ask := flowFilterServer(t)
+	set := func(panel string, readAt time.Time) {
+		s.buzzsaw.mu.Lock()
+		defer s.buzzsaw.mu.Unlock()
+		s.buzzsaw.panel, s.buzzsaw.fetchedAt = json.RawMessage(panel), readAt
+	}
+	split := `{"repo":"acme/console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"blocked_waiting_minutes_p50":25,"running_minutes_p50":9,"n":212},"queue_seconds":{"p50":720,"n":840}}`
+	set(split, time.Now())
+	for query, want := range map[string]bool{"": true, "?repo=acme/console": true, "?repo=acme/docs": false} {
+		_, got := ask(http.MethodGet, query, "rita", "")
+		ci := got.Stages.Stages[2]
+		if (ci.CISplit != nil) != want || want && (ci.CISplit.WallMinutes != 34 || ci.CISplit.WaitingMinutes != 25 || ci.CISplit.RunningMinutes != 9 || ci.CISplit.Changes != 212 || ci.CISplit.WindowHours != 168) {
+			t.Errorf("%q: %+v", query, ci.CISplit)
+		}
+		// Where the split is said, it takes the per-job wait's place; for
+		// another repository, neither measurement applies.
+		if ci.RunnerWait != nil {
+			t.Errorf("%q: wait %+v", query, ci.RunnerWait)
+		}
+	}
+	// A Buzzsaw older than the split serves change_ci without the field, so a
+	// zero must not read as a measured "no waiting".
+	set(`{"repo":"acme/console","change_ci":{"wall_minutes_p50":34,"n":212},"queue_seconds":{"p50":720,"n":840}}`, time.Now())
+	_, got := ask(http.MethodGet, "", "rita", "")
+	if ci := got.Stages.Stages[2]; ci.CISplit != nil || ci.RunnerWait == nil {
+		t.Errorf("no split in the answer: split %+v, wait %+v", ci.CISplit, ci.RunnerWait)
+	}
+	set(split, time.Now().Add(-48*time.Hour))
+	if c := flowCISplit(s, time.Now()); c != nil {
+		t.Errorf("two days old: %+v", c)
+	}
+}
+
+func TestFlowAgeFollowsTheChoice(t *testing.T) {
+	s, _ := flowFilterServer(t)
+	s.flowHistory()
+	s.flow.record = autobalance.OpenFlowRecorder(t.TempDir())
+	now := time.Date(2026, 12, 31, 15, 20, 0, 0, time.UTC)
+	var items []autobalance.FlowItem
+	for day := 7; day >= 0; day-- {
+		at := now.AddDate(0, 0, -day)
+		items = []autobalance.FlowItem{
+			{Key: "a", Stage: simpleStageCI, Working: true, Opened: at.Add(-time.Hour), Tags: autobalance.FlowTags{Repo: "acme/console"}},
+			{Key: "b", Stage: simpleStageCI, Working: true, Opened: at.Add(-3 * time.Hour), Tags: autobalance.FlowTags{Repo: "acme/docs"}},
+			{Key: "held", Stage: simpleStageCI, Opened: at.Add(-100 * time.Hour), Tags: autobalance.FlowTags{Repo: "acme/console"}},
+		}
+		s.flow.record.Observe(items, at)
+	}
+	for repo, want := range map[string]float64{"": 120, "acme/console": 60, "acme/docs": 180} {
+		v, usual := flowStageView(s, autobalance.FlowFilter{Repo: repo}, items, now)
+		for _, age := range []*autobalance.FlowAge{v.Age, v.Stages[2].Age} {
+			if age == nil || age.Usual == nil || age.Usual.Value == nil || *age.Usual.Value != want || age.Usual.Series != nil {
+				t.Errorf("%s: age %+v, want %v minutes", repo, age, want)
+			}
+		}
+		if !usual.At.Equal(now) || v.Stages[2].UsualStanding != nil {
+			t.Errorf("%s: only openings are known: %+v", repo, v.Stages[2])
+		}
+	}
+}
+
+// The sentence's times are the ones of the stage it names.
+func TestFlowLimitTimes(t *testing.T) {
+	s, _ := flowFilterServer(t)
+	dir := t.TempDir()
+	s.flow.record = autobalance.OpenFlowRecorder(dir)
+	now := time.Now().UTC()
+	at := func(minutes int, stage string) {
+		var items []autobalance.FlowItem
+		for i := range 3 {
+			items = append(items, autobalance.FlowItem{Key: "acme/console/pr#" + string(rune('1'+i)), Stage: stage, Working: true})
+		}
+		s.flow.record.Observe(items, now.Add(time.Duration(minutes)*time.Minute))
+	}
+	at(-60, simpleStageActionable)
+	at(-55, simpleStageCI)
+	at(-35, simpleStageReview)
+	at(-5, simpleStageMerge)
+	at(-1, simpleStageOpen)
+	times, _ := flowLimitTimes(s, &StageTrackerResponse{}, now)
+	for limit, minutes := range map[string]float64{autobalance.FlowLimitCI: 20, autobalance.FlowLimitReview: 30, autobalance.FlowLimitMerge: 4} {
+		if got := times[limit]; got.Minutes != minutes || got.Samples != 3 {
+			t.Errorf("%s: %+v, want %v minutes", limit, got, minutes)
+		}
+	}
+}
+
+func TestFlowMarkReported(t *testing.T) {
+	rows := []StageTrackerItem{
+		{Kind: "pr", Repo: "acme/console", Number: 1, ConflictsWithBase: true, Simple: &StageTrackerSimple{Stage: simpleStageReview}},
+		{Kind: "pr", Repo: "acme/console", Number: 2, Simple: &StageTrackerSimple{Stage: simpleStageReview}},
+	}
+	if items := flowMarkReported(flowRecordItems(&StageTrackerResponse{Items: rows}), rows, time.Now()); !items[0].Reported || items[1].Reported {
+		t.Errorf("%+v, want the one with a conflict", items)
 	}
 }
 

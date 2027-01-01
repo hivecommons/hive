@@ -70,7 +70,7 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 	// A combined review judges every perspective in one session and delivers
 	// them as one array, so this accepts either shape: a bare object is still
 	// exactly what it was.
-	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(req.Repo))
 	if err != nil {
 		c.logger.Warn("review-request watcher: rejected malformed verdict",
 			slog.String("repo", req.Repo), slog.Int("number", req.Number),
@@ -103,10 +103,7 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 	wake := false
 	for _, report := range reports {
 		if decisionRequested {
-			report.DecisionRequested = true
-			report.DecisionQuestion = decisionQuestion
-			report.DecisionRiskHigh = decisionRiskHigh
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(decisionQuestion, decisionRiskHigh)
 		}
 		if redundantOf > 0 {
 			report.RedundantOf = redundantOf
@@ -207,7 +204,7 @@ func (c *Client) unreadableReviewRequest(req ReviewRequest, now time.Time) ([]st
 	if raw == "" {
 		return nil, false
 	}
-	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(req.Repo))
 	if err != nil || len(reports) == 0 {
 		return nil, false
 	}
@@ -220,10 +217,7 @@ func (c *Client) unreadableReviewRequest(req ReviewRequest, now time.Time) ([]st
 	reasons := make([]string, 0, len(reports))
 	for _, report := range reports {
 		if decisionRequested {
-			report.DecisionRequested = true
-			report.DecisionQuestion = decisionQuestion
-			report.DecisionRiskHigh = decisionRiskHigh
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(decisionQuestion, decisionRiskHigh)
 		}
 		if redundantOf > 0 {
 			report.RedundantOf = redundantOf
@@ -260,7 +254,7 @@ func (c *Client) sameHeadStricterVerdicts(ctx context.Context, req ReviewRequest
 		return nil
 	}
 	dir = review.ReportDir(dir)
-	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(req.Repo))
 	if err != nil {
 		return nil
 	}
@@ -273,9 +267,7 @@ func (c *Client) sameHeadStricterVerdicts(ctx context.Context, req ReviewRequest
 	var kept []sameHeadStanding
 	for _, report := range reports {
 		if decisionRequested {
-			report.DecisionRequested = true
-			report.DecisionQuestion = decisionQuestion
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(decisionQuestion, report.DecisionRiskHigh)
 		}
 		if !stored[report.Perspective] {
 			continue

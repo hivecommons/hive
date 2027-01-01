@@ -73,6 +73,17 @@ const (
 	// maxPushPackObjects caps the objects walked: real pushes stay far below
 	// it, while a 64 MiB body of minimal objects could claim millions.
 	maxPushPackObjects = 100000
+	// maxPushObject caps a single object's declared size, whatever its type:
+	// commits and deltas are held to maxPushDelta, but trees, blobs, tags and
+	// skipped deltas only stream their bytes, and an oversized claim is what
+	// amplifies that streaming work (#29220).
+	maxPushObject = 256 << 20
+	// maxPushInflation caps the total bytes the parser inflates across the
+	// whole pack. zlib's ~1032:1 compression ratio would let a 64 MiB body
+	// hide tens of GiB of hashing and discard work across many objects, so
+	// per-object caps alone cannot bound the CPU cost (#29220). Real pushes
+	// inflate a few times their body at most, far under this budget.
+	maxPushInflation = 2 << 30
 )
 
 type packObj struct {
@@ -173,11 +184,43 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 		}
 		return nil
 	}
+	// Every byte inflated, hashed or discarded, is charged to one budget: the
+	// memory caps bound what is held, not the decompression work itself, and
+	// zlib's ~1032:1 ratio would let a 64 MiB body hide tens of GiB of it
+	// across many tree, blob and tag objects (#29220).
+	var inflated int64
+	charge := func(i int, n int64) error {
+		if inflated += n; inflated > maxPushInflation {
+			return fmt.Errorf("pack object %d: pack inflates past the %d bytes checked", i, maxPushInflation)
+		}
+		return nil
+	}
+	// streamInflated reads exactly the object's declared size of inflated
+	// bytes from zr into w (its hash, or io.Discard). The LimitReader cuts a
+	// stream that inflates past its declared size and the n != size check
+	// refuses one that falls short, so neither the hash seeded with the
+	// declared size nor the copy can run past it (#29220).
+	streamInflated := func(i int, w io.Writer, size int64) error {
+		n, err := io.Copy(w, io.LimitReader(zr, size+1))
+		if err != nil {
+			return fmt.Errorf("pack object %d: %w", i, err)
+		}
+		if n != size {
+			return fmt.Errorf("pack object %d: inflated %d bytes, header said %d", i, n, size)
+		}
+		return charge(i, n)
+	}
 	for i := 0; i < count; i++ {
 		start := offset()
 		typ, size, err := readPackObjectHeader(br)
 		if err != nil {
 			return nil, err
+		}
+		// size is the pusher's claim; cap it before anything is inflated,
+		// whatever the type (#29220). Commits and commit deltas are held to
+		// the stricter maxPushDelta below.
+		if size > maxPushObject {
+			return nil, fmt.Errorf("pack object %d too large to check", i)
 		}
 		baseOff := int64(-1)
 		var baseSha string
@@ -222,8 +265,8 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 		case 2, 3, 4:
 			h := sha1.New()
 			fmt.Fprintf(h, "%s %d\x00", packTypeNames[typ], size)
-			if _, err := io.Copy(h, zr); err != nil {
-				return nil, fmt.Errorf("pack object %d: %w", i, err)
+			if err := streamInflated(i, h, size); err != nil {
+				return nil, err
 			}
 			obj = &packTypeOnly[typ]
 			sha = string(h.Sum(nil))
@@ -235,6 +278,9 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 			data, err := io.ReadAll(io.LimitReader(zr, size+1))
 			if err != nil || int64(len(data)) != size {
 				return nil, fmt.Errorf("pack commit %d unreadable", i)
+			}
+			if err := charge(i, size); err != nil {
+				return nil, err
 			}
 			if err := retain(i, data); err != nil {
 				return nil, err
@@ -252,8 +298,8 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 			switch {
 			case base != nil && base.typ != 0 && base.typ != packTypeCommit:
 				// Delta of a tree, blob or tag stays one; skip it.
-				if _, err := io.Copy(io.Discard, zr); err != nil {
-					return nil, fmt.Errorf("pack object %d: %w", i, err)
+				if err := streamInflated(i, io.Discard, size); err != nil {
+					return nil, err
 				}
 				obj = &packTypeOnly[base.typ]
 			case base != nil && base.typ == packTypeCommit:
@@ -263,6 +309,9 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 				delta, err := io.ReadAll(io.LimitReader(zr, size+1))
 				if err != nil || int64(len(delta)) != size {
 					return nil, fmt.Errorf("pack object %d: delta unreadable", i)
+				}
+				if err := charge(i, size); err != nil {
+					return nil, err
 				}
 				data, err := applyPackDelta(base.data, delta)
 				if err != nil {
@@ -277,17 +326,27 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 			default:
 				// Base outside the pack (thin push) or of unknown type: the
 				// result cannot be typed. Refuse one that visibly starts a
-				// commit; otherwise it is overwhelmingly a tree or blob.
+				// commit; otherwise it is overwhelmingly a tree or blob. The
+				// head and the rest are bounded by the declared size, like
+				// every other object (#29220).
+				lr := io.LimitReader(zr, size+1)
 				head := make([]byte, 64)
-				n, err := io.ReadFull(zr, head)
+				n, err := io.ReadFull(lr, head)
 				if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 					return nil, fmt.Errorf("pack object %d: %w", i, err)
 				}
 				if deltaLiteralStartsCommit(head[:n]) {
 					return nil, fmt.Errorf("pack object %d: deltified commit against a base outside the pack", i)
 				}
-				if _, err := io.Copy(io.Discard, zr); err != nil {
+				rest, err := io.Copy(io.Discard, lr)
+				if err != nil {
 					return nil, fmt.Errorf("pack object %d: %w", i, err)
+				}
+				if got := int64(n) + rest; got != size {
+					return nil, fmt.Errorf("pack object %d: inflated %d bytes, header said %d", i, got, size)
+				}
+				if err := charge(i, int64(n)+rest); err != nil {
+					return nil, err
 				}
 			}
 		}

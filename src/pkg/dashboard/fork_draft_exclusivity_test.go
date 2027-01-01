@@ -101,32 +101,49 @@ func TestForkDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 
 // The hive takes over a contributor's draft that nobody moves and hands it to
 // a worker. Until then its issue is not handed out as fresh work: that worker
-// could not open a pull request, because the draft covers the issue.
+// could not open a pull request, because the draft covers the issue. Detailed
+// mode takes drafts over through the hive-authored rework lane, which is on
+// by default, so both workflow modes run the clock (issue #29304).
 func TestForkDraftWaitingForTakeoverWithholdsItsIssue(t *testing.T) {
-	hub, s := unfinishedDraftTestHubWithServer(t, forkDraftTestFacts(time.Now().Add(-50*time.Minute)))
-	simpleMode(s, true)
-	msg := hub.selectTask(unfinishedDraftTestRelay("outsider", "c-fork-outsider"))
-	if got := unfinishedDraftTestType(msg); got != "task_unavailable" {
-		t.Fatalf("the fork's draft #202 moved 50 minutes ago and the hive will take it over, but its issue #101 was handed out as fresh work: got %s, want task_unavailable", got)
-	}
-	if !strings.Contains(msg.Message, "draft pull request #202 from a contributor's fork") {
-		t.Errorf("the refusal must name the draft, got %q", msg.Message)
+	for name, simple := range map[string]bool{
+		"simple workflow":   true,
+		"detailed workflow": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, s := unfinishedDraftTestHubWithServer(t, forkDraftTestFacts(time.Now().Add(-50*time.Minute)))
+			simpleMode(s, simple)
+			msg := hub.selectTask(unfinishedDraftTestRelay("outsider", "c-fork-outsider"))
+			if got := unfinishedDraftTestType(msg); got != "task_unavailable" {
+				t.Fatalf("the fork's draft #202 moved 50 minutes ago and the hive will take it over, but its issue #101 was handed out as fresh work: got %s, want task_unavailable", got)
+			}
+			if !strings.Contains(msg.Message, "draft pull request #202 from a contributor's fork") {
+				t.Errorf("the refusal must name the draft, got %q", msg.Message)
+			}
+		})
 	}
 }
 
 // The wait ends: a draft the hive did not take over in time, or never takes
-// over, does not keep its issue from everybody.
+// over, does not keep its issue from everybody. A hive that takes over no
+// drafts is detailed mode with the hive-authored rework lane off: that lane
+// is what offers the takeover's copy there, so without it no takeover will
+// come and the issue must not wait (issue #29304).
 func TestForkDraftPastTakeoverKeepsTheFreshIssueTask(t *testing.T) {
+	laneOff := false
 	for name, tc := range map[string]struct {
 		moved  time.Duration
 		simple bool
+		rework *bool
 	}{
-		"the takeover time has passed":  {24 * time.Hour, true},
-		"the hive takes over no drafts": {50 * time.Minute, false},
+		"the takeover time has passed":  {24 * time.Hour, true, nil},
+		"the hive takes over no drafts": {50 * time.Minute, false, &laneOff},
 	} {
 		t.Run(name, func(t *testing.T) {
 			hub, s := unfinishedDraftTestHubWithServer(t, forkDraftTestFacts(time.Now().Add(-tc.moved)))
 			simpleMode(s, tc.simple)
+			if tc.rework != nil {
+				s.deps.Config.Contribute.HiveAuthoredRework = tc.rework
+			}
 			msg := hub.selectTask(unfinishedDraftTestRelay("outsider", "c-fork-outsider"))
 			if got := unfinishedDraftTestType(msg); got != "task_assign" {
 				t.Fatalf("a fork's draft must not withhold issue #101 for good: got %s, want task_assign", got)

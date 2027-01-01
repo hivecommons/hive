@@ -26,15 +26,7 @@ func init() {
 // adoptedPushRefusalFor does.
 func abandonedPRFor(org string, now time.Time) func(pr github.PullRequest) (string, bool) {
 	return func(pr github.PullRequest) (string, bool) {
-		store := adoptedPushStore()
-		if store == nil || pr.Number <= 0 {
-			return "", false
-		}
-		repo := strings.TrimSpace(pr.Repo)
-		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
-			repo = strings.TrimSpace(org) + "/" + repo
-		}
-		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		rec, ok := stageRecordFor(org, pr)
 		if !ok || !rec.Abandoned() {
 			return "", false
 		}

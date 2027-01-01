@@ -31,6 +31,9 @@ const (
 	FixAttemptRed      = "red"       // it pushed, and a check is still red
 	FixAttemptReplaced = "replaced"  // another commit came before CI finished
 	FixAttemptFixed    = "fixed"     // it pushed, and the checks passed
+	// FixAttemptNotTaken ends the turn of a worker that was handed the work
+	// and did not pick it up.
+	FixAttemptNotTaken = "not_taken"
 )
 
 // Failed reports an attempt that left the pull request as broken as it was.
@@ -62,9 +65,14 @@ func (s *Store) EditFixAttempts(key string, edit func([]FixAttempt) []FixAttempt
 	for _, a := range next[:cut] {
 		switch a.Outcome {
 		case FixAttemptFixed:
-			r.RedDropped = 0
+			r.RedDropped, r.RedDroppedAt = 0, time.Time{}
 		case FixAttemptRed:
 			r.RedDropped++
+			if !a.EndedAt.IsZero() {
+				r.RedDroppedAt = a.EndedAt
+			} else {
+				r.RedDroppedAt = a.At
+			}
 		}
 	}
 	r.FixAttempts = slices.Clone(next[cut:])
@@ -89,6 +97,17 @@ func (r Record) FailingAttempts(since time.Time) []FixAttempt {
 	}
 	slices.Reverse(run)
 	return run
+}
+
+// RedDroppedSince is how many red pushes were cut from FixAttempts after
+// since: the count is left out when since (a person's last decision) is
+// newer than the newest red that was cut, so reds that ran before the
+// decision do not lengthen the pauses after it.
+func (r Record) RedDroppedSince(since time.Time) int {
+	if r.RedDroppedAt.Before(since) {
+		return 0
+	}
+	return r.RedDropped
 }
 
 // SameWorker reports whether login ran the attempt.

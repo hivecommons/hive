@@ -517,13 +517,11 @@ type HubConfig struct {
 	// per-backend (ReasoningEffortMeetsFloor), so a floor above a backend's
 	// highest level is satisfied by that backend's highest level.
 	ContributeMinReasoningEffort string `yaml:"contribute_min_reasoning_effort,omitempty"`
-	// ContributeMinRelayVersion is the minimum hive release version a
-	// contributor relay must run to be admitted without warning. When set
-	// (e.g. "v6.242.0"), a relay that reports an older version at handshake
-	// is told it is below the floor, in plain language naming the floor and
-	// the relay's version. The connection is still admitted (not hard-rejected);
-	// the condition is visible in the contributor listing and fleet view.
-	// Empty (default) means no floor.
+	// ContributeMinRelayVersion raises the minimum release for contributor
+	// work that can write a pull request above the built-in repair floor.
+	// A release value also requires a reported release for that work.
+	// Set "warn-only" to warn at the built-in floor while admitting work.
+	// Relays below the floor can still connect and receive update guidance.
 	ContributeMinRelayVersion string `yaml:"contribute_min_relay_version,omitempty"`
 	// ContributeRejectUnknownEffort decides how a relay whose effort cannot be
 	// ranked (empty, unrecognised, or invalid for its backend) is treated when
@@ -585,6 +583,8 @@ type HubConfig struct {
 	// anyway (default 1h; "off" waits without limit). Resolved by
 	// PRStuckAfterWait.
 	PRStuckAfter string `yaml:"pr_stuck_after,omitempty"`
+	// BlockedRecheck: see EffectiveBlockedRecheck (default 72h; "off").
+	BlockedRecheck string `yaml:"blocked_recheck,omitempty"`
 	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
 	// it trusts reports that nothing is left and every pull request the report
 	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by

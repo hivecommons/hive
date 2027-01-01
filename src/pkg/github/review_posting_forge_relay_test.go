@@ -265,14 +265,36 @@ func TestRecordAdmittedReviewVerdict(t *testing.T) {
 	})
 }
 
-// ValidateReviewReports answers the validator's verdict on a report.
+// ValidateReviewReports answers the validator's verdict on a report, judged
+// against the reporting repository's own perspective set.
 func TestValidateReviewReports(t *testing.T) {
 	c := forgeVerdictClient(&fakeReviewedPRReader{})
-	if err := c.ValidateReviewReports(validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2)); err != nil {
+	if err := c.ValidateReviewReports("o/r", validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2)); err != nil {
 		t.Fatalf("valid report: %v", err)
 	}
-	if err := c.ValidateReviewReports(`{"verdict":"approve"}`); err == nil {
+	if err := c.ValidateReviewReports("o/r", `{"verdict":"approve"}`); err == nil {
 		t.Fatal("invalid report: want an error")
+	}
+	// A perspective only the repo's bound workflow defines is accepted when
+	// the per-repo hook names it (#28661), while the hive-wide set would have
+	// refused it as undispached.
+	c.SetPerspectivesFor(func(repo string) review.PerspectiveSet {
+		set, err := review.NewPerspectiveSet([]string{"my-constraints"}, map[string]string{"my-constraints": "focus"})
+		if err != nil {
+			t.Fatalf("perspective set: %v", err)
+		}
+		return set
+	})
+	// "my-constraints" is not a default perspective, so the fixture helper's
+	// own validity check — the hive-wide set — would refuse it; build the
+	// report from a default-perspective fixture with the name swapped, as
+	// TestRecordReviewVerdictUsesTheHivesPerspectiveSet does.
+	custom := strings.Replace(validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2), `"correctness"`, `"my-constraints"`, 1)
+	if err := c.ValidateReviewReports("o/r", custom); err != nil {
+		t.Fatalf("workflow-defined perspective refused: %v", err)
+	}
+	if err := c.ValidateReviewReports("o/r", validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2)); err == nil {
+		t.Fatal("perspective outside the repo's set: want an error")
 	}
 }
 

@@ -13,52 +13,6 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 )
 
-const contributeDashboardAssetLinksHTML = `<link rel="stylesheet" href="/tokens.css">
-  <link rel="stylesheet" href="/components.css">
-  <link rel="manifest" href="/manifest.webmanifest">`
-
-// contributeDefaultThemeID is the contributor theme a viewer with no stored
-// preference ends on; it MUST stay equal to ME_LEGACY_THEME_IDS[0] in the page
-// script, and the theme-id resolution in contributeThemeLinkHeadHTML MUST stay
-// equal to meThemeID() there, or the first paint and the settled paint diverge
-// again (#9847).
-const contributeDefaultThemeID = "contributor-rank-metal"
-
-// contributeThemeLinkHeadHTML writes the contributor theme stylesheet link in
-// <head>, resolved from the viewer's stored preference BEFORE the parser reaches
-// it, so the stylesheet is parser-inserted (render-blocking) with the final href
-// and nothing has to be swapped after load (#9847). document.write is used on
-// purpose: a link appended via DOM APIs is not render-blocking, and that is the
-// whole point. The %% is for the enclosing Fprintf format string.
-const contributeThemeLinkHeadHTML = `<script>
-(function(){var ids=['contributor-rank-metal','contributor-verdant','contributor-amber-rank','contributor-violet-advisor','contributor-minimal','contributor-rose','contributor-roomy-ranked'],id=ids[0];try{var raw=localStorage.getItem('hive.me.cardStyle')||'',n=parseInt(raw||'1',10);id=(String(n)===String(raw||'1')&&n>=1&&n<=ids.length)?ids[n-1]:(raw||ids[0]);}catch(e){}if(!/^[A-Za-z0-9._-]+$/.test(id))id=ids[0];document.write('<link id="contributor-theme-css" rel="stylesheet" href="/api/theme.css?scope=contributor&theme='+encodeURIComponent(id)+'">');})();
-</script>
-<noscript><link id="contributor-theme-css" rel="stylesheet" href="/api/theme.css?scope=contributor&theme=contributor-rank-metal"></noscript>`
-
-// contributeEvalHeadToHeadCardHTML is the Operations page's Head-to-head
-// (eval) card (#22316/#22358): sandboxed same-issue evaluation runs,
-// compared pairwise per model × effort × run configuration with
-// Bradley-Terry ratings. Deliberately beside the production
-// effective-models card but clearly labelled as EVALUATION results: the
-// numbers come from a separate eval log and never feed the production
-// score. Collapsed by default; fetched only when expanded.
-//
-// It reaches the page through the {{EVAL_HEAD_TO_HEAD_CARD}} pre-pass
-// sentinel, and only while evaluation mode is switched on
-// (hub.contribute_eval_enabled, #28741): with the switch off — the default —
-// the card would render permanently empty (no eval task is ever handed out),
-// so the handler substitutes an empty string and neither the card nor its
-// results request reaches the page. Like the rest of the template, the %% is
-// a format-string escape: the injected text becomes part of the Fprintf
-// format string, so a bare % there would render as a verb.
-const contributeEvalHeadToHeadCardHTML = `<div class="ops-card mb-7" id="eval-head-to-head-card" data-ops-card="eval-h2h">
-<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Head-to-head (eval) card" aria-pressed="false">⠿</button><span class="feed-dot"></span><button type="button" class="ops-card-collapse-toggle section-header-toggle" id="eval-head-to-head-toggle" aria-expanded="false" aria-controls="eval-head-to-head-body" data-ops-section="eval-head-to-head-card" data-ops-default-collapsed title="Expand panel"><span class="section-chevron collapsed" aria-hidden="true">▼</span><span class="ops-card-title">Head-to-head (eval)</span></button><span class="ops-card-count" id="eval-head-to-head-count"></span></div>
-<div class="section-body collapsed" id="eval-head-to-head-body">
-<div id="eval-head-to-head-rows"><div class="ops-empty">Loading head-to-head evaluation results&hellip;</div></div>
-<p class="ops-note ops-note-inset">EVALUATION results, kept separate from production: sandboxed runs of the same issue by different configurations, compared pairwise (tests first, then similarity to the known fix) and rated with Bradley-Terry, ties as half wins, 95%% bootstrap intervals over 200 resamples. Rows with fewer than 5 compared pairs are listed but unrated. The <b>judge score</b> column is a separate, optional blinded LLM comparison and never enters the rating.</p>
-</div>
-</div>`
-
 // handleContributeLanding renders the public sign-up page for ClankeR, the
 // contributor relay: it explains the deal, offers per-CLI copy-paste setup
 // commands, and shows a live feed of contributor activity.
@@ -3826,7 +3780,7 @@ function renderEffectiveVerdicts(d){
       return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span>'+whyHtml+scoreHtml+'<div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div>'+(numbers?'<div class="effective-sub">'+esc(numbers)+'</div>':'')+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
-  mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a model under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
+  mount.innerHTML='<p class="ops-note effective-verdicts-note">Each model has its own bar, set by the other models\' results in the repos it worked in. To be Good, its whole score range must be above its bar. Bars differ between models, so don\'t use them to rank models. The table below keeps every column and control.</p>'+html;
 }
 var effectiveVerdictSeq=0;
 function loadEffectiveVerdicts(){
@@ -4912,9 +4866,9 @@ function meLoadFieldLog(username){
       return e.username&&e.username.toLowerCase()===username.toLowerCase();
     });
     if(!acts.length)return;
-    var verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up',completed:'shipped',failed:'failed'};
+    var verbs={'picked up':'picked up',completed:'shipped',failed:'failed'};
     var rows=acts.slice(-6).reverse().map(function(e){
-      var what=(verbs[e.action]||esc(e.action))+(e.task?(' <b>'+esc(e.task)+'</b>'):'')
+      var what=(ccPresenceVerb(e)||verbs[e.action]||esc(e.action))+(e.task?(' <b>'+esc(e.task)+'</b>'):'')
         +(e.cli?(' <span>via '+esc(e.cli)+(ccPrewalkLabel(e)?(' · '+ccPrewalkLabel(e)):(e.model?(' · '+esc(e.model)):''))+(ccAdvisorLabel(e)?(' + '+ccAdvisorLabel(e)):'')+'</span>'):'');
       return '<div class="dz-frow"><span class="f-when">'+esc(meTimeAgo(e.timestamp)||'')+'</span><span class="f-what">'+what+'</span></div>';
     });
@@ -9308,6 +9262,22 @@ onEl('cc-log','toggle',function(e){
   if(d.open)ccOpenReasons[k]=true;else delete ccOpenReasons[k];
 },true);
 
+// The two Live Activity views and the personal log share the same wording.
+// Only these fixed causes change a presence verb, including on replay.
+function ccPresenceVerb(e){
+  if(e.action==='joined'){
+    if(e.reason==='relay_update')return 'reconnected after a relay update';
+    if(e.reason==='hive_upgrade')return 'reconnected after the hive upgrade';
+    return 'entered the hive';
+  }
+  if(e.action==='left'){
+    if(e.reason==='relay_update')return 'left to update the relay';
+    if(e.reason==='hive_upgrade')return 'disconnected while the hive restarted for an upgrade';
+    return 'left the hive';
+  }
+  return '';
+}
+window.ccPresenceVerb=ccPresenceVerb;
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -9317,8 +9287,7 @@ function ccNarrate(e){
   var loadout=ccFormatLoadout(e,'ref');
   var body;
   switch(e.action){
-    case 'joined': body=who+' entered the hive'; break;
-    case 'left': body=who+' left the hive'; break;
+    case 'joined': case 'left': body=who+' '+ccPresenceVerb(e); break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
@@ -9422,19 +9391,32 @@ function ccTravel(e){
 // the rail from that reliable endpoint and layer SSE on top for liveness, via a
 // shared deduped store. ccActivity is chronological (oldest→newest); ccActivitySeen
 // keys events by timestamp+username+action+task so an event arriving via BOTH poll
-// and SSE is counted once.
+// and SSE is counted once. Presence rows also carry the socket key.
 // NOTE: ccActivity + ccActivitySeen are declared+initialized at the top of this
 // IIFE (init-order hoist) so ccIngestActivity()/ccCompletedWorkItems() — which run
 // via opsPoll long before this line — can never see them undefined.
 var ccActivityCap=200;
 var ccActivityPollTimer=null;
 var ccSSEDelivered=false;
-function ccActivityKey(e){return (e.timestamp||'')+'|'+(e.username||'')+'|'+(e.action||'')+'|'+(e.task||'');}
+function ccActivityKey(e){var k=(e.timestamp||'')+'|'+(e.username||'')+'|'+(e.action||'')+'|'+(e.task||'');return e.relay_key?k+'|'+e.relay_key:k;}
 function ccIngestActivity(e){
   if(!e||!e.action)return false;
   var k=ccActivityKey(e);
   if(ccActivitySeen[k])return false;
+  // An in-flight poll can still contain a departure already replaced by SSE.
+  if(e.relay_key&&ccActivity.some(function(old){return old.username===e.username&&old.replaces===e.relay_key;}))return false;
   ccActivitySeen[k]=1;
+  // A viewer who saw the departure live should see the same collapsed
+  // update as a viewer who opened the page after the return.
+  if(e.action==='joined'&&e.replaces){
+    for(var i=ccActivity.length-1;i>=0;i--){
+      var old=ccActivity[i];
+      if(old.username===e.username&&old.relay_key===e.replaces&&(old.action==='left'||old.action==='joined')){
+        ccActivity.splice(i,1);
+        delete ccActivitySeen[ccActivityKey(old)];
+      }
+    }
+  }
   ccActivity.push(e);
   if(ccActivity.length>ccActivityCap){
     var drop=ccActivity.splice(0,ccActivity.length-ccActivityCap);
@@ -10075,6 +10057,7 @@ const feedEsc=(typeof window!=='undefined'&&window.esc)||function(s){return (s==
   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
   .replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 const feedLoadout=(typeof window!=='undefined'&&window.ccFormatLoadout)||function(){return '';};
+const feedPresence=(typeof window!=='undefined'&&window.ccPresenceVerb)||function(){return '';};
 async function poll(){try{
 const[statusRes,actRes]=await Promise.all([fetch('/api/contribute/status'),fetch('/api/contribute/activity')]);
 const status=await statusRes.json();
@@ -10092,7 +10075,7 @@ const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked 
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
 const push=(typeof window!=='undefined'&&window.ccFixPushLook)?window.ccFixPushLook(e):null;
 const icon=look?look.ic:push?push.ic:(icons[e.action]||'⚡');
-const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
+const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(feedPresence(e)||verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');

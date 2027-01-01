@@ -589,12 +589,37 @@ var cliBusyEscapeFooterRe = regexp.MustCompile(`(?i)\besc (?:to )?(?:interrupt|s
 // background sub-agents.
 const CLIWaitingForBackgroundAgentsMarker = "Waiting for background agents"
 
+// isUsageLimitAutoContinueLine reports whether line is Claude Code's
+// usage-limit auto-continue footer:
+//
+//	Continuing automatically at 6pm · esc to cancel · /usage-credits to continue now
+//
+// That banner includes "esc to cancel" while the CLI is parked at an idle
+// prompt waiting for the quota reset, not running a turn (#29301).
+func isUsageLimitAutoContinueLine(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "continuing automatically") &&
+		(strings.Contains(lower, "esc to cancel") || strings.Contains(lower, "/usage-credits"))
+}
+
 // ShowsBusyFooter reports whether the pane shows a footer the CLIs render only
 // while work is in flight.
 func ShowsBusyFooter(pane string) bool {
-	return pane != "" &&
-		(cliBusyEscapeFooterRe.MatchString(pane) ||
-			strings.Contains(pane, CLIWaitingForBackgroundAgentsMarker))
+	if pane == "" {
+		return false
+	}
+	if strings.Contains(pane, CLIWaitingForBackgroundAgentsMarker) {
+		return true
+	}
+	for _, line := range strings.Split(pane, "\n") {
+		if isUsageLimitAutoContinueLine(line) {
+			continue
+		}
+		if cliBusyEscapeFooterRe.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // copilotWorkingSpinnerRe matches Copilot CLI's live activity row in any of

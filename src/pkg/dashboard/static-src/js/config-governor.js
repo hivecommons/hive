@@ -1735,7 +1735,7 @@
         // sub-row (approval labels + help) only while the toggle is on.
         const ld = repoLabelDriven[r] || {};
         const ldOn = !!ld.enabled;
-        const ldRow = '<label class="rt-check" title="Opt-in: on this repo Hive leaves triage labels alone; a trusted triager applying ' + esc(ldDefaultLabels.join(', ') || 'the approval label') + ' releases parked issues and counts as human sign-off (#11313)"><input type="checkbox" ' + (ldOn ? 'checked' : '') + ' ' + (ldLocked ? 'disabled' : '') + ' data-change-action="toggleRepoLabelDriven" data-arg0="' + esc(r) + '" data-arg-types="s,c"> Label-driven approvals (Prow-style)</label>';
+        const ldRow = `<label class="rt-check" title="Opt-in. On this repo, Hive leaves triage labels alone. A trusted triager applying ${esc(ldDefaultLabels.join(', ') || 'the approval label')} releases parked issues. That counts as human sign-off (#11313)"><input type="checkbox" ${ldOn ? 'checked' : ''} ${ldLocked ? 'disabled' : ''} data-change-action="toggleRepoLabelDriven" data-arg0="${esc(r)}" data-arg-types="s,c"> Label-driven approvals (Prow-style)</label>`;
         const ldSub = `<div class="config-list-item ld-sub" data-ld-repo="${esc(r)}">${ldRow}${ldOn ? `
             <div class="config-field"><label>Approval labels ${settingHelpMark('maintainer-commands', 'label-driven-repositories', 'Approval labels', 'Comma-separated labels whose trusted addition approves an issue on this repo. Empty inherits the all-repos default (' + esc(ldDefaultLabels.join(', ')) + ').')}</label><input type="text" ${ldLocked ? 'disabled' : ''} value="${esc((ld.approvalLabels || []).join(', '))}" placeholder="${esc(ldDefaultLabels.join(', '))}" data-change-action="setRepoLabelDrivenLabels" data-arg0="${esc(r)}" data-arg-types="s,v"></div>
             <p class="config-help">Opt-in: <code>${esc((ld.effectiveLabels || ldDefaultLabels).join('</code>, <code>'))}</code> applied by a trusted triager/org member releases parked issues and counts as human sign-off. <a href="${esc(dashboardDocsHref('maintainer-commands', 'label-driven-repositories'))}" target="_blank" rel="noopener noreferrer" data-docs-page="maintainer-commands" data-docs-anchor="label-driven-repositories" data-action="gh3" data-stop="1">How label-driven repositories work</a></p>` : ''}
@@ -1755,6 +1755,7 @@
         const rcAccountRows = rcAccounts.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-ux-tier="advanced" data-action="removeRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="${esc(String(u.id))}" data-arg-types="s,s">✕</button></div>`).join('');
         const rcSub = `<div class="config-list-item ld-sub" data-clanker-repo="${esc(r)}">
             <span hidden data-setting-keys="project.repo_policies[].clanker_requested_action project.repo_policies[].clanker_requested_approved_tiers[] project.repo_policies[].clanker_requested_approved_users[].id project.repo_policies[].clanker_requested_approved_users[].login project.repo_policies[].clanker_requested_close_message project.repo_policies[].clanker_requested_park_message"></span>
+            <div class="config-help">A clanker-requested PR is opened directly on GitHub by an author the hive has not approved. PRs sent through the ClankeR relay (contributor agents) are not affected. These overrides narrow, widen or switch off the Labels tab policy for this repo.</div>
             <div class="config-field"><label>Clanker-requested action ${yamlHint('repo_policies[].clanker_requested_action')}</label>
               <select data-ux-tier="advanced" data-change-action="setRepoClankerAction" data-arg0="${esc(r)}" data-arg-types="s,v">${rcActionOptions}</select>
               <div class="config-help">Effective: <code>${esc(rcEff.action || 'off')}</code>${rcHas && rcVal.action ? ' (override)' : ' (inherited)'}</div></div>
@@ -1804,30 +1805,30 @@
         ? '<div id="cfg-repo-default-warn" style="font-size:0.72rem;color:var(--amber);margin-top:var(--sp-3)">⚠ Set a default repo before saving — click a ☆ star to choose the repo where the advisory issue is maintained.</div>'
         : '';
       return `
-        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">GitHub repositories monitored by this hive${hostNote}. Click the star to set the default repo where the advisory issue is maintained.</p>
+        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">GitHub repositories monitored by this hive${hostNote}. Click the star to set the default repo. The advisory issue lives there; it carries the hive's regular digest of findings.</p>
         <div class="config-toggle" style="margin:var(--sp-0) var(--sp-0) var(--sp-5)">
           <div class="config-toggle-switch ${selfAuthDefault ? 'on' : ''} ${selfAuthEnvLocked ? 'disabled' : ''}" data-action="${selfAuthEnvLocked ? '' : 'toggleSelfAuthDefault'}" data-arg-types="t" title="${selfAuthEnvLocked ? 'HIVE_SELF_AUTHORIZATION_HOLD is set, so the process environment controls this value.' : 'All-repos default for the #5117 self-authorization hold.'}"></div>
           <span class="config-toggle-label">All repos: hold hive-authored PRs for human sign-off (#5117) <span style="color:var(--muted);font-weight:400">— repo rows can override or inherit this default</span></span>
         </div>
         <div class="config-toggle rt-toggle-lg">
-          <div class="config-toggle-switch ${rtHoldDefault ? 'on' : ''} ${rtHoldEnvLocked ? 'disabled' : ''}" data-action="${rtHoldEnvLocked ? '' : 'toggleReporterTrustHoldDefault'}" data-arg-types="t" title="${rtHoldEnvLocked ? 'HIVE_REPORTER_TRUST_HOLD is set; the environment controls this value.' : 'Hold, at every ACMM level, any PR whose rationale traces to an issue from a reporter this hive does not trust'}"></div>
-          <span class="config-toggle-label">All repos: hold PRs for untrusted reporters at every level (#9665) ${yamlHint('github.reporter_trust_hold')} <span class="rt-sub">— follows the Labels tab's reporter-trust switch${rtGateOn ? '' : ' (currently off)'} unless set here; a human removes the hold, Hive never does</span></span>
+          <div class="config-toggle-switch ${rtHoldDefault ? 'on' : ''} ${rtHoldEnvLocked ? 'disabled' : ''}" data-action="${rtHoldEnvLocked ? '' : 'toggleReporterTrustHoldDefault'}" data-arg-types="t" title="${rtHoldEnvLocked ? 'HIVE_REPORTER_TRUST_HOLD is set; the environment controls this value.' : 'Hold any PR, at every ACMM level, whose rationale traces to an issue from an untrusted reporter'}"></div>
+          <span class="config-toggle-label">All repos: hold PRs for untrusted reporters (#9665) ${yamlHint('github.reporter_trust_hold')} <span class="rt-sub">— follows the Labels tab's reporter-trust switch${rtGateOn ? '' : ' (currently off)'} unless set here. A human removes the hold, never Hive</span></span>
         </div>
         <div class="config-list">
           ${list || '<div class="fs-sm text-muted mb-3">No repos configured</div>'}
           <div class="config-list-add" style="align-items:stretch">
             <div style="display:flex;flex:1;min-width:0;align-items:stretch;border:1px solid var(--border);border-radius:var(--r);overflow:hidden">
               <span style="display:inline-flex;align-items:center;padding:var(--sp-0) var(--sp-4);background:color-mix(in srgb, ${prefixColor} 12%, var(--surface));color:${prefixColor};font-size:0.78rem;font-weight:600;white-space:nowrap;border-right:1px solid var(--border)" title="This hive's forge — every repo must live on ${esc(ghHost)}">${esc(ghHost)}/</span>
-              <input type="text" id="cfg-repo-input" style="flex:1;min-width:0;border:none;border-radius:0" placeholder="org/repo or GitHub URL" data-keydown-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" data-prevent="1" data-keys="Enter" title="GitHub repository in org/repo format (e.g. hivecommons/hive) or a full GitHub URL. It must live on this hive's forge, ${esc(ghHost)} — saving a repo from a different org migrates this hive to that org. It will be monitored for issues, PRs, and CI status.">
+              <input type="text" id="cfg-repo-input" style="flex:1;min-width:0;border:none;border-radius:0" placeholder="org/repo or GitHub URL" data-keydown-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" data-prevent="1" data-keys="Enter" title="GitHub repository in org/repo format (e.g. hivecommons/hive) or a full GitHub URL. It must live on this hive's forge (the Git host it watches), ${esc(ghHost)}. Saving a repo from a different org migrates this hive to that org. It will be monitored for issues, PRs, and CI status.">
             </div>
             <button class="hv-btn btn-primary" data-action="addListItem" data-arg0="repos" data-arg1="list" data-arg2="cfg-repo-input" title="Add this repository to the monitored list">+ Add</button>
           </div>
           <div id="cfg-repo-add-status" style="font-size:0.72rem;margin-top:var(--sp-3)"></div>
           ${defaultWarn}
         </div>
-        <div class="settings-subsection-title mt-4">Reference repos ${yamlHint('project.reference_repos[]')} ${settingHelpMark('settings', 'repos', 'Reference repos', 'Repositories outside this project that agents may clone and read but do not manage: no queue, no kicks, no work items. Read-only by default; a write opt-in allows opening issues and/or PRs there with a credential the hive verifies on save. Post on other projects as (project.remote_write_identity) picks whether those posts appear as the hive bot or as you. A repo is either monitored above or a reference repo, never both.')}</div>
+        <div class="settings-subsection-title mt-4">Reference repos ${yamlHint('project.reference_repos[]')} ${settingHelpMark('settings', 'repos', 'Reference repos', 'Repositories outside this project that agents may clone and read but never manage. There is no queue, no kick and no work items there. A kick is the work list an agent receives on its turn. Read-only by default. A write opt-in allows opening issues and/or PRs there. The hive verifies the credential on save. Post on other projects as (project.remote_write_identity) picks whether those posts appear as the hive bot or as you. A repo is either monitored above or a reference repo, never both.')}</div>
         <div id="cfg-reference-repos-host"><div class="fs-sm text-muted">Loading…</div></div>
-        <div class="settings-subsection-title mt-4">Parent auto-close ${yamlHint('repos.<key>.parent_autoclose')} ${settingHelpMark('settings', 'repos', 'Parent auto-close', 'Per repo: whether the hive closes a split-up parent issue once all of its children are closed. Close finished parents (default) skips parents labelled epic or hold; Also close epics and holds includes them; Never auto-close parents leaves every parent to a person. A parent a person reopened is never closed again, and issues marked as tracking issues are never auto-closed.')}</div>
+        <div class="settings-subsection-title mt-4">Parent auto-close ${yamlHint('repos.<key>.parent_autoclose')} ${settingHelpMark('settings', 'repos', 'Parent auto-close', 'Per repo: whether the hive closes a split-up parent issue once all of its children are closed. Close finished parents (default) skips parents labelled epic or hold. Also close epics and holds includes them. Never auto-close parents leaves every parent to a person. A parent a person reopened is never closed again, and issues marked as tracking issues are never auto-closed.')}</div>
         <div id="cfg-parent-autoclose-host"><div class="fs-sm text-muted">Loading…</div></div>
         ${anyLabelDriven ? `<div class="ld-defaults" id="cfg-label-driven-defaults">
           <div class="config-toggle">
@@ -1850,21 +1851,20 @@
           <div style="font-size:0.8rem;font-weight:600;margin-bottom:var(--sp-2)">Kick prompt list caps</div>
           <p class="fs-sm text-muted mb-5">
             These caps limit how many issues and pull requests are listed in an agent's kick
-            dialog. They exist to keep the prompt a manageable size for the agents that read
-            those lists — <strong>scanner</strong> above all, which receives both in full. The
-            lists are pasted into the prompt as-is, so without a cap the prompt grows with your
-            backlog: a hive with 302 open PRs produced a 69.5&nbsp;KiB kick against a budget of
-            about 25&nbsp;KiB, and because a kick is typed into a terminal, an oversized prompt
-            also takes minutes to deliver. Lower them if your backlog is large; raise them if
-            your hive is small and you want agents to see everything.
+            dialog. The lists are pasted into the prompt as-is. Without a cap, the prompt
+            grows with your backlog. The <strong>scanner</strong> agent receives both lists
+            in full. A hive with 302 open PRs once produced a 69.5&nbsp;KiB kick against a
+            budget of about 25&nbsp;KiB. A kick is typed into a terminal, so an oversized
+            prompt also takes minutes to deliver. Lower the caps if your backlog is large.
+            Raise them if your hive is small and you want agents to see everything.
           </p>
           <div class="config-field-row">
             <div class="config-field">
-              <label>Max issues per kick ${settingHelpMark('settings', 'repos', 'Max issues per kick', `How many issues at most are listed in a kick dialog. Issues are listed oldest first, so the cap keeps the oldest (most overdue) work and drops the newest — the agent is told how many were omitted. Range 1-${KICK_LIST_CAP_MAX}. Default ${KICK_LIST_CAP_ISSUE_DEFAULT}.`)}</label>
+              <label>Max issues per kick ${settingHelpMark('settings', 'repos', 'Max issues per kick', `How many issues at most are listed in a kick dialog. Issues are listed oldest first. The cap keeps the oldest, most overdue work and drops the newest. The agent is told how many were omitted. Range 1-${KICK_LIST_CAP_MAX}. Default ${KICK_LIST_CAP_ISSUE_DEFAULT}.`)}</label>
               <input type="number" min="1" max="${KICK_LIST_CAP_MAX}" value="${caps.issues}" data-change-action="gh79">
             </div>
             <div class="config-field">
-              <label>Max PRs per kick ${settingHelpMark('settings', 'repos', 'Max PRs per kick', `How many pull requests at most are listed in a kick dialog. PRs are listed in review-priority order (fixes before refactors and docs before tests, oldest first within each class), so the cap keeps the highest-priority PRs and drops the rest — the agent is told how many were omitted. Range 1-${KICK_LIST_CAP_MAX}. Default ${KICK_LIST_CAP_PR_DEFAULT}.`)}</label>
+              <label>Max PRs per kick ${settingHelpMark('settings', 'repos', 'Max PRs per kick', `How many pull requests at most are listed in a kick dialog. PRs are listed in review-priority order. Fixes come before refactors, and docs before tests. Oldest first within each class. The cap keeps the highest-priority PRs and drops the rest. The agent is told how many were omitted. Range 1-${KICK_LIST_CAP_MAX}. Default ${KICK_LIST_CAP_PR_DEFAULT}.`)}</label>
               <input type="number" min="1" max="${KICK_LIST_CAP_MAX}" value="${caps.prs}" data-change-action="gh80">
             </div>
           </div>
@@ -1888,9 +1888,9 @@
         : 'No patterns: every path in this repo is in scope.';
       return `<div class="config-list-item repo-ignore-paths" data-ignore-repo="${esc(repo)}">
             <div class="config-field">
-              <label>Ignore paths ${yamlHint('project.repo_policies[].ignore_paths[]')} ${settingHelpMark('settings', 'repos', 'Ignore paths', `Paths this hive treats as out of scope in this repo even though the repo is watched. One gitignore-style pattern per line: a bare name matches at any depth, a pattern with a slash is relative to the repo root, ** crosses directories, and a trailing slash names a directory. Lanes skip ignored paths when listing files and building context, do not file issues about them, and do not open a PR whose diff touches only them. .github/** and root metadata (README, LICENSE, SECURITY, CODEOWNERS, ...) are never ignored, and a pattern that would match the whole tree is refused. Leave empty and every path in the repo is in scope.`)}</label>
+              <label>Ignore paths ${yamlHint('project.repo_policies[].ignore_paths[]')} ${settingHelpMark('settings', 'repos', 'Ignore paths', `Paths this hive treats as out of scope in this repo even though the repo is watched. One gitignore-style pattern per line. A bare name matches at any depth. A pattern with a slash is relative to the repo root. ** crosses directories. A trailing slash names a directory. A lane is a named worker path, such as an agent or an auto-merge lane. Lanes skip ignored paths when listing files and building context. They do not file issues about them. They do not open a PR whose diff touches only them. The .github/** tree and root metadata (README, LICENSE, SECURITY, CODEOWNERS, ...) are never ignored. A pattern that would match the whole tree is refused. Leave empty and every path in the repo is in scope.`)}</label>
               <textarea rows="${Math.min(Math.max(list.length, 2), 8)}" spellcheck="false" ${locked ? 'disabled' : ''} placeholder="None - every path in this repo is in scope" data-change-action="setRepoIgnorePaths" data-arg0="${esc(repo)}" data-arg-types="s,v">${esc(list.join('\n'))}</textarea>
-              <p class="config-help">${esc(help)} Saving applies on the next kick or sweep, without a restart.</p>${fileHtml}
+              <p class="config-help">${esc(help)} Saving applies on the next kick or sweep (the hive's regular pass), without a restart.</p>${fileHtml}
             </div>
           </div>`;
     }
@@ -2029,8 +2029,8 @@
     function renderWriteIdentityPanel(host, meta, onDone) {
       const labels = { bot: 'Hive bot, falling back to me', bot_only: 'Hive bot only', owner: 'Me' };
       const titles = {
-        bot: 'Post as the hive\'s GitHub App where the project installed it; elsewhere as your connected account; read-only if you have not connected one.',
-        bot_only: 'Post only as the hive\'s GitHub App where the project installed it; read-only everywhere else, even with your account connected.',
+        bot: 'Post as the hive\'s GitHub App where the project installed it. Post as your connected account elsewhere. Read-only where you have not connected one.',
+        bot_only: 'Post only as the hive\'s GitHub App, and only where the project installed it. Read-only everywhere else, even with your account connected.',
         owner: 'Post as your connected GitHub account on every project.'
       };
       const panel = referenceRepoNode('div', 'config-list-item cfg-write-identity');
@@ -2070,7 +2070,7 @@
       panel.appendChild(status);
       host.appendChild(panel);
       host.appendChild(referenceRepoNode('p', 'config-help',
-        'The hive bot' + (meta.bot_login ? ' (' + meta.bot_login + ')' : '') + ' makes clear the work came from the hive you commissioned, not from you personally; it is used only on projects that installed the hive\'s GitHub App themselves, and the hive never asks anyone to install it.'));
+        'The hive bot' + (meta.bot_login ? ' (' + meta.bot_login + ')' : '') + ' makes clear the work came from the hive you commissioned, not from you personally. It is used only on projects that installed the hive\'s GitHub App themselves. The hive never asks anyone to install it.'));
     }
 
     /* referenceRepoCredentialChip is the per-entry credential state for a
@@ -2134,9 +2134,9 @@
       panel.appendChild(status);
       host.appendChild(panel);
       const help = referenceRepoNode('p', 'config-help',
-        'Where the choice above posts as you, issues and PRs the hive opens in repos it does not manage are written as your own GitHub account. ' +
-        'Connecting asks GitHub for the public_repo scope (public repositories only) through a one-time device flow; the token stays on this hive as an owner-only file and is never sent to the hub. ' +
-        'Disconnecting here removes it from the hive; to revoke it on GitHub too, remove the authorization under Settings → Applications on github.com.');
+        'Where the choice above posts as you, the hive uses your GitHub account. Issues and PRs it opens in repos it does not manage appear under your name. ' +
+        'Connecting asks GitHub for the public_repo scope (public repositories only) through a one-time device flow. The token stays on this hive as an owner-only file. It is never sent to the hub (the coordination service this hive reports to). ' +
+        'Disconnecting here removes it from the hive. To revoke it on GitHub too, remove the authorization under Settings → Applications on github.com.');
       host.appendChild(help);
 
       function connectButton() {
@@ -2206,9 +2206,9 @@
       renderWriteIdentityPanel(host, meta, () => loadReferenceRepos());
       renderOwnerIdentityPanel(host, identity, () => loadReferenceRepos());
       host.appendChild(referenceRepoNode('p', 'config-help',
-        'Read-only by default: agents clone and read these repos and are never told they are out of scope, but every write is refused. ' +
-        'Tick issues and/or prs to let agents open issues or PRs there as the identity chosen above (as you, PRs go through your fork). ' +
-        'A write_token_file is a path on the hive host and can only be set in the config file by the operator; one that is set is shown here and kept. ' +
+        'Read-only by default: agents clone and read these repos and are never told they are out of scope. Every write is refused. ' +
+        'Tick issues and/or prs to let agents open issues or PRs there. They post as the identity chosen above. When posting as you, PRs go through your fork. ' +
+        'A write_token_file is a path on the hive host. Only the operator can set it, in the config file. One that is set is shown here and kept. ' +
         'Saving checks the credential and applies the change without a restart.'));
       const list = referenceRepoNode('div', 'config-list');
       host.appendChild(list);
@@ -2830,6 +2830,13 @@
       ['issue_released', 'Issue released']
     ];
 
+    // notifications.flow_summary (hivecommons/hive#28750).
+    const FLOW_SUMMARY_MODES = [
+      ['off', 'Off'],
+      ['every_hour', 'Every hour'],
+      ['under_target', 'Only an hour under the merge target']
+    ];
+
     function selectedNotificationEvents() {
       return Array.from(document.querySelectorAll('.notification-event-checkbox:checked')).map(el => el.value);
     }
@@ -2867,6 +2874,10 @@
         <div class="config-field">
           <label>Hive notification events ${yamlHint('notifications.events[]')} ${settingHelpMark('notifications', 'configuration', 'Hive notification events', `Select which hive transitions are fanned out through the notify hooks to Discord, Slack, and ntfy.`)}</label>
           <div class="config-grid notification-event-checkboxes">${eventBoxes}</div>
+        </div>
+        <div class="config-field">
+          <label>Hourly flow summary ${yamlHint('notifications.flow_summary')} ${settingHelpMark('notifications', 'configuration', 'Hourly flow summary', `Sends the Flow panel's hourly summary (merges against the target, open work, the limiting stage) through the channels above. Off by default. The summary is always kept under Details on the Flow panel.`)}</label>
+          <select data-ux-tier="intermediate" data-change-action="markDirty" data-arg0="notifications" data-arg1="flowSummary" data-arg-types="s,s,v">${FLOW_SUMMARY_MODES.map(([value, label]) => `<option value="${value}" ${(n.flowSummary || 'off') === value ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>
         </div>
         ${renderGovNotificationsDiscordBot(n)}
         ${renderGovNotificationsGithubActivity(n)}

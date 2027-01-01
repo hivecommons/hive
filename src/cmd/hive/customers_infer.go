@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,7 +14,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/customers"
 	"github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
@@ -154,19 +152,11 @@ func customersInferenceModel(ctx context.Context, cfg *config.Config, dataDir st
 		MaxTokens:   customersInferenceDailyTokens,
 		MaxInFlight: 1,
 	}
-	switch llm.Backend {
-	case config.MeetingsLLMModeOpenAI:
-		client, err := meetllm.HTTPClient(llm.CABundle)
-		if err != nil {
-			return nil, false
-		}
-		mc.Endpoint, mc.Model, mc.APIKey = llm.Endpoint, llm.Model, llm.APIKey
-		return betty.MeetLLM{Client: client, Config: mc}, true
-	case config.MeetingsLLMModeAnthropic:
-		mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, llm.Model, llm.AnthropicKey
-		return betty.MeetLLM{Client: &http.Client{}, Config: mc}, true
+	model, ok := meetingsAPIModel(llm, mc)
+	if !ok {
+		return nil, false
 	}
-	return nil, false
+	return model, true
 }
 
 // pruneCustomersUsage removes usage ledgers older than the keep window.
@@ -184,6 +174,11 @@ func pruneCustomersUsage(dir string, now time.Time) {
 	}
 }
 
+// customersInferenceModelFor is the model route a pass opens. It is a seam so
+// a test can see whether a pass reached the model at all: customersDataDir is
+// the live volume, so the route leaves no trace a test may look for.
+var customersInferenceModelFor = customersInferenceModel
+
 // runCustomersInference is one inference pass, when inference is on.
 func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
 	c := b.customers.Load()
@@ -191,7 +186,7 @@ func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	now := time.Now()
-	model, ok := customersInferenceModel(ctx, cfg, customersDataDir, now, b.logger)
+	model, ok := customersInferenceModelFor(ctx, cfg, customersDataDir, now, b.logger)
 	if !ok {
 		return
 	}

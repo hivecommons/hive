@@ -42,6 +42,28 @@ func TestNewForge(t *testing.T) {
 	}
 }
 
+func TestKindChangeRequestNoun(t *testing.T) {
+	tests := []struct {
+		name string
+		kind Kind
+		want string
+	}{
+		{"github", KindGitHub, "pull request"},
+		{"gitea", KindGitea, "pull request"},
+		{"forgejo", KindForgejo, "pull request"},
+		{"gitlab", KindGitLab, "merge request"},
+		{"unknown falls back to the neutral noun", Kind("bitbucket"), NeutralChangeRequestNoun},
+		{"empty falls back to the neutral noun", Kind(""), NeutralChangeRequestNoun},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.kind.ChangeRequestNoun(); got != tt.want {
+				t.Errorf("ChangeRequestNoun() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSplitRepo(t *testing.T) {
 	tests := []struct {
 		repo, defOwner, wantOwner, wantName string

@@ -3,8 +3,10 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -287,6 +289,24 @@ func simpleTurnsSpent(rec stagelabels.Record, head string) bool {
 	return rq.PushChecked && rq.Count >= config.SimpleWorkflowMaxUnmovedTurns && (head == "" || strings.EqualFold(rq.Head, head))
 }
 
+// laneClaimBooksSimpleTurn reports whether a granted REST lane hand-out books
+// the simple-lane turn (and its fix attempt) for repo#number. The simple
+// workflow always books. Detailed mode books only a rework hand-out of a pull
+// request without a stage record - the hive's own stale draft on the rework
+// lane - so a REST claim restarts its idle clock and counts toward the round
+// cap, exactly like the relay hand-out does (hivecommons/hive#29304).
+func (s *Server) laneClaimBooksSimpleTurn(repo string, number int, reworkRotated bool) bool {
+	if s.simpleWorkflow() {
+		return true
+	}
+	if !reworkRotated || s.laneItemIsActionableIssue(repo, number) {
+		return false
+	}
+	// A draft has no stage record to count its turns on.
+	_, hasRec := s.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	return !hasRec
+}
+
 // simpleLaneClaimed books the turn a REST lane claim starts.
 func (s *Server) simpleLaneClaimed(ctx context.Context, repo string, number int, now time.Time) {
 	if s.contributeHub == nil {
@@ -317,6 +337,210 @@ func (h *ContributeWSHub) simpleBookIssueTurn(itemKey string, now time.Time) tim
 		return time.Time{}
 	}
 	return now
+}
+
+// simpleDecidedAtKey is when the state workers report on last changed, for a
+// stage-record or work-item key: a person's decision, the merge of a pull
+// request that did part of the issue, or an agent's finished change whose pull
+// request has to wait for an open one (hivecommons/forager#441). What workers
+// reported before it no longer counts, so each partial merge puts the rest on
+// offer once.
+func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
+	ref, ok := worksource.ParseKey(key)
+	if !ok || !ref.IsGitHubIssue() {
+		return time.Time{}
+	}
+	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
+	if merged := h.partialMergedAt(ref); merged.After(at) {
+		at = merged
+	}
+	if finished := h.claimsLedger().LastPRBlocked(ref.Repo, ref.Number); finished.After(at) {
+		at = finished
+	}
+	return at
+}
+
+// simpleCountSinceDecision is rq without the turns a person's decision ended.
+func (h *ContributeWSHub) simpleCountSinceDecision(key string, rq stagelabels.ReworkRequeue) stagelabels.ReworkRequeue {
+	if rq.Count > 0 && rq.At.Before(h.simpleDecidedAtKey(key)) {
+		return stagelabels.ReworkRequeue{}
+	}
+	return rq
+}
+
+// simpleDropDecidedTurns forgets an issue's streak and verdict when a person
+// decided after them, so only later turns count (hivecommons/quorum#205 was
+// sent back and parked again on a verdict the owner had just answered).
+func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
+	if !h.simpleWorkflow() {
+		return
+	}
+	decided := h.simpleDecidedAtKey(itemKey)
+	if decided.IsZero() {
+		return
+	}
+	h.completedMu.Lock()
+	streak, hasStreak := h.noPRStreaks[itemKey]
+	if hasStreak = hasStreak && streak.LastAt.Before(decided); hasStreak {
+		delete(h.noPRStreaks, itemKey)
+	}
+	verdict, hasVerdict := h.noWorkVerdicts[itemKey]
+	if hasVerdict = hasVerdict && verdict.RecordedAt.Before(decided); hasVerdict {
+		delete(h.noWorkVerdicts, itemKey)
+	}
+	h.completedMu.Unlock()
+	if hasStreak {
+		h.saveNoPRStreaks()
+	}
+	if hasVerdict {
+		h.saveNoWorkVerdicts()
+	}
+}
+
+// simpleBookVanishedTurn counts a turn whose worker went away with the claim
+// and left nothing. Only the turn that still held the claim counts, so one
+// vanished worker is one turn. Without it hivecommons/forager#335 was taken
+// and dropped for hours and nothing said so. A disconnect or lease-expiry
+// release no longer reaches here (hivecommons/hive#28632): a worker that went
+// away never reported it could not finish, so its claim release puts the
+// issue back on offer without spending a turn, and only this path — an agent
+// that held its claim past the no-evidence window with no sign of work —
+// still books one.
+func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) time.Time {
+	if h.simpleWorkflow() {
+		return h.simpleBookIssueTurn(itemKey, now)
+	}
+	return time.Time{}
+}
+
+// simpleTurnLedger remembers who had the last turns on an issue and why the last
+// one failed (hivecommons/hive#29157). It decides no count and starts no wait:
+// the turns are counted by the stage record, and a worker is passed over only
+// while another one is free (simplePassedOver). In memory only; after a restart
+// the owner's question does not claim how many workers there were.
+type simpleTurnLedger struct {
+	mu    sync.Mutex
+	turns map[string][]simpleTurn
+	// unserved is when each worker last asked for work and got none.
+	unserved map[string]time.Time
+}
+
+type simpleTurn struct {
+	worker, why string
+	at          time.Time
+}
+
+// note records a turn worker ended on itemKey without a pull request.
+func (l *simpleTurnLedger) note(itemKey, worker string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.turns == nil {
+		l.turns = map[string][]simpleTurn{}
+	}
+	for key, turns := range l.turns {
+		if at.Sub(turns[len(turns)-1].at) >= noPRStreakResetAfter {
+			delete(l.turns, key)
+		}
+	}
+	turns := append(l.turns[itemKey], simpleTurn{worker: worker, at: at})
+	l.turns[itemKey] = turns[max(0, len(turns)-config.SimpleWorkflowMaxIssueTurns):]
+}
+
+// sayWhy keeps the reason of the turn just noted.
+func (l *simpleTurnLedger) sayWhy(itemKey, why string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if turns := l.turns[itemKey]; len(turns) > 0 {
+		turns[len(turns)-1].why = why
+	}
+}
+
+// since is the turns on itemKey that ended after the owner's last decision.
+func (l *simpleTurnLedger) since(itemKey string, decided time.Time) []simpleTurn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(l.turns[itemKey]), func(t simpleTurn) bool { return t.at.Before(decided) })
+}
+
+// failureText is a failed run's reason, safe to show: tokens removed, bounded,
+// one line, no mention.
+func failureText(reason string) string { return workerFindingText(redactTokens(reason)) }
+
+// bookFailedTurn is bookReclaimCooldown for a run that failed: in the simple
+// workflow the owner's question, and the comment that asks it, carry its reason.
+func (h *ContributeWSHub) bookFailedTurn(identity, itemKey, reason string) {
+	h.bookReclaimCooldown(identity, itemKey)
+	if h.simpleWorkflow() {
+		h.simpleTurns.sayWhy(itemKey, failureText(reason))
+	}
+}
+
+// bookRefusedHandout keeps identity off an item the hive refused to give it (a
+// person holds it, or its draft is on a branch this relay cannot push to). No
+// worker had it, so in the simple workflow it is no turn (hivecommons/hive#29157):
+// the refusal is read again on the next hand-out.
+func (h *ContributeWSHub) bookRefusedHandout(identity, itemKey string) {
+	if !h.simpleWorkflow() {
+		h.bookReclaimCooldown(identity, itemKey)
+	}
+}
+
+// simpleAnswered records, for simplePassedOver, that c asked for work and was
+// given none.
+func (h *ContributeWSHub) simpleAnswered(c *ContributorConnection, answer *WSMessage) *WSMessage {
+	if c == nil || !h.simpleWorkflow() || answer == nil || answer.Type != "task_unavailable" {
+		return answer
+	}
+	h.simpleTurns.mu.Lock()
+	defer h.simpleTurns.mu.Unlock()
+	if h.simpleTurns.unserved == nil {
+		h.simpleTurns.unserved = map[string]time.Time{}
+	}
+	h.simpleTurns.unserved[identityOf(c)] = time.Now()
+	return answer
+}
+
+// simplePassedOver reports that c had a turn on the issue and did not finish it
+// while another worker is free to take it. Free is: connected, idle, asking for
+// work, no turn on this issue, and not asked since the turn ended. The next
+// time that worker asks it is given the issue, or it cannot take it and is no
+// longer in the way. With nobody free, c gets the issue at once.
+func (h *ContributeWSHub) simplePassedOver(c *ContributorConnection, itemKey string, now time.Time) bool {
+	if c == nil || !h.simpleWorkflow() {
+		return false
+	}
+	had := map[string]time.Time{}
+	var last time.Time
+	for _, t := range h.simpleTurns.since(itemKey, time.Time{}) {
+		had[t.worker], last = t.at, t.at
+	}
+	if _, mine := had[identityOf(c)]; !mine {
+		return false
+	}
+	h.simpleTurns.mu.Lock()
+	asked := maps.Clone(h.simpleTurns.unserved)
+	h.simpleTurns.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	window := h.presenceWindow()
+	for _, other := range h.connections {
+		if other == c {
+			continue
+		}
+		who := identityOf(other)
+		at, asks := asked[who]
+		if _, tried := had[who]; tried || !asks || !at.Before(last) || now.Sub(at) > window {
+			continue
+		}
+		other.mu.Lock()
+		free := other.currentTask == nil && len(other.fixTasks) == 0 && !other.quotaHeld && !other.loginHeld && !other.busyElsewhere &&
+			!other.lastPong.IsZero() && now.Sub(other.lastPong) <= window
+		other.mu.Unlock()
+		if free {
+			return true
+		}
+	}
+	return false
 }
 
 // simpleTurnIsOnAnIssue reports whether repo#number is an issue workers take:

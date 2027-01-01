@@ -888,7 +888,7 @@ the grant check above still applies.
 | `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged (each PR is offered at the freshest head the hive knows: a push the stage engine booked after the enumeration snapshot re-heads the row, so a verdict for the older head no longer settles it and the old head's CI facts no longer withhold it, [#25983](https://github.com/hivecommons/hive/issues/25983)): a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. A head whose configured perspectives all have a verdict on file is withheld as `review_settled` before the aggregate is collected, because the verdict route would refuse every one of them as a duplicate; the claim a worker makes right before its turn applies the same rule ([#28079](https://github.com/hivecommons/hive/issues/28079)). The lane also applies the webhook re-reads made since the last evaluation cycle, so a pull request that was opened, pushed to or marked ready is offered without waiting for the next full listing. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`, unless the stage's only reason is `hive-signoff-attribution` (alone or as `adoption-stalled:hive-signoff-attribution`), which holds the merge and not the review ([#27633](https://github.com/hivecommons/hive/issues/27633)); a head with a failed gating check is withheld with `review_red_ci` (`native-queue-policy` does not count while `needs-human` is on, because that label alone keeps it red, [#26629](https://github.com/hivecommons/hive/issues/26629), and `Sign-off survives the squash` never counts); and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose required checks are still running is withheld with `review_checks_running` until they finish, unless `review.spare_ci_pending` allows it ([#27819](https://github.com/hivecommons/hive/issues/27819)). The wait ends after `review.checks_max_wait`, and checks that need somebody's approval to start (GitHub's held workflow runs, Prow's `needs-ok-to-test`) do not count: see [review-swarm.md](review-swarm.md#spare-slots-on-ci-pending-heads-reviewspare_ci_pending). A PR the stage engine has not staged yet is offered. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords`; PLUS the board's stage-070 fixing PRs (review changes-requested, conflicts/needs-rebase, red checks) and, scanner only, claimed-stage issues whose claim lapsed (`source: stale_claim`), both read from the board's own rows and classified by the one admission ladder |
 | `quality` | issue lane | actionable issues in the quality lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
-| `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
+| `ci-maintainer` | CI queue | open pull requests (the hive's own held ones included; a held PR a person opened and forward-merge sync branches are left off) whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
 | `architect` | issue lane | actionable issues in the architect lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `outreach` | issue lane | actionable issues in the outreach lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `guide` | issue lane | actionable issues in the documentation lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
@@ -927,6 +927,7 @@ the rest. The hive has one definition of such a **priority item**
 | `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
 | `end_user` | The issue was opened by a person the Customers store tags `end-user`. An issue carries it, and so does a pull request that closes such an issue (see the paragraph below the table). |
 | `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+| `unblocks` | An open item is blocked and waits for this one ([#29179](https://github.com/hivecommons/hive/issues/29179)), whatever repository of the hive it is in. A blocked item that is on hold marks nothing. |
 
 A pull request also takes the reasons of the open issues it closes
 ([#26447](https://github.com/hivecommons/hive/issues/26447)). A
@@ -937,7 +938,7 @@ keeps its name, so a pull request that closes an end-user's issue carries
 `end_user`. The hive works this out on every stage-tracker build, so a mark an
 issue gains or loses reaches its pull request with the next build. There is no
 separate switch: it follows `hub.priority_items` and the switch of each
-signal.
+signal. `unblocks` has no switch of its own either.
 
 One more reason, `offer_past_limit` (`PriorityReasonOfferPastLimit` in the same
 file), is internal to the lanes and does not follow `hub.priority_items`: an
@@ -1604,6 +1605,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
+| `HIVE_REVIEW_MODEL` | `ANTHROPIC_MODEL`, when certain | model name recorded with each review and shown in the public comment, for example `claude-sonnet-5.5`; it does not choose the model. Set it to `unknown` to keep the name private. Unset, the default `claude` launch uses `ANTHROPIC_MODEL` when that is a full model id (not an alias such as `opus`) and sub-agents are not set to another model; a custom agent command or another binary records unknown, so set it there ([#29378](https://github.com/hivecommons/hive/issues/29378)) |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` | `10` | first wait after a hub claim that could not be confirmed; doubles per consecutive failure |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC` | `120` | longest claim retry wait before jitter |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` | `10` | random 0..N seconds added to every claim retry wait |
@@ -2185,10 +2187,13 @@ a scanner: the lane admitted this hive's owners' PRs at
 works one PR at a time. With `contribute.hive_authored_rework` on (the
 default) the lane also lists a hive-authored PR at `stage/070-fixing` or
 `stage/072-returned-to-contributor` as a `rework_author_owned` row with
-`hive_authored: true`, so both hand-out paths carry it: a lane worker claims it
-on the REST endpoint and an idle relay is handed it as a `fix-pr` task. Who
-opened the PR does not decide who may rework it. Any contributor's scanner
-that holds the role (and the grant, for a Clanker) may take it; neither
+`hive_authored: true`, and, in detailed mode, the hive's own draft that
+nothing has moved for `hub.pr_wait_own_draft_idle` as one with
+`finish_draft: true` (it carries no stage of its own; the simple workflow's
+lane offers the same draft), so both hand-out paths carry it: a lane worker
+claims it on the REST endpoint and an idle relay is handed it as a `fix-pr`
+task. Who opened the PR does not decide who may rework it. Any contributor's
+scanner that holds the role (and the grant, for a Clanker) may take it; neither
 `contribute.rework_takeover` nor the author's first refusal applies to a
 hive-authored row, since there is no author relay to keep it for.
 
@@ -2203,17 +2208,25 @@ hive-authored row, since there is no author relay to keep it for.
   reason recorded on a commit the PR has since replaced is not offered: the
   author pushed past it, so it waits on the reviewer to look again, not on a
   worker ([#26470](https://github.com/hivecommons/hive/issues/26470)). A row
-  with none of these is not rework.
+  with none of these is not rework, with one exception: the hive's own draft,
+  once nothing has moved it for `hub.pr_wait_own_draft_idle`, is offered with
+  the finish-draft job in its title — finish it and mark it ready, or close it
+  naming the merged pull request that already did its work
+  ([#29304](https://github.com/hivecommons/hive/issues/29304)). It needs no
+  defect, only the idle wait.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
-  `blocked`, a draft).
+  `blocked`). Every other draft — a person's, an owner's or a contributor's —
+  stays with its author or the takeover clock; only the hive's own is offered.
 - **A pushed head follows its CI.** The row's `push` stays `pushed` until the
   head changes, so it does not mean checks are running. While they run the row
   is withheld as in CI. Once they have all finished (Prow's `tide` status is a
   merge gate, not a check) the row is offered when the pushed head is red, has
   changes requested on it, or was returned to rework after the push; otherwise
   it is withheld as waiting for the hive's review
-  ([#26558](https://github.com/hivecommons/hive/issues/26558)).
+  ([#26558](https://github.com/hivecommons/hive/issues/26558)) — except the
+  hive's own draft, which nobody reviews: its green head is not withheld for
+  review but offered through the finish-draft exception above.
 - **What is withheld, by name.** A row something else has in hand stays in the
   lane's `withheld` list as `in_flight` with the reason in `detail`: checks
   still running on the head, an operator hold, a rebase attempt a delivered
@@ -2243,7 +2256,7 @@ hive-authored row, since there is no author relay to keep it for.
   later listings move the row to `withheld` instead of offering it again. A
   relay that cannot push counts the row under `rework_cannot_push`.
 - **Order.** The operator's pin, then [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
-  a high-priority label), then age, with pull requests outside merge trains
+  a high-priority label, an item a blocked item waits for), then age, with pull requests outside merge trains
   offered before train members (see the Merge trains bullet below). Inside
   one priority class, rework whose only problem is its base (a conflict or
   `needs-rebase`, no red check, no changes requested; `base_only: true` on
@@ -2672,6 +2685,7 @@ are never retried.
 | `HIVE_REVIEW_VERDICT_RETRY_BASE_S` | `5` | first backoff wait; doubles per attempt |
 | `HIVE_REVIEW_VERDICT_RETRY_CAP_S` | `60` | longest single backoff wait |
 | `HIVE_REVIEW_VERDICT_RETRY_BUDGET_S` | `540` | most seconds one call spends waiting, backoff and `Retry-After` together; a wait that would pass it ends the call at once |
+| `HIVE_REVIEW_MODEL` | unset | the model that wrote the review; set as `review_model` on every report in the call, over a name the report already carries. The reviewer farm and a lane worker lent for reviews set it per turn |
 | `HIVE_REVIEW_DELIVERY_LOG` | unset | file the client appends one JSON line to per delivery outcome (`delivered`, `duplicate`, `red_ci`, `stale_head`, `stale_holder`, `malformed`, `rate_limited`, `unreachable`, `refused`); the reviewer farm sets it per turn |
 
 The defaults wait 315 seconds across nine attempts, which covers a hive
@@ -3019,10 +3033,14 @@ or a PR the hive's own fix dispatcher holds a pending fix on. An item the hive
 has queued but not yet kicked its own fix for is offered with
 `fixer_queue_position` / `fixer_queue_ahead`; a hold-gated PR is offered with
 `held: true`, since its red can be repaired but its hold must not be lifted.
-Held PRs are offered on purpose and mirror what the hive's own fixer sees:
-the hold (a reporter-trust gate, a dashboard pause) is a person's decision
+The hive's own held PRs are offered on purpose and mirror what the hive's own
+fixer sees: the hold (a reporter-trust gate, a dashboard pause) is a decision
 about merging, not about repairing the red, and the worker must leave it in
-place.
+place. A held PR a person opened (not adopted in place at stage 074) is left to
+its author and is not listed, and neither is a forward-merge sync branch
+(`sync/v5-to-v6`, a namespaced variant, `topup/…`): a maintainer and the sync
+workflow carry it, and a repair push would sign off other people's commits
+([#29094](https://github.com/hivecommons/hive/issues/29094)).
 
 **The turn's contract.** One turn works one claimed pull request: check out
 its head (`gh pr checkout <number>`), diagnose the failing checks, and push

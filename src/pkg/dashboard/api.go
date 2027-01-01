@@ -256,9 +256,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/config/governor/cadence-scope", s.handleGovernorCadenceScopeGet)
 	s.mux.HandleFunc("PUT /api/config/governor/cadence-scope", s.handleGovernorCadenceScope)
 	s.mux.HandleFunc("POST /api/config/governor/cadence-templates", s.handleGovernorCadenceTemplates)
-	// Deterministic auto-balancer and Drain mode (hivecommons/hive#22459).
-	s.mux.HandleFunc("GET /api/flow-balance", s.handleFlowBalanceGet)
-	s.mux.HandleFunc("POST /api/flow-balance/apply", s.handleFlowBalanceApply)
+	// Deterministic auto-balancer and Drain mode (hivecommons/hive#22459),
+	// with the Flow panel's apply and undo (hivecommons/hive#28692).
+	s.registerFlowBalanceRoutes()
 	s.mux.HandleFunc("GET /api/producers/hold", s.handleProducerHoldGet)
 	s.mux.HandleFunc("POST /api/producers/hold", s.handleProducerHold)
 	s.mux.HandleFunc("GET /api/config/governor/threshold-scaling", s.handleGovernorThresholdScalingGet)
@@ -735,31 +735,26 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerSessionTaintRoutes()
 	// Scanner config is a top-level Config field (Config.Scanner); its Settings
 	// control sits beside the reviewer autoscale control on the Features tab.
-	// Registered last so the api-reference citations below this block stay put.
 	// See api_config_scanner.go (hivecommons/hive#21296).
 	s.mux.HandleFunc("GET /api/config/scanner", s.handleScannerConfigGet)
 	s.mux.HandleFunc("GET /api/config/model-preference", s.handleModelPreferenceGet)
 	s.mux.HandleFunc("PUT /api/config/scanner", s.handleScannerConfigPut)
 	// Restart the hive on its current image through the host bridge (#21686,
-	// deployment_restart.go). Registered last for the same reason.
+	// deployment_restart.go).
 	s.registerHiveRestartRoutes()
 	// Timed governor boost: start, stop and read (#21675,
-	// api_governor_boost.go). Registered last for the same reason.
+	// api_governor_boost.go).
 	s.registerGovernorBoostRoutes()
 	// Per-repo path ignore list (#21574, api_repo_ignore_paths.go).
-	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("POST /api/repos/ignore-paths", s.handleRepoIgnorePaths)
-	// CI cost per repo (#22642, api_ci_cost.go). Registered last for the
-	// same reason.
+	// CI cost per repo (#22642, api_ci_cost.go).
 	s.mux.HandleFunc("GET /api/ci-cost", s.handleCICost)
 	s.mux.HandleFunc("GET /api/buzzsaw/panel", s.handleBuzzsawPanel)
 	// Settings → Skills: the server-side /data/skills registry browser and
 	// editor, because a hosted user has no PVC access to the directory
-	// (#22797, api_config_skills.go). Registered last so the api-reference
-	// citations stay put.
+	// (#22797, api_config_skills.go).
 	s.registerSkillsRoutes()
 	// Widget surface (RFC #22969 S-51) and the PWA manifest (S-19).
-	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
 	// Each shipped widget's own source, for its in-place self-update. Read-only
 	// and widget-token admitted like the panels below; the name is a closed
@@ -782,8 +777,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// ignores it like the other page routes.
 	s.mux.HandleFunc("GET /manifest.webmanifest", s.handleManifestWebmanifest)
 	// Linux widget keys (#23679): owner-only list and revoke of the named,
-	// per-widget keys the Linux widget export creates. Registered last so the
-	// api-reference citations stay put.
+	// per-widget keys the Linux widget export creates.
 	s.mux.HandleFunc("GET /api/widget/keys", s.handleWidgetKeysList)
 	s.mux.HandleFunc("DELETE /api/widget/keys/{id}", s.handleWidgetKeyRevoke)
 	// Security advisory counts for the account menu (#24076): counts by
@@ -796,27 +790,24 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// records one perspective verdict for one PR head, through the same
 	// recording path and counter a resident verdict uses. Under
 	// /api/contribute so the middleware admits the bearer-token caller; the
-	// handler authenticates and fails closed. Registered last so the
-	// api-reference citations stay put.
+	// handler authenticates and fails closed.
 	s.mux.HandleFunc("POST /api/contribute/review-verdict", s.workerRoute(s.handleContributeReviewVerdict))
 	// Budget pace and the pace offload recommendation (#24945,
-	// api_governor_budget_pace.go). Registered last so the api-reference
-	// citations stay put.
+	// api_governor_budget_pace.go).
 	s.registerGovernorBudgetPaceRoutes()
 	// Single-PR read for an off-pod Clanker reviewer: the PR's metadata,
 	// changed files with their patch hunks and the head's check summary,
 	// served through the hive's own App credential so a review turn does not
 	// spend the shared GitHub budget on `gh pr view`, `gh pr diff` and
 	// `gh pr checks` (api_contribute_pr_read.go). Same Clanker reviewer gate
-	// as the review queue, plus the repo-scoped reviewer grant. Registered at
-	// the tail so the api-reference citations stay put.
+	// as the review queue, plus the repo-scoped reviewer grant.
 	s.mux.HandleFunc("GET /api/contribute/pr-read", s.handleContributePRRead)
 	// External worker presence: a Clanker running any
 	// agent role WITHOUT a relay socket announces its instance and active
 	// items so "All agents" can list it. Same server-resolved identity and
 	// localClankerGate as role-work; DISPLAY ONLY, never a relay or a claim.
 	// GET is the read-only view of live workers and granted roles with no
-	// runner. Registered last so the api-reference citations stay put.
+	// runner.
 	s.mux.HandleFunc("POST /api/contribute/worker-presence", s.workerRoute(s.handleExternalWorkerPresence))
 	s.mux.HandleFunc("GET /api/contribute/worker-presence", s.workerRoute(s.handleExternalWorkerPresenceList))
 	// The All agents inspector's owner actions on a not-authorized Clanker
@@ -829,14 +820,12 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// perspectives one at a time: it names the protocol options the route
 	// honours (post_comment) and reads nothing, so a client facing an older
 	// hive falls back to its single combined submission instead of learning
-	// the gap by posting one comment per perspective. Registered last so the
-	// api-reference citations stay put.
+	// the gap by posting one comment per perspective.
 	s.mux.HandleFunc("GET /api/contribute/review-verdict", s.handleContributeReviewVerdictCapabilities)
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
-	// Prepares a feedback report and stores nothing. Kept at the end so the
-	// api.go line numbers cited in src/docs/api-reference do not shift.
+	// Prepares a feedback report and stores nothing.
 	s.mux.HandleFunc("POST /api/feedback/prepare", s.handleFeedbackPrepare)
 	s.registerWorkFlowRoutes()
 	// Flow worker health (hivecommons/hive#28746): one line for the Flow
@@ -845,17 +834,16 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// wanted/ready/eviction report. The GET is display-only; the POST under
 	// /api/contribute is the autoscaler's report, authenticated and gated
 	// per role like a worker presence heartbeat, plus the hive owner.
-	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
 	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
 	// The widget export's POST spelling (#28844): minting a widget token
 	// rotates the hive's single token, so the account-menu export dialog
 	// sends a POST, not a read. The GET route above stays registered for
-	// API clients. Registered last so the api-reference citations stay put.
+	// API clients.
 	s.mux.HandleFunc("POST /api/widget/export", s.handleWidgetExport)
-	// How producers are spread over the repositories (#28991). Registered last so the api-reference citations stay put.
+	// How producers are spread over the repositories (hivecommons/hive#28991).
 	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
-	// Hive News (#28901). Registered last so the api-reference citations stay put.
+	// Hive News (#28901).
 	registerHiveNewsRoutes(s)
 	s.mux.HandleFunc("PUT /api/config/governor/producer-repo-weighting", s.handleProducerRepoWeightingPut)
 	registerStandingRulesRoutes(s)

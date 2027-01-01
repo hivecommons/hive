@@ -540,7 +540,7 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		// missing check, not the decision that has been made. The release
 		// the sweep records is never reached while the merge classifier
 		// skips the PR at required-check-missing first (hivecommons/hive#23468).
-		if o, ok := e.reviewAnsweredMissingCheckOwnership(pr, holds, h.Since); ok {
+		if o, ok := e.reviewAnsweredOwnership(pr, holds, h.Since); ok {
 			return o, true
 		}
 		// The second-approver wait is the owner's own answer on their own

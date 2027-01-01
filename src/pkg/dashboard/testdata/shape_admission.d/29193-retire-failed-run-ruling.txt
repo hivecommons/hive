@@ -1,0 +1,4 @@
+root-files -1
+ownership_merge_gate_failed_run.go is gone (hivecommons/hive#29193): the one
+rule's reason table (pkg/askpolicy/reasons.go) says a failed run at the merge
+gate waits on a person, and the Overview card reads that answer.

@@ -11,11 +11,14 @@ every tool call and writes to GitHub only when the decision allows it. The claim
 queue (`src/pkg/contributorqueue`) takes its tier, cap and label rules from the
 same package, so what `list_tasks` offers is what `claim_task` accepts.
 
-Three parts of this page are policy the endpoint does not feed yet: no agent
+Two parts of this page are policy the endpoint does not feed yet: no agent
 record is stored, so every enrolled agent is a `newcomer` and
-[promotion](#promotion-and-demotion-rules) does not happen; the
-[kill switch](#kill-switch) has no operator control and is not persisted; and
-no tool files issues, so the filing cap has nothing to count.
+[promotion](#promotion-and-demotion-rules) does not happen; and no tool files
+issues, so the filing cap has nothing to count. The
+[kill switch](#kill-switch) is operator-controlled and persisted: owners throw
+and lift switches through the
+[stopping an agent](contributor-mcp.md#stopping-an-agent) routes, and the
+standing set survives a restart.
 
 GitHub remains the source of truth. The policy performs no writes of its own
 and never widens access: it can only refuse what the stage-label state machine

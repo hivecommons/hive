@@ -97,6 +97,9 @@ type Metadata struct {
 // Spec is the model body: the process graph (states, transitions, guards,
 // lanes) and the execution graphs (pipelines) bound into it.
 type Spec struct {
+	// Engine names the facts and verdict contract. An empty value follows
+	// the current contract.
+	Engine      string       `json:"engine,omitempty"`
 	Meta        Meta         `json:"meta,omitzero"`
 	Scope       Scope        `json:"scope"`
 	Sources     []Source     `json:"sources,omitempty"`
@@ -117,6 +120,23 @@ type Spec struct {
 	Pipelines   []Pipeline   `json:"pipelines,omitempty"`
 	Coverage    Coverage     `json:"coverage"`
 	Intake      Intake       `json:"intake,omitzero"`
+	Review      Review       `json:"review,omitzero"`
+	// Time declares time conditions, schedules and freeze windows
+	// (timing.go). Nil on a workflow that declares none.
+	Time *TimeSpec `json:"time,omitempty"`
+}
+
+// Review declares the workflow's review perspectives and their focus text
+// (hivecommons/hive#28661). An empty Perspectives list means the hive's own
+// review.perspectives setting applies.
+type Review struct {
+	Perspectives []ReviewPerspective `json:"perspectives,omitempty"`
+}
+
+// ReviewPerspective is one review perspective declared in a workflow bundle.
+type ReviewPerspective struct {
+	Name  string `json:"name"`
+	Focus string `json:"focus,omitempty"`
 }
 
 // Intake declares how the model's request form is read beyond the state
@@ -322,7 +342,8 @@ func New(name string, scope Scope) *Model {
 // stage labels are the engine's own. A copy takes over exactly what it
 // declares beyond that.
 func (m *Model) RunsHiveLifecycle() bool {
-	return m.Spec.Derivation.Mode == DerivationBuiltin && m.Spec.Meta.Source == SourceBuiltIn
+	return m.Spec.Meta.Source == SourceBuiltIn &&
+		(m.Spec.Derivation.Mode == DerivationBuiltin || m.Spec.Derivation.Mode == DerivationOverrides)
 }
 
 // Hash is the content hash of the spec: the same spec always hashes the

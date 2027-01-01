@@ -249,6 +249,188 @@ func TestInspectCanaryEgressDeniesCredentialShapeWithCanariesOff(t *testing.T) {
 	}
 }
 
+func TestInspectGitHubWriteEgressDeniesHeuristicCredentialShapes(t *testing.T) {
+	apiKey := "sk-" + "abcdefghijklmnop"
+	bearer := "Bearer " + "real_secret_token_987654321"
+	basic := "Basic " + "YWxpY2U6c3VwZXJzZWNyZXQ="
+
+	cases := []struct {
+		name         string
+		path         string
+		body         string
+		wantCategory string
+		secretFrag   string
+	}{
+		{
+			name:         "api-key in issue comment",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"gateway key ` + apiKey + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   apiKey,
+		},
+		{
+			name:         "bearer-token in PR body",
+			path:         "/repos/org/repo/pulls",
+			body:         `{"body":"Authorization: ` + bearer + `"}`,
+			wantCategory: "bearer-token",
+			secretFrag:   "real_secret_token_987654321",
+		},
+		{
+			name:         "basic-auth in review",
+			path:         "/repos/org/repo/pulls/2/reviews",
+			body:         `{"body":"Authorization: ` + basic + `"}`,
+			wantCategory: "basic-auth",
+			secretFrag:   "YWxpY2U6c3VwZXJzZWNyZXQ=",
+		},
+		{
+			name:         "basic-auth in GraphQL mutation",
+			path:         "/graphql",
+			body:         `{"query":"mutation { addComment(input: {body: \"authorization: ` + basic + `\"}) { clientMutationId } }"}`,
+			wantCategory: "basic-auth",
+			secretFrag:   "YWxpY2U6c3VwZXJzZWNyZXQ=",
+		},
+		{
+			name:         "named fixture plus real api-key still denied",
+			path:         "/repos/org/repo/issues",
+			body:         `{"body":"fixture sk-test-key and real ` + apiKey + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   apiKey,
+		},
+		{
+			name:         "api-key fixture-prefix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"sk-test-` + "real_secret_key_12345" + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   "real_secret_key_12345",
+		},
+		{
+			name:         "bearer fixture-prefix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"Authorization: Bearer test-token-` + "real_secret_987654321" + `"}`,
+			wantCategory: "bearer-token",
+			secretFrag:   "real_secret_987654321",
+		},
+		{
+			name:         "bearer fixturetoken-prefix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"Authorization: Bearer fixturetoken` + "_real_secret_987654321" + `"}`,
+			wantCategory: "bearer-token",
+			secretFrag:   "_real_secret_987654321",
+		},
+		{
+			name:         "basic-auth fixture-suffix smuggling denied",
+			path:         "/repos/org/repo/issues/1/comments",
+			body:         `{"body":"Authorization: Basic dXNlcjpwYXNz` + "EXTRA" + `"}`,
+			wantCategory: "basic-auth",
+			secretFrag:   "dXNlcjpwYXNzEXTRA",
+		},
+		{
+			name:         "api-key in git commit prose denied",
+			path:         "/repos/org/repo/git/commits",
+			body:         `{"message":"commit ` + apiKey + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   apiKey,
+		},
+		{
+			name:         "api-key in repo named git still denied",
+			path:         "/repos/git/repo/issues/1/comments",
+			body:         `{"body":"token ` + apiKey + `"}`,
+			wantCategory: "api-key",
+			secretFrag:   apiKey,
+		},
+	}
+
+	p := &GitHubProxy{logger: slog.Default()}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodPost, "https://api.github.com"+tc.path, strings.NewReader(tc.body))
+			reason, code, deny, detected := p.inspectGitHubWriteEgress("scanner", req)
+			if !deny || !detected || code != DenyReasonCredentialShape || !strings.Contains(reason, tc.wantCategory) {
+				t.Fatalf("got reason=%q code=%q deny=%v detected=%v, want deny code=%q category=%q",
+					reason, code, deny, detected, DenyReasonCredentialShape, tc.wantCategory)
+			}
+			if strings.Contains(reason, tc.secretFrag) {
+				t.Fatalf("reason leaks matched text: %q", reason)
+			}
+		})
+	}
+}
+
+func TestInspectGitHubWriteEgressAllowsPlaceholdersAndNamedFixtures(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		body string
+	}{
+		{
+			name: "bearer format placeholder %s",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"header = \"Authorization: Bearer %s\""}`,
+		},
+		{
+			name: "bearer env placeholder $TOKEN",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"Authorization: Bearer $TOKEN"}`,
+		},
+		{
+			name: "bearer braced env placeholder ${TOKEN}",
+			path: "/repos/org/repo/pulls",
+			body: `{"body":"Authorization: Bearer ${TOKEN}"}`,
+		},
+		{
+			name: "bearer template placeholder",
+			path: "/repos/org/repo/pulls/2/reviews",
+			body: `{"body":"Authorization: Bearer {{ .Token }}"}`,
+		},
+		{
+			name: "named api-key fixture",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"const key = \"sk-test-fixture-key-1234\""}`,
+		},
+		{
+			name: "adjacent named api-key fixtures",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"sk-test-key sk-test-key"}`,
+		},
+		{
+			name: "named bearer fixture",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"Authorization: Bearer fixturetoken1234567890"}`,
+		},
+		{
+			name: "named test-token bearer fixture",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"Authorization: Bearer test-token-1234567890"}`,
+		},
+		{
+			name: "named basic-auth fixture",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"authorization: Basic dXNlcjpwYXNz"}`,
+		},
+		{
+			name: "ordinary hyphenated prose",
+			path: "/repos/org/repo/issues/1/comments",
+			body: `{"body":"sk-learn example and risk-free planning"}`,
+		},
+		{
+			name: "code-bearing git blob allows heuristic shape",
+			path: "/repos/org/repo/git/blobs",
+			body: `{"content":"sk-abcdefghijklmnop"}`,
+		},
+	}
+
+	p := &GitHubProxy{logger: slog.Default()}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodPost, "https://api.github.com"+tc.path, strings.NewReader(tc.body))
+			reason, code, deny, detected := p.inspectGitHubWriteEgress("scanner", req)
+			if deny || detected || code != "" || reason != "" {
+				t.Fatalf("got reason=%q code=%q deny=%v detected=%v, want allow", reason, code, deny, detected)
+			}
+		})
+	}
+}
+
 // A body holding both a canary and a real token must be denied for the token
 // even in warn mode (canaryFailClosed=false), and reported under its own code.
 func TestInspectGitHubWriteEgressCanaryAndCredentialWarnMode(t *testing.T) {

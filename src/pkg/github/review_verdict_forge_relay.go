@@ -115,7 +115,7 @@ func (c *Client) ServeRecordVerdict(ctx context.Context, req ReviewRequest, file
 		shapeErr = "inline comments are only valid on a PR-level review (approve|request_changes|comment)"
 	}
 	if shapeErr == "" {
-		if _, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives); err != nil {
+		if _, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo)); err != nil {
 			shapeErr = malformedVerdictRefusal(err)
 		}
 	}
@@ -172,7 +172,7 @@ func (c *Client) ServeRecordVerdict(ctx context.Context, req ReviewRequest, file
 // transient failure the caller retries. Keep in step with ServeRecordVerdict.
 func (c *Client) AuthorizeReviewPosting(ctx context.Context, req ReviewRequest) (refusal string, err error) {
 	if raw := strings.TrimSpace(req.Report); raw != "" {
-		reports, verr := review.ValidateReportsFor([]byte(raw), c.perspectives)
+		reports, verr := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(req.Repo))
 		if verr != nil {
 			return "the verdict report does not validate: " + verr.Error(), nil
 		}
@@ -261,11 +261,14 @@ func (c *Client) RecordAdmittedReviewVerdict(ctx context.Context, req ReviewRequ
 }
 
 // ValidateReviewReports validates a verdict report against the perspectives
-// this client is configured with, for the relays outside this package (the
-// forge request relay, hivecommons/hive#22074): a report that will not
+// of the repository the report is for, for the relays outside this package
+// (the forge request relay, hivecommons/hive#22074): a report that will not
 // validate is refused before anything is posted, exactly as record_verdict
-// demands.
-func (c *Client) ValidateReviewReports(raw string) error {
-	_, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+// demands — so it judges by the same set every in-package admission site
+// does (perspectivesForRepo), not the hive-wide one: on a repo whose bound
+// workflow declares its own perspectives, the hive-wide set would refuse a
+// verdict that workflow dispatched (#28661).
+func (c *Client) ValidateReviewReports(repo, raw string) error {
+	_, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(repo))
 	return err
 }

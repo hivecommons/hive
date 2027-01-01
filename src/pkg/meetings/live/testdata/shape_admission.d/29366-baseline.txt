@@ -1,0 +1,9 @@
+root-files +17
+session.fields +44
+session.methods +103
+Baseline admitted by the repo-wide package shape ratchet
+(src/internal/testutil/package_shape_ratchet_test.go, hivecommons/hive#29366),
+measured on v6 at d618358fa7. This package already sat above the shape floor
+when the ratchet landed, so these counts are what it was, not an endorsement:
+new behaviour belongs in a subpackage, and intentional growth adds its own
+entry file beside this one. Never edit this file.

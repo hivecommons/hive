@@ -713,7 +713,7 @@ func (s *Scheduler) buildCIFailingListForAgent(agent string, keep func(repo stri
 	// triage.
 	var external []ciFailingRow
 	kept := payload.Items[:0]
-	for _, pr := range payload.Items {
+	for _, pr := range withoutForwardMergeRows(payload.Items, func(r ciFailingRow) string { return r.HeadRef }) {
 		if pr.Held {
 			held++
 			s.logHeldFixSkip("ci-repair", pr.Repo, pr.Number, pr.HeadSHA)

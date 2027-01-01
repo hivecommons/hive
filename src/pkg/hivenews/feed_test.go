@@ -226,3 +226,55 @@ func TestFeedCursor(t *testing.T) {
 		t.Fatalf("page = %v, %v", cardKeys(p.Cards), err)
 	}
 }
+
+func TestFeedCardsCarryTheStoryPhoto(t *testing.T) {
+	day := "2026-12-30"
+	e := Edition{Date: day, End: time.Date(2026, 12, 30, 6, 0, 0, 0, time.UTC), Stories: []Story{{
+		ID: "a", Theme: "feature", Items: []Item{{Repo: "o/r", Number: 7, Title: "t", State: StateMerged}},
+		Photo: &Photo{File: strings.Repeat("a", 32) + ".png", Alt: "x", Repo: "o/r", Number: 7},
+	}}}
+	c := storyCard(e, e.Stories[0])
+	if c.Photo == nil || c.Photo.Day != day || c.Photo.File != e.Stories[0].Photo.File {
+		t.Fatalf("card photo = %+v", c.Photo)
+	}
+	if e.Stories[0].Photo.Day != "" {
+		t.Fatal("the story's own photo was changed")
+	}
+	if dayPhoto(e, &Photo{File: "../x"}) != nil {
+		t.Fatal("a bad file name was passed on")
+	}
+}
+
+func TestFeedCardCarriesTheModelMark(t *testing.T) {
+	e := Edition{Date: "2026-12-30", End: time.Date(2026, 12, 30, 6, 0, 0, 0, time.UTC), Stories: []Story{
+		{ID: "a", Theme: "feature", WrittenBy: WrittenByModel, Items: []Item{{Repo: "o/r", Number: 7, Title: "t", State: StateMerged}}},
+		{ID: "b", Theme: "feature", Items: []Item{{Repo: "o/r", Number: 8, Title: "t", State: StateMerged}}},
+	}}
+	if got := storyCard(e, e.Stories[0]).WrittenBy; got != WrittenByModel {
+		t.Fatalf("card written_by = %q, want %q", got, WrittenByModel)
+	}
+	if got := storyCard(e, e.Stories[1]).WrittenBy; got != "" {
+		t.Fatalf("a plain story's card written_by = %q", got)
+	}
+}
+
+func TestBorrowGivesOnDemandStoriesStoredCopies(t *testing.T) {
+	st := NewStore(t.TempDir())
+	file := strings.Repeat("b", 32) + ".png"
+	stored := Edition{Version: 1, Date: "2026-12-30", Start: time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 30, 6, 0, 0, 0, time.UTC),
+		Stories: []Story{{ID: "a", Items: []Item{{Repo: "O/R", Number: 7}}, Photo: &Photo{File: file, Repo: "O/R", Number: 7}}}}
+	if err := st.Publish(stored); err != nil {
+		t.Fatal(err)
+	}
+	e := Edition{Start: stored.Start, Stories: []Story{
+		{ID: "x", Items: []Item{{Repo: "o/r", Number: 7}}},
+		{ID: "y", Items: []Item{{Repo: "o/r", Number: 8}}},
+	}}
+	st.Borrow(&e)
+	if p := e.Stories[0].Photo; p == nil || p.File != file || p.Day != "2026-12-30" {
+		t.Fatalf("borrowed photo = %+v", p)
+	}
+	if e.Stories[1].Photo != nil {
+		t.Fatal("a story with no stored copy got one")
+	}
+}

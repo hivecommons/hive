@@ -4,8 +4,10 @@
 [#17620](https://github.com/hivecommons/hive/issues/17620) merged (v6 via top-up
 [#17747](https://github.com/hivecommons/hive/pull/17747)), with the follow-ups
 [#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357)
-closed; a hive's built-in lifecycle is untouched until `workflow.enabled` is on and a repository
-is bound to a model.
+closed; a hive's built-in lifecycle is untouched until a repository is bound to a model. Binding
+a repository turns its workflow on; `workflow.enabled: false` is the hive-wide emergency stop
+([#28680](https://github.com/hivecommons/hive/issues/28680), see
+[The switch is an emergency stop](#the-switch-is-an-emergency-stop)).
 
 ## What this is
 
@@ -37,7 +39,7 @@ state it fills. One workflow serving several triggers binds to each role its tri
 | Package | Role |
 |---|---|
 | `pkg/workflowmodel` | types, `Validate`, `Hash`, `HiveDefault`, `Bind`, topological `Levels`, `Compile` → `Profile` |
-| `pkg/workflowmodel/hivedefault` | `Generate()` the `hive-default` model from `stagelabels.Table` + `stageengine.DiagramEdges()`; `Profile()` compiled |
+| `pkg/workflowmodel/hivedefault` | `Model()`: the `hive-default` model from its file, `hive-default/1.json`, built into the binary; `Profile()` compiled; `Generate()`: the same model from `stagelabels.Table` + `stageengine.DiagramEdges()`, which a test compares the file with |
 | `pkg/stageengine` (`workflow.go`) | `DeriveFromModel(profile, kind)`: builtin delegation or the rules evaluator; `Options.Workflow` |
 | `pkg/workflowmodel/githubactions` | `.github/workflows/*.y*ml` → pipelines |
 | `pkg/workflowmodel/tekton` | Pipeline / PipelineRun / Task (+ Pipelines-as-Code annotations) → pipelines |
@@ -69,8 +71,9 @@ outside the repository; the results are on #17620.
 ## Lifecycle half and the compiler (RFC phase 1)
 
 The RFC (#17620) asks for one engine that derives under any model. The decision that keeps v5/v6
-byte-identical is that **`hive-default` derivation stays in Go**: `hivedefault.Generate()` builds
-the model from the stage table, the engine's expected edges and the monitor's column anchors, and
+byte-identical is that **`hive-default` derivation stays in Go**: its file
+([#28654](https://github.com/hivecommons/hive/issues/28654)) is what `hivedefault.Generate()` builds
+from the stage table, the engine's expected edges and the monitor's column anchors, and
 declares `derivation: builtin`. `stageengine.DeriveFromModel` then delegates to `IssueDeriver` /
 `PRDeriver` and only checks coverage — a stage the model has no state for abstains with
 `workflow: not covered` instead of writing a label the model does not know. The parity test
@@ -85,21 +88,96 @@ An initial state is selected only when a rule matches it; it is not a fallback f
 Rules reach only the facts the engine already computes; no LLM is ever in the derivation path.
 `testdata/models/techdocs.json` is the hand-written reference model (cncf/techdocs engagement).
 
+Use `spec.derivation.mode: overrides` to keep built-in derivation and change selected stages.
+Put the exception in `spec.derivation.rules`. The first rule matching the item kind and all
+predicates selects the state. If none matches, built-in derivation and coverage apply.
+The evaluator keeps built-in holds, human asks, readiness and actions, including the repository's
+ACMM cap. Rules can use `author.kind` to match the kind of opener across forges.
+
+A workflow can declare its own stage in the reserved range 200–299. Set the state's
+`lifecycle.number` and provide a matching `lifecycle.stageLabel` such as
+`stage/200-follow-up`. Declare the item kinds the state applies to and use its state ID as
+the rule's target. A merged change request can match a rule on the `merged` fact while
+retaining its completed action.
+
+### Time as a condition (hivecommons/hive#28728)
+
+A workflow declares time under `spec.time`. A workflow that declares nothing keeps its hash, so
+hive-default's golden file and transcript do not change.
+
+```json
+"time": {
+  "zone": "America/New_York",
+  "windows": [
+    {"id": "release-day", "days": ["tue"], "from": "09:00", "to": "17:00"},
+    {"id": "year-end", "start": "2026-12-20", "end": "2027-01-05"}
+  ],
+  "freeze": ["year-end"],
+  "restartOnPush": true
+}
+```
+
+- **Time in a state** is the rule fact `state.age`, tested with `atLeast` or `under` and a Go
+  duration (`48h`) or whole days (`2d`). It counts from the time the hive's own stage record says
+  the item entered the stage it is recorded at. The record outlives a restart of the hive and a
+  label taken off and put back. With `restartOnPush`, a new commit starts the count again. An
+  unknown time is "not yet": a lost record or a missing time makes `atLeast` false and `under`
+  true, so an item waits instead of skipping its soak.
+- **A schedule** is the rule fact `time.window`, tested with `in` or `outside` and a window id.
+  A weekly window names days and an optional `from`/`to` clock range (from inclusive, to
+  exclusive). An absolute window names `start` and `end`, either RFC 3339 times or dates and
+  times read in the zone. Clock times are read in `zone`, which is required as soon as a window is
+  declared, so a change of clocks moves the window with local time. Durations are real elapsed
+  time.
+- **A freeze** names windows in which the hive moves no item on its own. The item keeps the stage
+  it carries and the verdict waits (`wait`, for `freeze`). A person's act still shows: closing or
+  merging, a hold, triage and a hand-off to a person pass through, and an item with no stage yet
+  may take its first one. A freeze window holds back what the hive does. It does not stop a person
+  from merging on the forge, and it is not a scheduled Actions run.
+
+Only derivation rules may test time facts. An event on one is refused with `bad-time`, and so is a
+window the rule names but `spec.time` does not declare, as well as an unreadable zone, day, clock
+time or duration. Because time conditions only select a rule's state, a wait that ends allows
+nothing the ACMM level does not. Where a person has to act, time only makes the item ready for
+them.
+
+`state.age` counts from entering the *recorded* stage. A rule that moves an item on after a soak
+must therefore also check that the item is still at the soaking stage (`labels has
+stage/201-soaking`), and the stage it moves to needs a rule that keeps it there. Otherwise the
+new stage's age starts at zero and the item falls back. The conformance suite runs this pattern
+for every shipped workflow: a 48 hour soak that ends on a Tuesday release window, a freeze, a
+change of clocks and a restart of the hive between passes.
+
 `Compile` refuses (error diagnostics, no profile): `state-no-exit`, `gate-no-owner`,
 `agent-no-human-gate` (every path from an agent-granted state to a terminal outcome must cross a
 transition gated by a role with `human: true`; closure edges — the item closed unmerged — are
 observations and exempt), `duplicate-event-fact`, `state-no-column` / `unknown-column`,
-`duplicate-stage-number`, `unknown-fact` / `bad-op`, `no-rules`, `no-version`. Elements marked
-`confidence: inferred` compile with an `inferred-element` warning the editor shows.
+`duplicate-stage-number`, `unknown-fact` / `bad-op`, `no-rules`, `no-version`,
+`bad-review-perspective`. Elements marked
+`confidence: inferred` compile with an `inferred-element` warning the editor shows. A gate whose
+`minApprovals` is above one compiles with a `gate-not-enforced` warning, whatever the gate's id —
+the field is plain `minApprovals` on every gate, and `review` is only the id the GitHub
+branch-rules ingest gives the gate it generates: nothing evaluates the count yet, so merging
+follows the hive-wide `auto_merge` and `review` settings and the gate's own count is ignored
+(hivecommons/hive#28660).
 
-Stage numbers in a model are Hive's label numbers (`stagelabels.Table`), so a bound repo's
+`spec.review.perspectives` declares which review perspectives a workflow's repositories are
+reviewed with (hivecommons/hive#28661): a list of `{name, focus}` entries, checked at compile time
+by the same rules as the hive config's perspective selection — a built-in name may omit `focus`, a
+custom name needs it, and an empty name, a duplicate, or a set the perspective rules refuse (a bad
+custom name, over the perspective limit) fails with `bad-review-perspective`. An empty or absent
+list means the hive's own `review.perspectives` setting applies; `hive-default` ships the five
+built-ins for display, and resolution ignores them, since the built-in workflow always reviews with
+the hive-wide setting. Operator-facing behaviour: [Review swarm](../review-swarm.md#perspectives).
+
+Built-in stage numbers in a model come from `stagelabels.Table`, so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item
 kind is not covered. Models are whole (no inheritance) through phase 4.
 
 A numbered state may spell its own stage label in its number band with `lifecycle.stageLabel`
 (hivecommons/hive#19611): `{"number": 20, "stageLabel": "stage/020-accepted"}` makes items in that
 state wear `stage/020-accepted` instead of the built-in `stage/020-claimed`. The label must be
-`stage/NNN-<slug>` with `NNN` the state's zero-padded number (a number in the stage table) and a
+`stage/NNN-<slug>` with `NNN` the state's zero-padded number (a built-in or reserved workflow number) and a
 slug of lowercase letters, digits and single hyphens; a retired spelling (`stagelabels.Renames`) or
 a label on an unnumbered state is refused with `bad-stage-label`. Everything that reads a stage
 reads it by number (`stagelabels.StageOfLabel`, `stagelabels.Current`), so the stage store,
@@ -137,7 +215,8 @@ numbered state starts a new built-in stage record.
 
 - **Store** (`pkg/workflowmodel/store`): `<DataDir>/workflows/<name>/<version>.json` plus an
   `index.json` rebuilt on write; names/versions are regex-guarded, writes are atomic.
-  `hive-default` is virtual and read-only. Drafts (models that do not compile) save but
+  `hive-default` ships inside the binary as a file and is read-only; if that file cannot be used,
+  the hive logs it and runs the same model from the generator. Drafts (models that do not compile) save but
   `Profile()` returns `ErrNotCompiled`.
 - **Binding** (`pkg/config/workflow_binding.go`): `project.workflow_bindings: [{repo, name,
   version}]`, mirroring `repo_policies`. `WorkflowBindingFor` is keyed like repo pauses
@@ -158,7 +237,10 @@ numbered state starts a new built-in stage record.
   kicks until the model is fixed or the repository is unbound. Review dispatch still plans from
   the raw actionable set, so a reviewer can still be kicked for a stopped repository's pull
   request. Other repositories carry on. A binding to any version of `hive-default` is the
-  built-in workflow and never stops.
+  built-in workflow and never stops. With `workflow.unbound_path: false` (default `true`) an
+  unbound repository runs through the `hive-default` bundle instead of beside the workflow path
+  ([#28655](https://github.com/hivecommons/hive/issues/28655)); stages, labels and hand-outs are the
+  same either way.
 - **Tracker**: the response gains `workflows: {default: {...}, repos: {<repo>: {name, version,
   columns, numbers, error}}}` (nil when nothing is bound). The JS labels the model column,
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
@@ -169,7 +251,7 @@ numbered state starts a new built-in stage record.
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
 composes on top of it:
 
-1. Start from `hivedefault.Generate()` — the compiled hive-default lifecycle, `derivation: builtin`.
+1. Start from `hivedefault.Model()` — the compiled hive-default lifecycle, `derivation: builtin`.
 2. Copy the ingested pipelines, sources and coverage; `meta.source` is the system(s) read,
    `meta.provenance` is `ingested-unreviewed`, `meta.version` is `1` (the store assigns later
    versions).
@@ -197,7 +279,9 @@ result at the next integer version under `name` (default: the repository slug). 
 a `metadata.lineage` block naming the forge and repository read, the commit, every input file and
 the ingest tool ([#28760](https://github.com/hivecommons/hive/issues/28760)); a pasted-files
 ingest records no forge. Binding or importing such a model reports one warning per lineage
-assumption the forge's adapter does not report — warnings, never refusals.
+assumption the forge's adapter does not report — warnings, never refusals. hive-default carries a
+block too: made for GitHub, generated from the engine's tables, and what it assumes there
+([#28654](https://github.com/hivecommons/hive/issues/28654)).
 
 `cmd/workflow-survey` now compiles every corpus repository's lifecycle model (`lifecycle.json`
 alongside `model.json`) and reports pass/refusal counts by diagnostic code.
@@ -208,8 +292,8 @@ Settings → **Workflows** is the spoke's home for models (`static-src/js/config
 `css/workflows.css`). It has two sub-views and a detail page, all built from `GET /api/workflows`
 and `GET /api/workflows/{name}/{version}`:
 
-- **Library** — one row per `name@version`: provenance badge (`built-in` for the virtual
-  hive-default and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
+- **Library** — one row per `name@version`: provenance badge (`built-in` for hive-default
+  and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
   `compiles · N warnings`, `does not compile`, with the diagnostics as the tooltip), source,
   states / columns, and the repositories bound to it. Built-in rows sort first. Owners get
   Duplicate (saves a copy under a new name at version 1, or the next free version when
@@ -221,7 +305,8 @@ and `GET /api/workflows/{name}/{version}`:
   Export shows the model JSON in-app (copy to clipboard) for everyone.
 - **Derivation switch** — the Library header carries an owner-only toggle, *Derive stages from
   bound models* (`renderWorkflowEnabledToggle`, `PUT /api/workflows/enabled {enabled}`), so a
-  hosted hive with no `hive.yaml` access can turn `workflow.enabled` on or off. Off: a binding
+  hosted hive with no `hive.yaml` access can turn `workflow.enabled` on or off. It is the
+  emergency stop: off is shown as such on the page. Off: a binding
   only changes the Activity Monitor's columns. On: a bound repository's stages are derived by its
   model's rules and the model's labels are provisioned. Turning on asks for confirmation (it
   changes derivation for every bound repository and creates labels in them); turning off is
@@ -296,7 +381,8 @@ kind are `skipped`; rules are `evaluated` until the first `matched` one, each wi
 with `evaluated: false`. The uncovered case has no matched rule and the decision carries
 `abstain: true, covered: false, reason "workflow: not covered…"`. For `derivation: builtin`
 (hive-default and ingested models) the trace is a single `{builtin: true, state, reason}` entry,
-because the built-in derivers are not rule lists. `column` is looked up from the profile and
+because the built-in derivers are not rule lists. With `overrides`, an unmatched rule list
+is followed by the built-in trace entry. `column` is looked up from the profile and
 `stage` from the state's `lifecycle.number`; a built-in decision of Stage None (for example a
 draft PR) returns `covered: true` with an empty `state` and the deriver's reason.
 
@@ -640,13 +726,39 @@ now also remembers what it provisioned and reconciles on change
   the label and logs it). Anything kept stays in the record so the next pass retries it. Every
   deletion is audited as `workflow_label_removed` with the repository, label and the model key it
   belonged to.
-- **Knob.** `workflow.label_gc` (`WorkflowConfig.LabelGC`, default `true`). `false` keeps every
+- **Owner.** The record names, per label, the workflow (`name@version`) that provisioned it
+  (`ProvisionedLabels.Owners`; a record written before it attributes every label to its own
+  model). A label kept past a rebinding stays the previous workflow's, so its clean-up follows
+  that workflow's `label_gc` and its deletion is audited under that workflow's key, never the
+  workflow bound now ([#28680](https://github.com/hivecommons/hive/issues/28680)).
+- **Knob.** `workflow.label_gc` (`WorkflowConfig.LabelGC`, default `true`), or the owning
+  workflow's `workflow.per_workflow.<name>.label_gc`. `false` keeps every
   label and logs what would have gone; the record is still maintained, so turning it back on
   reclaims what accumulated. The knob is yaml-only (no Settings control; allowlisted in
   `settings_parity_allowlist.txt`).
 - **Zero change for unbound repositories.** With no `ProvisionedStore` wired, or for a repository
   that was never bound, nothing is remembered and nothing is deleted; the pre-P4 path is unchanged
   and its tests are byte-identical.
+
+### The switch is an emergency stop
+
+[#28680](https://github.com/hivecommons/hive/issues/28680). Binding a repository turns its
+workflow on for that repository. `workflow.enabled` (`WorkflowConfig.Enabled`, a `*bool` read
+through `IsEnabled`) stays only as the hive-wide emergency stop: an explicit `false` stops every
+bound workflow at once and the built-in engine derives their stages, as before a binding.
+
+- **Missing means on, except where it meant off.** Before #28680 a missing key meant off. A hive
+  whose config has bindings, or `unbound_path: false`, and no value is pinned to an explicit
+  `false` on load (`Config.PinWorkflowEnabled`, logged once) and saved that way, so the upgrade
+  turns nothing on that was off. The Workflows page shows the stop on, and an owner lifts it there.
+- **Binding writes true.** `SetWorkflowBinding` writes `enabled: true` on a hive with no value, so
+  a binding made after the upgrade is not mistaken at the next load for one made while the switch
+  was off. It never lifts an explicit `false`: binding under the stop records the binding only.
+- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`
+  and `handoff_retry` for one workflow (keyed by the bound model's name, without `@version`); a
+  setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
+  /api/workflows` lists what each bound or configured workflow runs with as `per_workflow`.
+- **Roll back.** Setting `workflow.enabled` by hand works as it did: `false` stops, `true` runs.
 
 ### Sticky label removal
 
@@ -673,8 +785,12 @@ leaves it off.
 - **Effect.** While the fingerprint is unchanged the label is left out of what the reconciler
   writes. Stage labels (`stage/*`), roles, gates and labels the model does not bind to a state are
   unaffected. A person putting the label back clears the suppression.
+- **Per workflow.** `workflow.per_workflow.<name>.sticky_label_removal` sets it for the items one
+  workflow derives; a workflow with no entry takes the hive's value
+  ([#28680](https://github.com/hivecommons/hive/issues/28680)). An item whose workflow has it off
+  forgets its own suppressions only.
 - **Clears** when the head SHA or the model state changes, the item is merged, or the setting is
-  turned off (turning it off forgets every suppression). `workflow.sticky_label_removal` is a
+  turned off (turning it off forgets the suppressions of every item it applies to). `workflow.sticky_label_removal` is a
   boolean with no mode: a state change and a new commit each clear the override, whichever happens
   first.
 - **Persistence.** Suppressions live in `sticky-label-removals.json` under the workflows data root
@@ -985,6 +1101,13 @@ dispatch profiles (shown once, under the first bound repository whose model hand
 profile), saved through `PUT /api/workflows/dispatch/retry`; `GET /api/workflows` carries the
 configured, effective, default and largest values as `handoff_retry`. The next pass reads the
 live config.
+
+One workflow can set its own under `workflow.per_workflow.<name>.handoff_retry`
+([#28680](https://github.com/hivecommons/hive/issues/28680), `Config.WorkflowHandoffRetryFor`):
+each field it sets replaces the hive's, each one it leaves out takes the hive's. The pass reads
+the workflow from the hand-off's key (`scheduler.WorkflowDispatchKeyWorkflow`), so a record
+written before the key named its workflow follows the hive's values. The Settings row edits the
+hive's values only; `GET /api/workflows` lists each workflow's in `per_workflow`.
 
 The pass plans a not-started hand-off again as follows:
 

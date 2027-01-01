@@ -212,6 +212,23 @@ summarises it; an operator who expects bigger bursts writes a `route:
 operators` hook by hand with a higher `rate_limit_per_minute`. A notice the
 hook limit held back also gets a `rate_limit` row in the notice audit.
 
+### Hourly flow summary
+
+`notifications.flow_summary` sends the [Flow panel's](flow-panel.md#hour-by-hour) hourly entry through the ntfy, Slack and Discord webhook channels above ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Set it in **Settings → Notifications → Hourly flow summary**, or in `hive.yaml`:
+
+```yaml
+notifications:
+  flow_summary: under_target   # off (the default), every_hour or under_target
+```
+
+- `off`, or no value, sends nothing. The entry is still written and shown under Details on the Flow panel.
+- `every_hour` sends each hour's entry once, at the first reading after the hour ends.
+- `under_target` sends only an hour that merged less than `governor.flow_balance.targets.merges_per_hour_min` in force.
+
+The title is *Hive: the last hour*, sent at low priority.
+Each hour is sent at most once, also across a restart: the hive remembers which hours it wrote in `/data/flow-history.json`.
+
 ### Per-recipient attention budget (opt-in, off by default)
 
 Per-condition reminder limits do not add up to an attention budget: ten
@@ -697,6 +714,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*Server).handleRepoItemSHAWaiver` | `status` |  |
 | `dashboard.(*Server).handleReviewQueueSupersededClose` | `status` |  |
 | `dashboard.(*Server).mirrorPlanWith` | `status` |  |
+| `dashboard.noteHiveNewsRFCReuse` | `status` | requested-by note on the open issue a Hive News RFC filing reused on a non-GitHub forge, mirroring the GitHub path's reuse note (#29206) |
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
@@ -758,6 +776,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `automerge.(*Engine).trainPRSendBack` | `attention` | tells a pull request it left the merge train because a check failed on the combined tree, with the check and the train named ([hive-merge.md](hive-merge.md)) |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
+| `dashboard.(*ContributeWSHub).noteForkArchivedRefusal` | `attention` | the one comment on an issue whose worker's fork is archived: says the finished fix could not be delivered because every push to the fork is refused, names the fork, and how to fix it (#28935) |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
 | `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
@@ -820,7 +839,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).PostClaimNote` | `protocol_command` |  |
 | `github.(*Client).reportOperatorPullRequestApproval` | `protocol_command` |  |
 | `main.githubClaimHooksOn` | `protocol_command` |  |
-| `github.(*Client).postBlockedOnPRMarker` | `protocol_command` | carries the machine-consumed blocked-on marker; shared by a relay's blocked verdict and a PR's `Depends-on:` placement |
+| `github.(*Client).postBlockedOnMarkerComment` | `protocol_command` | carries the machine-consumed pull-request blocked-on marker; shared by a relay's blocked-on-PR verdict and a PR's `Depends-on:` placement |
 | `github.(*Client).markBlockedPRSuccessor` | `protocol_command` | moves a PR's `Depends-on:` hold to the open pull request that replaced a target closed without merging; carries the blocked-on marker and the `hive:depends-on-successor` link the sweep reads back |
 | `github.blockedSuccessorRetargetIssue` | `protocol_command` | moves an issue's block to the open issue that replaced its closed blocker (a duplicate closure or a trusted "Superseded by", "Replaced by" or "Closing in favour of"); carries the issue-form blocked-on marker |
 | `github.retargetBlockedOnAll` | `protocol_command` | moves one or more of an issue's several blockers to their open replacements; carries the blocked-on marker of every blocker still open, so the newest marker-bearing comment names all of them |

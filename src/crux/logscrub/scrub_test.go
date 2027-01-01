@@ -19,11 +19,13 @@ var (
 	fakeSlackBotToken   = "xox" + "b-123456789012-abcdefghijklmnop"
 	fakeSlackAppToken   = "xa" + "pp-123456789012-abcdefghijklmnop"
 	fakeSlackUserToken  = "xox" + "p-123456789012-abcdefghijklmnop"
+	fakeGitLabToken     = "glp" + "at-" + strings.Repeat("a", 20)
 )
 
 func TestScrubStringCredentialPatterns(t *testing.T) {
 	cases := []string{
 		"github ghp_abcdefghijklmnopqrstuvwxyz123456",
+		"gitlab " + fakeGitLabToken,
 		"oauth gho_abcdefghijklmnopqrstuvwxyz123456",
 		"oauth underscore gho_ab_cdEF1234",
 		"server ghs_abcdefghijklmnopqrstuvwxyz123456",

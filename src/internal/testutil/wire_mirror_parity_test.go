@@ -111,6 +111,14 @@ var wireMirrorPairs = []wireMirrorPair{
 	{"crux-kick-outcome",
 		wireMirrorSide{"crux/kick.go", "KickOutcome"},
 		wireMirrorSide{"crux/api/runtime.go", "KickOutcome"}},
+	// terminal-assertion-claims: pkg/terminalassert owns the terminal grant's
+	// wire shape. Its claims were extracted from the SSO handoff claims and
+	// keep the same v/u/r/h/iat/exp core, so the two shapes must not drift
+	// apart field-by-field; the SSO-only GitHub-link fields are held by the
+	// baseline (#29168).
+	{"terminal-assertion-claims",
+		wireMirrorSide{"pkg/terminalassert/terminal_assertion.go", "claims"},
+		wireMirrorSide{"pkg/hub/spoke/sso.go", "ssoClaims"}},
 }
 
 // wireMirrorJSONFields returns the set of json field names encoding/json

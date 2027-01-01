@@ -93,3 +93,27 @@ test('the component labels are distinct from the reviewer split\'s, so a shared 
   assert.ok(!/app\.kubernetes\.io\/component: task\n/.test(res.stdout),
     'the reviewer split\'s bare component: task must not appear');
 });
+
+test('the task pod ConfigMap retires the workspace checkouts once they hold nothing unpushed', { skip: !haveBash && 'needs bash' }, () => {
+  // The task pods are a long-lived Deployment whose workspace keeps one
+  // checkout per repository it ever served, so without the setting the
+  // node's disk fills (hivecommons/hive#29083 step 3). In this deployment
+  // the task pods own EVERY checkout — the relay container runs
+  // remote-task mode, spawns no CLI and never clones — so the retirement
+  // runs in the task pods (bin/clanker-relay-task.js), and the setting
+  // belongs on their ConfigMap. It must not sit on the relay's: the relay
+  // container's sweep would be inert there, and the relay's own retirement
+  // stays opt-in for the deployments that run tasks locally.
+  const res = generate();
+  assert.strictEqual(res.status, 0, `the generator failed: ${res.stderr}`);
+  const relayConfigAt = res.stdout.indexOf('name: clanker-relay-config');
+  assert.ok(relayConfigAt >= 0, 'no relay ConfigMap in the generated manifests');
+  const relayConfig = res.stdout.slice(relayConfigAt, res.stdout.indexOf('---', relayConfigAt));
+  assert.ok(!relayConfig.includes('HIVE_RELAY_RETIRE_CHECKOUTS'),
+    'the relay ConfigMap must not set HIVE_RELAY_RETIRE_CHECKOUTS: its container runs remote-task mode and holds no checkout');
+  const taskConfigAt = res.stdout.indexOf('name: clanker-relay-task-config');
+  assert.ok(taskConfigAt > relayConfigAt, 'no task ConfigMap after the relay ConfigMap');
+  const taskConfig = res.stdout.slice(taskConfigAt, res.stdout.indexOf('---', taskConfigAt));
+  assert.ok(/HIVE_RELAY_RETIRE_CHECKOUTS: "1"/.test(taskConfig),
+    'the task pod ConfigMap must set HIVE_RELAY_RETIRE_CHECKOUTS=1');
+});

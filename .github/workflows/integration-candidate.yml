@@ -288,6 +288,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-ci-rerun-request.py
+    - name: NOTICE autofix trusted-script tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-notice-autofix-trusted-script.py
     - name: Docker base registry retry tests
       if: steps.select.outputs.run == 'true'
       working-directory: .
@@ -444,6 +448,9 @@ jobs:
     - name: kick-governor contract tests
       working-directory: .
       run: bash bin/test_kick_governor.sh
+    - name: kick-agents health RED lookup contract tests
+      working-directory: .
+      run: bash bin/test_kick_agents_health_reds.sh
     - name: merge-gate contract tests
       working-directory: .
       run: bash bin/test_merge_gate.sh
@@ -2595,14 +2602,7 @@ jobs:
           sleep "$delay"
           delay=$((delay * 2))
         done
-    - name: Restore pinned gosec binary
-      id: gosec-cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ runner.temp }}/hive-ci-tools/gosec
-        key: hive-gosec-${{ runner.os }}-${{ runner.arch }}-v2.29.0-${{ hashFiles('src/go.mod') }}
     - name: Install gosec
-      if: steps.gosec-cache.outputs.cache-hit != 'true'
       env:
         GOBIN: ${{ runner.temp }}/hive-ci-tools
       run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0

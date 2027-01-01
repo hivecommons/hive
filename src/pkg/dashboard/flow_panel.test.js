@@ -13,12 +13,12 @@ const answer = control => ({
   open_issues: 31, open_prs: 53, health: { moving: 49 }, merged: { velocity_series: [20, 22, 24] },
   flow: { produced_series: [9, 12], moving_series: [44, 47], control: Object.assign({
     enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, in_work_max: 90, waiting_for_person_max: 10 },
-    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.', source: '138 rows the hive can move now, from the activity monitor. The limit is 90.' },
+    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90.', source: '138 rows the hive can move now, from the activity monitor. The limit is 90.' },
     by_producers: 8, by_people: 4, by_unknown: 0,
     stages: { ready: 3, working: 9, ci: 12, review: 21, merging: 4, person: 6, stuck: 2 }, open_series: [80, 84],
     merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5,
     advice: { state: 'slower', line: 'Run the producers one step less often.', limit: { stage: 'review', count: 21, line: 'Review: 21 changes are in review.' },
-      changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h', reason: 'x' }] },
+      id: 'abc123', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h', reason: 'x' }] },
   }, control) },
 });
 
@@ -26,7 +26,7 @@ test('the top level is four numbers, one sentence and one switch, with no target
   const v = panel.view(answer());
   assert.deepEqual([v.produced, v.working, v.open, v.merged], ['12 per hour', '49 in work', '84 items', '24 per hour']);
   assert.equal(v.mergedOutside, false);
-  assert.equal(v.say, 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.');
+  assert.equal(v.say, 'Too much in work: 138 items against a limit of 90.');
   assert.deepEqual(v.lines, { produced: [9, 12], working: [44, 47, 49], open: [80, 84, 84], merged: [20, 22, 24] });
 
   const top = panel.markup().split('<details')[0];
@@ -37,7 +37,11 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   const [state, turn] = top.split('<section');
-  assert.ok((state.match(/<button/g) || []).length <= 2, 'beside the sentence: Show all and Request upgrade, each hidden until it applies');
+  // "Beside the sentence" starts at the sentence: the filters' Show all is
+  // above it and not an action on the sentence.
+  const beside = (state.split('data-flow="say"')[1] || '');
+  assert.ok((state.match(/<button/g) || []).length <= 4, 'the card itself: Show all, the advice\'s Apply, Start a fix and Request upgrade, each hidden until it applies');
+  assert.ok((beside.match(/<button/g) || []).length <= 3, 'beside the sentence: the advice\'s Apply, Start a fix and Request upgrade, each hidden until it applies');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
   assert.equal(count(/<select/g), 4, 'and no other');
@@ -110,6 +114,37 @@ test('no numbers yet is a dash, never 0, and off still says how things are', () 
   const off = panel.view(answer({ enabled: false, advice: undefined, say: { line: 'On target. Nothing needs you.' } }));
   assert.equal(off.enabled, false);
   assert.equal(off.say, 'On target. Nothing needs you.');
+  assert.equal(off.apply, null, 'no button without an advice');
+});
+
+// The advice's one button and the change log it feeds (plan step 2): the
+// button carries the suggestion the sentence no longer spells out.
+test('the advice\'s button: one beside the sentence, only with a plan to apply', () => {
+  const v = panel.view(answer());
+  assert.deepEqual(v.apply, { id: 'abc123', words: 'Run producers less often' });
+  assert.equal(panel.view(answer({ advice: { state: 'faster', id: 'def456', changes: [{ agent: 'quality', mode: 'busy', from: '4h', to: '3h' }] } })).apply.words, 'Run producers more often');
+  // Nothing to apply, or no id the hive stands behind: no button.
+  for (const advice of [undefined, { state: 'steady', line: 'Within the targets.' }, { state: 'slower', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] }, { state: 'slower', id: 'abc123', changes: [] }]) {
+    assert.equal(panel.view(answer({ advice })).apply, null, String(advice && advice.state));
+  }
+  // The button is the whole hive's: a narrowed card does not offer it.
+  assert.equal(panel.filtered(answer(), narrowed(), { repo: 'acme/buzzsaw' }).apply, null);
+});
+
+test('the change log: who asked, what moved, from, to, and whether it was undone', () => {
+  const log = { changes: [
+    { id: 'e2', at: '2026-12-31T10:00:00Z', who: 'local', why: '8 items are in work, the target is at most 3.', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] },
+    { id: 'e1', at: '2026-12-31T09:00:00Z', who: 'local', changes: [{ agent: 'quality', mode: 'busy', from: '2h', to: '3h' }, { agent: 'scanner', mode: 'busy', from: '1h', to: '2h' }], undone: true, undone_by: 'local' },
+  ] };
+  const v = panel.view(answer(log));
+  const clock = iso => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  assert.deepEqual(v.changes.map(c => c.words), [
+    'local changed quality in busy from 3h to 4h, ' + clock('2026-12-31T10:00:00Z') + '.',
+    'local changed quality in busy from 2h to 3h, scanner in busy from 1h to 2h, ' + clock('2026-12-31T09:00:00Z') + '.',
+  ]);
+  assert.equal(v.changes[0].why, '8 items are in work, the target is at most 3.');
+  assert.deepEqual([v.changes[0].undone, v.changes[1].undone, v.changes[1].undoneBy], [false, true, 'local']);
+  assert.deepEqual(panel.view(answer({ changes: [] })).changes, [], 'nothing applied, no log');
 });
 
 test('targets: empty is the default, and a wrong number is refused with a plain sentence', () => {
@@ -177,13 +212,16 @@ function fakeCard() {
     querySelector: sel => { if (!bySel.has(sel)) bySel.set(sel, mk()); return bySel.get(sel); },
     querySelectorAll: sel => {
       if (sel === 'input, button') return ['[data-flow-upgrade]', '[data-flow-since]'].map(s => card.querySelector(s));
-      if (sel === '[name="flow-mode"]') return ['mode-off', 'mode-advise'].map(s => card.querySelector(s));
+      if (sel === '[name="flow-mode"]') return ['mode-off', 'mode-advise', 'mode-auto'].map(s => card.querySelector(s));
       return [];
     },
   };
   const form = card.querySelector('form');
   form.elements = {};
   for (const n of ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max']) form.elements[n] = mk();
+  const autoForm = card.querySelector('form.flow-auto-form');
+  autoForm.elements = {};
+  for (const n of ['producers', 'cadence_min_s', 'cadence_max_s', 'wait_after_change_s', 'reviewers']) autoForm.elements[n] = mk();
   return card;
 }
 
@@ -366,6 +404,19 @@ test('Your turn says nothing before the hive sent it, and an empty list is a lis
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });
 
+test('the hourly summaries are in Details, newest first, and the card has no control for sending them (#28750)', () => {
+  const hours = [
+    { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
+    { start: '2026-12-30T14:00:00Z', line: '14:00 to 15:00 UTC: 22 merged, on target.' },
+  ];
+  const details = panel.view(answer({ hours })).details;
+  const at = details.indexOf('Hour by hour, newest first:');
+  assert.ok(at >= 0, 'a heading before the entries');
+  assert.deepEqual(details.slice(at + 1), hours.map(h => h.line));
+  assert.ok(!panel.view(answer()).details.includes('Hour by hour, newest first:'), 'no heading without entries');
+  assert.doesNotMatch(panel.markup(), /flow_summary|flowSummary|notif/i);
+});
+
 // The menu's Throughput chip and the card read one number (health.moving) and
 // one line, so they cannot disagree; what is open is another fact.
 test('Working is the Throughput chip\u2019s middle number, and never what is open', () => {
@@ -411,6 +462,8 @@ test('the track\u2019s dots follow what is measured (#28911)', () => {
   assert.deepEqual([a.dots, a.seconds, a.bunch, a.stopped], [3, 5, false, 0]);
   assert.deepEqual([b.dots, b.seconds, b.bunch, b.stopped], [3, 7, true, 3], 'the slowest stage of Working sets its speed, and three stopped dots are the most');
   assert.deepEqual([c.dots, c.seconds, c.bunch, c.stopped], [5, 0, false, 1], 'no time known: the dots stand still');
+  assert.match(b.title, /Stopped squares are old items, 5 now\./);
+  assert.match(c.title, /The stopped square is an old item\. Click/);
   assert.match(b.title, /11 items left Ready for a worker in the last hour, from .*CI takes 2 hours, the median of 36 stays in the last 24 hours, from .*more came to CI than left it in the last hour, 30 and 12, from /);
   for (const t of panel.trackSteps(answer(), undefined, false)) assert.equal(t.seconds, 0, 'before the stages are read nothing moves');
   assert.deepEqual(panel.trackSteps(null, null, false).map(t => t.dots), [0, 0, 0]);
@@ -466,9 +519,57 @@ test('Working opens into the hive\u2019s stages: count, time, usual and oldest (
     ['CI', 32, 'about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours', '\u25CE slowest'],
     ['Review', 1, 'under 1 minute each \u00b7 usual is 15 minutes \u00b7 oldest at least 3 hours', '\u25A0 one is old'],
   ]);
-  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
+  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\..*Median time here now: 30 minutes for 32 items\. Not enough history yet/);
   assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
+  const wait = stagesAnswer();
+  wait.stages.stages[1].runner_wait = { repo: 'acme/console', minutes: 12, jobs: 840, window_hours: 168, record: 'Buzzsaw' };
+  assert.match(panel.stagesView(wait).lines[1].source, /A job in acme\/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw\./);
   assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
+});
+
+// Where Buzzsaw reports the split of a change's time in checks, the stop shows
+// waiting for a runner and running in place of a job's wait, and says the two
+// need not sum to the whole (#28911).
+test('the CI stop shows the split of a change\u2019s time in checks where Buzzsaw reports it (#28911)', () => {
+  const split = stagesAnswer();
+  split.stages.stages[1].runner_wait = { repo: 'acme/console', minutes: 12, jobs: 840, window_hours: 168, record: 'Buzzsaw' };
+  split.stages.stages[1].ci_split = { repo: 'acme/console', wall_minutes: 34, waiting_minutes: 25, running_minutes: 9, changes: 212, window_hours: 168, record: 'Buzzsaw' };
+  const ci = panel.stagesView(split).lines[1];
+  assert.match(ci.words, /about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours \u00b7 25 minutes waiting for a runner, 9 minutes running/);
+  assert.match(ci.source, /In acme\/console a change spends 34 minutes in checks: 25 minutes waiting for a runner and 9 minutes running, the medians of 212 changes over 7 days, from Buzzsaw\. The two need not sum to the whole\./);
+  assert.doesNotMatch(ci.source, /A job in /);
+});
+
+test('Open and Working share the age of work, with its own usual and source (#28911)', () => {
+  const at = '2026-12-31T15:20:00Z', worked = '2026-12-31T15:00:00Z';
+  const age = { item: 'change 7', count: 62, opened: '2026-12-25T15:20:00Z', half_opened: '2026-12-31T03:20:00Z',
+    usual: often(600, { hours: 82 }) };
+  const stages = { age, excluded: 80 };
+  const words = panel.ageWords(stages, at, worked);
+  assert.match(words, /Age of the 62 in work, without 80 outside Working.*on hold, blocked, stuck or waiting/);
+  assert.match(words, /oldest, change 7, is open 6 days.*activity monitor/);
+  assert.match(words, /Median age since opening: 12 hours for 62 items, ▲ 20% above usual\. Usual: 600 min, average of 82 hourly medians for .+ to .+ over the last 30 days, 28 days of data, from the hive's flow record\. Worked out .+\. Read /);
+  age.usual = { value: null, from: '2027-01-07T10:00:00Z' };
+  const early = panel.ageWords(stages, at, worked);
+  assert.match(early, /Not enough history yet for this median\. It is known from /);
+  assert.doesNotMatch(early, /above usual|below usual|about usual/);
+  assert.equal(panel.ageWords({}, at, worked), '');
+});
+
+test('a stop compares time here and age since opening separately from completed stays (#28911)', () => {
+  const answer = stagesAnswer();
+  answer.usual = { at: '2026-12-31T15:00:00Z' };
+  const ci = answer.stages.stages[1];
+  ci.standing_count = 30;
+  ci.usual_standing = often(60, { hours: 60 });
+  ci.age = { item: 'issue 9', count: 31, opened: '2026-12-27T15:20:00Z', half_opened: '2026-12-31T14:20:00Z', usual: often(60, { hours: 61 }) };
+  const source = panel.stagesView(answer).lines[1].source;
+  assert.match(source, /Time there: 40 minutes, the median of 36 stays/);
+  assert.match(source, /Median time here now: 30 minutes for 30 items, ▼ 50% below usual.*60 hourly medians.*Worked out /);
+  assert.match(source, /Oldest since opening: issue 9, open 4 days/);
+  assert.match(source, /Median age since opening: 1 hour for 31 items, ▬ about usual.*61 hourly medians.*Worked out /);
+  ci.usual_standing = often(3, { hours: 60 });
+  assert.match(panel.stagesView(answer).lines[1].source, /▲ 27 minutes more than usual/);
 });
 
 test('the stages say what is missing, and every comparison has its source (#28911)', () => {
@@ -825,4 +926,151 @@ test('the adjudicator half is asked for on its own, at most once a minute', asyn
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// The base branch's own failure (#28743): the sentence names the likely
+// cause when the hive knows it, the button beside it starts a fix while
+// none is under way, and Details says which checks, since when and what is
+// being done about them.
+test('a red base branch: the sentence, the button and what Details says', () => {
+  // The sentence itself is the server's (SayFlow, tested in Go); the panel
+  // draws the line it is given.
+  const base = (extra, line) => answer({
+    say: { about: 'base', line: line || 'The base branch is failing its checks, so nothing can merge until that is fixed.', source: 'A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last.' },
+    base_red: Object.assign({ repo: 'acme/console', checks: ['build', 'lint'] }, extra),
+  });
+  // Green base: no sentence about it, no button, nothing in Details.
+  assert.equal(panel.startFixShows((answer().flow || {}).control), false);
+  assert.ok(!panel.view(answer()).details.some(l => l.includes('base branch')));
+
+  // Red, nothing else known: the button shows, Details names the checks.
+  const plain = panel.view(base());
+  assert.equal(plain.startFix, true);
+  assert.equal(plain.say, 'The base branch is failing its checks, so nothing can merge until that is fixed.');
+  assert.match(plain.details.join('\n'), /Failing on the base branch: build, lint\./);
+
+  // Red with a likely cause: the sentence names it, Details says since when.
+  const caused = panel.view(base({ since: '2026-12-30T06:16:00Z', suspect: '#123', suspect_url: 'https://github.test/acme/console/pull/123' },
+    'The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.'));
+  assert.equal(caused.say, 'The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.');
+  assert.match(caused.details.join('\n'), /Red since /);
+  assert.match(caused.details.join('\n'), /Likely cause: #123\./);
+
+  // A fix already under way hides the button, whichever half is filed.
+  for (const fix of [{ issue: 77 }, { pr: 124 }, { issue: 77, pr: 124 }]) {
+    const v = panel.view(base({ fix }));
+    assert.equal(v.startFix, false, 'button hides for ' + JSON.stringify(fix));
+    assert.match(v.details.join('\n'), /Fix under way: /);
+  }
+  assert.match(panel.view(base({ fix: { issue: 77, pr: 124 } })).details.join('\n'), /Fix under way: tracking issue #77 and change #124\./);
+
+  // A narrowed card says its own sentence, so the button is the whole card's.
+  const narrowed = panel.filtered(answer(), { view: { series: {}, say: { line: 'Review is the limit.', source: 'x' } }, produced: 2, open: 9, working: 4, merged: 1, queue: { change: 0 } }, { repo: 'acme/console' });
+  assert.equal(narrowed.startFix, false);
+
+  // Three actions sit beside the sentence: the advice's Apply (plan step 2),
+  // this change's Start a fix and the Request upgrade button the upgrade half
+  // put there (#28888). Each is the owner's: the endpoints refuse anybody
+  // else, and the sentence's subject picks the one that shows.
+  const beside = panel.markup().split('data-flow="say"')[1] || '';
+  assert.match(beside, /data-flow-start-fix[^>]*>Start a fix</);
+  const actions = beside.split('<section')[0];
+  assert.match(actions, /data-flow-upgrade[^>]*>Request upgrade</);
+  assert.match(actions, /data-flow-apply[^>]*hidden></);
+  assert.equal((actions.match(/<button/g) || []).length, 3, 'the apply, fix and upgrade buttons beside the sentence, nothing else');
+});
+
+// Auto, the third switch position (hivecommons/hive#28692, plan step 3): the
+// switch itself, the note that stands where the advice's button was, the
+// bounds in Details, and what the switch sends.
+test('the switch is off, advise and auto, and Auto holds no button of its own', () => {
+  const top = panel.markup().split('<details')[0];
+  assert.deepEqual([...top.matchAll(/name="flow-mode" value="([a-z]+)"/g)].map(m => m[1]), ['off', 'advise', 'auto'], 'three positions');
+
+  // The view carries the switch as the owner set it, why Auto may be held,
+  // and the bounds as the form's minutes.
+  const v = panel.view(answer());
+  assert.equal(v.mode, 'advise');
+  assert.equal(v.autoNote, '');
+  const auto = panel.view(answer({ mode: 'auto', auto_bounds: { producers: ['quality'], cadence_min_s: 3600, cadence_max_s: 28800, wait_after_change_s: 3600 } }));
+  assert.equal(auto.mode, 'auto');
+  assert.equal(auto.autoHeld, '');
+  assert.deepEqual(auto.bounds, { producers: 'quality', words: 'Auto may move quality.', cadence_min_s: 60, cadence_max_s: 480, wait_after_change_s: 60, reviewers: false });
+  assert.ok(auto.details.some(l => l === 'Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.'), 'Details says Auto is on');
+  assert.ok(auto.details.some(l => l === 'Auto may move quality.'), 'Details names the producers');
+
+  // Held to Advise: the switch keeps the owner's choice and Details says why.
+  const held = panel.view(answer({ mode: 'auto', auto_held: 'Auto is held to Advise: the lowest level in force on the watched repositories is 4, and Auto needs 5.' }));
+  assert.equal(held.mode, 'auto');
+  assert.equal(held.autoHeld, 'Auto is held to Advise: the lowest level in force on the watched repositories is 4, and Auto needs 5.');
+  assert.ok(held.details.some(l => l.includes('Auto is held to Advise')), 'Details carries the hold');
+
+  // The note where the button was: what the flow controller last changed,
+  // newest first, not one already undone, and nothing in Advise.
+  const log = { changes: [
+    { id: 'e2', at: '2026-12-31T10:00:00Z', who: 'flow controller', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] },
+    { id: 'e1', at: '2026-12-31T09:00:00Z', who: 'local', changes: [{ agent: 'scanner', mode: 'busy', from: '2h', to: '3h' }] },
+  ] };
+  const done = panel.view(answer(Object.assign({ mode: 'auto' }, log)));
+  assert.match(done.autoNote, /^flow controller changed quality in busy from 3h to 4h, [^.]+\. Undo it in Details\.$/);
+  assert.equal(panel.view(answer(Object.assign({}, log))).autoNote, '', 'no note in Advise');
+  const undone = panel.view(answer(Object.assign({ mode: 'auto' }, { changes: [{ id: 'e2', at: '2026-12-31T10:00:00Z', who: 'flow controller', undone: true, undone_by: 'local', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] }] })));
+  assert.equal(undone.autoNote, '', 'nothing left to undo says nothing');
+});
+
+test('the bounds the form sends: minutes in, seconds out, and a refusal in words', () => {
+  const got = panel.boundsOf({ producers: ' quality, scanner ', cadence_min_s: '30', cadence_max_s: '480', wait_after_change_s: '60' });
+  assert.deepEqual(got, { bounds: { producers: ['quality', 'scanner'], cadence_min_s: 1800, cadence_max_s: 28800, wait_after_change_s: 3600, reviewers: false } });
+  // Empty boxes are the defaults' business: 0 means not set.
+  assert.deepEqual(panel.boundsOf({}), { bounds: { producers: [], cadence_min_s: 0, cadence_max_s: 0, wait_after_change_s: 0, reviewers: false } });
+  assert.equal(panel.boundsOf({ cadence_min_s: 'x' }).error, 'At least every must be a number of minutes from 1 to 1440.');
+  assert.equal(panel.boundsOf({ wait_after_change_s: '0' }).error, 'Wait after a change must be a number of minutes from 1 to 1440.');
+});
+
+test('the switch sends its position, and Auto hides the apply button and shows the bounds', async () => {
+  const { panel: p, window, posts } = loadPanel(() => okJson({ ok: true, mode: 'auto' }));
+  const card = fakeCard();
+  window._hiveRole = 'owner';
+  p.update(card, answer()); // wires the card
+  const radio = card.querySelector('mode-auto');
+  radio.value = 'auto';
+  radio.listeners.change();
+  await new Promise(setImmediate);
+  const sent = posts.filter(x => x[0] === '/api/config/governor/flow-balance').map(x => JSON.parse(x[1].body));
+  assert.deepEqual(sent, [{ mode: 'auto' }], 'the switch sends its position, not only on and off');
+
+  // In Auto the advice's button gives way to the note of what was done, and
+  // the bounds form shows; in Advise neither does.
+  p.update(card, answer({ mode: 'auto', changes: [{ id: 'e2', at: '2026-12-31T10:00:00Z', who: 'flow controller', changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h' }] }] }));
+  assert.equal(card.querySelector('[data-flow-apply]').hidden, true, 'no apply button in Auto');
+  assert.equal(card.querySelector('form.flow-auto-form').hidden, false, 'the bounds show in Auto');
+  assert.match(card.querySelector('[data-flow-fix]').textContent, /flow controller changed quality/);
+
+  p.update(card, answer());
+  assert.equal(card.querySelector('form.flow-auto-form').hidden, true, 'the bounds hide in Advise');
+  assert.equal(card.querySelector('[data-flow-apply]').hidden, false, 'the owner applies in Advise');
+  assert.equal(card.querySelector('[data-flow-fix]').textContent, '', 'no note in Advise');
+});
+
+// Reviewer capacity under Auto (hivecommons/hive#28692, plan step 3): its own
+// box in the bounds, off by default, its words in Details, and a move of it
+// in the change log and the note.
+test('reviewer capacity: the bound is its own box, and a move of it reads as the most reviewers', () => {
+  assert.equal(panel.boundsOf({ reviewers: true }).bounds.reviewers, true, 'the box sends the bound');
+  const on = panel.boundsView({ reviewers: true });
+  assert.equal(on.reviewers, true);
+  assert.equal(on.words, 'Auto may move every producer the advice names. It may also add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits.');
+  assert.equal(panel.boundsView({}).reviewers, false, 'off by default');
+  assert.equal(panel.boundsView({}).words, 'Auto may move every producer the advice names.');
+
+  const entry = { id: 'reviewers.1', at: '2026-12-31T10:00:00Z', who: 'flow controller', changes: [{ agent: 'reviewer', mode: 'reviewers', from: '4', to: '5' }] };
+  assert.match(panel.changeView(entry).words, /^flow controller changed the most reviewers from 4 to 5, /);
+  assert.match(panel.view(answer({ mode: 'auto', changes: [entry] })).autoNote, /^flow controller changed the most reviewers from 4 to 5, [^.]+\. Undo it in Details\.$/);
+
+  // The box follows the hive in Auto.
+  const { panel: p, window } = loadPanel(() => okJson({ ok: true }));
+  const card = fakeCard();
+  window._hiveRole = 'owner';
+  p.update(card, answer({ mode: 'auto', auto_bounds: { reviewers: true } }));
+  assert.equal(card.querySelector('form.flow-auto-form').elements.reviewers.checked, true, 'the box shows the bound in force');
 });

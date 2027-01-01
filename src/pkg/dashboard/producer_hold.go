@@ -3,11 +3,13 @@ package dashboard
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -399,6 +401,17 @@ func (s *Server) producerHoldEngage(until *time.Time, hasDeadline, extend bool, 
 		"modes", fmt.Sprintf("%d", len(saved)),
 		"via", via,
 	), "")
+	// The change log the Flow panel's hourly entry draws on
+	// (hivecommons/hive#28750): drain mode paused each of these producers. A
+	// cadence that was already paused was not changed.
+	for _, agents := range saved {
+		for agent, cad := range agents {
+			if cad.IsPaused() {
+				continue
+			}
+			s.flowHistory().NoteChange(autobalance.FlowChange{What: agent, From: string(cad), To: producerHoldActionPause, By: autobalance.FlowChangeByDrain}, now)
+		}
+	}
 	s.refreshAndPersist()
 	return producerHoldStateFor(s.deps.Config), nil
 }
@@ -422,6 +435,8 @@ func (s *Server) producerHoldRelease(user, via string) (producerHoldState, error
 	restored := 0
 	conflicts := 0
 	var conflictDesc []string
+	// released collects what the restore changed, for the change log.
+	var released []autobalance.FlowChange
 	for modeName, agents := range prevHold.Saved {
 		mode, ok := gov.Modes[modeName]
 		if !ok {
@@ -431,9 +446,13 @@ func (s *Server) producerHoldRelease(user, via string) (producerHoldState, error
 			mode.Cadences = map[string]config.Cadence{}
 		}
 		for agent, savedCadence := range agents {
-			if cur := mode.Cadences[agent]; !cur.IsPaused() && cur != savedCadence {
+			cur := mode.Cadences[agent]
+			if !cur.IsPaused() && cur != savedCadence {
 				conflicts++
 				conflictDesc = append(conflictDesc, modeName+"/"+agent+"="+string(cur))
+			}
+			if cur != savedCadence {
+				released = append(released, autobalance.FlowChange{What: agent, From: string(cur), To: string(savedCadence), By: autobalance.FlowChangeByDrain})
 			}
 			mode.Cadences[agent] = savedCadence
 			gov.ClaimCadenceOwnership(modeName, agent)
@@ -464,6 +483,12 @@ func (s *Server) producerHoldRelease(user, via string) (producerHoldState, error
 		"conflicts", fmt.Sprintf("%d", conflicts),
 		"via", via,
 	), "")
+	// The change log (hivecommons/hive#28750): drain mode restored each of
+	// these producers' cadences.
+	now := time.Now().UTC()
+	for _, c := range released {
+		s.flowHistory().NoteChange(c, now)
+	}
 	s.refreshAndPersist()
 	return producerHoldStateFor(s.deps.Config), nil
 }
@@ -530,6 +555,8 @@ func (s *Server) pauseNewlyHeldProducers() int {
 	prevCadences := deepCopyCadences(gov)
 
 	paused := 0
+	// held collects what this pass paused, for the change log.
+	var held []autobalance.FlowChange
 	for modeName, mode := range gov.Modes {
 		if mode.Cadences == nil {
 			continue
@@ -553,6 +580,7 @@ func (s *Server) pauseNewlyHeldProducers() int {
 			hold.Saved[modeName][agent] = cad
 			mode.Cadences[agent] = producerHoldActionPause
 			gov.ClaimCadenceOwnership(modeName, agent)
+			held = append(held, autobalance.FlowChange{What: agent, From: string(cad), To: producerHoldActionPause, By: autobalance.FlowChangeByDrain})
 			paused++
 			changed = true
 		}
@@ -580,8 +608,26 @@ func (s *Server) pauseNewlyHeldProducers() int {
 		"modes", fmt.Sprintf("%d", len(hold.Saved)),
 		"via", "reconcile",
 	), "")
+	// The change log (hivecommons/hive#28750): drain mode paused these too,
+	// on the reconcile that first saw them.
+	for _, c := range held {
+		s.flowHistory().NoteChange(c, now)
+	}
 	s.refreshAndPersist()
 	return paused
+}
+
+// cloneCadenceOwners deep-copies the governor's cadence ownership markers so a
+// failed cadence save can restore them.
+func cloneCadenceOwners(owners map[string]map[string]string) map[string]map[string]string {
+	if owners == nil {
+		return nil
+	}
+	out := make(map[string]map[string]string, len(owners))
+	for mode, agents := range owners {
+		out[mode] = maps.Clone(agents)
+	}
+	return out
 }
 
 // deepCopyCadences deep-copies every mode's cadence map so a failed save can

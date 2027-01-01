@@ -2,9 +2,13 @@
 // nothing (hivecommons/hive#28798).
 //
 // A `func TestXxx(t *testing.T)` whose body (closures included) makes no
-// t.Error*/t.Fatal*/t.Fail* call and passes no testing handle to any other
-// call reports green whatever the code under test does. The gate flags every
-// such function unless it is
+// t.Error*/t.Fatal*/t.Fail* call and passes no testing handle to a helper that
+// can fail reports green whatever the code under test does. A helper of the
+// test's own directory is read, transitively, for a failure call; one the gate
+// cannot read (another package's, a method, a closure) is assumed to assert;
+// one whose doc comment carries `// setup-only: <reason>` never counts, for
+// harness helpers whose t.Fatal fires only when the fixture itself breaks
+// (hivecommons/hive#29365). The gate flags every such function unless it is
 //
 //   - marked on purpose with a `// vacuous: <reason>` comment inside the
 //     function (race-detector smoke tests, panic-contract tests), or
@@ -32,7 +36,10 @@ import (
 	"strings"
 )
 
-var vacuousMarker = regexp.MustCompile(`//\s*vacuous:\s*\S`)
+var (
+	vacuousMarker   = regexp.MustCompile(`//\s*vacuous:\s*\S`)
+	setupOnlyMarker = regexp.MustCompile(`(?m)^\s*setup-only:\s*\S`)
+)
 
 // Finding identifies one assert-nothing test.
 type Finding struct {
@@ -43,9 +50,12 @@ type Finding struct {
 
 func (f Finding) key() string { return f.Path + " " + f.Name }
 
-// Scan parses every *_test.go under root and returns the vacuous tests.
+// Scan parses every *_test.go under root and returns the vacuous tests. Each
+// directory is one resolution scope: a helper a test passes t to is looked up
+// among the top-level functions of every .go file in the test's directory.
 func Scan(root string) ([]Finding, error) {
-	var out []Finding
+	dirs := map[string][]string{}
+	var order []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -57,42 +67,93 @@ func Scan(root string) ([]Finding, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, "_test.go") {
+		if !strings.HasSuffix(p, ".go") {
 			return nil
 		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
+		dir := filepath.Dir(p)
+		if _, ok := dirs[dir]; !ok {
+			order = append(order, dir)
 		}
-		rel, _ := filepath.Rel(root, p)
-		fs, err := FindVacuous(filepath.ToSlash(rel), src)
-		if err != nil {
-			return fmt.Errorf("%s: %w", p, err)
-		}
-		out = append(out, fs...)
+		dirs[dir] = append(dirs[dir], p)
 		return nil
 	})
-	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
-	return out, err
-}
-
-// FindVacuous returns the unmarked assert-nothing tests in one Go source file.
-func FindVacuous(name string, src []byte) ([]Finding, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, name, src, parser.ParseComments)
 	if err != nil {
 		return nil, err
 	}
 	var out []Finding
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil || fn.Recv != nil || !isTestFunc(fn) {
+	for _, dir := range order {
+		var srcs []sourceFile
+		for _, p := range dirs[dir] {
+			src, err := os.ReadFile(p)
+			if err != nil {
+				return nil, err
+			}
+			rel, _ := filepath.Rel(root, p)
+			srcs = append(srcs, sourceFile{name: filepath.ToSlash(rel), src: src})
+		}
+		fs, err := findVacuousDir(srcs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fs...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key() < out[j].key() })
+	return out, nil
+}
+
+type sourceFile struct {
+	name string
+	src  []byte
+}
+
+// FindVacuous returns the unmarked assert-nothing tests in one Go source file,
+// resolving helpers among that file's own top-level functions.
+func FindVacuous(name string, src []byte) ([]Finding, error) {
+	return findVacuousDir([]sourceFile{{name: name, src: src}})
+}
+
+// findVacuousDir checks the tests of one directory's files. Non-test files
+// only contribute helper declarations; a file that does not parse is an error
+// only when it is a _test.go file the gate must read.
+func findVacuousDir(srcs []sourceFile) ([]Finding, error) {
+	fset := token.NewFileSet()
+	c := newChecker()
+	type parsed struct {
+		name string
+		file *ast.File
+	}
+	var tests []parsed
+	for _, s := range srcs {
+		file, err := parser.ParseFile(fset, s.name, s.src, parser.ParseComments)
+		isTest := strings.HasSuffix(s.name, "_test.go")
+		if err != nil {
+			if isTest {
+				return nil, fmt.Errorf("%s: %w", s.name, err)
+			}
 			continue
 		}
-		if hasMarker(fset, file, fn) || asserts(fn) {
-			continue
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				c.funcs[fn.Name.Name] = append(c.funcs[fn.Name.Name], fn)
+				c.pkg[fn] = file.Name.Name
+			}
 		}
-		out = append(out, Finding{Path: name, Name: fn.Name.Name, Line: fset.Position(fn.Pos()).Line})
+		if isTest {
+			tests = append(tests, parsed{s.name, file})
+		}
+	}
+	var out []Finding
+	for _, t := range tests {
+		for _, decl := range t.file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || fn.Recv != nil || !isTestFunc(fn) {
+				continue
+			}
+			if hasMarker(fset, t.file, fn) || c.asserts(t.file.Name.Name, fn.Type, fn.Body) {
+				continue
+			}
+			out = append(out, Finding{Path: t.name, Name: fn.Name.Name, Line: fset.Position(fn.Pos()).Line})
+		}
 	}
 	return out, nil
 }
@@ -170,49 +231,187 @@ func hasMarker(fset *token.FileSet, file *ast.File, fn *ast.FuncDecl) bool {
 	return false
 }
 
-// asserts reports whether the function can fail: a t.Error*/Fatal*/Fail* call,
-// or any call that receives a testing handle (an assert helper). Closures are
-// included, with their own handle names.
-func asserts(fn *ast.FuncDecl) bool {
-	handles := map[string]bool{}
-	for _, n := range testingParams(fn.Type) {
-		handles[n] = true
+// checker decides whether a function body can fail its test. It resolves the
+// helpers a testing handle is handed to among one directory's top-level
+// functions, so a setup helper that only calls t.Helper/t.Cleanup no longer
+// stands in for an assertion (hivecommons/hive#29365).
+type checker struct {
+	funcs map[string][]*ast.FuncDecl
+	pkg   map[*ast.FuncDecl]string
+	memo  map[*ast.FuncDecl]int
+	// sawCycle is set while judging a helper that reached one still active.
+	sawCycle bool
+}
+
+const (
+	memoActive = iota + 1
+	memoNo
+	memoYes
+)
+
+func newChecker() *checker {
+	return &checker{
+		funcs: map[string][]*ast.FuncDecl{},
+		pkg:   map[*ast.FuncDecl]string{},
+		memo:  map[*ast.FuncDecl]int{},
 	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		if lit, ok := n.(*ast.FuncLit); ok {
-			for _, h := range testingParams(lit.Type) {
-				handles[h] = true
+}
+
+// resolve finds the top-level function a bare identifier names, preferring a
+// declaration in the caller's own package (an external x_test package shares
+// the directory with x). It returns nil for anything else: a local variable,
+// a builtin, a function of another directory.
+func (c *checker) resolve(pkg, name string) *ast.FuncDecl {
+	cands := c.funcs[name]
+	for _, fn := range cands {
+		if c.pkg[fn] == pkg {
+			return fn
+		}
+	}
+	if len(cands) > 0 {
+		return cands[0]
+	}
+	return nil
+}
+
+// helperFails reports whether a resolved helper can fail the test that calls
+// it, judged by the same rules as a test body. A helper whose doc comment
+// carries `// setup-only: <reason>` never counts: it fails only when the test
+// harness itself breaks, never on a production regression. A call back into a
+// helper still being judged (recursion) counts as not failing; a "no" reached
+// that way is not remembered, since the helper on the cycle may yet fail.
+func (c *checker) helperFails(fn *ast.FuncDecl) bool {
+	switch c.memo[fn] {
+	case memoActive:
+		c.sawCycle = true
+		return false
+	case memoNo:
+		return false
+	case memoYes:
+		return true
+	}
+	if fn.Doc != nil && setupOnlyMarker.MatchString(fn.Doc.Text()) {
+		c.memo[fn] = memoNo
+		return false
+	}
+	outer := c.sawCycle
+	c.sawCycle = false
+	c.memo[fn] = memoActive
+	fails := c.asserts(c.pkg[fn], fn.Type, fn.Body)
+	switch {
+	case fails:
+		c.memo[fn] = memoYes
+	case c.sawCycle:
+		delete(c.memo, fn)
+	default:
+		c.memo[fn] = memoNo
+	}
+	c.sawCycle = outer || c.sawCycle
+	return fails
+}
+
+// asserts reports whether a body can fail: it names t.Error*/Fatal*/Fail* on
+// a testing handle (a call or a method value), hands a handle to a call whose
+// callee is not a same-directory function (another package's assert helper, a
+// method, a closure: assumed to assert), hands it to a same-directory helper
+// that itself asserts, or lets the handle escape into a value (a struct field,
+// a return, a channel send) whose later use the gate cannot follow. Closures
+// are included, with their own handle names.
+func (c *checker) asserts(pkg string, ft *ast.FuncType, body *ast.BlockStmt) bool {
+	handles := map[string]bool{}
+	params := map[*ast.Ident]bool{}
+	addParams := func(ft *ast.FuncType) {
+		for _, n := range testingParams(ft) {
+			handles[n] = true
+		}
+		if ft.Params != nil {
+			for _, f := range ft.Params.List {
+				for _, n := range f.Names {
+					params[n] = true
+				}
 			}
+		}
+	}
+	addParams(ft)
+	ast.Inspect(body, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.FuncLit); ok {
+			addParams(lit.Type)
 		}
 		return true
 	})
+	isHandle := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && handles[id.Name]
+	}
+
+	// Every handle identifier must be accounted for: as the receiver of a
+	// selector, as a call argument judged below, or as a blank assignment.
+	// One that is not accounted for escapes, and an escaped handle may fail
+	// the test later through code the gate does not read.
+	accounted := map[*ast.Ident]bool{}
 	found := false
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	ast.Inspect(body, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok && handles[id.Name] {
-				m := sel.Sel.Name
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			accounted[n.Sel] = true // a field or method name, never the handle
+			if id, ok := n.X.(*ast.Ident); ok && handles[id.Name] {
+				accounted[id] = true
+				m := n.Sel.Name
 				if strings.HasPrefix(m, "Error") || strings.HasPrefix(m, "Fatal") || strings.HasPrefix(m, "Fail") {
 					found = true
 					return false
 				}
 			}
-		}
-		for _, a := range call.Args {
-			if id, ok := a.(*ast.Ident); ok && handles[id.Name] {
-				found = true
-				return false
+		case *ast.AssignStmt:
+			for i, rhs := range n.Rhs {
+				if i < len(n.Lhs) && isHandle(rhs) {
+					if l, ok := n.Lhs[i].(*ast.Ident); ok && l.Name == "_" {
+						accounted[rhs.(*ast.Ident)] = true
+					}
+				}
+			}
+		case *ast.CallExpr:
+			var callee *ast.FuncDecl
+			if id, ok := n.Fun.(*ast.Ident); ok {
+				callee = c.resolve(pkg, id.Name)
+			}
+			for _, a := range n.Args {
+				id, ok := a.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if handles[id.Name] {
+					accounted[id] = true
+					if callee == nil || c.helperFails(callee) {
+						found = true
+						return false
+					}
+					continue
+				}
+				// A same-directory function passed by name (t.Run("x",
+				// subtest)) is judged like a helper the handle is given to.
+				if fn := c.resolve(pkg, id.Name); fn != nil && len(testingParams(fn.Type)) > 0 && c.helperFails(fn) {
+					found = true
+					return false
+				}
 			}
 		}
 		return true
 	})
-	return found
+	if found {
+		return true
+	}
+	escaped := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && handles[id.Name] && !accounted[id] && !params[id] {
+			escaped = true
+		}
+		return !escaped
+	})
+	return escaped
 }
 
 // ReadBaseline parses the baseline into a set of "<path> <TestName>" keys.
@@ -313,7 +512,7 @@ func run(args []string) int {
 		fmt.Printf("::notice::baseline entry %q no longer matches a vacuous test; delete its line to lower the ratchet\n", k)
 	}
 	for _, f := range fresh {
-		fmt.Printf("::error file=src/%s,line=%d::%s asserts nothing: it has no t.Error*/t.Fatal*/t.Fail* call and passes t to no helper. Make it fail when the behavior breaks, or add `// vacuous: <reason>` if that is deliberate (#28798)\n", f.Path, f.Line, f.Name)
+		fmt.Printf("::error file=src/%s,line=%d::%s asserts nothing: it has no t.Error*/t.Fatal*/t.Fail* call and passes t to no helper that can fail (a same-directory helper with no failure call, or one marked `// setup-only:`, does not count). Make it fail when the behavior breaks, or add `// vacuous: <reason>` if that is deliberate (#28798, #29365)\n", f.Path, f.Line, f.Name)
 	}
 	if len(fresh) > 0 {
 		return 1

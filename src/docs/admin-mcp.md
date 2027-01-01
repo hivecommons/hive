@@ -2145,7 +2145,9 @@ next pass, without a restart.
 
 `sessions.publish` turns `dashboard.sessions.publish` on or off through the
 same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
-Publish specs from sessions.
+Publish specs from sessions. The switch is the owner opt-in for both the
+session **Publish spec…** action and starting an RFC from Hive News (see
+[Starting an RFC from Hive News](rfc-process.md#starting-an-rfc-from-hive-news)).
 
 - Pass `{"enabled": true}` or `{"enabled": false}`. Only
   `{"sessions":{"publish":...}}` is sent; every other dashboard setting keeps
@@ -2155,10 +2157,13 @@ Publish specs from sessions.
   (`sessions.publish_effective`, `sessions.publish_source`). When
   `HIVE_SESSIONS_PUBLISH` is set it decides: the preview says the saved change
   does not take effect until the variable is unset.
-- Turning it on is disclosed as widening (the hive files issues and pushes the
-  session's own branch with its own GitHub credential); with the variable
-  deciding, as deferred widening. Publish authorization is unchanged and the
-  session never receives a credential.
+- Turning it on is disclosed as widening (the hive files a session's issues
+  and pushes the session's own branch with its own GitHub credential, and a
+  signed-in owner or read-write user can have it file an RFC started from
+  Hive News in any managed repository that is not paused); with the variable
+  deciding, as deferred widening. Turning it off removes both the
+  **Publish spec…** action and starting an RFC from Hive News. Authorization
+  is unchanged and the session never receives a credential.
 - `write_confirm` refuses if the saved value, effective value or source
   changed after the preview, then reads back all three.
 - The endpoint records a `config_dashboard_settings` audit entry naming you
@@ -2175,10 +2180,9 @@ Forager launch button on the contributor page.
 - On shows the alpha **Use Forager in your browser** section on the contributor
   page's Onboarding tab, above the terminal commands; off (the default) leaves the
   page exactly as it was. The link names only the hive, so it changes no access.
-- Do not turn it on yet: Forager's install command downloads only from a full
-  Forager release, and the only release so far, v0.1.0-rc1, is a pre-release
-  without `forager-web`, so the command cannot install anything until a full
-  release with `forager-web` is out. The preview says so.
+- Keep it off until a full Forager release with `forager-web` is published.
+  Forager pre-releases now carry `forager-web`, but the installer skips
+  pre-releases. The preview repeats this guidance.
 - The preview reads `settings_read` section `dashboard` (`forager_launch`), the
   same value the dashboard shows. `write_confirm` refuses if it changed after the
   preview, then reads it back.

@@ -35,11 +35,11 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // StageLabelPolicy is the live `governor.labels.stage` policy.
@@ -124,7 +124,7 @@ type StageLabelPolicy struct {
 	AdoptOfflineGrace time.Duration
 	// DraftTakeover lets the adoption clock run on a contributor's draft
 	// (automerge_draft_takeover.go). On only where the lane that finishes the
-	// hive's copy exists (config.HubConfig.DraftTakeoverEnabled).
+	// hive's copy exists (config.Config.DraftTakeoverEnabled).
 	DraftTakeover bool
 	// AdoptInPlace allows adoption by pushing to the PR's own branch when
 	// GitHub permits (same-repo head or maintainer_can_modify) instead of a
@@ -1300,27 +1300,16 @@ func (c *Engine) noteStageReviews(owner, repo string, number int, reviews []*gh.
 }
 
 // standingChangeRequests returns the people whose latest opinionated review
-// in reviews (APPROVED, CHANGES_REQUESTED or DISMISSED, in list order) is
+// in reviews (APPROVED, CHANGES_REQUESTED or DISMISSED) is
 // CHANGES_REQUESTED, on any commit, oldest first. The hive app and bot
 // logins are left out.
 func (c *Engine) standingChangeRequests(reviews []*gh.PullRequestReview) []prstage.ChangeRequestRef {
-	latest := map[string]*gh.PullRequestReview{}
-	for _, r := range reviews {
-		if r == nil {
-			continue
-		}
-		login := strings.ToLower(strings.TrimSpace(hgithub.SafeGetLogin(r.GetUser())))
-		if login == "" || strings.HasSuffix(login, "[bot]") || c.isHiveAppReviewAuthor(r) {
-			continue
-		}
-		switch strings.ToUpper(strings.TrimSpace(r.GetState())) {
-		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
-			latest[login] = r
-		}
-	}
 	var out []prstage.ChangeRequestRef
-	for _, r := range latest {
-		if !strings.EqualFold(strings.TrimSpace(r.GetState()), "CHANGES_REQUESTED") {
+	for login, r := range hgithub.StandingGitHubReviews(reviews) {
+		if strings.HasSuffix(login, "[bot]") || c.isHiveAppReviewAuthor(r) {
+			continue
+		}
+		if reviewgate.NormalizeState(r.GetState(), false) != reviewgate.StateChangesRequested {
 			continue
 		}
 		out = append(out, prstage.ChangeRequestRef{
@@ -1991,10 +1980,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		var want stagelabels.Desired
 		var tr stagelabels.Transition
 		var mergeCommitStats *dcoStats
-		// dcoRead is true once the commit check for this head was read (or
-		// served from the cache) without error; it is what gates caching, not
-		// the label state, which is reset below for informational no-dco and
-		// is unknown for heads with nothing to sign.
+		// dcoRead is true once the commit check for this head was read (or served
+		// from the cache) without error and is settled. It gates caching, not the
+		// label state, which is unknown for heads with nothing to sign.
 		dcoRead := false
 		if !verdict.Terminal && verdict.Stage != stagelabels.None && verdict.Reason != prstage.ReasonSupersessionPending {
 			// The commit check is the one author-side gate decided here,
@@ -2016,12 +2004,12 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 						firstErr = err
 					}
 				}
-				dcoRead = err == nil
+				dcoRead = err == nil && !stats.unsettled
 			}
 			obs.Detail.DCO = dcoState(stats.total, stats.unsigned)
 			obs.Detail.DCOTotal = stats.total
 			obs.Detail.FirstCommitAt = stats.firstCommitAt
-			obs.Detail.DCOUnsigned = stats.unsigned
+			obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedCommits = stats.unsigned, stats.unsignedCommits
 			obs.Detail.DCOUnsignedHive = stats.unsignedHive
 			obs.Detail.DCOUnsignedOther = stats.unsignedOther
 			obs.Detail.DCOSquashUnsafeHive = stats.squashUnsafeHive
@@ -2500,9 +2488,10 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			store.NoteTrustedAuthorMerges(key, obs.HeadSHA, trustedHold, now)
 			soakFirstGreen, _ := c.contributorSoak.FirstGreen(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
-			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
+			noteSoak(store, key, soakLaneReason(obs.Reason, obs.LaneReason, verdict.Stage), obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
+				store.NoteDCOUnsignedCommits(key, obs.HeadSHA, obs.Detail.DCOUnsignedCommits)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 				store.NoteDCOHiveCommits(key, obs.HeadSHA, obs.Detail.DCOHiveCommits, obs.Detail.DCOHiveCommitsFirst)
@@ -3179,30 +3168,29 @@ func (c *Engine) ensureStageLabels(ctx context.Context, owner, repo string, trac
 
 // workflowProfile is the compiled workflow model bound to owner/repo, or
 // nil when the engine has no stage-engine options, no lookup (P2's
-// Options.WorkflowFor), the repository is unbound, or the binding is
-// hive-default (whose labels are the built-in family already provisioned
-// above).
+// Options.WorkflowFor), the repository is unbound, or the workflow is
+// the built-in one (whose labels are the family already provisioned above).
 func (c *Engine) workflowProfile(owner, repo string) *workflowmodel.Profile {
 	if c == nil || c.stageEngine == nil || c.stageEngine.WorkflowFor == nil {
 		return nil
 	}
 	p := c.stageEngine.WorkflowFor(owner, repo)
-	if p == nil || p.Name == hivedefault.Name {
+	if p == nil || p.BuiltIn {
 		return nil
 	}
 	return p
 }
 
 // workflowDerivesPRs reports whether owner/repo is bound to a workflow
-// model whose rules derive PR state (derivation mode rules): its PRs have a
-// stage whatever the auto-merge lanes think of them.
+// model whose rules derive PR state (rules or overrides), even when the
+// auto-merge lanes supply no stage.
 func (c *Engine) workflowDerivesPRs(owner, repo string) bool {
 	p := c.workflowProfile(owner, repo)
-	return p != nil && p.Mode == workflowmodel.DerivationRules
+	return p != nil && (p.Mode == workflowmodel.DerivationRules || p.Mode == workflowmodel.DerivationOverrides)
 }
 
 // observeWorkflowModelPRs records, on the workflow lane, every open PR of a
-// rules-mode bound repository that no auto-merge lane recorded since the
+// rule-bearing bound repository that no auto-merge lane recorded since the
 // last drain. The lanes skip a repository with auto-merge off (every
 // repository below ACMM L6) before listing its PRs, so without this the
 // stage pass never saw a PR there and the model's PR rules never ran: the

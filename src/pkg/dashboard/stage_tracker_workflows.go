@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
@@ -119,13 +120,13 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 }
 
 // workflowProfileForRepo is the compiled model the repository is bound to
-// — nil when unbound, bound to hive-default, or when the binding does not
+// — nil when unbound, bound to the built-in workflow, or when the binding does not
 // resolve (hivecommons/hive#17620). An unresolved binding is the one place
 // the dashboard and the stage engine differ: the engine answers a stopped
 // profile for it, while the dashboard treats the repository as unbound, so
 // a model reply on its issue is refused as unbound rather than stopped.
 func (s *Server) workflowProfileForRepo(repoFull string) *workflowmodel.Profile {
-	if s == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.Workflow.Enabled {
+	if s == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.Workflow.IsEnabled() {
 		return nil
 	}
 	lookup := s.workflowProfileLookup()
@@ -137,7 +138,7 @@ func (s *Server) workflowProfileForRepo(repoFull string) *workflowmodel.Profile 
 		return nil
 	}
 	p, err := lookup(b.Name, b.Version)
-	if err != nil || p == nil || p.Name == hivedefault.Name {
+	if err != nil || p == nil || p.BuiltIn {
 		return nil
 	}
 	return p
@@ -169,4 +170,35 @@ func stageTrackerWorkflows(cfg *config.Config, lookup workflowProfileLookup, qua
 		out.Repos[repo] = block
 	}
 	return out
+}
+
+var stageTrackerDefaultLineage = sync.OnceValue(func() *workflowmodel.Lineage {
+	return hivedefault.Model().Metadata.Lineage
+})
+
+// stageTrackerApplyForgeWarnings checks each repository once per snapshot.
+func stageTrackerApplyForgeWarnings(items []StageTrackerItem, cfg *config.Config, lookup workflowProfileLookup) {
+	if cfg == nil {
+		return
+	}
+	defaultLineage := stageTrackerDefaultLineage()
+	warnings := make(map[string][]string)
+	for i := range items {
+		item := &items[i]
+		repo := item.Repo
+		if lines, checked := warnings[repo]; checked {
+			item.ForgeWarnings = lines
+			continue
+		}
+		lineage := defaultLineage
+		if binding, bound := cfg.WorkflowBindingFor(repo); bound && lookup != nil {
+			if boundProfile, err := lookup(binding.Name, binding.Version); err == nil && boundProfile != nil {
+				lineage = boundProfile.Lineage
+			}
+		}
+		for _, warning := range workflowAssumptionWarnings(cfg, repo, lineage) {
+			item.ForgeWarnings = append(item.ForgeWarnings, warning.Detail)
+		}
+		warnings[repo] = item.ForgeWarnings
+	}
 }

@@ -22,18 +22,18 @@ func prModelVerdictShort(r governorPRModelSummaryRow, w governorPRModelVerdictWh
 		// The First pass arrow compares that one rate; the verdict compares
 		// the whole score, so a Good row can point down.
 		if b := r.BaselineFirstPassInterval; r.FirstPassRate != nil && len(b) == 2 && *r.FirstPassRate < b[0] {
-			return "clearly better than the baseline overall, though its first-try rate is below it."
+			return "clearly better than its bar overall, though its first-try rate is below the baseline."
 		}
-		return "clearly better than the baseline, even on a cautious estimate."
+		return "clearly better than its bar, even on a cautious estimate."
 	case prModelWhyMixedConcentrated:
 		return "its numbers alone would be Good, but " + from + "."
 	case prModelWhyMixedOverlap:
 		if len(w.Codes) > 1 {
-			return "not clearly better than the baseline yet, and " + from + "."
+			return "not clearly above its bar yet, and " + from + "."
 		}
-		return "not clearly better or worse than the baseline yet."
+		return "not clearly better or worse than its bar yet."
 	case prModelWhyPoor:
-		return "clearly worse than the baseline, even on a generous estimate."
+		return "clearly worse than its bar, even on a generous estimate."
 	case prModelWhyBaselineUnavailable:
 		return "the hive's baseline is unavailable this window, so there is nothing to compare it with."
 	}

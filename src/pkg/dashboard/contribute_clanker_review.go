@@ -309,8 +309,8 @@ func (h *ContributeWSHub) offerClankerReviewTaskInTurn(c *ContributorConnection,
 		return msg
 	}
 	// The connection-level gates of selectTask apply to reviews too.
-	if reason := repoScopeGateReason(c); reason != "" {
-		return h.taskUnavailable(reason)
+	if msg := h.selectionAdmissionGate(c); msg != nil {
+		return msg
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
@@ -541,13 +541,17 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 		}
 		return
 	}
+	s.contributor.mu.Lock()
+	model := s.contributor.model
+	s.contributor.mu.Unlock()
 	req := ghpkg.ExternalVerdictRequest{
-		Repo:    offer.Repo,
-		Number:  offer.Number,
-		HeadSHA: offer.HeadSHA,
-		Login:   offer.Login,
-		Body:    msg.ReviewBody,
-		Report:  msg.ReviewReport,
+		Repo:        offer.Repo,
+		Number:      offer.Number,
+		HeadSHA:     offer.HeadSHA,
+		Login:       offer.Login,
+		Body:        msg.ReviewBody,
+		Report:      msg.ReviewReport,
+		ReviewModel: model,
 	}
 	submit := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), clankerReviewSubmitWait)

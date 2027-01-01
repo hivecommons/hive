@@ -342,7 +342,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	noFindingsSuppressed := false
 	if okEvent && !recordOnly && !resolveThread && threadID == "" && !req.Revise && len(req.Comments) == 0 &&
 		c.notificationsQuiet() && strings.TrimSpace(req.Report) != "" {
-		reports, _ := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives)
+		reports, _ := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo))
 		if review.CleanReview(req.Body, reports) {
 			recordOnly = true
 			noFindingsSuppressed = true
@@ -386,7 +386,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// validator's message where the agent reads it, so it can fix the JSON
 	// and resubmit inside the same kick.
 	if shapeErr == "" && strings.TrimSpace(req.Report) != "" {
-		if _, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives); err != nil {
+		if _, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo)); err != nil {
 			shapeErr = malformedVerdictRefusal(err)
 		}
 	}
@@ -595,7 +595,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 			for _, k := range kept {
 				standing = append(standing, k.String())
 			}
-			body, ok := sameHeadAcceptedFindingsBody(req, kept, c.perspectives)
+			body, ok := sameHeadAcceptedFindingsBody(req, kept, c.perspectivesForRepo(req.Repo))
 			if ok {
 				// The composed body is reviewer text too: it gets the same
 				// masked-quote refusal the original body got above. A
@@ -797,8 +797,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// Not on a same-head COMMENT downgrade: the score would count the
 		// refused perspectives' verdicts the body leaves out.
 		if c.confidenceScoreOn() && sameHeadNote == "" {
-			b = appendConfidenceLine(b, req.Report, c.perspectives, c.reviewBlockAt())
+			b = appendConfidenceLine(b, req.Report, c.perspectivesForRepo(req.Repo), c.reviewBlockAt())
 		}
+		// A review whose every requested change is low or info on a PR the
+		// hive did not author says so plainly (hivecommons/hive#29138).
+		b = c.appendNonBlockingChangeRequestNote(ctx, req, b, apiEvent)
 		if c.attributionTrailerOn() {
 			b = AppendTrailer(b, meta)
 		}
@@ -841,7 +844,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// refused for unresolved conversations can tell the hive's own
 		// non-blocking notes from blocking findings without reading prose
 		// (review_own_threads.go).
-		reports, _ := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives)
+		reports, _ := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo))
 		stampInlineCommentSeverity(reviewReq.Comments, anchored, reports)
 	}
 	resp := ReviewResponse{At: nowFn().UTC().Format(time.RFC3339)}
@@ -1323,7 +1326,7 @@ func malformedVerdictRefusal(err error) string {
 // proceeds: this is a backstop against a loop, not the primary gate, and a
 // GitHub blip must not turn into a lost review.
 func (c *Client) perHeadReviewRefusal(ctx context.Context, req ReviewRequest) string {
-	limit := c.maxReviewsPerHead()
+	limit := c.maxReviewsPerHeadFor(req.Repo)
 	if limit <= 0 {
 		return ""
 	}
@@ -1351,6 +1354,10 @@ func (c *Client) perHeadReviewRefusal(ctx context.Context, req ReviewRequest) st
 // the operator's review.max_reviews_per_head when set, else 1 in combined
 // mode (one session, one comment) and one per perspective otherwise.
 func (c *Client) maxReviewsPerHead() int {
+	return c.maxReviewsPerHeadFor("")
+}
+
+func (c *Client) maxReviewsPerHeadFor(repo string) int {
 	if c.maxReviewsPerHeadFn != nil {
 		if n := c.maxReviewsPerHeadFn(); n != 0 {
 			return n
@@ -1364,7 +1371,7 @@ func (c *Client) maxReviewsPerHead() int {
 		// later perspectives' findings join it through the status comment.
 		return 1
 	}
-	return c.perspectives.Len()
+	return c.perspectivesForRepo(repo).Len()
 }
 
 // unreadableReviewNotPostedNote is the result note for a review the watcher
@@ -1396,23 +1403,6 @@ func reviewNoFindingsSection(req ReviewRequest) string {
 		b.WriteString(NeutralizeSlashCommands(body))
 		b.WriteString("\n\n</details>")
 	}
-	return b.String()
-}
-
-// sameHeadFindingsSection renders, for the status comment, the accepted
-// perspectives' findings of a review the watcher did not post because a
-// stricter verdict on the head stands (sameHeadAcceptedFindingsBody).
-func sameHeadFindingsSection(agent, body string) string {
-	return fmt.Sprintf("**Review findings** from `%s` (folded here because a stricter verdict on this head stands):\n\n%s", strings.TrimSpace(agent), strings.TrimSpace(body))
-}
-
-// reviewFindingsSection renders a perspective's findings for the status
-// comment: who found them, then the body as written.
-func reviewFindingsSection(req ReviewRequest) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "**Review findings** from `%s`", strings.TrimSpace(req.Agent))
-	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
-	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
 	return b.String()
 }
 

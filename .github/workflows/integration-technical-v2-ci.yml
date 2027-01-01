@@ -154,6 +154,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-ci-rerun-request.py
+    - name: NOTICE autofix trusted-script tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-notice-autofix-trusted-script.py
     - name: Docker base registry retry tests
       if: steps.select.outputs.run == 'true'
       working-directory: .
@@ -304,6 +308,9 @@ jobs:
     - name: kick-governor contract tests
       working-directory: .
       run: bash bin/test_kick_governor.sh
+    - name: kick-agents health RED lookup contract tests
+      working-directory: .
+      run: bash bin/test_kick_agents_health_reds.sh
     - name: merge-gate contract tests
       working-directory: .
       run: bash bin/test_merge_gate.sh

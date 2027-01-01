@@ -45,9 +45,11 @@
       const link = one ? hiveNewsHref(items[0].url) : '';
       const name = one ? 'Open #' + items[0].number + ' in ' + hiveNewsShortRepo(items[0].repo) : '';
       return '<article class="news-story" tabindex="0" aria-posinset="' + place + '" aria-setsize="-1" aria-labelledby="' + id + '" data-news-card="' + esc(card.key) + '">'
-        + (card.picture || '')
+        + '<div class="news-pic">' + (card.picture || '') + hiveNewsPhoto({ photo: card.photo }) + '</div>'
+        + hiveNewsPhotoCredit({ photo: card.photo })
         + '<p class="news-kicker"><span>' + esc(card.theme_title) + '</span><span>' + esc(repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0])) + '</span>'
         + (card.private ? HIVE_NEWS_PRIVATE : '')
+        + (card.written_by === 'model' ? HIVE_NEWS_MODEL : '')
         + (one ? '<span>' + esc(HIVE_NEWS_STATES[items[0].state] || items[0].state) + '</span>' : '')
         + '<time datetime="' + esc(card.at) + '">' + esc(formatDashboardDateTime(card.at)) + '</time></p>'
         + '<h4 class="news-headline" id="' + id + '">' + esc(card.headline) + '</h4>'
@@ -55,7 +57,8 @@
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(card.why) + '</p>'
         + (card.source ? '<p class="news-source"><strong>How we know</strong> ' + esc(card.source) + '</p>' : '')
         + (one ? (link ? '<p class="news-items"><a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(name) + '</a></p>' : '')
-          : hiveNewsItemsHTML({ id: card.key, repos, items })) + '</article>';
+          : hiveNewsItemsHTML({ id: card.key, repos, items }))
+        + (typeof hiveNewsRFCControls === 'function' ? hiveNewsRFCControls(hiveNewsCardRef(card.key), card.headline) : '') + '</article>';
     }
 
     // Pure: how many cards of a fresh first page the reader has not got. Only
@@ -95,6 +98,7 @@
       hiveNewsFeedSay(p.end, 'loading');
       let page;
       try {
+        if (typeof hiveNewsRFCReady === 'function') await hiveNewsRFCReady();
         const ask = new URLSearchParams();
         if (fresh !== true && f.next) ask.set('after', f.next);
         if (typeof limit === 'number') ask.set('limit', limit);
@@ -230,7 +234,9 @@
     document.addEventListener('scroll', hiveNewsFeedQueue, { capture: true, passive: true });
     window.addEventListener('resize', hiveNewsFeedQueue);
     dashboardScheduleWork('hive-news-feed', async function() {
-      hiveNewsStyle();
+      // The controls first: hiveNewsView sets the view switch's pressed
+      // state, so the buttons have to be on the page before it runs.
+      hiveNewsControls();
       hiveNewsView(hivePrefs.text(HIVE_NEWS_VIEW_KEY), false);
     }).catch(console.error);
     dashboardSetInterval('hive-news-feed', hiveNewsFeedCheck, HIVE_NEWS_FEED_POLL_MS);

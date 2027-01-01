@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/repoweight"
 )
@@ -135,6 +136,10 @@ func producerTurnRepos(list string) []string {
 type buzzsawStages struct {
 	repo           string // lower case
 	checks, review *repoweight.Stage
+	wait           *repoweight.Stage // a job's, for a runner
+	// split is a change's time in checks, in its two parts. A Buzzsaw older
+	// than the split (hivecommons/buzzsaw#561) serves none.
+	split *autobalance.FlowCISplit
 }
 
 // readBuzzsawStages takes the durations out of a panel document. What is
@@ -150,13 +155,16 @@ func readBuzzsawStages(panel json.RawMessage, readAt time.Time) buzzsawStages {
 		Until      time.Time  `json:"until"`
 		ComputedAt *time.Time `json:"computed_at"`
 		ChangeCI   *struct {
-			N    int     `json:"n"`
-			Wall float64 `json:"wall_minutes_p50"`
+			N       int      `json:"n"`
+			Wall    float64  `json:"wall_minutes_p50"`
+			Blocked *float64 `json:"blocked_waiting_minutes_p50"`
+			Running *float64 `json:"running_minutes_p50"`
 		} `json:"change_ci"`
 		Review *struct {
 			Wait     median `json:"wait_minutes"`
 			InReview median `json:"in_review_minutes"`
 		} `json:"review_time"`
+		Queue *median `json:"queue_seconds"`
 	}
 	if len(panel) == 0 || json.Unmarshal(panel, &p) != nil {
 		return buzzsawStages{}
@@ -170,6 +178,18 @@ func readBuzzsawStages(panel json.RawMessage, readAt time.Time) buzzsawStages {
 	}
 	if p.ChangeCI != nil && p.ChangeCI.N > 0 {
 		out.checks = stage(p.ChangeCI.Wall, p.ChangeCI.N)
+		// The split is read only where the field is there: a pointer, because
+		// a Buzzsaw older than the split serves change_ci without it, and a
+		// zero would read as a measured "no waiting".
+		if p.ChangeCI.Blocked != nil && p.ChangeCI.Running != nil {
+			out.split = &autobalance.FlowCISplit{
+				Repo: out.repo, WallMinutes: p.ChangeCI.Wall, WaitingMinutes: *p.ChangeCI.Blocked, RunningMinutes: *p.ChangeCI.Running,
+				Changes: p.ChangeCI.N, WindowHours: int(p.Until.Sub(p.Since).Hours() + 0.5), Record: buzzsawStageRecord,
+			}
+		}
+	}
+	if p.Queue != nil && p.Queue.N > 0 {
+		out.wait = stage(p.Queue.P50/60, p.Queue.N)
 	}
 	if p.Review != nil {
 		if n := min(p.Review.Wait.N, p.Review.InReview.N); n >= buzzsawMinReviews {

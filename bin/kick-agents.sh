@@ -791,9 +791,15 @@ _ESCALATED_INLINE=""
 _DEFERRED_INLINE=""
 if [ -f "$_FAILING_FILE" ]; then
   _FAILING_INLINE=$(python3 -c "
-import json
+import json, re
 d = json.load(open('$_FAILING_FILE'))
+# Forward-merge sync/top-up heads (same shape as github.IsForwardMergeHead) are
+# never a repair target: squash-merging or rewriting one erases the source
+# line's ancestry (hivecommons/hive#29094).
+_FM = re.compile(r'sync/?-?v[0-9]+([.][0-9]+)*-to-v[0-9]+([.][0-9]+)*|^topup/')
 for p in d.get('ci_failing', []):
+    if _FM.search(p.get('head_ref') or ''):
+        continue
     # held: a held red PR is its author's to repair via the Go scheduler's
     # FIX-BEFORE-NEW block (hivecommons/hive#7438); this shared list must not
     # offer it to anyone else.
@@ -893,7 +899,13 @@ for j in jobs:
     if name: print(name)
 " 2>/dev/null || true)
 for _dk in $_deploy_job_names; do
-  _dv=$(echo "$_rh_json" | jq -r ".${_dk} // -1" 2>/dev/null || echo -1)
+  # health-check.sh emits each deploy job under a key with hyphens converted
+  # to underscores (job_key=$(echo "$job_name" | tr '-' '_')), so the lookup
+  # must normalize the same way. The key is passed via --arg and indexed as
+  # .[$k]: an interpolated ".${_dk}" is a jq compile error for hyphenated
+  # names (.deploy-staging parses as subtraction) and silently never matches.
+  _dk_key=$(echo "$_dk" | tr '-' '_')
+  _dv=$(echo "$_rh_json" | jq -r --arg k "$_dk_key" '.[$k] // -1' 2>/dev/null || echo -1)
   [ "$_dv" = "0" ] && _rh_reds="${_rh_reds} deploy:${_dk}=RED"
 done
 _rh_cvg=$(curl -sf "${OUTREACH_COVERAGE_BADGE_URL:-${BADGE_URL:-}}" 2>/dev/null | jq -r '.message // "0"' | tr -d '%' || echo 0)

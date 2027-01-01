@@ -151,6 +151,7 @@ js/nav-count-delta.js
 js/tracker-preparation.js
 js/tracker-train-pop.js
 js/tracker-provenance.js
+js/tracker-row-peek.js
 js/tracker-sort-progress.js
 js/tracker-sort-starred.js
 js/tracker-star-show.js
@@ -196,6 +197,7 @@ js/evidence.js
 js/approvals.js
 js/hive-news.js
 js/hive-news-feed.js
+js/hive-news-rfc.js
 js/nous.js
 js/knowledge.js
 js/email-in.js

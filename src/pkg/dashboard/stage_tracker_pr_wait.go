@@ -203,7 +203,7 @@ type prWaitFacts struct {
 	// clock is the adoption clock (governor.labels.stage).
 	clock stageTrackerAdoptionClock
 	// draftTakeoverOff: the hive takes no contributor's draft over
-	// (config.HubConfig.DraftTakeoverEnabled).
+	// (config.Config.DraftTakeoverEnabled).
 	draftTakeoverOff bool
 	// withheld is why the lane does not offer the row though nothing is in
 	// flight on it: its base is red, a worker left a finding, its turns are
@@ -345,6 +345,13 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case it.noChangeWait == noChangeWaitRunning || it.noChangeWait == noChangeWaitRerun:
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, it.noChangeWait
 		out.Deadline, out.Then = recheckAt(), "the hive looks at it again"
+	case author != "" && stageTrackerTakeoverRefused(it) != "":
+		// The engine refuses this fork's takeover on every pass while the
+		// guard stands, so the row names the guard and promises nothing
+		// (hivecommons/hive#29176).
+		out.State, out.Owner = prWaitStuck, prWaitOwnerPerson
+		out.For = stageTrackerTakeoverRefused(it).Words()
+		out.Then = "nothing: the hive does not take it over while that stands"
 	case author != "" && it.AuthorKind != authorKindHive && it.Adoption != nil && it.Adoption.BlockedBy != "" && !it.takeoverDue:
 		// The engine holds the adoption on this head, and the lane offers
 		// the row to no worker (an offered row never reaches this case):
@@ -413,7 +420,7 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 	if draft {
 		if f.draftTakeoverOff {
 			// As with adoption off: no takeover will come, so no deadline.
-			out.Then = "nothing: the hive takes a draft over in the simple workflow only (hub.workflow_mode), while hub.pr_wait_own_draft_idle is on"
+			out.Then = "nothing: draft takeover needs hub.pr_wait_own_draft_idle and, in detailed mode, contribute.hive_authored_rework"
 			return
 		}
 		presence := automerge.ContributorPresence{Registered: registered, Online: online}
@@ -447,17 +454,33 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	}
 	f.offerLimit, f.recheck = s.deps.Config.HubView().EffectivePRWaitOfferLimit(), s.deps.Config.HubView().EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
-	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
+	f.draftTakeoverOff = !s.deps.Config.DraftTakeoverEnabled()
 	f.ownAuthor = s.stageTrackerOwnAuthored(it)
 	f.noTaker = s.stageTrackerOfferNoTaker()
 	f.reofferedAt = s.retryOfferedAt(it)
 	if !s.simpleWorkflow() {
-		// The own-draft offer is the simple workflow's lane (detailed mode
-		// offers no draft), so pr_wait must not name an offer that does not
-		// exist: hub.pr_wait_own_draft_idle is read in the simple workflow
-		// only, and a waiting row here is classified by what detailed mode
-		// actually holds it.
-		f.offered = s.stageTrackerPoolOffered(it)
+		if !s.hiveAuthoredLaneRow(it) || !s.simpleOwnDraft(it) {
+			f.offered = s.stageTrackerPoolOffered(it)
+			return f
+		}
+		if _, carried := s.stackCarriedHold(it.Repo, it.Number, it.Head); !carried {
+			v := s.authorOwnedReworkLaneVerdict(it, "", nil, s.clankerLaneClaims())
+			if v.skip {
+				f.ownDraftAt, f.ownDraft = v.draftOfferAt, v.draftOfferAt.After(now)
+				return f
+			}
+			f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
+			f.offered = v.admitted
+			f.retryAt = v.retryAt
+			inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
+			f.noWorker = !v.admitted && (v.withheldReason == withheldReasonNoProgress || v.withheldReason == completionVerdictNeedsDecision)
+			if !v.admitted && !v.skip && !inFlight {
+				f.withheld = nonEmpty(strings.TrimSpace(v.detail), strings.TrimSpace(v.withheldReason))
+			}
+			if !v.admitted && !v.skip && inFlight {
+				f.inFlight = v.detail
+			}
+		}
 		return f
 	}
 	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)

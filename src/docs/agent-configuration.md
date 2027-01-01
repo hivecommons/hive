@@ -1497,7 +1497,7 @@ Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the 
 
 ### The deterministic auto-balancer
 
-`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it never applies anything by itself. When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
+`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it applies nothing by itself — save in the Flow panel's **Auto** position, where the hive applies the advice itself within bounds (below). When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
 
 The rules:
 
@@ -1514,9 +1514,9 @@ governor:
     interval_s: 14400  # minimum spacing between suggestions (4h)
 ```
 
-With a merge, in-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
+With a merge, in-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead. The panel's switch also has an **Auto** position (`governor.flow_balance.mode: auto`, with what it may change under `governor.flow_balance.bounds`): the hive then applies the panel's advice itself, at ACMM level 5 and 6 only — see [the Flow panel](flow-panel.md#auto). With `governor.flow_balance.bounds.reviewers: true` it may also add a reviewer above `review.reviewers.autoscale.max` while review is the limit, written as `review.reviewers.autoscale.flow_added` and taken back when nothing waits ([reviewer capacity](flow-panel.md#reviewer-capacity)).
 
-Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
+Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The id also names a Flow panel advice: the panel's one button sends the plan's own id, which is stable while the plan is. Every applied plan, from either adviser, is recorded in the Flow panel's change log with who, what, from, to and why; `POST /api/flow-balance/undo {"id":"..."}` puts one entry's values back, refusing with `409` when somebody changed a value since, and is audited as `flow_balance_undo`. Auto's own applies are audited as `flow_auto_apply` and recorded the same way, as the flow controller. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
 
 ## ACMM levels: agent rosters as packs
 
@@ -2106,6 +2106,7 @@ agents:
     standby:
       enabled: false                 # default
       auto_dispatch: false           # default; automatic attempts while paused
+      failover_on_degraded: false    # default; also hand over while the lane is DEGRADED, not just paused
       min_model_capability: T1       # default T1 — the STRONGEST floor
       daily_cap_per_contributor: 0   # default 0 — nothing is dispatched
 
@@ -2122,8 +2123,9 @@ hub:
 
 | Field | Meaning |
 |---|---|
-| `standby.enabled` | Offer this lane's queue when it is paused for budget. Default off. **`true` with an empty `hub.standby_contributors` fails the load** — a lane that is on with nobody approved is a misconfiguration you should see at boot, not a setting that sits inert. |
-| `standby.auto_dispatch` | Whether Hive may automatically offer this lane's queue while the governor has paused it for budget. Default off. Manual dispatch still requires `standby.enabled`, the lane's caps and floors, and the same paused-lane state. |
+| `standby.enabled` | Offer this lane's queue when it is paused for budget, or, with `failover_on_degraded`, while the lane is degraded. Default off. **`true` with an empty `hub.standby_contributors` fails the load** — a lane that is on with nobody approved is a misconfiguration you should see at boot, not a setting that sits inert. |
+| `standby.auto_dispatch` | Whether Hive may automatically offer this lane's queue while the governor has paused it for budget, or while the lane is degraded when `failover_on_degraded` is on. Default off. Manual dispatch still requires `standby.enabled`, the lane's caps and floors, and the same paused-lane (or degraded failover) state. |
+| `standby.failover_on_degraded` | Whether a **degraded** lane — its provider guards fired for two consecutive published status cycles: the inference budget latch, or headroom below the autoscale floor on the usage provider the lane's backend spends (a backend that maps to no provider reads no headroom) — may hand its queue to standby contributors the same way a paused one does ([#29294](https://github.com/hivecommons/hive/issues/29294)). Default off. Every other standby rule (floors, caps, suspension, hold-gated completion) applies unchanged; automatic dispatch additionally requires `auto_dispatch`. The lane recovers after two clean cycles, and in-flight donated work is never taken back mid-run. Without it a lane that spent its provider budget parks its work while standby clankers sit idle. |
 | `standby.min_model_capability` | The lane's floor: the weakest capability tier a donated configuration may have and still be offered this lane's work. `T1`, `T2` or `T3` — the [RFC #6825](../../docs/rfc-6825-capability-aware-contributor-task-assignment.md) vocabulary — defaulting to **T1**, the strongest. `unknown` is **rejected at load**: it is the absence of a tier, not a weak one, and a lane floored at unknown is a lane anything clears. |
 | `standby.daily_cap_per_contributor` | How many donated tasks one approved contributor may be dispatched on this lane per rolling day. Default **0**, and 0 means *nothing is dispatched* — the dispatch paths exist (manual, plus automatic opt-in per lane), and 0 is what keeps the block safe to adopt: nothing flows until you raise it. Negative fails the load; a value above 50 is clamped with a logged warning. |
 | `hub.standby_contributors` | The approved GitHub logins. Approval is durable and lives in config; a relay declaring standby is *volunteering*, which grants nothing. A login here grants nothing else either: not a trust tier, not a role, not a credential. |

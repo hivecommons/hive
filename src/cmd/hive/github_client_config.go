@@ -129,8 +129,8 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// The gate labels the hive applies instead of `hold`
 	// (hivecommons/hive#18468): process-wide, like github.HoldLabels.
 	github.SetHiveGateLabelNames(b.cfg.Governor.Labels.ReadyForReviewLabelOrDefault(), b.cfg.Governor.Labels.DecisionNeededLabelOrDefault())
-	// Jira/Linear keys, so a branch named after a tracker item claims no
-	// GitHub issue by its number.
+	github.SetBlockedOutsideRecheck(func() time.Duration { return b.cfg.HubView().EffectiveBlockedRecheck() })
+	// Jira/Linear keys, so a branch named after one claims no GitHub issue.
 	github.SetTrackerKeyPrefixes(b.trackerKeyPrefixes())
 	// Tier-0 issue order by priority label (governor.labels.priority_order,
 	// hivecommons/hive#21461): process-wide, nil keeps the default.

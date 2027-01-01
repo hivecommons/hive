@@ -9192,10 +9192,75 @@
           "Governor"
         ],
         "summary": "Apply the flow-balance suggestion",
-        "description": "Applies the proposed cadence changes from the deterministic balancer's suggestion.",
+        "description": "Owner only. Applies the cadence changes of the suggestion or Flow panel advice the id names (hivecommons/hive#28692). A stale id is refused with 409. Every applied plan is recorded in the change log, so it can be undone.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The id of the suggestion or advice to apply."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Applied cadence changes"
+            "description": "Applied cadence changes, with the change-log entry"
+          },
+          "400": {
+            "description": "The body has no id"
+          },
+          "403": {
+            "description": "Not the owner"
+          },
+          "409": {
+            "description": "The id is stale or has no cadence changes; the current suggestion is returned"
+          }
+        }
+      }
+    },
+    "/api/flow-balance/undo": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Undo one applied flow-balance change",
+        "description": "Owner only. Puts back the from-values of one change-log entry (hivecommons/hive#28692). Refused with 409 when somebody changed a value since or the entry was already undone, so an undo never quietly discards a later hand edit. An undo starts the cool-down like any cadence change.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The id of the change-log entry to undo."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The from-values are back"
+          },
+          "400": {
+            "description": "The body has no id"
+          },
+          "403": {
+            "description": "Not the owner"
+          },
+          "404": {
+            "description": "No such change"
+          },
+          "409": {
+            "description": "A value changed since the apply, or the entry was already undone"
           }
         }
       }
@@ -9299,7 +9364,7 @@
                     },
                     "stages": {
                       "type": "object",
-                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the usual count, what came and left in the last hour (null when not recorded), the wait for a runner, the oldest item, whether it is the slowest and how many old items it holds; and how old the items in work are",
                       "properties": {
                         "line": {
                           "type": "string"
@@ -9458,7 +9523,7 @@
                     },
                     "stages": {
                       "type": "object",
-                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the usual count, what came and left in the last hour (null when not recorded), the wait for a runner, the oldest item, whether it is the slowest and how many old items it holds; and how old the items in work are",
                       "properties": {
                         "line": {
                           "type": "string"
@@ -9533,6 +9598,93 @@
           },
           "500": {
             "description": "The choice was not saved"
+          }
+        }
+      }
+    },
+    "/api/stage-tracker/flow/base-red/start-fix": {
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Start a fix for a red base branch (the Flow card's Start a fix button)",
+        "description": "Owner-only. For each check the Flow card's sentence names as failing on the primary repository's base branch, at most five checks a click, file or reuse the shared [shared-ci] tracking issue (the base's own red is the evidence; every gate the sweep keeps still holds, so an open tracker is reused, never duplicated, and a recently closed one is not re-filed), then kick the agent the issue is routed to (ci-maintainer; the message is built from the governor's own snapshot, never typed by the caller). Never reverts or merges anything.",
+        "responses": {
+          "200": {
+            "description": "The tracking issues and the kick",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "repo": {
+                      "type": "string",
+                      "description": "The primary repository whose base branch is red"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "check": {
+                            "type": "string"
+                          },
+                          "issue": {
+                            "type": "integer",
+                            "description": "The tracking issue's number, when one was filed or reused"
+                          },
+                          "issue_url": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "filed",
+                              "updated",
+                              "reused",
+                              "not-filed"
+                            ]
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "agent": {
+                      "type": "string",
+                      "description": "The agent the issue's lane is routed to, empty when none is configured"
+                    },
+                    "kicked": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "Why the agent was not kicked, when it was not"
+                    },
+                    "line": {
+                      "type": "string",
+                      "description": "The sentence the panel shows beside the button"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "409": {
+            "description": "The base branch is not failing its checks, or shared_ci_issues.enabled is false"
+          },
+          "502": {
+            "description": "No tracking issue could be filed; the hive's log says why"
+          },
+          "503": {
+            "description": "The hive's configuration or the forge connection is unavailable"
           }
         }
       }
@@ -26657,6 +26809,125 @@
         }
       }
     },
+    "/api/contributors/mcp/kill": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "List the contributor MCP kill switches that stand",
+        "description": "Owner-only. Every switch that stands, most recent first, including a fail-closed start-up switch thrown by the hive itself. The set is saved on the hive's data volume and survives a restart.",
+        "responses": {
+          "200": {
+            "description": "Standing switches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "agent": {
+                        "type": "string",
+                        "description": "sponsor-login/agent-name, or empty for every agent"
+                      },
+                      "repo": {
+                        "type": "string",
+                        "description": "owner/name, or empty for every repository"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "by": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          }
+        }
+      }
+    },
+    "/api/contributors/mcp/kill/{decision}": {
+      "post": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Stop or resume external agents on the contributor MCP",
+        "description": "Owner-only. stop throws a switch for an agent, a repository, an agent in a repository, or (both empty) the whole endpoint: every mutating contributor tool except release_task and report_blocked is refused with the switch's reason and scope, while reads keep working. resume lifts exactly the scope named. Both are audit-logged under the acting owner and saved so a restart keeps them.",
+        "parameters": [
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "stop",
+                "resume"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "description": "sponsor-login/agent-name, or empty for every agent"
+                  },
+                  "repo": {
+                    "type": "string",
+                    "description": "owner/name, or empty for every repository"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Required for stop; shown to the stopped agent"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The switch thrown (stop) or the scope lifted (resume)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision or body, or stop without a reason"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "No switch stands for that scope (resume), or external agent enrollment disabled"
+          }
+        }
+      }
+    },
     "/api/contribute/announcement/dismiss": {
       "post": {
         "tags": [
@@ -40823,6 +41094,63 @@
         }
       }
     },
+    "/api/news/{year}/{month}/{day}/image/{file}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "A real picture of a Hive News story",
+        "description": "The hive's own copy of a picture from the work behind a story, served only when that day's edition lists it, to the same readers as the edition. 404 otherwise.",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/gif": {"schema": {"type": "string", "format": "binary"}},
+              "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+              "image/png": {"schema": {"type": "string", "format": "binary"}},
+              "image/webp": {"schema": {"type": "string", "format": "binary"}}
+            }
+          },
+          "404": {
+            "description": "No such picture"
+          }
+        }
+      }
+    },
     "/api/news/{year}/{month}/{day}": {
       "get": {
         "tags": [
@@ -41121,18 +41449,229 @@
         }
       }
     },
+    "/api/news/rfc": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Whether this reader may start an RFC from Hive News",
+        "description": "allowed is true for a signed-in owner or read-write user while dashboard.sessions.publish is on, and false when every managed repository is paused. repos are the managed repositories that are not paused.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "File an RFC started from Hive News stories",
+        "description": "Files the text the person has read, in the repository they picked. existed is true when an open issue with the same title was there, so nothing new was filed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stories",
+                  "repo",
+                  "title",
+                  "body"
+                ],
+                "properties": {
+                  "stories": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Each story as YYYY-MM-DD|id, or start|end|made|id for an on-demand edition (made is when the reader's edition was made, so a later request still reads the window as it was shown)."
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Filed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "existed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "No signed-in user"
+          },
+          "403": {
+            "description": "Turned off, or no write role"
+          },
+          "404": {
+            "description": "A picked story is not in its edition any more, or Hive News is off"
+          },
+          "409": {
+            "description": "The text names an item of a private story that was left out, or the repository is paused"
+          },
+          "502": {
+            "description": "The code host refused it"
+          }
+        }
+      }
+    },
+    "/api/news/rfc/draft": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Word an RFC draft from Hive News stories",
+        "description": "Files nothing. left_out counts picked stories of private repositories that the draft does not carry, because others may read repo.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stories"
+                ],
+                "properties": {
+                  "stories": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Each story as YYYY-MM-DD|id, or start|end|made|id for an on-demand edition (made is when the reader's edition was made, so a later request still reads the window as it was shown)."
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "left_out": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "No signed-in user"
+          },
+          "403": {
+            "description": "Turned off, or no write role"
+          },
+          "404": {
+            "description": "A picked story is not in its edition any more, or Hive News is off"
+          }
+        }
+      }
+    },
     "/api/news/search": {
       "get": {
         "tags": [
           "System"
         ],
         "summary": "Search every Hive News edition",
-        "description": "Stories from every stored edition that match the query. A story matches when every term appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its repository or its number (42 and #42 both match item 42). Results are newest edition first, at most 50, and each carries its edition date and story id so it opens the story in its edition. 404 while dashboard.news.enabled is off.",
+        "description": "Stories from every stored edition that match the query. A story matches when every term appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its repository or its number (42 and #42 both match item 42). Results are newest edition first, at most 50, and each carries its edition date and story id so it opens the story in its edition. project and theme narrow the results to one project and one theme. The response lists the projects and themes of the archived editions as choices; an empty q returns the choices and no results. 404 while dashboard.news.enabled is off.",
         "parameters": [
           {
             "name": "q",
             "in": "query",
-            "required": true,
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "description": "Narrow to one project (repository name, for example acme/hive).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "theme",
+            "in": "query",
+            "required": false,
+            "description": "Narrow to one theme key (for example fix).",
             "schema": {
               "type": "string"
             }
@@ -41148,6 +41687,45 @@
                   "properties": {
                     "query": {
                       "type": "string"
+                    },
+                    "project": {
+                      "type": "string"
+                    },
+                    "theme": {
+                      "type": "string"
+                    },
+                    "choices": {
+                      "type": "object",
+                      "properties": {
+                        "projects": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "themes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
                     },
                     "results": {
                       "type": "array",
@@ -59003,7 +59581,7 @@
           "Workflows"
         ],
         "summary": "Turn model-based stage derivation on or off",
-        "description": "Owner only. Sets workflow.enabled from the dashboard so a hosted hive with no hive.yaml access can enable it (hivecommons/hive#17620). Body {enabled}. Persists hive.yaml; the stage engine and the tracker read the live flag, so it takes effect on the next derivation pass without a restart. Turning it on also provisions every bound repository's model labels immediately; a repository that could not be provisioned is listed in warnings and the next sweep retries it. Audited as workflow_enabled / workflow_disabled; a no-op is not audited.",
+        "description": "Owner only. Sets workflow.enabled from the dashboard so a hosted hive with no hive.yaml access can enable it (hivecommons/hive#17620). Binding a repository turns its workflow on; false is the hive-wide emergency stop, and the value is always saved explicitly (hivecommons/hive#28680). Body {enabled}. Persists hive.yaml; the stage engine and the tracker read the live flag, so it takes effect on the next derivation pass without a restart. Turning it on also provisions every bound repository's model labels immediately; a repository that could not be provisioned is listed in warnings and the next sweep retries it. Audited as workflow_enabled / workflow_disabled; a no-op is not audited.",
         "requestBody": {
           "required": true,
           "content": {

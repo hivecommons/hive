@@ -288,7 +288,9 @@ func TestEnsureStageLabelsGCRemovesStaleKeepsInUseBuiltinAndForeign(t *testing.T
 	if rec == nil || rec.Name != "" || !slices.Equal(rec.Labels, []string{"docs/030-drafting"}) {
 		t.Fatalf("record after unbind %+v", rec)
 	}
-	if !strings.Contains((*audits)[1].Detail, "workflow=unbound") {
+	// The label is audited as the workflow that provisioned it, not as the
+	// unbound repository (hivecommons/hive#28680).
+	if !strings.Contains((*audits)[1].Detail, "workflow="+v1.Name+"@"+v1.Version) {
 		t.Fatalf("unbind audit %+v", (*audits)[1])
 	}
 
@@ -568,5 +570,83 @@ func TestObserveWorkflowModelPRsSkipsRecordedAndUnboundRepos(t *testing.T) {
 	}
 	if !slices.Equal(got[426], []string{stageLaneContributor}) || !slices.Equal(got[427], []string{stageLaneWorkflow}) {
 		t.Fatalf("lanes per PR %v", got)
+	}
+}
+
+// workflowTestProfileNamed is workflowTestProfile under another model name.
+func workflowTestProfileNamed(t *testing.T, name string, labels ...workflowmodel.LabelEntry) *workflowmodel.Profile {
+	t.Helper()
+	b, err := os.ReadFile("../../workflowmodel/testdata/models/techdocs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m workflowmodel.Model
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Metadata.Name = name
+	m.Spec.Labels = workflowmodel.LabelSet{Prefix: "docs", Entries: labels}
+	p, _, err := workflowmodel.Compile(&m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A label stays the workflow's that provisioned it across a rebinding: its
+// clean-up follows that workflow's label_gc, not the new one's, and is
+// audited under its name (hivecommons/hive#28680).
+func TestEnsureStageLabelsGCFollowsTheOwningWorkflow(t *testing.T) {
+	ctx := context.Background()
+	api := &stageAPI{labels: map[string]string{}}
+	gcAPI := &workflowGCAPI{}
+	gcAPI.install(api)
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	store := wfstore.Open(t.TempDir())
+	a := workflowTestProfileNamed(t, "wf-a", workflowmodel.LabelEntry{Name: "docs/010-requested", State: "requested"})
+	b := workflowTestProfileNamed(t, "wf-b", workflowmodel.LabelEntry{Name: "docs/020-analysing", State: "analysing"})
+	current := a
+	e, tracker, audits := newWorkflowGCEngine(t, srv.URL, func(string, string) *workflowmodel.Profile { return current }, store, func() bool { return true })
+	var asked []string
+	e.stageEngine.WorkflowLabelGCFor = func(workflow string) bool {
+		asked = append(asked, workflow)
+		return workflow != "wf-a"
+	}
+	if err := e.ensureStageLabels(ctx, "acme", "widget", tracker, authorkind.DefaultNames); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.LoadProvisioned("acme/widget")
+	if rec == nil || rec.OwnerOf("docs/010-requested") != a.Name+"@"+a.Version {
+		t.Fatalf("record after bind %+v", rec)
+	}
+
+	// Rebind to wf-b: wf-a's label goes only if wf-a's label_gc allows.
+	current = b
+	if err := e.ensureStageLabels(ctx, "acme", "widget", tracker, authorkind.DefaultNames); err != nil {
+		t.Fatal(err)
+	}
+	if len(gcAPI.deleted) != 0 || !slices.Equal(asked, []string{"wf-a"}) {
+		t.Fatalf("rebind deleted %v, asked %v", gcAPI.deleted, asked)
+	}
+	rec, _ = store.LoadProvisioned("acme/widget")
+	if rec == nil || rec.Name != "wf-b" || rec.OwnerOf("docs/010-requested") != a.Name+"@"+a.Version || rec.OwnerOf("docs/020-analysing") != b.Name+"@"+b.Version {
+		t.Fatalf("record after rebind %+v", rec)
+	}
+
+	// Unbind: wf-b's label goes under wf-b's name; wf-a's stays wf-a's.
+	current = nil
+	if err := e.ensureStageLabels(ctx, "acme", "widget", tracker, authorkind.DefaultNames); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(gcAPI.deleted, []string{"docs/020-analysing"}) {
+		t.Fatalf("unbind deleted %v", gcAPI.deleted)
+	}
+	if len(*audits) != 1 || !strings.Contains((*audits)[0].Detail, "workflow="+b.Name+"@"+b.Version) {
+		t.Fatalf("audits %+v", *audits)
+	}
+	rec, _ = store.LoadProvisioned("acme/widget")
+	if rec == nil || !slices.Equal(rec.Labels, []string{"docs/010-requested"}) || rec.OwnerOf("docs/010-requested") != a.Name+"@"+a.Version {
+		t.Fatalf("record after unbind %+v", rec)
 	}
 }

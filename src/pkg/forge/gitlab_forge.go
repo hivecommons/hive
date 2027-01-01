@@ -77,6 +77,7 @@ type glProject struct {
 	DefaultBranch     string `json:"default_branch"`
 	Description       string `json:"description"`
 	Archived          bool   `json:"archived"`
+	Visibility        string `json:"visibility"`
 	Namespace         struct {
 		FullPath string `json:"full_path"`
 		Path     string `json:"path"`
@@ -171,6 +172,7 @@ func (f *gitLabForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		Description:   p.Description,
 		Archived:      p.Archived,
 		Parent:        parent,
+		Visibility:    p.Visibility,
 	}, nil
 }
 
@@ -550,6 +552,12 @@ func (f *gitLabForge) doAcceptMerge(ctx context.Context, endpoint string, payloa
 
 // doWrite issues a POST/PUT with a JSON body and discards a successful response.
 func (f *gitLabForge) doWrite(ctx context.Context, method, endpoint string, payload any) error {
+	return f.doWriteJSON(ctx, method, endpoint, payload, nil)
+}
+
+// doWriteJSON is doWrite that also decodes the response into out when out is
+// not nil.
+func (f *gitLabForge) doWriteJSON(ctx context.Context, method, endpoint string, payload, out any) error {
 	buf, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encoding request: %w", err)
@@ -574,6 +582,12 @@ func (f *gitLabForge) doWrite(ctx context.Context, method, endpoint string, payl
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("gitlab API %s returned status %d: %s", endpoint, resp.StatusCode, truncate(string(data), 200))
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("gitlab API %s: decoding the response: %w", endpoint, err)
 	}
 	return nil
 }

@@ -57,7 +57,7 @@ var parentAutoCloseOptions = []parentAutoCloseOption{
 	{config.ParentAutoCloseEpicsToo, "Also close epics and holds",
 		"As above, and also close parents labelled epic or hold when all of their children are closed."},
 	{config.ParentAutoCloseTrackersToo, "Also close trackers whose work is done",
-		"As above, and also close tracker or umbrella issues with no sub-issues once every PR and issue they reference is finished, after a short settle delay and with an evidence comment. Issues marked as tracking issues are never closed."},
+		"As above, and also close tracker or umbrella issues with no sub-issues. It closes one once every PR and issue it references is finished. That happens after a short settle delay, with an evidence comment. Issues marked as tracking issues are never closed."},
 	{config.ParentAutoCloseOff, "Never auto-close parents",
 		"The hive never closes a parent issue itself; a person closes it."},
 }

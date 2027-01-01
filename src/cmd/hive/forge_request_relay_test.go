@@ -622,7 +622,7 @@ func TestForgeRelayWriterForRepo(t *testing.T) {
 	}
 	cfg.Project.Forge = config.ForgeGitLab
 	if _, err := forgeRelayWriterForRepo(cfg, "widgets"); err == nil || !strings.Contains(err.Error(), "cannot create") {
-		t.Errorf("gitlab writer: err = %v, want a refusal (no create seams)", err)
+		t.Errorf("gitlab writer: err = %v, want a refusal (no change-request seam)", err)
 	}
 	if _, err := forgeRelayWriterForRepo(&config.Config{}, "widgets"); !errors.Is(err, errForgeNotOffGitHub) {
 		t.Errorf("github writer: err = %v, want errForgeNotOffGitHub", err)

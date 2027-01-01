@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:8039`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7958`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -91,7 +91,7 @@ phase map stays small.
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2476`) and
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2491`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:179`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's
@@ -145,7 +145,7 @@ capability token.
 - New server token `standby_v1` appended to `serverCapabilities()`
   (`src/pkg/dashboard/contribute_protocol.go:85`), advertised on `auth_ok`.
 - New relay token `standby_v1` appended to `RELAY_CAPABILITIES`
-  (`bin/contributor-relay.js:2476`), declared inside `capabilities`.
+  (`bin/contributor-relay.js:2491`), declared inside `capabilities`.
 - `contributorProtocolVersion` (`src/pkg/dashboard/contribute_protocol.go:16`)
   is **not** bumped. The precedent is `token_refresh_failed`: a new message type
   introduced behind a capability token left the version at 1.2, because the
@@ -707,6 +707,10 @@ surface). RFC rollout step 2 begins here.
 
 Manual dispatch is available only while the governor reports the lane as paused:
 standby offers paused budget work, not an alternate path around normal cadence.
+Since [#29294](https://github.com/hivecommons/hive/issues/29294) the same
+control also serves a lane the lane-health latch marked degraded whose standby
+block set `failover_on_degraded` — the trigger widened, the path and its
+guards did not.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -757,7 +761,11 @@ second self-hosted S5/S6 run: [#7563](https://github.com/hivecommons/hive/issues
 **As built.** `auto_dispatch` is a per-lane standby flag and remains off unless
 an owner edits `hive.yaml`. When the governor publishes a lane as paused for
 budget, Hive attempts automatic dispatch only for lanes with both `enabled` and
-`auto_dispatch` set. The automatic path calls the manual standby dispatcher with
+`auto_dispatch` set. Since [#29294](https://github.com/hivecommons/hive/issues/29294)
+a lane the lane-health latch marked degraded is a second trigger of the same
+path, for lanes whose standby block also set `failover_on_degraded`; with no
+lane opted in the trigger set is exactly the paused lanes, the previous
+behaviour. The automatic path calls the manual standby dispatcher with
 no contributor key, so zero qualified contributors, exhausted caps, below-floor
 configurations, suspended contributors, ACMM mode ceilings and hold-gated PR
 completion all behave exactly as the manual path does.

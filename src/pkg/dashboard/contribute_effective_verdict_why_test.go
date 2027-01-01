@@ -27,14 +27,14 @@ func TestContributeOperationsEffectiveVerdictsShowWhy(t *testing.T) {
 		src.WriteString("\n")
 	}
 	script := `
-function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];});}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
 var effectiveVerdictLabels=[["good","Good"],["mixed","Mixed"],["poor","Poor"],["not_enough_data","Not enough data"]];
 var effectiveVerdictColumns={merged_prs:"merged PRs"};
 var mount={innerHTML:""};
 var document={getElementById:function(){return mount;}};
 ` + src.String() + `
 renderEffectiveVerdicts({min_merged_prs:5,columns:["merged_prs"],rows:[
-  {model:"good-model",setup:"solo",configuration:"c1",verdict:"good",merged_prs:9,reason:"old good line",numbers:"good numbers",verdict_why:{text:"Good sentence.",data:"good data",short:"clearly better.",score_text:"Score 0.53–0.72",good_needs:"all of it must be above 0.46 to be Good"}},
+  {model:"good-model",setup:"solo",configuration:"c1",verdict:"good",merged_prs:9,reason:"old good line",numbers:"good numbers",verdict_why:{text:"Good sentence.",data:"good data",short:"clearly better.",score_text:"Score 0.53–0.72",good_needs:"this model's bar for Good: 0.46 (based on how the other models did in the repos it worked in)"}},
   {model:"mixed-model",setup:"solo",configuration:"c2",verdict:"mixed",merged_prs:9,reason:"old mixed line",numbers:"mixed numbers",verdict_why:{text:"Mixed sentence.",data:"mixed data",short:"not clear <b>yet</b>.",score_text:"Score <i>0.4</i>"}},
   {model:"poor-model",setup:"solo",configuration:"c3",verdict:"poor",merged_prs:9,reason:"old poor line",numbers:"poor numbers",verdict_why:{text:"Poor sentence.",data:"poor data",short:"clearly worse."}},
   {model:"nodata-model",setup:"solo",configuration:"c5",verdict:"not_enough_data",merged_prs:1,reason:"few",verdict_why:{short:"too few."}},
@@ -55,11 +55,12 @@ console.log(JSON.stringify(mount.innerHTML));
 		{"the Mixed reason, escaped", `<div class="effective-sub effective-verdict-why"><b>Mixed:</b> not clear &lt;b&gt;yet&lt;/b&gt;.</div>`},
 		{"the Poor reason", `<div class="effective-sub effective-verdict-why"><b>Poor:</b> clearly worse.</div>`},
 		{"the Not-enough-data reason", `<div class="effective-sub effective-verdict-why"><b>Not enough data:</b> too few.</div>`},
-		{"the Good score line", `<div class="effective-sub effective-verdict-score"><b>Score 0.53–0.72</b> &middot; all of it must be above 0.46 to be Good</div>`},
+		{"the Good score line", `<div class="effective-sub effective-verdict-score"><b>Score 0.53–0.72</b> &middot; this model&#39;s bar for Good: 0.46 (based on how the other models did in the repos it worked in)</div>`},
 		{"the score alone, escaped, when nothing is to beat", `<div class="effective-sub effective-verdict-score"><b>Score &lt;i&gt;0.4&lt;/i&gt;</b></div>`},
 		{"the numbers line", `<div class="effective-sub">good numbers</div>`},
 		{"the full sentence in the hover text", "title=\"c1\nGood sentence.\ngood data\""},
 		{"the old reason of a row without a short reason", `<div class="effective-sub">old hive line</div>`},
+		{"the per-model bar note", "Each model has its own bar, set by the other models' results in the repos it worked in. To be Good, its whole score range must be above its bar. Bars differ between models, so don't use them to rank models."},
 	} {
 		if !strings.Contains(html, want.text) {
 			t.Errorf("Operations verdict rows do not show %s", want.name)

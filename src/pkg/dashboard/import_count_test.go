@@ -197,8 +197,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// and pkg/repoweight, the leaf (it imports no other hive package) whose
 	// one rule weighs how much new work each repository gets, served by
 	// GET /api/producers/repo-weights and the producer-allowed turn answer
-	// so the panel and the focus order cannot drift (hivecommons/hive#28991).
-	// The workflow lineage warnings (hivecommons/hive#28760) share the same
+	// so the panel and the focus order cannot drift (hivecommons/hive#28991),
+	// plus pkg/redmain, whose FixesMainLabel the Flow panel's base-red
+	// fallback matches board pull requests by instead of a private copy of
+	// the fixes-main string, so renaming the label cannot leave the panel
+	// matching what the sweep stopped writing (hivecommons/hive#28743). The
+	// workflow lineage warnings (hivecommons/hive#28760) share the same
 	// pkg/forge import, consulting the adapters' fact table
 	// (forge.ReportsFact) so a model's assumptions are judged by the adapter
 	// that owns them. Then pkg/sentinel and pkg/standingrules for the
@@ -206,7 +210,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// /api/adjudicator/standing-rules routes: the feed reads the sentinel's
 	// own DefaultSensitivePaths so a rule can never cover a watched path,
 	// and the pure store (a leaf importing nothing from the hive) holds the
-	// bounds, proposals and accepted rules (hivecommons/hive#28824).
+	// bounds, proposals and accepted rules (hivecommons/hive#28824). Plus
+	// pkg/lanehealth, the pure per-lane provider-health latch whose verdicts
+	// the StatusPayload.laneHealth rows and the standby dispatch lane set
+	// fold in, reading the same provider-guard inputs the autoscale
+	// controller reads so the board and an autoscale decision can never
+	// disagree about a cycle (hivecommons/hive#29294).
 	const maxDashboardInternalImports = 116
 
 	entries, err := os.ReadDir(".")

@@ -53,16 +53,6 @@ type Client struct {
 	// reviewedPRReader reads the reviewed PR for the verdict writer. Nil
 	// reads it through client (SetReviewedPRReader, hivecommons/hive#20289).
 	reviewedPRReader ReviewedPRReader
-	// blockedOwnerReasons maps repo#N to the owner-action reason the blocked
-	// sweep read from a comment marker (blockedReasonFor). Zero value ready.
-	blockedOwnerReasons sync.Map
-	// blockedOutsideReasons maps repo#N to the outside-event reason the
-	// blocked sweep read from a comment marker (blockedReasonFor,
-	// hivecommons/hive#26504). Zero value ready.
-	blockedOutsideReasons sync.Map
-	// blockedScans records which blocked issues the sweep has read the
-	// comments of since the process started (issue_blocked_unread.go).
-	blockedScans blockedScanMemory
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// sharedCITrackers remembers the open [shared-ci] tracking issues the
@@ -304,9 +294,10 @@ type Client struct {
 	// by the self-authored auto-merge sweep. nil (the default) means the sweep
 	// behaves exactly as it did before the desk existed. Set by SetApprovalDesk
 	// during startup wiring; see automerge_desk.go.
-	approvalDesk ApprovalDeskHook
-	reviseRepos  []string
-	perspectives review.PerspectiveSet
+	approvalDesk    ApprovalDeskHook
+	reviseRepos     []string
+	perspectives    review.PerspectiveSet
+	perspectivesFor func(repo string) review.PerspectiveSet
 	// reviewerAgent reports whether a lane is a reviewer (review.ReviewCapable).
 	// Only reviewers may record a verdict that no dispatch row binds; nil falls
 	// back to the dispatcher's name-token rule.
@@ -1137,21 +1128,6 @@ func (c *Client) SetReviseRepos(repos []string) {
 		}
 	}
 	c.reviseRepos = cleaned
-}
-
-// SetPerspectives tells the relay which review perspectives this hive defines,
-// so a verdict claiming anything else is refused.
-//
-// The relay is where an agent-supplied verdict crosses into hive state, so it
-// must judge names against what this hive actually reviews with rather than a
-// compiled-in list — otherwise a hive that adds its own perspective would have
-// every verdict for it rejected as unknown, and a hive that removed one would
-// still accept verdicts nothing asked for.
-func (c *Client) SetPerspectives(set review.PerspectiveSet) {
-	if c == nil {
-		return
-	}
-	c.perspectives = set
 }
 
 // SetReviewerAgentFunc tells the relay which lanes are reviewers. A verdict
@@ -2878,6 +2854,10 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	// Reporter-triage comment reads this pass may make
 	// (issue_person_comment.go).
 	personCommentBudget := newPersonCommentPass()
+	// Blocked-issue comment reads this pass may make (blocked_now.go): the
+	// same bound the blocked sweep gives itself, so asking every blocked
+	// issue live costs no more than the sweep whose job the listing shares.
+	blockedReads := &blockedReadBudget{}
 	// Taken before the list call: a hold recorded after the listing snapshot
 	// must outlive this pass's prune of the local hold-source record.
 	passStart := time.Now().UTC()
@@ -2986,17 +2966,14 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			details = append(details, c.workIssue(repo, issue, labels, "filtered", trackingFilterReason))
 			continue
 		}
-		// Blocked on an unmerged PR (hivecommons/hive#13093): out of the
-		// actionable set until ReconcileBlockedIssues lifts the label. The
-		// reason names the PR when the body carries the blocked-on marker,
-		// else the recheck-after deadline when it carries one
-		// (hivecommons/hive#13310).
-		if hasBlockedLabel(labels) {
+		// Blocked on an item that is still open: out of the actionable set
+		// while it is. A label nothing backs any more counts as gone, for
+		// this pass and for everything that reads its rows.
+		blocked, labels := c.blockedRow(ctx, repo, issue, labels, nativeBlockedOpen(blockedCounts, issue.GetNumber()), blockedReads)
+		if blocked != nil {
 			breakdown.Filtered++
 			breakdown.Blocked++
-			row := c.workIssue(repo, issue, labels, "filtered", c.blockedReasonFor(repo, issue.GetNumber(), issue.GetBody()))
-			setBlockedRowFacts(&row, issue.GetBody(), blockedCounts[issue.GetNumber()])
-			details = append(details, row)
+			details = append(details, *blocked)
 			continue
 		}
 		if labelPresent(labels, issueNeedsReporterConfirmationLabel) {
@@ -6976,6 +6953,12 @@ type RepoWorkIssue struct {
 	// for ReconcileBlockedIssues (hivecommons/hive#13310).
 	RecheckAfter time.Time `json:"recheck_after,omitzero"`
 	OpsTracking  bool      `json:"ops_tracking,omitempty"`
+	// BlockedUnread says the row's blocked reason is the body's or the bare
+	// label only because the pass could not read the issue's comments (a
+	// transient GitHub failure, or the pass's read budget ended before it).
+	// The stage sync then keeps the reason the record held
+	// (keepRecordedBlockedReason) instead of overwriting it.
+	BlockedUnread bool `json:"blocked_unread,omitempty"`
 	// RecheckDone is set once the soak triage has stamped
 	// `<!-- hive:recheck-done -->` into the body (hivecommons/hive#13311).
 	RecheckDone bool `json:"recheck_done,omitempty"`

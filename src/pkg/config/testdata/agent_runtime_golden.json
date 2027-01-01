@@ -714,6 +714,7 @@
     "PRRetryPauseMax": "",
     "PRCopyAfter": "",
     "PRStuckAfter": "",
+    "BlockedRecheck": "",
     "CloseOnVerifiedReport": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
@@ -774,7 +775,6 @@
   "dedupe": {},
   "contribute": {},
   "workflow": {
-    "enabled": false,
     "marketplace": {}
   },
   "HiveID": "",

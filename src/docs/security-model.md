@@ -407,19 +407,27 @@ tunnelled without inspection. See
 [net-admin-requirement.md](net-admin-requirement.md).
 
 **Plain-HTTP forwards and uninspected tunnels.** The redirect covers port 443
-only, so plain HTTP reaches the proxy through its explicit proxy port. Those
-forwards are identified like any other request and dialled only when the
-resolved address is globally routable: loopback services beside the proxy, the
-link-local metadata endpoint, RFC 1918/CGNAT cluster addresses and multicast
-are refused with `403` and counted as violations (loopback excepted — agents
-are handed `NO_PROXY` for it, so it is logged as the client misconfiguration it
-is). The same policy applies to the tunnels the proxy does not inspect: a
-CONNECT to a host other than the inspected API and the transparent-TLS
-passthrough for such a host are dialled through the same guarded dialer, so
-`CONNECT 169.254.169.254:80` or an SNI naming a cluster address is refused on
-the same terms rather than tunnelled from the proxy's own uid. The check runs
-at dial time on the resolved address, so a hostname pointed inward is refused
-on the same evidence as a literal IP. Set
+only, so plain HTTP reaches the proxy through its explicit proxy port. The
+proxy identifies the agent and checks the resolved address at dial time for
+plain-HTTP forwards, uninspected CONNECT tunnels and transparent-TLS
+passthrough. The same rules apply to hostnames, literal IPs and IPv4-mapped
+IPv6 addresses. For example, the guard refuses `CONNECT 169.254.169.254:80`
+and an SNI hostname that resolves to a cluster address.
+
+By default, the guard refuses loopback, link-local (including cloud metadata),
+private (RFC 1918 and IPv6 unique local), carrier-grade NAT (`100.64.0.0/10`)
+and multicast addresses. The guard uses five more refusal classes for
+special-purpose addresses ([#29160](https://github.com/hivecommons/hive/issues/29160)).
+
+- `unspecified` covers `::` and the IPv4 “this network” range (`0.0.0.0/8`).
+- `benchmark` covers `198.18.0.0/15`.
+- `broadcast` covers the limited broadcast address `255.255.255.255`.
+- `reserved` covers `240.0.0.0/4` except limited broadcast, and the IETF protocol assignments in `192.0.0.0/24`.
+- `documentation` covers `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and `2001:db8::/32`.
+
+Plain HTTP and CONNECT refusals return `403` with the class name. The proxy
+counts refusals as violations except for loopback, which it logs at debug
+level because agents already receive `NO_PROXY` entries for loopback. Set
 `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` only where a private-network
 destination is intended; it lifts the guard for all three legs at once, and the
 proxy warns at boot when it is set.
@@ -1067,9 +1075,20 @@ importance:
   never cross-site, with a bounded body and at most 20 children. Each issue
   names the person who asked in a `hive:dashboard-actor kind=publish` note,
   hidden `<!--` markers in the session's text are escaped, and every publish
-  is audited as `session_publish`. With `"push": true` the hive also pushes
-  the session's own `hive-session/<id>` branch to that repository with one
-  fixed, non-force refspec. The session's uid only writes a bundle of that
+  is audited as `session_publish`. The same switch also gates [starting an
+  RFC from Hive News](rfc-process.md#starting-an-rfc-from-hive-news): a
+  signed-in owner or read-write user picks one story or several, the hive
+  words the draft, and publishing files the RFC in any managed repository
+  that is not paused — on GitHub through the same credential path above, on
+  another forge through that repository's forge adapter — so the "own
+  workspace repository" limit above is the session publish's, not the
+  switch's. That filing is never without a signed-in identity, never
+  cross-site and bounded the same way, a private story is left out unless
+  the target repository is private too (or is the repository the story is
+  about), and it is audited as `hive_news_rfc`. With `"push": true` the
+  hive also pushes the session's own `hive-session/<id>` branch to the
+  session's workspace repository with one fixed, non-force refspec. The
+  session's uid only writes a bundle of that
   branch to a pipe; the hive fetches it into a fresh private repository of
   its own and mints the token only after that, keeping it in a `0600` file
   in a `0700` hive directory for a one-shot credential helper, never in

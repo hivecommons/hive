@@ -122,3 +122,11 @@ func exportRetiredCampaigns(cfg *config.Config, logger *slog.Logger) {
 			"detail", "inception campaigns, campaign Jam and recheck were retired in favour of Inception (spek) sessions; the original files stay in place for one release")
 	}
 }
+
+func knowledgeContext7FromHive(c config.KnowledgeContext7) knowledge.Context7Config {
+	var out knowledge.Context7Config
+	for _, it := range c.AutoImport {
+		out.AutoImport = append(out.AutoImport, knowledge.Context7AutoImport{ID: it.ID, Query: it.Query})
+	}
+	return out
+}

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -54,10 +53,6 @@ import (
 
 //go:embed static
 var staticFS embed.FS
-
-func secureCompare(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
 
 func dashboardTimeZoneName() string {
 	name := time.Now().Location().String()
@@ -185,6 +180,10 @@ type Server struct {
 	sweepCadence map[string]sweepCadence
 	statusMu     sync.RWMutex
 	status       *StatusPayload
+	// laneHealth is the provider lane-health latch the standby failover
+	// trigger and the status rows read (lane_health.go,
+	// hivecommons/hive#29294); built lazily on first observe.
+	laneHealth laneHealthLatch
 	// flowBalance is the auto-balancer's in-memory last-suggestion state
 	// (flow_balance.go, hivecommons/hive#22459). Deliberately not persisted.
 	flowBalance flowBalanceState
@@ -321,6 +320,11 @@ type Server struct {
 	// hivecommons/hive#26195). Loaded on first use.
 	roleTurnStore *roleTurnStore
 	roleTurnOnce  sync.Once
+	// repoVisitStore is the durable record of each managed repository's
+	// last producer visit, recorded from producer-class role-turn reports
+	// (repo_visits.go, hivecommons/hive#28769). Loaded on first use.
+	repoVisitStore *repoVisitStore
+	repoVisitOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -654,6 +658,9 @@ type Server struct {
 	// meetingsActions is the queue of drafts people asked the meeting
 	// persona for (hivecommons/hive#18406); nil while meetings are off.
 	meetingsActions atomic.Pointer[meetingsActionsHolder]
+	// hiveNewsModel resolves the model Hive News words its stories with
+	// (SetHiveNewsModel, hivecommons/hive#28898); nil keeps the plain words.
+	hiveNewsModel atomic.Pointer[HiveNewsModel]
 	// meetingsGaps is the persona's unanswered-question store behind the
 	// Meetings panel (meetings.persona.gaps); nil while it is off.
 	meetingsGaps atomic.Pointer[meetingsGapsHolder]
@@ -916,6 +923,13 @@ type StatusPayload struct {
 	// sidebar pill and the Hive activity monitor all count (open_items.go).
 	OpenItems        FrontendOpenItems         `json:"openItems"`
 	OverviewCoverage *FrontendOverviewCoverage `json:"overviewCoverage,omitempty"`
+	// PerRepoCoverage is the org-wide quality-coverage map: one row per
+	// watched repo with its measured coverage against the configured floor
+	// (HIVE_PER_REPO_COVERAGE_TARGET, 85% by default), the last-measured
+	// date and its source. Repos with no readable measurement
+	// carry status "unknown" and no coverage figure — the UI renders those
+	// as "no coverage reporting" (per_repo_coverage.go).
+	PerRepoCoverage map[string]FrontendPerRepoCoverage `json:"perRepoCoverage,omitempty"`
 	// LabelPresets are the built-in label-filter presets the Projects cards'
 	// faceted filter offers (hivecommons/hive#12172). Served rather than
 	// hard-coded in the page so the "Needs human" preset is the same
@@ -935,6 +949,10 @@ type StatusPayload struct {
 	// ScannerAutoscale is the scanner-lane autoscaler's snapshot
 	// (hivecommons/hive#21236); absent when autoscale is off.
 	ScannerAutoscale *autoscale.Status `json:"scannerAutoscale,omitempty"`
+	// LaneHealth is the per-lane provider-health verdict — state, guard
+	// reason and the standby failover marker (hivecommons/hive#29294);
+	// absent when the hive has no configured agents.
+	LaneHealth []LaneHealthRow `json:"laneHealth,omitempty"`
 	// SLA is the fleet-wide Delivery SLA roll-up (spans, 30-day history,
 	// stale in-progress issues, targets); per-repo blocks sit on each repo.
 	SLA *FrontendSLA `json:"sla,omitempty"`
@@ -1179,16 +1197,8 @@ type FrontendInception struct {
 	Answers   map[string]string        `json:"answers,omitempty"`
 }
 
-type FrontendOverviewCoverage struct {
-	Coverage int    `json:"coverage"`
-	Target   int    `json:"target"`
-	Source   string `json:"source"`
-	Repo     string `json:"repo,omitempty"`
-	// Status names the badge's degraded state ("unknown", "stale" or
-	// "unreadable") when the badge could be read but carried no coverage
-	// percentage (#28644). Empty means Coverage holds a real reading.
-	Status string `json:"status,omitempty"`
-}
+// FrontendOverviewCoverage and FrontendPerRepoCoverage — the coverage
+// payload types — live in coverage_payload.go beside their builders.
 
 type FrontendOverviewTotals struct {
 	Issues FrontendOverviewTotal `json:"issues"`
@@ -2046,6 +2056,30 @@ type FrontendRepo struct {
 	// (hivecommons/hive#18495): file size, effective cap, injected size and
 	// any sections dropped by the cap. Nil until a kick has read the file.
 	AgentsMd *agentsmd.InjectionStatus `json:"agentsMd,omitempty"`
+	// RoleCoverage is every running agent role's coverage of this repository
+	// (hivecommons/hive#28769): the per-repo transpose of the role-repos
+	// answer the workers act on, so the dashboard shows which roles cover it
+	// and names the setting that restricts a role that does not. Empty while
+	// the hive has no running role.
+	RoleCoverage []FrontendRepoRoleCoverage `json:"roleCoverage,omitempty"`
+	// CoverageHeld names the write-restricting settings in force on this
+	// repository (open_prs:off, open_prs:workflow_only, auto_merge:off, the
+	// role-repos vocabulary): the repository stays covered by its roles
+	// while these hold its writes back (hivecommons/hive#28769).
+	CoverageHeld []string `json:"coverageHeld,omitempty"`
+	// The producer rotation flag (hivecommons/hive#28769): the evidence over
+	// time behind the coverage above. LastProducerVisit is the last producer
+	// visit recorded from a turn report (RFC3339, empty when none is);
+	// ProducerRotationSeconds is the expected rotation window (a producer
+	// cadence interval times the repositories that role covers); and
+	// ProducerRotationOverdue flags a managed repository no producer has
+	// visited within that window — the incident the issue opened on, two
+	// repositories covered on paper that no producer pass ever reached.
+	// Empty window means no expectation is known, and a hive whose
+	// producers report nothing flags nothing.
+	LastProducerVisit       string `json:"lastProducerVisit,omitempty"`
+	ProducerRotationSeconds int64  `json:"producerRotationSeconds,omitempty"`
+	ProducerRotationOverdue bool   `json:"producerRotationOverdue,omitempty"`
 }
 
 type FrontendBeads struct {
@@ -3971,6 +4005,8 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// if it is published.
 	cardNext := s.buildCardStash(status)
 	attachSuppressedStages(status.Repos, s.stageStoreOrShared())
+	// Lane health before the standby reads below; committed on publish (#29294).
+	status.LaneHealth = s.observeLaneHealth(status, time.Now())
 	cardNext.addStages(status, s.stageStoreOrShared())
 	status.ContributorPool = s.BuildContributorPoolStatus()
 	status.Inception = s.buildFrontendInception()
@@ -3993,10 +4029,14 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 			return s.mergedLedger().Entry(repo, number)
 		})
 		queue := snap.queue
+		// The standby counts read the same lane set the auto-dispatch
+		// trigger below uses (#29294): a degraded lane opted into failover
+		// counts its standbys exactly like a governor-paused one.
+		standbyLanes := s.standbyDispatchLanes(status)
 		status.Governor.QualifiedStandbys = s.contributeHub.QualifiedStandbyCounts(
-			status.Governor.SuppressedLanes,
-			standbyLaneItems(status.Governor.SuppressedLanes, queue))
-		status.Governor.SuspendedStandbys = s.contributeHub.SuspendedStandbyCounts(status.Governor.SuppressedLanes)
+			standbyLanes,
+			standbyLaneItems(standbyLanes, queue))
+		status.Governor.SuspendedStandbys = s.contributeHub.SuspendedStandbyCounts(standbyLanes)
 	}
 	status.Swarm = s.SwarmSnapshot()
 	s.attachFleetCostWindows(status, time.Now())
@@ -4120,6 +4160,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 			return false
 		}
 	}
+	s.laneHealth.commit(status) // a dropped build never advances the latch
 
 	// Attach the advisory ACMM level-up recommendation (#5225) from the SAME
 	// signal-collection path the /api/acmm-recommendation endpoint uses, so the
@@ -4151,7 +4192,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.statusMu.Unlock()
 
 	if s.contributeHub != nil {
-		s.contributeHub.AutoDispatchStandby(status.Governor.SuppressedLanes)
+		// Suppressed lanes plus degraded failover lanes (#29294): a lane
+		// whose guards fired hands its queue to clankers like a paused one.
+		s.contributeHub.AutoDispatchStandby(s.standbyDispatchLanes(status))
 	}
 	// A new status is new stage truth: drop the memoised /api/stage-tracker
 	// body so the next GET rebuilds from this payload instead of serving the
@@ -6844,48 +6887,4 @@ type FrontendRequestWatcher struct {
 	// Consolidated counts agent findings folded into an open twin instead of
 	// filed; each one is also an agent_issue_folded row in /api/audit.
 	Consolidated int64 `json:"consolidated"`
-}
-
-// RecordStdioBuild records the last-seen stdio client build and the time it was seen (#12318).
-func (s *Server) RecordStdioBuild(build string, at time.Time) {
-	if s == nil {
-		return
-	}
-	build = strings.TrimSpace(build)
-	if build == "" {
-		return
-	}
-	s.stdioBuildMu.Lock()
-	s.lastSeenStdio = build
-	s.lastSeenStdioAt = at
-	s.stdioBuildMu.Unlock()
-}
-
-// RecordStdioFromRequest inspects the User-Agent header of an incoming request
-// and records the stdio build sighting if sent by a stdio client (#12318).
-// It is hooked into /api/version, /api/status and /api/status/summary because
-// the stdio hive-admin-mcp binary serves its read tools from those REST paths
-// through hivectl.Client and never calls /api/admin/mcp itself. Only a
-// validated hive-admin-mcp/<version>+<short> UA is recorded (see
-// parseStdioBuildFromUserAgent), so dashboard sessions and the hivectl CLI
-// polling the same paths cannot clobber a genuine sighting.
-func (s *Server) RecordStdioFromRequest(r *http.Request) {
-	if s == nil || r == nil {
-		return
-	}
-	if ua := r.Header.Get("User-Agent"); ua != "" {
-		if build := parseStdioBuildFromUserAgent(ua); build != "" {
-			s.RecordStdioBuild(build, time.Now().UTC())
-		}
-	}
-}
-
-// LastSeenStdio returns the recorded last-seen stdio build and sighting timestamp (#12318).
-func (s *Server) LastSeenStdio() (string, time.Time) {
-	if s == nil {
-		return "", time.Time{}
-	}
-	s.stdioBuildMu.RLock()
-	defer s.stdioBuildMu.RUnlock()
-	return s.lastSeenStdio, s.lastSeenStdioAt
 }

@@ -36,6 +36,10 @@
   // The card narrowed (hivecommons/hive#28911). Repo is the section's own
   // choice; the hive keeps all four for the account and does the counting.
   var FILTER_API = '/api/stage-tracker/flow', FILTER_EVERY_MS = 10000;
+  // The Start a fix button's endpoint (#28743): files or reuses the shared
+  // tracking issue for the checks failing on the base branch and kicks the
+  // agent it is routed to. The endpoint is the owner's.
+  var FIX_API = '/api/stage-tracker/flow/base-red/start-fix';
   var STAGES_EVERY_MS = 60000; // the whole hive's stages and what is usual
   var FILTERS = ['repo', 'workflow', 'for', 'author'];
   var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
@@ -143,6 +147,59 @@
     var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
     var at = b.reset_at ? new Date(b.reset_at) : null;
     return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
+  }
+
+  // Pure: whether the Start a fix button shows (#28743): the sentence is
+  // about the base branch and no fix is under way. A fix already filed or
+  // opened hides it, so nothing is started twice.
+  function startFixShows(c) {
+    if (!c || (c.say || {}).about !== 'base') return false;
+    var b = c.base_red || {}, f = b.fix || {};
+    return !(f.issue || f.pr);
+  }
+
+  // Pure: the panel's one button beside the sentence, when the advice says to
+  // move the producers and the hive gave the plan an id (plan step 2). The
+  // words say what one click does; the sentence names the problem and the
+  // button carries the suggestion.
+  function applyView(advice) {
+    if (!advice || !advice.id || !(advice.changes || []).length) return null;
+    return { id: advice.id, words: advice.state === 'faster' ? 'Run producers more often' : 'Run producers less often' };
+  }
+
+  // Pure: one entry of the change log, in the panel's words: who asked for
+  // it, what moved, from, to, when, and whether it was undone. The why the
+  // hive recorded rides along whole.
+  function changeView(e) {
+    e = e || {};
+    // A move of reviewer capacity (mode "reviewers", plan step 3) names the
+    // most reviewers, not a governor mode.
+    var what = (e.changes || []).map(function (x) { return x.mode === 'reviewers' ? 'the most reviewers from ' + x.from + ' to ' + x.to : x.agent + ' in ' + x.mode + ' from ' + x.from + ' to ' + x.to; }).join(', ');
+    return {
+      id: e.id || '',
+      words: (e.who || 'someone') + ' changed ' + (what || 'nothing') + (e.at ? ', ' + when(e.at) : '') + '.',
+      why: e.why || '',
+      undone: !!e.undone, undoneBy: e.undone_by || '',
+    };
+  }
+
+  // Pure: the Details lines about a red base branch (#28743): which checks
+  // fail on it, since when, the likely cause and the fix under way. Each
+  // part is left out when the hive does not know it, and with no base_red
+  // there is nothing to say.
+  function baseRedDetails(b) {
+    if (!b) return [];
+    var parts = [];
+    var checks = (b.checks || []).join(', ');
+    if (checks) parts.push('Failing on the base branch: ' + checks + '.');
+    if (b.since && !isNaN(new Date(b.since))) parts.push('Red since ' + when(b.since) + '.');
+    if (b.suspect) parts.push('Likely cause: ' + b.suspect + '.');
+    var f = b.fix || {};
+    var under = [];
+    if (f.issue) under.push('tracking issue #' + f.issue);
+    if (f.pr) under.push('change #' + f.pr);
+    if (under.length) parts.push('Fix under way: ' + under.join(' and ') + '.');
+    return parts;
   }
 
   // Pure: a duration the server sends as nanoseconds, in the panel's words:
@@ -400,8 +457,16 @@
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
       source: has ? sourceOf((c.say || {}).source, d.generated_at) : '',
       notMoving: stuck,
+      // The base branch's own failure (#28743): the button beside the
+      // sentence, and what Details says about it.
+      startFix: has && startFixShows(c),
+      baseRed: has ? c.base_red || null : null,
+      // The advice's one button (plan step 2) and the change log it feeds.
+      apply: has ? applyView(advice) : null,
+      changes: has ? (c.changes || []).map(changeView) : [],
       details: !has ? [] : [
         (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
+      ].filter(Boolean).concat(baseRedDetails(has ? c.base_red : null)).concat([
         open == null ? '' : netSource((c.queue || {}).change, open, d.generated_at),
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
@@ -411,13 +476,39 @@
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
+        // Auto (plan step 3): one line saying it is on, or why it is held to
+        // Advise, and one naming the producers it may move.
+        has && c.mode === 'auto' ? (c.auto_held || 'Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.') : '',
+        has && c.mode === 'auto' ? boundsView(c.auto_bounds).words : '',
         upgradeLine(upgrade, d && d.generated_at),
-      ].filter(Boolean),
+        (c.hours || []).length ? 'Hour by hour, newest first:' : '',
+      ].concat((c.hours || []).map(function (h) { return h.line || ''; })).filter(Boolean)),
       requestUpgrade: !!(upgrade && upgrade.request),
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
+      // The switch (plan step 3): what the owner set, why Auto may be held
+      // to Advise, and what Auto last did where the button was. The bounds
+      // are the form's minutes.
+      mode: has ? (c.mode || (c.enabled === false ? 'off' : 'advise')) : 'advise',
+      autoHeld: has ? c.auto_held || '' : '',
+      autoNote: autoNote(has ? c.mode : '', has ? (c.changes || []) : []),
+      bounds: boundsView(has ? c.auto_bounds : null),
     };
+  }
+
+  // Pure: the note that stands where the advice's button was in Auto: what
+  // the flow controller last changed, newest first, not one already undone.
+  // Empty in Advise and Off, and while Auto has changed nothing yet.
+  function autoNote(mode, entries) {
+    if (mode !== 'auto') return '';
+    for (var i = 0; i < (entries || []).length; i++) {
+      var e = entries[i] || {};
+      if (e.who === 'flow controller' && !e.undone) {
+        return changeView(e).words + ' Undo it in Details.';
+      }
+    }
+    return '';
   }
 
   // Pure: how many dots ride a step. One for each 5 items an hour, from 1 to
@@ -437,14 +528,14 @@
     var c = !narrowed && d && d.flow && d.flow.control, a = (narrowed && answer && answer.view) || {};
     var stops = (answer && answer.stages && answer.stages.stages) || [], first = stops[0], last = stops[stops.length - 1];
     var slow = stops.reduce(function (best, s) { return s.time && (!best || s.time.minutes > best.time.minutes) ? s : best; }, null);
-    var old = function (list) { return Math.min(3, list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0)); };
+    var old = function (list) { return list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0); };
     var step = function (rate, words, ahead, stopped) {
       var dots = dotsFor(rate), secs = dots && ahead && ahead.time ? dotSeconds(ahead.time.minutes) : 0;
       var bunch = !!(secs && ahead.in > ahead.out), says = !known(rate) ? words.replace('{n}', 'Not known how many') : words.replace('{n}', rate) + (dots ? ' One dot for each 5.' : '');
       if (secs) says += ' Slower dots, longer time: ' + ahead.label + ' takes ' + timeSource(ahead.time);
       if (bunch) says += ' They bunch because more came to ' + ahead.label + ' than left it in the last hour, ' + ahead.in + ' and ' + ahead.out + ', from the hive\u2019s flow record.';
-      if (stopped) says += ' A stopped square is an old item. Click Working to see where.';
-      return { dots: dots, seconds: secs, bunch: bunch, stopped: stopped, title: says };
+      if (stopped) says += (stopped === 1 ? ' The stopped square is an old item. Click Working to see where.' : ' Stopped squares are old items, ' + stopped + ' now. Click Working to see where.');
+      return { dots: dots, seconds: secs, bunch: bunch, stopped: Math.min(3, stopped), title: says };
     };
     return [
       step(c ? c.by_producers + c.by_people + c.by_unknown : a.produced, '{n} issues opened in the last hour.', first, 0),
@@ -456,21 +547,24 @@
   // Pure: a figure against what is usual at this time of day. The mark and the
   // words carry it, and it has no colour: above usual is not bad by itself.
   // '' while either is not known.
-  function usualWords(now, u) {
+  function usualWords(now, u, minutes) {
     var usual = u && u.value;
     if (!known(now) || !known(usual)) return '';
     var gap = now - usual, up = gap > 0, mark = up ? '\u25B2 ' : '\u25BC ';
     if (usual < 5) {
       var n = Math.round(Math.abs(gap));
-      return n ? mark + n + (up ? ' more' : ' fewer') + ' than usual' : '\u25AC about usual';
+      var unit = minutes ? (n === 1 ? ' minute' : ' minutes') : '';
+      return n ? mark + n + unit + (up ? ' more' : ' fewer') + ' than usual' : '\u25AC about usual';
     }
     return Math.abs(gap) <= usual / 10 ? '\u25AC about usual' : mark + Math.round(Math.abs(gap) / usual * 100) + '% ' + (up ? 'above' : 'below') + ' usual';
   }
-  function usualSource(u, now, at) {
+  function usualSource(u, now, at, minutes) {
     if (!u || !known(u.value)) return '';
     var hour = new Date(now);
-    hour.setMinutes(0, 0, 0);
-    return 'Usual: ' + r1(u.value) + ', the average for ' + clock(+hour - 36e5) + ' to ' + clock(+hour + 72e5) + ' over the last 30 days, ' + u.days + ' days of data, from ' + u.record + '. Worked out ' + when(at) + '.';
+    hour.setUTCMinutes(0, 0, 0);
+    var value = minutes ? r1(u.value) + ' min' : r1(u.value);
+    var average = minutes ? 'average of ' + u.hours + ' hourly medians' : 'the average';
+    return 'Usual: ' + value + ', ' + average + ' for ' + clock(+hour - 36e5) + ' to ' + clock(+hour + 72e5) + ' over the last 30 days, ' + u.days + ' days of data, from ' + u.record + '. Worked out ' + when(at) + '.';
   }
 
   // Pure: what Details says about usual, one line for each figure and one for
@@ -486,8 +580,27 @@
     if (none.length) lines.push('Not enough history yet to say what is usual for ' + none.join(', ') + '.' + (from ? ' It is known from ' + when(from) + '.' : ''));
     return lines;
   }
-  function ageWords(age, at) {
-    return !age ? '' : 'Of the ' + age.count + ' items in work the oldest, ' + age.item + ', is open ' + sinceWords(age.opened, at) + ', and half of them ' + sinceWords(age.half_opened, at) + ' or longer. Without what is on hold, blocked or waiting for a person. ' + sourceOf('From the activity monitor.', at);
+  // Both figures use the same working items. The server gives the median
+  // timestamp, so the comparison uses the board's time, never the browser's.
+  function ageComparison(label, since, count, usual, at, workedOut) {
+    if (!since || !count) return '';
+    // The median timestamp has minute precision. Compare on that same grid.
+    var minutes = Math.floor((new Date(at) - new Date(since)) / 60000);
+    if (!known(minutes) || minutes < 0) return '';
+    var words = usualWords(minutes, usual, true);
+    var line = label + ': ' + took(minutes) + ' for ' + count + (count === 1 ? ' item' : ' items');
+    if (words) return line + ', ' + words + '. ' + usualSource(usual, at, workedOut, true);
+    return line + '. Not enough history yet for this median.' + (usual && usual.from ? ' It is known from ' + when(usual.from) + '.' : '');
+  }
+  function ageWords(stages, at, workedOut) {
+    var age = stages.age;
+    if (!age) return '';
+    var excluded = stages.excluded;
+    var scope = 'Age of the ' + age.count + ' in work' + (excluded ? ', without ' + excluded + ' outside Working' : '') + '.';
+    if (excluded) scope += ' This leaves out items on hold, blocked, stuck or waiting for a person.';
+    var oldest = 'The oldest, ' + age.item + ', is open ' + sinceWords(age.opened, at) + '.';
+    var median = ageComparison('Median age since opening', age.half_opened, age.count, age.usual, at, workedOut);
+    return sourceOf(scope + ' ' + oldest + ' From the activity monitor. ' + median, at);
   }
 
   // Pure: minutes in words, as the server words them in its sentence.
@@ -496,12 +609,12 @@
     return !(m >= 1) ? 'under 1 minute' : m < 60 ? of(m, 'minute') : m < 2880 ? of(Math.round(m / 60), 'hour') : of(Math.round(m / 1440), 'day');
   }
   function sinceWords(iso, now) { return took((new Date(now) - new Date(iso)) / 60000); }
+  function spanSource(h) { return !h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours'; }
   // Pure: a median time, and where it is from.
   function timeSource(t) {
     if (!t) return '';
-    var h = t.window_hours || 0;
     return took(t.minutes) + ', ' + (t.samples ? 'the median of ' + t.samples + (t.samples === 1 ? ' stay' : ' stays') : 'a median')
-      + (!h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours') + ', from ' + t.record + '.';
+      + spanSource(t.window_hours) + ', from ' + t.record + '.';
   }
 
   // Pure: the stages Working opens into (#28911), as the hive's answer has
@@ -518,10 +631,29 @@
       if (st.usual) { says.push('usual is ' + took(st.usual.minutes)); from.push('Usual: ' + timeSource(st.usual)); }
       if (o) {
         says.push('oldest ' + (o.at_least ? 'at least ' : '') + sinceWords(o.since, at));
-        from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. Half of them have stood there ' + sinceWords(st.half_since, at) + ' or longer. From the hive\u2019s flow record.');
+        from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. From the hive\u2019s flow record.');
+      }
+      var workedOut = a.usual && a.usual.at;
+      if (st.half_since) {
+        from.push(ageComparison('Median time here now', st.half_since, st.standing_count || st.count, st.usual_standing, at, workedOut));
+      }
+      if (st.age) {
+        from.push('Oldest since opening: ' + st.age.item + ', open ' + sinceWords(st.age.opened, at) + '.');
+        from.push(ageComparison('Median age since opening', st.age.half_opened, st.age.count, st.age.usual, at, workedOut));
+      }
+      // The split of a change's time in checks, where the measured repository
+      // reports it, takes the per-job wait's place. The two parts need not sum
+      // to the whole, so the source says so.
+      var split = st.ci_split;
+      if (split) {
+        says.push(took(split.waiting_minutes) + ' waiting for a runner, ' + took(split.running_minutes) + ' running');
+        from.push('In ' + split.repo + ' a change spends ' + took(split.wall_minutes) + ' in checks: ' + took(split.waiting_minutes) + ' waiting for a runner and ' + took(split.running_minutes) + ' running, the medians of ' + split.changes + (split.changes === 1 ? ' change' : ' changes') + spanSource(split.window_hours) + ', from ' + split.record + '. The two need not sum to the whole.');
+      } else {
+        var wait = st.runner_wait;
+        if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
       }
       if (st.count && !st.time) says.push('time not known yet');
-      return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: from.join(' ') };
+      return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: sourceOf(from.join(' '), at) };
     });
     return {
       lead: s.line || 'No stage holds enough items to be called slow.', lines: lines,
@@ -558,6 +690,12 @@
     v.say = a ? a.say.line : failed ? 'The numbers for ' + words + ' could not be read. The next refresh tries again.' : 'Reading the numbers for ' + words + '…';
     v.source = a ? sourceOf(a.say.source, at) : '';
     v.notMoving = [];
+    // A narrowed card says its own sentence about a stage, so the base-red
+    // sentence and its button are the whole card's (#28743), and so is the
+    // advice's button: the plan it would apply is the whole hive's.
+    v.startFix = false;
+    v.baseRed = null;
+    v.apply = null;
     v.details = !a ? [] : [
       'How we know: ' + v.source,
       known(a.produced) ? 'Opened in the last hour: ' + a.produced + '.' : '',
@@ -774,10 +912,46 @@
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
+  // Auto's bounds (plan step 3): minutes on the card, seconds in the config.
+  var BOUNDS = [
+    { name: 'cadence_min_s', label: 'At least every', tip: 'The least time between turns Auto leaves in place', def: 30 },
+    { name: 'cadence_max_s', label: 'at most every', tip: 'The most time between turns Auto leaves in place', def: 480 },
+    { name: 'wait_after_change_s', label: 'Wait after a change', tip: 'How long Auto waits after a change before another', def: 60 },
+  ];
+  function boundField(b) { return '<label title="' + b.tip + '">' + b.label + ' <input type="number" min="1" max="1440" step="1" inputmode="numeric" name="' + b.name + '" placeholder="' + b.def + '"> minutes</label>'; }
+  // Pure: the bounds the card sends, from the form's minutes. An error words
+  // itself for the note.
+  function boundsOf(values) {
+    var out = { producers: [] };
+    for (var i = 0; i < BOUNDS.length; i++) {
+      var b = BOUNDS[i], raw = values[b.name];
+      if (raw === '' || raw == null) { out[b.name] = 0; continue; }
+      var n = Number(raw);
+      if (!isFinite(n) || n < 1 || n > 1440) return { error: b.label + ' must be a number of minutes from 1 to 1440.' };
+      out[b.name] = Math.round(n) * 60;
+    }
+    var names = String(values.producers || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    out.producers = names;
+    out.reviewers = !!values.reviewers;
+    return { bounds: out };
+  }
+  // Pure: the bounds in force, as the form's minutes and the producers line.
+  function boundsView(b) {
+    b = b || {};
+    var mins = function (s) { var n = Math.round(Number(s) / 60); return isFinite(n) && n > 0 ? n : ''; };
+    return {
+      producers: (b.producers || []).join(', '),
+      words: ((b.producers || []).length ? 'Auto may move ' + (b.producers || []).join(', ') + '.' : 'Auto may move every producer the advice names.')
+        + (b.reviewers ? ' It may also add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits.' : ''),
+      cadence_min_s: mins(b.cadence_min_s), cadence_max_s: mins(b.cadence_max_s), wait_after_change_s: mins(b.wait_after_change_s),
+      reviewers: !!b.reviewers,
+    };
+  }
   function filterBox(name, label, tip) { return '<label title="' + tip + '" data-flow-filter-box="' + name + '" hidden>' + label + ' <select data-flow-filter="' + name + '"></select></label>'; }
   function markup() {
     return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
       + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
+      + choice('auto', 'Auto', 'The hive applies the advice itself, one step at a time, within bounds. Only at level 5 and 6')
       + '</fieldset></div><div class="flow-filters" role="group" aria-label="Show only">'
       + filterBox('repo', 'Repo', 'Also narrows the rest of Throughput') + filterBox('workflow', 'Workflow', 'The workflow the repository uses')
       + filterBox('for', 'For', 'End users: opened by a person Customers tags end-user, or a change that closes such an issue') + filterBox('author', 'Author', 'Hive: opened by the hive\u2019s own agents, also under a person\u2019s account')
@@ -792,6 +966,19 @@
       // The lists Working (#28911) and Producing (#28989) open: closed until
       // the figure is clicked, and one at a time.
       + '<div class="flow-repos" data-flow-stages hidden></div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      // The advice's one button (plan step 2): applies what the advice says
+      // with one click, by the id the hive gave the plan. It shows only while
+      // the advice moves producers, and only the owner's click is accepted.
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-flow-apply title="Changes how often the producers run, one step, as the advice says. It is recorded and can be undone" hidden></button>'
+      // An action beside the sentence (#28743), beside the upgrade button:
+      // starts the fix for a red base branch while no fix is under way. It
+      // never reverts or merges anything, and only the owner's click is
+      // accepted.
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-flow-start-fix title="Files the shared tracking issue for the failing checks and kicks the agent that fixes CI" hidden>Start a fix</button>'
+      + '<span class="flow-fix-note" role="status" data-flow-fix></span>'
+      // The upgrade button shares the place under the sentence (issue 28744;
+      // the number is bare: the panel's theme-variable test reads any
+      // hex-looking # as a color).
       + '<button type="button" class="hv-btn btn-primary btn-sm flow-upgrade" data-flow-upgrade hidden title="Ask for one upgrade of the hive itself. It restarts when the upgrade lands">Request upgrade</button>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
@@ -806,7 +993,20 @@
       + field('in_work_max', 'In work, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
+      + '</form>'
+      // Auto's bounds (plan step 3): what Auto may change, in Details and
+      // only while the switch is on Auto. An empty box uses the default it
+      // shows; one step at a time is fixed, not a setting.
+      + '<form class="flow-form flow-auto-form" novalidate hidden>'
+      + '<label title="The producers Auto may move, by name. Empty is every one the advice names">Producers Auto may move <input type="text" name="producers" placeholder="all"></label>'
+      + BOUNDS.map(boundField).join('')
+      + '<label title="Add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits. Off by default"><input type="checkbox" name="reviewers"> Reviewers may change too</label>'
+      + '<button type="submit" class="hv-btn btn-primary btn-sm">Save Auto\u2019s bounds</button>'
       + '</form><p class="flow-note" role="status" data-flow-note></p>'
+      // The change log (plan step 2): what the panel's Apply moved, who asked
+      // and why, newest first, each entry undone in one click unless somebody
+      // changed a value since. Hidden while nothing was applied.
+      + '<div class="flow-changes" data-flow-changes-box hidden><div class="flow-adj-title">Changes</div><ul class="flow-change-list" data-flow-changes></ul></div>'
       // The adjudicator's track record (#28825): read-only, no control in it.
       + '<div class="flow-adj"><div class="flow-adj-title">The adjudicator</div><div data-flow-adj-body></div></div></details>';
   }
@@ -964,6 +1164,94 @@
       st.turn.forEach(function (t) { t.box.disabled = !t.view.selectable || !!t.done; });
       turnButtons(card);
     });
+  }
+
+  // The Start a fix button (#28743): one click asks the hive to file or
+  // reuse the shared tracking issue for the checks failing on the base
+  // branch and kick the agent it is routed to. The answer's line stays
+  // beside the button until the next refresh shows the fix under way; the
+  // endpoint refuses a caller who is not the owner, and the button is
+  // hidden for one anyway.
+  function startFix(card) {
+    var st = card._flow, btn = card.querySelector('[data-flow-start-fix]'), out = card.querySelector('[data-flow-fix]');
+    if (st.fixing || !st.owner) return;
+    st.fixing = true;
+    btn.disabled = true;
+    setText(out, 'Starting a fix…');
+    root.fetch(FIX_API, { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        setText(out, answer.line || 'Done.');
+        // The next refresh shows the fix under way and hides the button.
+      });
+    }).catch(function (err) {
+      setText(out, err.message);
+    }).then(function () {
+      st.fixing = false;
+      btn.disabled = false;
+    });
+  }
+
+  // The advice's one button (plan step 2): one click applies the plan the
+  // hive stands behind, by its id. A stale id is refused — the advice changed
+  // since the answer was read — and the next refresh shows the new one. The
+  // change is recorded in Details and can be undone there; the cool-down then
+  // holds the advice for an hour, as it does a change made by hand.
+  function applyAdvice(card) {
+    var st = card._flow, btn = card.querySelector('[data-flow-apply]'), out = card.querySelector('[data-flow-fix]');
+    if (st.applying || !st.owner || !st.apply) return;
+    st.applying = true;
+    btn.disabled = true;
+    setText(out, 'Changing how often producers run…');
+    root.fetch('/api/flow-balance/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.apply.id }) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        setText(out, 'Changed how often ' + (answer.applied || 0) + (answer.applied === 1 ? ' producer runs' : ' producers run') + '. Details says what, and it can be undone.');
+      });
+    }).catch(function (err) {
+      setText(out, err.message);
+    }).then(function () {
+      st.applying = false;
+      btn.disabled = false;
+    });
+  }
+
+  // Puts one change of the log back. The hive refuses when somebody changed a
+  // value since, and the reason it gives stays in the note until the next
+  // refresh brings the log as it stands.
+  function undoChange(card, id) {
+    var st = card._flow;
+    if (!st.owner || st.undoing) return;
+    st.undoing = id;
+    say(card, 'Putting back what ran before…');
+    root.fetch('/api/flow-balance/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        say(card, 'Undone. The numbers follow with the next refresh.');
+      });
+    }).catch(function (err) {
+      say(card, 'Not undone: ' + err.message);
+    }).then(function () { st.undoing = ''; });
+  }
+
+  // Draws the change log in Details. Only when the answer changed, so a
+  // refresh cannot move the page, and an Undo button keeps its place while
+  // the click is on its way.
+  function drawChanges(card) {
+    var st = card._flow, box = card.querySelector('[data-flow-changes-box]'), el = card.querySelector('[data-flow-changes]');
+    if (!box || !el) return;
+    var rows = st.changeList || [];
+    box.hidden = !rows.length;
+    var html = rows.map(function (v) {
+      return '<li class="flow-change"><span class="flow-change-text">' + esc(v.words) + (v.why ? ' ' + esc(v.why) : '')
+        + (v.undone ? ' Undone' + (v.undoneBy ? ' by ' + esc(v.undoneBy) : '') + '.' : '')
+        + '</span>'
+        + (v.undone ? '' : ' <button type="button" class="hv-btn btn-secondary btn-sm" data-flow-undo="' + esc(v.id) + '" title="Puts back what ran before. The hive refuses if somebody changed a value since"' + (st.owner && st.undoing !== v.id ? '' : ' disabled') + '>Undo</button>')
+        + '</li>';
+    }).join('');
+    if (st.changesHtml === html) return;
+    st.changesHtml = html;
+    el.innerHTML = html;
   }
 
   // Each number of the "Not moving" line opens the activity monitor on the
@@ -1218,7 +1506,7 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '' };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, fixing: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '', apply: null, applying: false, undoing: '', changeList: [], changesHtml: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
@@ -1255,10 +1543,22 @@
       if (got.error) { say(card, got.error); return; }
       send(card, { targets: got.targets }, function (answer) { card._flow.dirty = false; card._flow.saved = { targets: answer.targets || got.targets }; });
     });
+    // Auto's bounds (plan step 3): a form of its own, so the targets' dirty
+    // tracking and saved state stay theirs.
+    var autoForm = card.querySelector('form.flow-auto-form');
+    autoForm.addEventListener('input', function () { card._flow.autoDirty = true; });
+    autoForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var values = { producers: autoForm.elements.producers.value, reviewers: autoForm.elements.reviewers.checked };
+      BOUNDS.forEach(function (b) { values[b.name] = autoForm.elements[b.name].validity && autoForm.elements[b.name].validity.badInput ? 'x' : autoForm.elements[b.name].value; });
+      var got = boundsOf(values);
+      if (got.error) { say(card, got.error); return; }
+      send(card, { bounds: got.bounds }, function (answer) { card._flow.autoDirty = false; card._flow.autoSaved = boundsView(answer.bounds || got.bounds); });
+    });
     card.querySelectorAll('[name="flow-mode"]').forEach(function (el) {
       el.addEventListener('change', function () {
-        var on = el.value === 'advise';
-        send(card, { enabled: on }, function () { card._flow.enabled = on; });
+        // The switch's three positions (plan step 3): off, advise and auto.
+        send(card, { mode: el.value }, function () { card._flow.mode = el.value; });
       });
     });
     card.querySelector('[data-turn-approve]').addEventListener('click', function () { approveTicked(card); });
@@ -1273,6 +1573,12 @@
     card.querySelector('[data-flow-since]').addEventListener('click', function () {
       // The hive refuses a start in its own future, and the clocks may differ.
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
+    });
+    card.querySelector('[data-flow-start-fix]').addEventListener('click', function () { startFix(card); });
+    card.querySelector('[data-flow-apply]').addEventListener('click', function () { applyAdvice(card); });
+    card.querySelector('[data-flow-changes]').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-flow-undo]') : null;
+      if (b) undoChange(card, b.getAttribute('data-flow-undo'));
     });
     card.querySelector('[data-flow-upgrade]').addEventListener('click', function () {
       requestUpgrade(card);
@@ -1406,8 +1712,13 @@
       setText(el, usualWords(v.now[n], usual[n]));
       el.title = el.textContent ? usualSource(usual[n], at, usual.at) : '';
     });
-    card.querySelector('[data-flow="working"]').title = ageWords(stages.age, at);
-    v.details = v.details.concat(v.details.length && st.answer ? usualLines(v.now, st.answer.usual, at).concat(ageWords(stages.age, at) || []) : []);
+    var age = ageWords(stages, at, usual.at);
+    card.querySelector('[data-flow="open"]').title = age;
+    card.querySelector('[data-flow="working"]').title = age;
+    if (v.details.length && st.answer) {
+      v.details = v.details.concat(usualLines(v.now, st.answer.usual, at));
+      if (age) v.details.push(age);
+    }
     var gap = gapSvg(v.queue, LINE_W, LINE_H);
     Object.keys(v.lines).forEach(function (n) {
       var series = v.lines[n], short = v.short && series.length < 2, often = usualLine(n, series, v.short, (usual[n] || {}).series), key = short ? NO_HISTORY : series.join() + often.key;
@@ -1473,6 +1784,26 @@
     var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
     st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
+    // The Start a fix button shows only while the sentence is about the base
+    // branch and no fix is under way (#28743), and only for the owner: the
+    // endpoint is the owner's, so nothing offers a click it would refuse.
+    var fixBtn = card.querySelector('[data-flow-start-fix]');
+    fixBtn.hidden = !v.startFix || !st.owner;
+    fixBtn.disabled = !!st.fixing;
+    // The advice's button (plan step 2) shows while the advice moves
+    // producers. It never shows beside Start a fix: that sentence is about
+    // the base branch, and this one about the work in progress. In Auto it
+    // never shows at all: the hive applies the advice itself, and the note
+    // of what it did stands here instead (plan step 3).
+    st.apply = v.apply;
+    var applyBtn = card.querySelector('[data-flow-apply]');
+    applyBtn.hidden = !v.apply || !st.owner || v.mode === 'auto';
+    applyBtn.disabled = !!st.applying;
+    if (v.apply) setText(applyBtn, v.apply.words);
+    // The change log follows the same answer, newest first.
+    st.changeList = v.changes;
+    drawChanges(card);
+    if (v.baseRed && v.baseRed.fix) setText(card.querySelector('[data-flow-fix]'), '');
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
     // The Request upgrade button is the panel's own ask: only the owner may press it.
@@ -1482,9 +1813,10 @@
     // before a save still has the old targets, so the saved ones stand until
     // an answer agrees.
     var active = document.activeElement, same = function (a, b) { return TARGETS.every(function (n) { return (a[n] || 0) === (b[n] || 0); }); };
+    var sameBounds = function (a, b) { return BOUNDS.every(function (x) { return (a[x.name] || 0) === (b[x.name] || 0); }) && (a.producers || '') === (b.producers || '') && !!a.reviewers === !!b.reviewers; };
     if (st.saved && same(st.saved.targets, v.targets)) st.saved = null;
-    if (st.enabled === v.enabled) st.enabled = undefined;
-    if (d && st.ok && !st.saved && st.enabled === undefined) { st.ok = false; st.said = ''; }
+    if (st.mode === v.mode) st.mode = undefined;
+    if (d && st.ok && !st.saved && !st.autoSaved && st.mode === undefined) { st.ok = false; st.said = ''; }
     if (d && !st.dirty && !form.contains(active)) {
       var shown = st.saved ? st.saved.targets : v.targets;
       TARGETS.forEach(function (n) {
@@ -1494,8 +1826,36 @@
       });
     }
     if (d && !st.busy) {
-      var mode = (st.enabled === undefined ? v.enabled : st.enabled) ? 'advise' : 'off';
+      var mode = st.mode === undefined ? v.mode : st.mode;
       card.querySelectorAll('[name="flow-mode"]').forEach(function (el) { if (el.checked !== (el.value === mode)) el.checked = el.value === mode; });
+    }
+    // Auto's bounds (plan step 3): the form shows only while the switch is on
+    // Auto, and its boxes follow the hive like the targets' do.
+    var autoForm = card.querySelector('form.flow-auto-form');
+    autoForm.hidden = v.mode !== 'auto';
+    if (v.mode === 'auto' && d && !st.autoDirty && !autoForm.contains(active)) {
+      var shownBounds = st.autoSaved || v.bounds;
+      BOUNDS.forEach(function (b) {
+        var el = autoForm.elements[b.name], text = shownBounds[b.name] ? String(shownBounds[b.name]) : '', hint = v.bounds[b.name] ? String(v.bounds[b.name]) : '';
+        if (el.value !== text) el.value = text;
+        if (el.placeholder !== hint) el.placeholder = hint;
+      });
+      var p = autoForm.elements.producers, words = shownBounds.producers || '';
+      if (p.value !== words) p.value = words;
+      var rv = autoForm.elements.reviewers;
+      if (rv.checked !== !!shownBounds.reviewers) rv.checked = !!shownBounds.reviewers;
+    }
+    if (st.autoSaved && sameBounds(st.autoSaved, v.bounds)) st.autoSaved = null;
+    // In Auto the button becomes a note of what was done, with Undo in
+    // Details (plan step 3): nothing offers a click that would double the
+    // hive's own. Leaving Auto clears its note; in Advise the place keeps
+    // what the owner's own click said.
+    if (v.mode === 'auto') {
+      setText(card.querySelector('[data-flow-fix]'), v.autoNote || '');
+      st.autoNoted = true;
+    } else if (st.autoNoted) {
+      setText(card.querySelector('[data-flow-fix]'), '');
+      st.autoNoted = false;
     }
     // The list under Producing follows the same answers. While it is open it
     // is read again; closed, nothing about it moves.
@@ -1507,7 +1867,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, ageWords: ageWords, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, applyView: applyView, changeView: changeView, targetsOf: targetsOf, boundsOf: boundsOf, boundsView: boundsView, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -101,12 +101,13 @@ const (
 
 // ExternalVerdictRequest is one verdict from one outside reviewer.
 type ExternalVerdictRequest struct {
-	Repo    string
-	Number  int
-	HeadSHA string
-	Login   string
-	Body    string
-	Report  string
+	Repo        string
+	Number      int
+	HeadSHA     string
+	Login       string
+	Body        string
+	Report      string
+	ReviewModel string // what the hive knows the reviewer runs; see recordedReviewModel
 	// PostComment controls the comment-only review this submission posts.
 	// nil (the default every existing caller keeps) posts, exactly as
 	// before. A non-nil false records the perspective verdict and posts
@@ -415,7 +416,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// per-report admission a single object gets (each report one perspective,
 	// every report judging the same PR), so the array form cannot assert
 	// anything the single form could not.
-	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(repo))
 	if err != nil {
 		return result(ExternalVerdictRefusedShape, "malformed verdict: "+err.Error())
 	}
@@ -588,11 +589,10 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	for i := range reports {
 		report := &reports[i]
 		// The structured verdict is the only place a human decision may be
-		// asked for. A decision_requested report is a requires_human report,
-		// exactly as the resident relay stamps a body marker.
+		// asked for, recorded exactly as the resident relay stamps a body
+		// marker.
 		if report.DecisionRequested {
-			report.DecisionRequested = true
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(report.DecisionQuestion, report.DecisionRiskHigh)
 		}
 		// redundant_of is a resident-relay close instruction, stamped from the
 		// review body after the relay resolved it. An external reviewer may
@@ -622,7 +622,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		// reach the hive-generated footer unsanitised, and an omitted one
 		// would let a plain completer be credited with other logins' reports.
 		// recordReviewVerdict stamps the same value at record time.
-		report.ReporterAgent = login
+		report.ReporterAgent, report.ReviewModel = login, recordedReviewModel(req.ReviewModel, report.ReviewModel)
 	}
 	// A single report is marshalled back as the object it arrived as, so the
 	// stored file and the recorded verdict are byte-for-byte what a
@@ -707,7 +707,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		// and footer the suppressed completer does. Any other submission keeps
 		// its own reports, exactly as before.
 		owed := c.externalVerdictHeadOwed(repo, req.Number, currentHead)
-		commentReports := externalVerdictCommentReports(repo, req.Number, currentHead, reports, owed, c.perspectives.List())
+		commentReports := externalVerdictCommentReports(repo, req.Number, currentHead, reports, owed, c.perspectivesForRepo(repo).List())
 		body := c.externalReviewBody(login, req.Body, commentReports)
 		ctxPost, cancelPost := postCtx()
 		err := post(ctxPost, repo, req.Number, &gh.PullRequestReviewRequest{
@@ -805,7 +805,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	commentPosted := postComment
 	commentDeferred := false
 	if !postComment {
-		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
+		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectivesForRepo(repo).List())
 		complete := externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead))
 		// The aggregated comment for a head is posted once. A replay or a
 		// hive restart that reaches a completer again finds the marker and
@@ -925,14 +925,14 @@ func (c *Client) externalReviewBody(login, text string, reports []review.Perspec
 	// so name each perspective's own reporter instead.
 	if len(externalVerdictReporters(reports)) > 1 {
 		return body + fmt.Sprintf("\n\n---\nComment-only review assembled by %s through the hive's external reviewer route from the perspective verdicts on file for this PR: %s. It is not an approval and does not decide the merge.",
-			login, externalVerdictReporterList(reports))
+			login, externalVerdictReporterList(reports)) + externalReviewModelNote(reports)
 	}
 	if len(reports) == 1 {
 		return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the `%s` perspective verdict for this PR; it is not an approval and does not decide the merge.",
-			login, reports[0].Perspective)
+			login, reports[0].Perspective) + externalReviewModelNote(reports)
 	}
 	return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the %s perspective verdicts for this PR; it is not an approval and does not decide the merge.",
-		login, externalVerdictPerspectiveList(reports))
+		login, externalVerdictPerspectiveList(reports)) + externalReviewModelNote(reports)
 }
 
 // externalVerdictPerspectiveList renders the submission's perspectives as
@@ -1056,7 +1056,7 @@ func externalVerdictStoredIn(dir string, names []string, perspective review.Pers
 // never planned. A dispatch state that cannot be read falls back to the
 // configured set.
 func (c *Client) externalVerdictHeadOwed(repo string, number int, head string) []review.Perspective {
-	set := c.perspectives.List()
+	set := c.perspectivesForRepo(repo).List()
 	state, err := review.LoadDispatchState("")
 	if err != nil {
 		return set

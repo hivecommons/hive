@@ -185,6 +185,9 @@
 #                                (default 120)
 #   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
 #                                Default: agent-launch.sh --exec claude -p
+#   HIVE_REVIEW_MODEL            model name recorded with a review this worker
+#                                delivers when it is lent to the review lane;
+#                                same default as in bin/reviewer-farm.sh
 #   HIVE_SCANNER_PR_COVER_CHECK  `1` (default) re-checks, immediately before the
 #                                agent's `gh pr create` on a claimed ISSUE,
 #                                whether an open pull request already closes
@@ -1666,7 +1669,8 @@ Hard rules:
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
 - Sign off only as the committer (git commit -s does that); never add a
-  Signed-off-by line for a model or a tool.
+  Signed-off-by line for a model, a tool or another person (including a
+  third-party DCO remediation), and never state an approval you cannot cite.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request in rework
@@ -1935,6 +1939,8 @@ run_agent() {
       export HIVE_WORKER_INSTANCE="${ROLE}-${WORKER_ID}"
       export HIVE_WORKER_PRESENCE_TTL="$PRESENCE_TTL"
       export HIVE_LANE_CLAIM_INSTANCE="$LANE_CLAIMS_INSTANCE"
+      HIVE_REVIEW_MODEL="$(review_turn_model "${HIVE_SCANNER_AGENT_BIN:-claude}" "${HIVE_SCANNER_AGENT_CMD:-}")"
+      export HIVE_REVIEW_MODEL
       launch_agent "$prompt"
     ) &
   else
