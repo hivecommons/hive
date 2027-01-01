@@ -127,8 +127,9 @@ spec:
             description: >-
               Hive {{ $labels.hive_id }} had {{ $value | humanize }}
               ForgeState reconcile(s) denied from GitHub rate-limit bucket
-              {{ $labels.bucket }} in the last 30 minutes. Each denial leaves
-              the affected repository's cache snapshot stale.
+              {{ $labels.bucket }} in the last 30 minutes. Each denied
+              reconcile leaves the affected repository's cache snapshot
+              stale; a denied single-item read does not.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatebudgetdenied
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery

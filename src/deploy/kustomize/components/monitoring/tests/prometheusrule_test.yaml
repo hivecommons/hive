@@ -300,8 +300,9 @@ tests:
               description: >-
                 Hive h1 had 2
                 ForgeState reconcile(s) denied from GitHub rate-limit bucket
-                core in the last 30 minutes. Each denial leaves
-                the affected repository's cache snapshot stale.
+                core in the last 30 minutes. Each denied
+                reconcile leaves the affected repository's cache snapshot
+                stale; a denied single-item read does not.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveforgestatebudgetdenied
       - eval_time: 45m
         alertname: HiveForgeStateBudgetDenied

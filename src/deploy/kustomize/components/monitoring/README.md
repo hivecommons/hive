@@ -239,13 +239,14 @@ it. The alert clears after a reconcile records `hive_forgestate_stale=0`.
 
 The adaptive GitHub rate-limit budget denied at least one ForgeState reconcile
 in the last 30 minutes. The `bucket` label identifies the blocked GitHub
-rate-limit bucket, and every denial leaves the affected repository snapshot
-stale. Check current GitHub rate-limit pressure and other workloads using the
-same bucket, then look for the neighboring stale-snapshot alert and reconcile
-errors in the hive logs. A denial can be healthy protection when the shared
-budget is constrained; repeated denials mean ForgeState is no longer keeping
-the cache current, so review the budget pace and workload demand rather than
-disabling the gate.
+rate-limit bucket, and each denied reconcile leaves the affected repository
+snapshot stale; a denied single-item read does not, so this alert can fire
+without `HiveForgeStateSnapshotStale`. Check current GitHub rate-limit
+pressure and other workloads using the same bucket, then look for the
+neighboring stale-snapshot alert and reconcile errors in the hive logs. A
+denial can be healthy protection when the shared budget is constrained;
+repeated denials mean ForgeState is no longer keeping the cache current, so
+review the budget pace and workload demand rather than disabling the gate.
 
 ### HiveBackupJobFailed
 

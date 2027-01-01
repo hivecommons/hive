@@ -77,9 +77,19 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_dashboard_requests_total{method,route,status_class}`, `hive_dashboard_request_duration_seconds{method,route,status_class}` | Dashboard requests and their latency histogram. `route` is the route pattern (`GET /api/runs/{key}`), never the concrete path; `status_class` is `1xx` to `5xx`. A stream or websocket is recorded once, when it closes. |
 | `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)). The hub's WebSocket routes are not requests: each hijacked session is counted once on `hive_hub_connections_total{method,route}` instead. |
 | `hive_hub_tunnel_failures_total{reason}`, `hive_hub_connections_total{method,route}`, `hive_hub_webhook_pending_dropped_total{reason}` | Hub tunnel requests the hub refused or could not deliver, by fixed reason (`gate_rejected`, `tunnel_offline`, `tunnel_unreachable`); hijacked (WebSocket) sessions by route pattern; and deferred GitHub App installation webhooks the hub discarded undelivered, by reason (`expired`, `no_hive`) ([#29018](https://github.com/hivecommons/hive/issues/29018)). Served by the hub's `/metrics` ([#28530](https://github.com/hivecommons/hive/issues/28530)); the tunnel-failure counter is the series to alert on when tunnels break. |
-| `hive_forgestate_*` | ForgeState cache gauges and counters ([#28531](https://github.com/hivecommons/hive/issues/28531)): `hive_forgestate_drift{repo}` (items the last reconcile found wrong), `hive_forgestate_stale{repo}` (1 while the repo's snapshot is stale), and the counters `hive_forgestate_reconcile_total{repo,result}`, `hive_forgestate_webhook_patch_total{repo,result}`, `hive_forgestate_writethrough_total{repo,op}`, `hive_forgestate_readthrough_total{repo,result}`, `hive_forgestate_budget_denied_total{bucket}` (each denial leaves the repo stale). ForgeState is opt-in and no series appear until it records its first sample, so hives with it disabled expose none. |
+| `hive_forgestate_*` | ForgeState cache gauges and counters ([#28531](https://github.com/hivecommons/hive/issues/28531)): `hive_forgestate_drift{repo}` (items the last reconcile found wrong), `hive_forgestate_stale{repo}` (1 while the repo's snapshot is stale), and the counters `hive_forgestate_reconcile_total{repo,result}`, `hive_forgestate_webhook_patch_total{repo,result}`, `hive_forgestate_writethrough_total{repo,op}`, `hive_forgestate_readthrough_total{repo,result}`, `hive_forgestate_budget_denied_total{bucket}` (denied reconciles leave the repo stale). ForgeState is opt-in and no series appear until it records its first sample, so hives with it disabled expose none. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
+
+Starting points for the ForgeState series — the two expressions the monitoring component alerts on (`HiveForgeStateSnapshotStale` and `HiveForgeStateBudgetDenied` below):
+
+```promql
+# stale ForgeState repository snapshots
+sum by (hive_id, repo) (hive_forgestate_stale == 1)
+
+# ForgeState reconciles denied by the adaptive GitHub budget
+sum by (hive_id, bucket) (increase(hive_forgestate_budget_denied_total[30m]))
+```
 
 ### Request rate, errors and latency
 
@@ -95,12 +105,6 @@ histogram_quantile(0.95, sum by (le, route) (rate(hive_hub_request_duration_seco
 
 # tunnel requests the hub refused or could not deliver, by reason
 sum by (hive_id, reason) (rate(hive_hub_tunnel_failures_total[5m]))
-
-# stale ForgeState repository snapshots
-sum by (hive_id, repo) (hive_forgestate_stale == 1)
-
-# ForgeState reconciles denied by the adaptive GitHub budget
-sum by (hive_id, bucket) (increase(hive_forgestate_budget_denied_total[30m]))
 ```
 
 ### Scraping a hub
@@ -147,20 +151,22 @@ Chat or notification messages were dropped for a reason other than an auth rejec
 
 #### HiveForgeStateSnapshotStale
 
-A ForgeState repository snapshot has remained stale for 30 minutes. Reconcile
-failures leave the last good snapshot available as recovery data, but stale
-`ReadThrough` requests are refused and the governor enumerates GitHub directly.
-Inspect the reconcile error logs and whether ForgeState can still access the
-repository. See the component README's `HiveForgeStateSnapshotStale` section
-for the full runbook.
+A ForgeState repository snapshot has remained stale for 30 minutes. The last
+reconcile did not produce a usable snapshot, so the cache keeps the previous
+good snapshot as recovery data but refuses stale `ReadThrough` reads until a
+later reconcile succeeds. Inspect the reconcile error logs and whether
+ForgeState can still access the repository. See the component README's
+`HiveForgeStateSnapshotStale` section for the full runbook.
 
 #### HiveForgeStateBudgetDenied
 
 The adaptive GitHub rate-limit budget denied a ForgeState reconcile in the
 last 30 minutes. The `bucket` label names the constrained rate-limit bucket;
-each denial leaves the affected repository snapshot stale. Check shared
-budget pressure and the stale-snapshot alert, then follow the component
-README's `HiveForgeStateBudgetDenied` section.
+each denied reconcile leaves the affected repository snapshot stale, but a
+denied single-item read does not, so this alert can fire without
+`HiveForgeStateSnapshotStale`. Check shared budget pressure and the
+stale-snapshot alert, then follow the component README's
+`HiveForgeStateBudgetDenied` section.
 
 #### HiveBackupJobFailed
 
