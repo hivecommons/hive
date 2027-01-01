@@ -356,7 +356,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if parked || len(targets) == 0 {
 			continue
 		}
-		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) {
+		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) || h.recentTaskSessionActivity(c, now, window) {
 			h.forgetWorkQuestion(c)
 			continue
 		}

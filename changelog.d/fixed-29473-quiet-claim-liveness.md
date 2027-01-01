@@ -1,0 +1,1 @@
+- Quiet-claim detection now credits pull requests opened through task-lent bot credentials and keeps claims while a relay's live session is actively changing, preventing healthy in-flight implementation work from being taken back ([#29473](https://github.com/hivecommons/hive/issues/29473)).

@@ -30,6 +30,20 @@ func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
 	if c.Kind != claims.KindAgent && isWorkSign(e, c.Holder) {
 		return true
 	}
+	// Task-lent GitHub credentials open contributor relay PRs under the App
+	// login. A cross-reference is still visible output from the holder's
+	// claimed task; unlike a bot comment, it cannot be the claim bookkeeping
+	// itself.
+	if e.Event == "cross-referenced" && e.SourcePR > 0 &&
+		h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
+		author := e.SourceAuthor
+		if author == "" {
+			author = e.Actor
+		}
+		if h.server.deps.GHClient.IsHiveAuthorLogin(author) {
+			return true
+		}
+	}
 	return e.Event == "referenced" && h.server != nil && h.server.deps != nil && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor)
 }
 
@@ -74,6 +88,29 @@ func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo 
 	status, _, _ := store.ReleaseWithOutcome(role, repo, number, holder, "abandoned", claimReleaseReasonLaneQuiet, "")
 	// The turn was counted when the lane handed the issue out.
 	return status == "released"
+}
+
+// recentTaskSessionActivity reports in-flight relay output, not the progress
+// heartbeat by itself. The connection must still be fresh, its task lease
+// must be renewing, and its pane snapshot must have changed inside window.
+func (h *ContributeWSHub) recentTaskSessionActivity(c claims.Claim, now time.Time, window time.Duration) bool {
+	targets, parked := h.connectionsWorkingClaimItem(c, now)
+	if parked || len(targets) == 0 || window <= 0 {
+		return false
+	}
+	for _, target := range targets {
+		target.conn.mu.Lock()
+		changed := target.conn.tmuxOutputTask == target.task.TaskID &&
+			target.conn.tmuxOutputAt.After(c.ClaimedAt) &&
+			now.Sub(target.conn.tmuxOutputAt) < window &&
+			!target.conn.lastLeaseRenew.IsZero() &&
+			now.Sub(target.conn.lastLeaseRenew) <= wsTaskTimeout
+		target.conn.mu.Unlock()
+		if changed {
+			return true
+		}
+	}
+	return false
 }
 
 // releaseQuietAgentClaim ends one of the hive's own agents' claims on an issue

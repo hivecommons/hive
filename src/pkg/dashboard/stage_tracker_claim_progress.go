@@ -83,6 +83,9 @@ type StageTrackerClaimProgress struct {
 	// relay reports on a timer, so this says the session is connected and
 	// holds the task, not that it produced anything.
 	LastReportAt *time.Time `json:"last_report_at,omitempty"`
+	// LastSessionActivityAt is when the holder's live session output last
+	// changed, paired with a fresh relay progress report.
+	LastSessionActivityAt *time.Time `json:"last_session_activity_at,omitempty"`
 	// ReleaseAt is when the hive takes the claim back unless a newer sign of
 	// work appears; absent when the rule is off or a pull request is recorded.
 	ReleaseAt *time.Time `json:"release_at,omitempty"`
@@ -98,7 +101,7 @@ type StageTrackerClaimProgress struct {
 
 // claimProgressFacts is what the hub knows about one contributor claim.
 type claimProgressFacts struct {
-	claimedAt, sign, report time.Time
+	claimedAt, sign, report, sessionActivity time.Time
 	// signKind is what sign was (claimSignComment and the like).
 	signKind string
 	// hasPR: a branch or pull request is recorded for the claim.
@@ -114,11 +117,15 @@ type claimProgressFacts struct {
 
 // claimProgressOf words the facts. Pure.
 func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProgress {
-	out := &StageTrackerClaimProgress{LastSignAt: claimProgressTime(f.sign, now), LastReportAt: claimProgressTime(f.report, now)}
+	out := &StageTrackerClaimProgress{
+		LastSignAt:            claimProgressTime(f.sign, now),
+		LastReportAt:          claimProgressTime(f.report, now),
+		LastSessionActivityAt: claimProgressTime(f.sessionActivity, now),
+	}
 	if out.LastSignAt != nil {
 		out.LastSign = f.signKind
 	}
-	out.Started = f.hasPR || out.LastSignAt != nil
+	out.Started = f.hasPR || out.LastSignAt != nil || out.LastSessionActivityAt != nil
 	out.reporting, out.person = out.LastReportAt != nil && f.report.After(f.claimedAt), f.person
 	out.hasPR = f.hasPR
 	ago := func(t time.Time) string { return stageTrackerShortDuration(now.Sub(t)) }
@@ -134,6 +141,9 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 	if out.LastSignAt != nil && f.sign.After(last) {
 		last = f.sign
 	}
+	if out.LastSessionActivityAt != nil && f.sessionActivity.After(last) {
+		last = f.sessionActivity
+	}
 	out.silent = f.quietAfter > 0 && !last.IsZero() && now.Sub(last) >= f.quietAfter
 	if f.window > 0 && !last.IsZero() {
 		out.ReleaseAt = timePtr(last.Add(f.window))
@@ -143,6 +153,8 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 		limit = stageTrackerShortDuration(f.window)
 	}
 	switch {
+	case out.LastSessionActivityAt != nil && (f.window <= 0 || now.Sub(f.sessionActivity) < f.window):
+		out.State, out.Text = claimProgressWorking, "the holder's live session is actively working: its transcript last changed "+ago(f.sessionActivity)+" ago"
 	case out.LastSignAt != nil && (f.window <= 0 || now.Sub(f.sign) < f.window):
 		out.State, out.Text = claimProgressWorking, "the holder is working: its last comment or commit the hive saw was "+ago(f.sign)+" ago"
 	case f.claimedAt.IsZero() || f.window <= 0 || now.Sub(f.claimedAt) < f.window:
@@ -263,6 +275,13 @@ func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimP
 		tgt.conn.mu.Lock()
 		if at := tgt.conn.lastLeaseRenew; at.After(f.report) {
 			f.report = at
+		}
+		if tgt.conn.tmuxOutputTask == tgt.task.TaskID &&
+			tgt.conn.tmuxOutputAt.After(c.ClaimedAt) &&
+			tgt.conn.tmuxOutputAt.After(f.sessionActivity) &&
+			!tgt.conn.lastLeaseRenew.IsZero() &&
+			now.Sub(tgt.conn.lastLeaseRenew) <= wsTaskTimeout {
+			f.sessionActivity = tgt.conn.tmuxOutputAt
 		}
 		tgt.conn.mu.Unlock()
 	}

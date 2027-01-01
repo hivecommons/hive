@@ -221,19 +221,19 @@ func TestClaimEvidence_HolderActivityOnTheIssue(t *testing.T) {
 	}
 }
 
-// A relay pushes with a token of the hive's App, so GitHub names the App as the
-// one who referenced the issue from the commit. That commit is the holder's work
-// (hivecommons/hive#26946). The hive's own comments and links are not.
+// A relay pushes and opens task-lent pull requests with a token of the hive's
+// App, so GitHub names the App as the author. Those artifacts are the holder's
+// work (hivecommons/hive#26946, #29473); the hive's own comments are not.
 func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 	const bot = "hive-test[bot]"
 	window := config.DefaultClaimNoEvidenceRelease
 	for _, tc := range []struct {
-		name, event, actor string
-		released           int
+		name, event, actor, sourceAuthor string
+		released                         int
 	}{
 		{name: "a commit pushed with the hive's token", event: "referenced", actor: bot},
 		{name: "a comment by the hive", event: "commented", actor: bot, released: 1},
-		{name: "a link by the hive", event: "cross-referenced", actor: bot, released: 1},
+		{name: "a task-lent pull request opened by the hive", event: "cross-referenced", actor: "timeline-bot", sourceAuthor: bot},
 		{name: "a commit by someone else", event: "referenced", actor: "bystander", released: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,10 +244,59 @@ func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 			t.Cleanup(api.Close)
 			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
 			s.deps.GHClient.SetAppBotLogin(bot)
-			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, At: now.Add(-20 * time.Minute)})
+			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, SourceAuthor: tc.sourceAuthor, At: now.Add(-20 * time.Minute)})
 			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
 				t.Errorf("%s: released %d claims, want %d", tc.name, n, tc.released)
 			}
 		})
+	}
+}
+
+func TestClaimEvidence_LiveSessionGrowthKeepsTheClaim(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	for name, tc := range map[string]struct {
+		changed time.Duration
+		renewed time.Duration
+		keep    bool
+	}{
+		"fresh heartbeat and transcript growth":       {changed: time.Minute, renewed: time.Minute, keep: true},
+		"transcript growth without a fresh heartbeat": {changed: time.Minute, renewed: wsTaskTimeout + time.Minute},
+		"heartbeat without transcript growth":         {changed: window + time.Minute, renewed: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + 10*time.Minute)
+			hub, _, l, conn := evidenceHub(t, 29473, t0, now)
+			conn.mu.Lock()
+			conn.lastLeaseRenew = now.Add(-tc.renewed)
+			conn.tmuxOutputTask = conn.currentTask.TaskID
+			conn.tmuxOutput = []string{"working"}
+			conn.tmuxOutputAt = now.Add(-tc.changed)
+			conn.mu.Unlock()
+
+			hub.releaseEvidencelessClaims(now)
+			_, held := l.Lookup("myorg/repo1", 29473)
+			if held != tc.keep {
+				t.Fatalf("held = %v, want %v", held, tc.keep)
+			}
+		})
+	}
+}
+
+func TestClaimEvidence_SessionActivityTracksPaneGrowth(t *testing.T) {
+	conn := &ContributorConnection{}
+	first := time.Now().Add(-time.Minute)
+	conn.rememberTmuxOutputLocked("task-1", []string{"working"}, first)
+	if !conn.tmuxOutputAt.Equal(first) {
+		t.Fatalf("first output at = %v, want %v", conn.tmuxOutputAt, first)
+	}
+	conn.rememberTmuxOutputLocked("task-1", []string{"working"}, first.Add(10*time.Second))
+	if !conn.tmuxOutputAt.Equal(first) {
+		t.Fatal("an identical pane advanced session activity")
+	}
+	later := first.Add(time.Minute)
+	conn.rememberTmuxOutputLocked("task-1", []string{"working", "tool result"}, later)
+	if !conn.tmuxOutputAt.Equal(later) {
+		t.Fatalf("changed output at = %v, want %v", conn.tmuxOutputAt, later)
 	}
 }
