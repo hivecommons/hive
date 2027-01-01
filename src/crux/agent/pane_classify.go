@@ -578,6 +578,9 @@ var quotaExhaustionPatterns = []string{
 	"refused the request on a spending limit",
 	"gone over your budget allowance",
 	"bobcoins",
+	"you've hit your weekly limit",
+	"usage limit reached",
+	"out of usage credits",
 }
 
 var quotaExhaustionStatusPattern = regexp.MustCompile(`\b\d+(?:\.\d+)?/\d+(?:\.\d+)?\s*\(0%\)\s*\|`)

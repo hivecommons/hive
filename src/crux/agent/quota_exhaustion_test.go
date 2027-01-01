@@ -13,6 +13,9 @@ func TestPaneShowsQuotaExhausted(t *testing.T) {
 		"⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 38m29s.",
 		"Oh no! It looks like you've gone over your budget allowance of 1000 Bobcoins. Give me feedback using about my performance and I'll make sure you get rewarded with some extra credits!",
 		"💰 1000.01/1000 (0%) | Current 💬: 0.00",
+		// Claude Code weekly usage limit banner (#29301).
+		"  ⎿  You've hit your weekly limit · resets 6pm (America/New_York) · out of usage credits",
+		"  ⚠ Usage limit reached · limit resets 6pm",
 	}
 	for _, line := range cases {
 		if !paneShowsQuotaExhausted([]string{line}) {
