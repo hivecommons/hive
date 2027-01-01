@@ -439,6 +439,37 @@ func TestCopyDirSkipsPlantedSymlinks(t *testing.T) {
 	}
 }
 
+func TestCopyPreviousSpektacularProjectSkipsSymlinkedRoot(t *testing.T) {
+	spekHub(t)
+	identity := config.DefaultSpektacularHubExecutorIdentity
+	runKey := "myorg/repo1#57"
+	secretDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretDir, "app-key.pem"), []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevStage := filepath.Join(currentAgentWorkspaceRoot(), identity, "runs", sanitizeRunPromptPath(runKey), "spec-1")
+	if err := os.MkdirAll(prevStage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretDir, filepath.Join(prevStage, ".spektacular")); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := copyPreviousSpektacularProject(identity, runKey, worktree)
+	if err != nil {
+		t.Fatalf("copyPreviousSpektacularProject: %v", err)
+	}
+	if copied {
+		t.Fatal("expected symlinked .spektacular candidate to be skipped")
+	}
+	if _, err := os.Lstat(filepath.Join(worktree, ".spektacular")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected .spektacular created in worktree (err=%v)", err)
+	}
+}
+
 func TestSpekHubExecutorCLIExitNonFinalRecordsBlockedTimeline(t *testing.T) {
 	_, s, _, _ := spekHub(t)
 	e := NewSpekHubExecutor(s, config.RunsConfig{Spektacular: config.SpektacularConfig{Enabled: true}}, "copilot", "", nil, nil)
