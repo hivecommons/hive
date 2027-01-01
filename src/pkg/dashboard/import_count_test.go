@@ -216,7 +216,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// fold in, reading the same provider-guard inputs the autoscale
 	// controller reads so the board and an autoscale decision can never
 	// disagree about a cycle (hivecommons/hive#29294).
-	const maxDashboardInternalImports = 116
+	// 118 = the 116 each side counted at its own tip plus the union the
+	// merge admits: this branch's pkg/sentinel and pkg/standingrules
+	// (hivecommons/hive#28824) beside v6's pkg/lanehealth
+	// (hivecommons/hive#29294).
+	const maxDashboardInternalImports = 118
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
