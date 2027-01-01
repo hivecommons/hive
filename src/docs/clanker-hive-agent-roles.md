@@ -598,6 +598,9 @@ partly done issue a person has to answer for, `role_mismatch` names an issue out
 settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
 `duplicate_row`, `unclassified`) keep a board row that is not workable in the
 totals rather than letting it disappear.
+With `decisions.worker_verdict: evaluate`, the lane withholds an issue as
+`worker_verdict` when the workflow verdict gives it to nobody or to another
+worker. The row carries `filtered: excluded` and displays the tag `Not a contributor's`.
 
 `limit` defaults to 50 and is capped at 200. A caller with no credential, or
 one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
