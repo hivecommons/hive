@@ -46,9 +46,12 @@ RUN apk add --no-cache bash
 
 # The relay's `ws` version (src/Dockerfile.contributor pins ws@8.18.0): the
 # fake hub must resolve the same package the relay protocol rides on.
-RUN mkdir -p /opt/hive/fakehub/node_modules /usr/local/share/hive/fakehub \
-    && cd /opt/hive/fakehub \
-    && npm install --no-fund --no-audit ws@8.18.0 \
+ARG WS_VERSION=8.18.0
+COPY src/deploy/image-npm-tool.cjs /usr/local/share/hive/image-npm-tool.cjs
+COPY src/deploy/ws/package.json src/deploy/ws/package-lock.json /opt/hive/fakehub/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/fakehub WS_VERSION
+RUN mkdir -p /usr/local/share/hive/fakehub \
+    && npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/fakehub \
     && npm cache clean --force
 
 COPY --chmod=0755 bin/fakehub/fakehub.js /usr/local/bin/fakehub

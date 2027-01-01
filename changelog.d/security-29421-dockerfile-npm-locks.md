@@ -1,0 +1,1 @@
+- Hive images install npm tools from committed lockfiles with lifecycle scripts disabled. The supply-chain check now sweeps every Dockerfile for build-time dependency resolution ([#29421](https://github.com/hivecommons/hive/issues/29421)).

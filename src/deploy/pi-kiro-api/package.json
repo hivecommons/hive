@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-pi-kiro-api",
+  "private": true,
+  "dependencies": {
+    "pi-kiro-api": "0.3.1"
+  }
+}
