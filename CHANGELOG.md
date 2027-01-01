@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.0)
+
+### Added
+
+- Adds `decisions.board_verdict` (`legacy`, the default, or `evaluate`): with `evaluate` the activity monitor's board and the decision endpoint read the one forge-neutral verdict (`stageengine.Evaluate`) for a row's ask, buttons, hold, readiness and words, carrying it on the row (`simple.verdict`) so the page renders it and works nothing out; the setting is the roll back to the answers the row pipeline worked out before (hivecommons/hive#28657).
+
 ## 2027-01-01 (v6.529.8)
 
 ### Security
