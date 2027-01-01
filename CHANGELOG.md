@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.3)
+
+### Changed
+
+- Clarify on Governor › PRs by model and Operations › Most effective models that each model has its own bar for Good based on the other models' results in the repos it worked in, rather than one shared baseline ([#29371](https://github.com/hivecommons/hive/issues/29371)).
+
 ## 2027-01-01 (v6.530.2)
 
 ### Changed
