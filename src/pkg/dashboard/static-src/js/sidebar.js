@@ -139,6 +139,23 @@
       return `<div class="gov-metric gm-alert" title="${esc(title)}"><span class="gm-label">standby</span><span class="gm-val">${parts.join('; ')}</span></div>`;
     }
 
+    // Degraded lanes (hivecommons/hive#29294): a native agent lane whose
+    // provider guards fired — spend limit, headroom below the autoscale
+    // floor — latched degraded by the lane-health monitor. The sentence is
+    // the server's (LaneHealthRow.detail), so the board and the documented
+    // API contract cannot drift into two hand-maintained copies; this side
+    // adds only the lane name. Renders nothing when no lane is degraded;
+    // sits next to the standby tile in both governor views.
+    function laneHealthFactsHtml(variant) {
+      const rows = Array.isArray(window._lastStatus?.laneHealth) ? window._lastStatus.laneHealth : [];
+      const degraded = rows.filter(r => r && r.state === 'degraded');
+      if (degraded.length === 0) return '';
+      const parts = degraded.map(r => `${r.lane} ${r.detail || 'degraded'}`);
+      const title = 'LANE HEALTH — a native agent lane whose provider guards fired (spend limit, provider headroom below the autoscale floor) for two consecutive status cycles.\n\nWHAT: the lane-health latch marked these lanes degraded; a lane marked "failed over" has agents.<lane>.standby.failover_on_degraded set, so its queued work is offered to qualified standby clankers through the same caps, floors and suspension rules a paused lane\'s is.\n\nHOW: a lane recovers after two consecutive clean cycles; in-flight donated work is never taken back mid-run.';
+      if (variant === 'stat') return `<div class="gov-stat gm-alert" id="gov-lane-health-tile" title="${esc(title)}"><div class="label">lane health</div><div class="val starting">${esc(parts.join('; '))}</div></div>`;
+      return `<div class="gov-metric gm-alert" title="${esc(title)}"><span class="gm-label">lane health</span><span class="gm-val">${esc(parts.join('; '))}</span></div>`;
+    }
+
     // Contributor-first lanes (agents.<name>.contributor_first): the governor
     // is withholding the resident agent's kicks because a connected
     // contributor relay is acting as that role, so no hive budget is spent on

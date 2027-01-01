@@ -49,7 +49,7 @@ func assertNoGitHubOnlyTokens(t *testing.T, name, text string) {
 // hivecommons/hive#28679: conformance and scenario transcripts name facts and
 // verdicts only, with no check-run names or ids, app logins, run ids, or URLs.
 func TestTranscriptsHaveNoGitHubOnlyFields(t *testing.T) {
-	for _, pattern := range []string{"testdata/*.golden", "testdata/scenarios/*.golden"} {
+	for _, pattern := range []string{"testdata/*.golden", "testdata/scenarios/*.golden", "testdata/rows/*.golden"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)

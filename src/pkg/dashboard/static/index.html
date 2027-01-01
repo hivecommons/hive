@@ -20110,6 +20110,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${fleetRunStripHtml()}
           <div class="gov-metric" title="${esc((window._lastStatus?.hold?.items || []).map(h => (h.type === 'pr' ? 'PR' : 'Issue') + ' ' + h.repo + '#' + h.number + (h.review_class ? ' [' + h.review_class + ']' : '') + ': ' + h.title).join('\n') || 'No items on hold')}"><span class="gm-label">on hold</span><span class="gm-val">${window._lastStatus?.hold?.total || 0}</span></div>
           ${standbyPauseFactsHtml(gov)}
+          ${laneHealthFactsHtml()}
           ${contributorFirstFactsHtml(gov)}
           ${(() => {
             const plan = window._lastStatus?.planning || {};
@@ -20922,6 +20923,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const title = lanes.map(lane => `${lane}: ${depths[lane] || 0} waiting, ${qualified[lane] || 0} qualify, ${suspended[lane] || 0} suspended`).join('; ');
       if (variant === 'stat') return `<div class="gov-stat" id="gov-standby-tile" title="${esc(title)}"><div class="label">standby</div><div class="val starting">${parts.join('; ')}</div></div>`;
       return `<div class="gov-metric gm-alert" title="${esc(title)}"><span class="gm-label">standby</span><span class="gm-val">${parts.join('; ')}</span></div>`;
+    }
+
+    // Degraded lanes (hivecommons/hive#29294): a native agent lane whose
+    // provider guards fired — spend limit, headroom below the autoscale
+    // floor — latched degraded by the lane-health monitor. The sentence is
+    // the server's (LaneHealthRow.detail), so the board and the documented
+    // API contract cannot drift into two hand-maintained copies; this side
+    // adds only the lane name. Renders nothing when no lane is degraded;
+    // sits next to the standby tile in both governor views.
+    function laneHealthFactsHtml(variant) {
+      const rows = Array.isArray(window._lastStatus?.laneHealth) ? window._lastStatus.laneHealth : [];
+      const degraded = rows.filter(r => r && r.state === 'degraded');
+      if (degraded.length === 0) return '';
+      const parts = degraded.map(r => `${r.lane} ${r.detail || 'degraded'}`);
+      const title = 'LANE HEALTH — a native agent lane whose provider guards fired (spend limit, provider headroom below the autoscale floor) for two consecutive status cycles.\n\nWHAT: the lane-health latch marked these lanes degraded; a lane marked "failed over" has agents.<lane>.standby.failover_on_degraded set, so its queued work is offered to qualified standby clankers through the same caps, floors and suspension rules a paused lane\'s is.\n\nHOW: a lane recovers after two consecutive clean cycles; in-flight donated work is never taken back mid-run.';
+      if (variant === 'stat') return `<div class="gov-stat gm-alert" id="gov-lane-health-tile" title="${esc(title)}"><div class="label">lane health</div><div class="val starting">${esc(parts.join('; '))}</div></div>`;
+      return `<div class="gov-metric gm-alert" title="${esc(title)}"><span class="gm-label">lane health</span><span class="gm-val">${esc(parts.join('; '))}</span></div>`;
     }
 
     // Contributor-first lanes (agents.<name>.contributor_first): the governor
@@ -54222,6 +54240,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${webhookGovStatHtml(data)}
           <div class="gov-stat" title="${holdTooltip}"><div class="label">on hold</div><div class="spark-row"><span class="val">${holdTotal}</span>${holdSpark}</div></div>
           ${standbyPauseFactsHtml(gov, 'stat')}
+          ${laneHealthFactsHtml('stat')}
           ${contributorFirstFactsHtml(gov, 'stat')}
           <div class="gov-stat" title="RUNS BLOCKED ON HUMAN — active long-running runs whose projection says waiting_on=human."><div class="label">blocked on human</div><div class="val">${(Array.isArray(data.runs) ? data.runs : []).filter(r => r && r.waiting_on === 'human').length}</div></div>
           ${(() => {
