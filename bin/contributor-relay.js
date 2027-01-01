@@ -13030,7 +13030,7 @@ function runHeadlessTask(task, admittedModel) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0${noWork && noWork.nothingCheckable ? '\n\nBlocked report refused: it named nothing the hive can check; the issue stays workable (hivecommons/hive#29179)' : ''}\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -15693,6 +15693,48 @@ const ALREADY_DONE_AWAITS_NEXT_RUN_RE = /\b(?:(?:will\s+)?(?:self[- ]?close[sd]?
 const COMMIT_SHA_RE = /\b[0-9a-f]{7,40}\b/i;
 const ALREADY_DONE_WORKFLOW_LABEL = process.env.HIVE_ALREADY_DONE_LABEL || 'hive/already-done';
 
+// BLOCKED_CHECKABLE_* (hivecommons/hive#29179, rule 3): a worker's blocked
+// report is refused when its reason names nothing the hive can check — no
+// issue or pull request, no person whose action it waits on, no upstream,
+// release or other outside event, no date, no ask (including the owner-action
+// vocabulary: grant, permission, approve, settings), no hive step and no CI.
+// Such a report parks an issue behind an owner-action marker nothing can lift
+// while naming nothing to wait for; refused, the issue stays workable and is
+// re-offered to a contributor who can either do the work or name what it
+// waits on. Every regex below names something CHECKABLE, so a reason matching
+// none of them is the refusal set: "cannot proceed", "too complex", "out of
+// scope", a bare giving-up. Keep in sync with
+// isBlockedVerdictNothingCheckable in
+// src/pkg/dashboard/contribute_blocked_tooling.go, the hub's own defence for
+// relays older than this one.
+const BLOCKED_CHECKABLE_ITEM_RE = /\b[\w.-]+\/[\w.-]+#\d+|(?:^|[\s(])#\d+|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b/i;
+const BLOCKED_CHECKABLE_PERSON_RE = /\b(?:persons?|people|humans?|owners?|maintainers?|admins?(?:istrators?)?|operators?)\b/i;
+const BLOCKED_CHECKABLE_DATE_RE = /\b(?:[12][0-9]{3}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+[0-9]{1,2}|[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:in|after|within)\s+[0-9]+\s+(?:day|week|month|year)s?|next\s+(?:week|month|quarter|year)|end\s+of\s+(?:the\s+)?(?:week|month|quarter|year)|q[1-4](?:\s+[12][0-9]{3})?)\b/i;
+const BLOCKED_CHECKABLE_WAIT_RE = /\b(?:wait(?:s|ing|ed)?\s+(?:on|for|until)|depend(?:s|ent|ed)?\s+on|await(?:s|ing|ed)?|rel(?:y|ies|ied)\s+on|block(?:s|ed|ing)?\s+(?:on|by|until)|held\s+until|not\s+before|no\s+sooner\s+than|pending)\b/i;
+const BLOCKED_CHECKABLE_ASK_RE = /\b(?:need(?:s|ed|ing)?|requir(?:e|es|ed|ing)|must|missing|lack(?:s|ed|ing)?|without|has\s+no|have\s+no|there\s+is\s+no|not\s+(?:possible|supported|available|implemented|written|documented|ready)|cannot\s+be|can'?t\s+be|no\s+way\s+to|grant(?:s|ed|ing)?|permissions?|access|approv(?:e|es|al|als|ed|ing)|enable(?:d|s)?|allow(?:s|ed|ing)?|configur(?:e|ed|ation|ations)|settings?|instal(?:l|led|ls)|secrets?|credentials?|reject(?:s|ed|ion|ions)?|refus(?:e|es|ed|al)|deni(?:ed|es)|fail(?:s|ed|ure|ures)?|errors?|expired|unavailable|disabled)\b/i;
+const BLOCKED_CHECKABLE_OUTSIDE_RE = /\b(?:outside|external|vendor(?:s|ed)?|third[-\s]party)\b/i;
+const BLOCKED_CHECKABLE_STEP_RE = /\bre-?run|rebas(?:e|es|ed|ing)|\/retest|merge\s+the\s+base|open\s+(?:the|a)\s+pull\s+request/i;
+const BLOCKED_CHECKABLE_CI_RE = /\b(?:ci|checks?|workflows?|jobs?|builds?|pipelines?)\b/i;
+
+// isNothingCheckableBlockedReason says whether a blocked verdict's reason
+// names nothing the hive can check (see BLOCKED_CHECKABLE_* above). A blocked
+// verdict about the contributor's own tooling or environment is classified
+// before this and never reaches it.
+function isNothingCheckableBlockedReason(reason) {
+  reason = String(reason || '').trim();
+  if (!reason) return true;
+  if (BLOCKED_CHECKABLE_ITEM_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_PERSON_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_DATE_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_WAIT_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_ASK_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_OUTSIDE_RE.test(reason)) return false;
+  if (isHiveStepBlockedReason(reason)) return false;
+  if (BLOCKED_CHECKABLE_STEP_RE.test(reason)) return false;
+  if (BLOCKED_CHECKABLE_CI_RE.test(reason)) return false;
+  return true;
+}
+
 // isNoWorkVerdict says whether a verdict object is one of the "nothing this
 // dispatch can ship" family. A confirmed PR overrides all three in the same
 // way, while the hub gives each outcome different routing/cooldown semantics.
@@ -15722,8 +15764,10 @@ function verdictWireFields(noWork) {
   }
   // A tooling-failure blocked verdict goes out with its reason but NO verdict
   // (hivecommons/hive#11775): the hub books it idle on the short cooldown, and
-  // the reason still reaches its log and run record.
-  if (noWork.toolingFailure) return { verdict_reason: noWork.reason };
+  // the reason still reaches its log and run record. So does a blocked verdict
+  // that named nothing the hive can check (hivecommons/hive#29179): the report
+  // is refused, the issue stays workable and is re-offered.
+  if (noWork.toolingFailure || noWork.nothingCheckable) return { verdict_reason: noWork.reason };
   const alreadyDone = alreadyDoneVerdictFields(noWork.reason);
   return {
     verdict: HIVE_VERDICT_NO_WORK,
@@ -15884,6 +15928,7 @@ function withoutPaneIndex(v) {
   if (v.needsDecision) out.needsDecision = true;
   if (v.toolingFailure) out.toolingFailure = true;
   if (v.environmentFailure) out.environmentFailure = true;
+  if (v.nothingCheckable) out.nothingCheckable = true;
   if (v.targetBranch) out.targetBranch = v.targetBranch;
   return out;
 }
@@ -15950,8 +15995,14 @@ function detectHiveVerdicts(lines, wanted) {
       environmentFailure = true;
     }
     const toolingFailure = verdict === HIVE_VERDICT_BLOCKED && (environmentFailure || isToolingFailureBlockedReason(reason));
+    // hivecommons/hive#29179, rule 3: a blocked verdict whose reason names
+    // nothing the hive can check is refused — no label, no marker on the wire
+    // — so the hub books it idle on the short cooldown and the issue stays
+    // workable. Classified here, beside the tooling failure, so every caller
+    // (the wire, markIssueBlocked, the summaries) sees the same flag.
+    const nothingCheckable = verdict === HIVE_VERDICT_BLOCKED && !toolingFailure && isNothingCheckableBlockedReason(reason);
     const targetBranch = verdict === HIVE_VERDICT_WRONG_BASE ? wrongBaseTarget(reason) : undefined;
-    found.push({ verdict, reason, line: lines[i], index: i, needsDecision, toolingFailure, environmentFailure, targetBranch });
+    found.push({ verdict, reason, line: lines[i], index: i, needsDecision, toolingFailure, environmentFailure, nothingCheckable, targetBranch });
   }
   return found;
 }
@@ -17923,6 +17974,18 @@ function hubGrantsIssuesWrite(hub) {
 // a gh that is missing, offline or refused costs a log line, never the
 // completion. gh refuses to add a label the repository does not define, so a
 // first failure creates the label and retries exactly once.
+
+// taskCredentialEnv is process.env with the task's cached GitHub token, the
+// same credential markIssueLabel labels with: the one read the relay does of
+// the task issue's comments before refusing a blocked report that names
+// nothing checkable (commentsCarryOutsideEventMarker,
+// hivecommons/hive#29179).
+function taskCredentialEnv() {
+  let token = null;
+  try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
+  return token ? { ...process.env, GH_TOKEN: token } : process.env;
+}
+
 function markIssueLabel(task, reason, label, description, issueTag, beforeLabel) {
   label = String(label || '').trim();
   if (!label) {
@@ -17940,9 +18003,7 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
     console.log(`Task ${task.task_id}: ${issueTag} verdict on ${task.repo}#${task.number}, but a Forgejo task credential carries no write:issue scope, so the relay leaves the '${label}' label to a human; the hub's cooldown holds the issue`);
     return;
   }
-  let token = null;
-  try { token = fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || null; } catch (_) {}
-  const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
+  const env = taskCredentialEnv();
   const issueURL = `https://github.com/${task.repo}/issues/${task.number}`;
   const addLabel = () => execSync(
     `gh issue edit ${shellQuote(issueURL)} --add-label ${shellQuote(label)} 2>&1`,
@@ -17984,6 +18045,23 @@ function markIssueBlocked(task, reason) {
       console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — not applying '${NEEDS_HUMAN_LABEL}' label; task kind is not eligible for issue labeling`);
     }
     return;
+  }
+  // hivecommons/hive#29179, rule 3: a blocked report that names nothing the
+  // hive can check is refused. No label, no marker: the issue stays workable
+  // and the hub re-offers it on the short cooldown, exactly as for a
+  // tooling failure. One exception: the agent may have marked the wait
+  // itself (#26504) with an outside-event marker on its own comment — that
+  // marker names the event, so the report stands and the label goes on as
+  // before. The read is best-effort; a failed read cannot verify a marker,
+  // and a reason that names nothing gives nothing to keep, so it is refused.
+  if (isNothingCheckableBlockedReason(reason)) {
+    const labelable = task && task.kind === 'issue' && task.repo && task.number > 0 && !task.external_id &&
+      task.forge !== 'forgejo' && hubGrantsIssuesWrite(task._hub || hubs[activeHubIndex]);
+    if (!labelable || !commentsCarryOutsideEventMarker(task, taskCredentialEnv())) {
+      console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing the hive can check (${String(reason).trim().slice(0, 160) || '(no reason)'}) — report refused, no label and no marker; the issue stays workable and is re-offered. A blocked report must name what it waits on: an issue or pull request, a person's action, an outside event or a date (hivecommons/hive#29179)`);
+      return;
+    }
+    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing checkable in its reason, but the agent's own comment carries the outside-event marker — keeping that marker (hivecommons/hive#26504)`);
   }
   // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
   markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',
@@ -19373,7 +19451,7 @@ function progressTick() {
     // receives is still the agent's own output and not launch chrome.
     //
     let completionSummary = noWork
-      ? `Agent returned to idle (reported ${noWork.verdict})`
+      ? `Agent returned to idle (reported ${noWork.verdict}${noWork.nothingCheckable ? '; the report named nothing the hive can check, so it was refused and the issue stays workable (hivecommons/hive#29179)' : ''})`
       : (verdictCompletes
         ? 'Agent reported the task complete (HIVE_VERDICT)'
         : `Agent returned to idle (no verdict emitted; pane idle for ${chromeIdleLimit} consecutive checks)`);
@@ -21375,6 +21453,7 @@ if (CHECK_ADMISSION) {
     isToolingFailureBlockedReason,
     isPersonBlockedReason,
     isHiveStepBlockedReason,
+    isNothingCheckableBlockedReason,
     NEEDS_HUMAN_LABEL,
     isEnvironmentFailureReason,
     ENVIRONMENT_FAILURE_REASON_PATTERNS,

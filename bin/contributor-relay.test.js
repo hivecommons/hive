@@ -23343,6 +23343,120 @@ test('#11775 end to end: a tooling-failure blocked verdict applies no label and 
   } finally { console.log = log; teardown(relay); }
 });
 
+// ── hivecommons/hive#29179, rule 3: a blocked report that names nothing the
+// hive can check is refused ───────────────────────────────────────────────────
+//
+// Such a report used to become an owner-action marker plus the `blocked`
+// label: an issue parked behind a wait nothing named, lifted only by a human.
+// Refused, the issue stays workable and is re-offered on the short cooldown,
+// exactly as for a tooling failure — and the worker is told what a blocked
+// report has to name.
+
+const NOTHING_CHECKABLE_REASON = 'cannot proceed: the module structure is too tangled to follow';
+
+test('#29179 isNothingCheckableBlockedReason separates a bare giving-up from a named wait', () => {
+  const relay = loadRelay({});
+  try {
+    for (const r of [
+      NOTHING_CHECKABLE_REASON,
+      'too complex for one turn',
+      'out of scope for this repository',
+      'I could not figure out how the pieces fit together',
+      'this is broken',
+      '',
+    ]) assert.ok(relay.isNothingCheckableBlockedReason(r), `nothing checkable: ${JSON.stringify(r)}`);
+    for (const r of [
+      BLOCKED_REASON,
+      'waiting on the first outside usage report',
+      'depends on hivecommons/hub#42 landing first',
+      '#12 must merge first',
+      'needs foo/bar settings change',
+      'grant the app contents:write on foo/bar',
+      'a maintainer must approve the OWNERS change',
+      'blocked until 2027-06-15',
+      're-triage after the release at the end of the month',
+      'CI is red on the base branch',
+      'please re-run the failed CI jobs',
+      'the upstream library has not released the API this needs',
+      'waiting on an external vendor to renew the certificate',
+    ]) assert.ok(!relay.isNothingCheckableBlockedReason(r), `names something: ${JSON.stringify(r)}`);
+    // A tooling failure is classified before this and never reaches it.
+    assert.ok(!relay.isNothingCheckableBlockedReason(TOOLING_BLOCKED_REASON),
+      'a tooling failure is the tooling branch, not the refusal one');
+  } finally { teardown(relay); }
+});
+
+test('#29179 a nothing-checkable blocked verdict is flagged like a tooling failure and verdictWireFields drops the verdict', () => {
+  const relay = loadRelay({});
+  try {
+    const v = relay.detectNoWorkVerdict([`HIVE_VERDICT: blocked — ${NOTHING_CHECKABLE_REASON}`]);
+    assert.strictEqual(v.verdict, 'blocked');
+    assert.strictEqual(v.nothingCheckable, true);
+    assert.strictEqual(v.reason, NOTHING_CHECKABLE_REASON);
+    // On the wire: the reason for the hub's log, but NO verdict — the hub
+    // books idle on the short cooldown and the issue stays workable.
+    assert.deepStrictEqual(relay.verdictWireFields(v), { verdict_reason: NOTHING_CHECKABLE_REASON });
+    // A genuine blocked verdict is untouched.
+    const g = relay.detectNoWorkVerdict([`HIVE_VERDICT: blocked — ${BLOCKED_REASON}`]);
+    assert.strictEqual(g.nothingCheckable, undefined);
+    assert.strictEqual(relay.verdictWireFields(g).verdict_blocked, true);
+    // The older spelling is flagged the same way.
+    assert.strictEqual(relay.detectNoWorkVerdict([`HIVE_VERDICT: no_work_needed — blocked: ${NOTHING_CHECKABLE_REASON}`]).nothingCheckable, true);
+  } finally { teardown(relay); }
+});
+
+test('#29179 markIssueBlocked refuses a nothing-checkable report: no label, no marker, and the worker is told', () => {
+  const relay = loadRelay({});
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, NOTHING_CHECKABLE_REASON);
+    const cmds = relay.__commands.slice(before);
+    // The one read the refusal makes: the issue's comments, to keep an
+    // outside-event marker the agent left itself. Nothing is written.
+    assert.ok(cmds.every(c => /gh api .*\/issues\/7\/comments/.test(c)),
+      `only the comment read, no write: ${JSON.stringify(cmds)}`);
+    assert.strictEqual(cmds.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
+      'a refused report writes no label and no marker');
+    assert.ok(logged.some(l => /names nothing the hive can check/.test(l) && /report refused/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 end to end: a nothing-checkable blocked verdict applies no label and reaches the hub without the blocked marker', () => {
+  const PANE = `HIVE_VERDICT: blocked — ${NOTHING_CHECKABLE_REASON}\n${IDLE_PANE}`;
+  const relay = loadRelay({ backend: 'copilot', paneText: PANE });
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'newcomer', permissions: ['issues:write'] }));
+    dispatchTask(relay, 'ct-29179-nothing', 100);
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1, 'the verdict still completes the task');
+    assert.strictEqual(completed[0].verdict, undefined, 'no verdict on the wire: the hub books idle');
+    assert.strictEqual(completed[0].verdict_blocked, undefined);
+    assert.strictEqual(completed[0].verdict_reason, NOTHING_CHECKABLE_REASON, 'the reason still reaches the hub log');
+    assert.match(completed[0].summary, /refused/i, 'the summary tells the worker the report was refused');
+    assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
+      `no label and no marker for a refused report: ${JSON.stringify(relay.__commands)}`);
+    assert.ok(logged.some(l => /names nothing the hive can check/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 a nothing-checkable reason keeps the agent\'s own outside-event marker and the label', () => {
+  const relay = loadRelay({ issueComments: '<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" -->\nBlocked: waiting on the first outside usage report' });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'cannot tell what this is about');
+    const cmds = relay.__commands.slice(before);
+    assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments before refusing');
+    assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied over the agent\'s marker');
+    assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('owner-action marker: written for a reason naming no target, skipped when it names one, one safe line', () => {
   const relay = loadRelay({});
   const log = console.log; console.log = () => {};

@@ -84,6 +84,11 @@ func isBlockedVerdictToolingFailure(reason string) bool {
 // verdict that gave no reason at all.
 const reasonlessBlockedReleaseMarker = "<!-- hive:blocked-released kind=no-reason -->"
 
+// nothingCheckableBlockedReleaseMarker tags the release comment for a blocked
+// verdict whose reason names nothing the hive can check (hivecommons/hive
+// #29179): the report is refused and the issue stays actionable.
+const nothingCheckableBlockedReleaseMarker = "<!-- hive:blocked-released kind=nothing-checkable -->"
+
 // blockedVerdictFooterLineRE matches the lines a relay appends to every
 // comment (`---`, the 🐝 Hive Agent footer): they say nothing about what
 // the issue waits on.
@@ -110,12 +115,55 @@ func isBlockedVerdictReasonless(reason string) bool {
 	return true
 }
 
+// hivecommons/hive#29179, rule 3: a worker's blocked report that names
+// nothing the hive can check is refused — no item, person, date, outside
+// event, ask, hive step or CI — so the issue stays workable. Such a report
+// from a relay older than the refusal already applied the `blocked` label
+// with an owner-action marker nothing can lift; the hub lifts it here, as it
+// does for a tooling failure. Every pattern below names something CHECKABLE;
+// a reason matching none of them is the refusal set ("cannot proceed", "too
+// complex", a bare giving-up). Keep in sync with
+// isNothingCheckableBlockedReason in bin/contributor-relay.js, which refuses
+// the report at the relay before any label is written.
+var (
+	blockedCheckableItemRE    = regexp.MustCompile(`(?i)\b[\w.-]+/[\w.-]+#\d+|(?:^|[\s(])#\d+|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b`)
+	blockedCheckablePersonRE  = regexp.MustCompile(`(?i)\b(?:persons?|people|humans?|owners?|maintainers?|admins?(?:istrators?)?|operators?)\b`)
+	blockedCheckableDateRE    = regexp.MustCompile(`(?i)\b(?:[12][0-9]{3}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+[0-9]{1,2}|[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:in|after|within)\s+[0-9]+\s+(?:day|week|month|year)s?|next\s+(?:week|month|quarter|year)|end\s+of\s+(?:the\s+)?(?:week|month|quarter|year)|q[1-4](?:\s+[12][0-9]{3})?)\b`)
+	blockedCheckableWaitRE    = regexp.MustCompile(`(?i)\b(?:wait(?:s|ing|ed)?\s+(?:on|for|until)|depend(?:s|ent|ed)?\s+on|await(?:s|ing|ed)?|rel(?:y|ies|ied)\s+on|block(?:s|ed|ing)?\s+(?:on|by|until)|held\s+until|not\s+before|no\s+sooner\s+than|pending)\b`)
+	blockedCheckableAskRE     = regexp.MustCompile(`(?i)\b(?:need(?:s|ed|ing)?|requir(?:e|es|ed|ing)|must|missing|lack(?:s|ed|ing)?|without|has\s+no|have\s+no|there\s+is\s+no|not\s+(?:possible|supported|available|implemented|written|documented|ready)|cannot\s+be|can'?t\s+be|no\s+way\s+to|grant(?:s|ed|ing)?|permissions?|access|approv(?:e|es|al|als|ed|ing)|enable(?:d|s)?|allow(?:s|ed|ing)?|configur(?:e|ed|ation|ations)|settings?|instal(?:l|led|ls)|secrets?|credentials?|reject(?:s|ed|ion|ions)?|refus(?:e|es|ed|al)|deni(?:ed|es)|fail(?:s|ed|ure|ures)?|errors?|expired|unavailable|disabled)\b`)
+	blockedCheckableOutsideRE = regexp.MustCompile(`(?i)\b(?:outside|external|vendor(?:s|ed)?|third[-\s]party)\b`)
+	blockedCheckableStepRE    = regexp.MustCompile(`(?i)\bre-?run|rebas(?:e|es|ed|ing)|/retest|merge\s+the\s+base|open\s+(?:the|a)\s+pull\s+request`)
+	blockedCheckableCIRE      = regexp.MustCompile(`(?i)\b(?:ci|checks?|workflows?|jobs?|builds?|pipelines?)\b`)
+)
+
+// isBlockedVerdictNothingCheckable reports whether a blocked verdict's reason
+// names nothing the hive can check: no item, person, date, wait, ask, outside
+// event, hive step or CI. Empty is left to isBlockedVerdictReasonless, which
+// is checked first and has its own release note.
+func isBlockedVerdictNothingCheckable(reason string) bool {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false
+	}
+	for _, re := range []*regexp.Regexp{
+		blockedCheckableItemRE, blockedCheckablePersonRE, blockedCheckableDateRE,
+		blockedCheckableWaitRE, blockedCheckableAskRE, blockedCheckableOutsideRE,
+		blockedCheckableStepRE, blockedCheckableCIRE,
+	} {
+		if re.MatchString(reason) {
+			return false
+		}
+	}
+	return true
+}
+
 // reclassifyToolingBlockedVerdict demotes to idle a blocked verdict whose
-// reason is a contributor-side tooling failure, or that gives no reason at
-// all. The second return reports whether it did so; every other verdict
-// passes through unchanged.
+// reason is a contributor-side tooling failure, that gives no reason at all,
+// or that names nothing the hive can check (hivecommons/hive#29179: the
+// report is refused and the issue stays workable). The second return reports
+// whether it did so; every other verdict passes through unchanged.
 func reclassifyToolingBlockedVerdict(verdict, reason string) (string, bool) {
-	if verdict != completionVerdictBlocked || (!isBlockedVerdictToolingFailure(reason) && !isBlockedVerdictReasonless(reason)) {
+	if verdict != completionVerdictBlocked || (!isBlockedVerdictToolingFailure(reason) && !isBlockedVerdictReasonless(reason) && !isBlockedVerdictNothingCheckable(reason)) {
 		return verdict, false
 	}
 	return completionVerdictIdle, true
@@ -125,6 +173,9 @@ func reclassifyToolingBlockedVerdict(verdict, reason string) (string, bool) {
 func blockedReleaseMarker(reason string) string {
 	if isBlockedVerdictReasonless(reason) {
 		return reasonlessBlockedReleaseMarker
+	}
+	if isBlockedVerdictNothingCheckable(reason) {
+		return nothingCheckableBlockedReleaseMarker
 	}
 	return toolingBlockedReleaseMarker
 }
@@ -140,6 +191,10 @@ func toolingBlockedReleaseComment(reporter, reason string) string {
 	if isBlockedVerdictReasonless(reason) {
 		return fmt.Sprintf("%s\nHive: %s reported this issue blocked but gave no reason, so nothing names what it would wait on. The `%s` label it applied has been removed and the issue stays actionable for other contributors.",
 			reasonlessBlockedReleaseMarker, who, blockedWorkflowLabel)
+	}
+	if isBlockedVerdictNothingCheckable(reason) {
+		return fmt.Sprintf("%s\nHive: %s reported this issue blocked, but the reason names nothing the hive can check — no issue or pull request, person's action, outside event or date — so the report is refused. The `%s` label it applied has been removed and the issue stays actionable for other contributors. Reported reason: %s",
+			nothingCheckableBlockedReleaseMarker, who, blockedWorkflowLabel, sanitizeReportedReason(reason))
 	}
 	reason = sanitizeReportedReason(reason)
 	body := fmt.Sprintf("%s\nHive: %s reported this issue blocked, but the reason describes the contributor's own tooling rather than an external dependency, so the `%s` label it applied has been removed and the issue stays actionable for other contributors. Reported reason: %s",

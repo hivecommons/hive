@@ -7020,16 +7020,22 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// blocked on anything outside the repo: book it idle so the
 			// issue is re-offered, and lift the `blocked` label the relay
 			// applied so the fleet's workflow gate does not park it until a
-			// human notices (hivecommons/hive#11775, #11776).
+			// human notices (hivecommons/hive#11775, #11776). So is one whose
+			// reason names nothing the hive can check (#29179, rule 3): the
+			// report is refused and the issue stays workable.
 			blockedWithoutReason := false
+			blockedNothingCheckable := false
 			if downgraded, ok := reclassifyToolingBlockedVerdict(verdict, verdictReason); ok {
-				h.logger.Warn("[contribute-ws] blocked verdict reclassified: reason is the contributor's own tooling or says nothing, not an external dependency",
+				h.logger.Warn("[contribute-ws] blocked verdict reclassified: reason is the contributor's own tooling, says nothing, or names nothing the hive can check — not an external dependency",
 					"username", s.contributor.profile.GitHubUsername,
 					"task", msg.TaskID,
 					"verdict_reason", verdictReason)
-				// ok means the verdict WAS blocked; which of the two grounds
-				// demoted it is read here, while it is still certain.
+				// ok means the verdict WAS blocked; which of the grounds
+				// demoted it is read here, while it is still certain. Only a
+				// tooling failure is the contributor's to fix; a reasonless
+				// or nothing-checkable report is refused, not blamed.
 				blockedWithoutReason = isBlockedVerdictReasonless(verdictReason)
+				blockedNothingCheckable = isBlockedVerdictNothingCheckable(verdictReason)
 				verdict = downgraded
 				if completedTask != nil {
 					go h.releaseToolingBlockedIssue(completedTask, s.contributor.profile.GitHubUsername, verdictReason)
@@ -7037,7 +7043,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// The failure is the contributor's, not the issue's: put it on
 				// their Operations row so they can fix their token
 				// (hivecommons/hive#24385).
-				if !blockedWithoutReason {
+				if !blockedWithoutReason && !blockedNothingCheckable {
 					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
 				}
 			}
@@ -7078,7 +7084,10 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// The agent said blocked and nothing about what it waits
 					// on; the hub demoted that to idle above. Whatever the
 					// reason field held (nothing, or a footer) says nothing,
-					// so the record says what the agent reported.
+					// so the record says what the agent reported. A report
+					// that named nothing checkable keeps its reason: it says
+					// what the agent reported, and the record shows the
+					// refusal (#29179).
 					verdictReason = idleCompletionBlockedNoReason
 				case verdictReason != "":
 					// The relay's own reason stands.

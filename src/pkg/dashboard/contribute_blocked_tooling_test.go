@@ -362,3 +362,75 @@ func TestReleaseToolingBlockedLabel_OnlyHiveAppliedLabel(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#29179, rule 3: a blocked report that names nothing the hive
+// can check is refused. Booked as blocked it parked an issue behind an
+// owner-action marker nothing can lift; the hub books it idle and lifts the
+// label a relay older than the relay-side refusal applied.
+func TestBlockedVerdictNothingCheckable_Classifier(t *testing.T) {
+	nothing := []string{
+		"cannot proceed: the module structure is too tangled to follow",
+		"too complex for one turn",
+		"out of scope for this repository",
+		"I could not figure out how the pieces fit together",
+		"this is broken",
+	}
+	for _, reason := range nothing {
+		if !isBlockedVerdictNothingCheckable(reason) {
+			t.Errorf("reason must classify as nothing checkable: %q", reason)
+		}
+		if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason); !ok || v != completionVerdictIdle {
+			t.Errorf("blocked + nothing-checkable reason must demote to idle, got (%q, %v) for %q", v, ok, reason)
+		}
+		if got := blockedReleaseMarker(reason); got != nothingCheckableBlockedReleaseMarker {
+			t.Errorf("marker for %q = %q", reason, got)
+		}
+	}
+	named := []string{
+		blockedReason,
+		"waiting on the first outside usage report",
+		"depends on hivecommons/hub#42 landing first",
+		"#12 must merge first",
+		"needs foo/bar settings change",
+		"grant the app contents:write on foo/bar",
+		"a maintainer must approve the OWNERS change",
+		"blocked until 2027-06-15",
+		"re-triage after the release at the end of the month",
+		"CI is red on the base branch",
+		"please re-run the failed CI jobs",
+		"waiting on an external vendor to renew the certificate",
+		toolingBlockedReason,
+	}
+	for _, reason := range named {
+		if isBlockedVerdictNothingCheckable(reason) {
+			t.Errorf("a reason that names something must NOT be refused: %q", reason)
+		}
+		if v, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason); ok || v != completionVerdictBlocked {
+			t.Errorf("blocked + named reason must pass through, got (%q, %v) for %q", v, ok, reason)
+		}
+	}
+	// Empty is the reasonless ground, which keeps its own marker and note.
+	if isBlockedVerdictNothingCheckable("") {
+		t.Error("empty reason belongs to isBlockedVerdictReasonless, not the nothing-checkable ground")
+	}
+}
+
+func TestBlockedVerdictNothingCheckable_ReleaseComment(t *testing.T) {
+	body := toolingBlockedReleaseComment("mrbobbytables", "cannot proceed: too tangled")
+	if !strings.HasPrefix(body, nothingCheckableBlockedReleaseMarker) {
+		t.Fatalf("release comment must start with the nothing-checkable marker, got %q", body)
+	}
+	if !strings.Contains(body, "@mrbobbytables") || !strings.Contains(body, "`"+blockedWorkflowLabel+"`") {
+		t.Fatalf("release comment must name the reporter and the label: %q", body)
+	}
+	if !strings.Contains(body, "names nothing the hive can check") || !strings.Contains(body, "stays actionable") {
+		t.Fatalf("release comment must say the report was refused and the issue stays actionable: %q", body)
+	}
+	if !strings.Contains(body, "cannot proceed") {
+		t.Fatalf("release comment must carry the reported reason: %q", body)
+	}
+	anon := toolingBlockedReleaseComment("", "too complex")
+	if strings.Contains(anon, "@") {
+		t.Fatalf("anonymous comment must omit the handle: %q", anon)
+	}
+}

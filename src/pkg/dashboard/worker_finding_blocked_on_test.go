@@ -407,3 +407,25 @@ func TestALaneBlockedReportWhoseWriteFailsAsksTheOwner(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#29179, rule 3: a lane worker's blocked report that names
+// nothing the hive can check is refused. Booked as blocked it would withhold
+// the issue behind a question naming nothing to wait on; booked idle, the
+// issue stays workable, nothing is written to the forge, and the answer tells
+// the worker why its report changed nothing.
+func TestLaneBlockedReportNamingNothingIsRefused(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: "cannot proceed: the module structure is too tangled to follow"}, "bob#1")
+	if got["outcome"] != completionVerdictIdle || got["withheld"] != nil {
+		t.Fatalf("answer = %v, want a refused idle turn", got)
+	}
+	if note, _ := got["note"].(string); !strings.Contains(note, "refused") {
+		t.Fatalf("answer note = %v, want the refusal explained", got["note"])
+	}
+	if writes := forge.all(); len(writes) != 0 {
+		t.Fatalf("a refused report writes nothing to the forge, got %v", writes)
+	}
+	if _, ok := s.contributeHub.simpleIssueFinding(it.Repo+"#"+strconv.Itoa(it.Number), time.Now()); ok {
+		t.Fatal("the row carries a finding for a refused report")
+	}
+}

@@ -326,6 +326,23 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		s.laneSnapshots().invalidate()
 		return map[string]any{"outcome": completionVerdictIdle}
 	}
+	if outcome == completionVerdictBlocked && (isBlockedVerdictNothingCheckable(reason) || isBlockedVerdictReasonless(reason)) {
+		// hivecommons/hive#29179, rule 3: a blocked report that names nothing
+		// the hive can check is refused. Booked as blocked it would withhold
+		// the issue behind a question (or an owner-action marker) naming
+		// nothing to wait on; booked idle, the issue stays workable and is
+		// re-offered, and the worker is told why its report changed nothing.
+		if s.logger != nil {
+			s.logger.Info("lane blocked report refused: it named nothing the hive can check; the issue stays workable",
+				"repo", repo, "number", req.Number, "reporter", login, "reason", reason)
+		}
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: req.Number}.Key(), login, reason, "")
+		s.laneSnapshots().invalidate()
+		return map[string]any{
+			"outcome": completionVerdictIdle,
+			"note":    "blocked report refused: it named nothing the hive can check (no issue or pull request, person's action, outside event or date); the issue stays workable",
+		}
+	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
 		// reporterProven=true: the release endpoint resolved this login with
