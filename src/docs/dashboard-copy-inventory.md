@@ -1483,7 +1483,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`, `applyView`, `applyAdvice`, `changeView`, `drawChanges`, `undoChange`) and `SayFlow`, `AdviseFlow`, `FlowChangeLog` (Go, `pkg/autobalance`) and the apply and undo routes' refusals (`flow_apply.go`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `boundsOf`, `boundsView`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`, `applyView`, `applyAdvice`, `changeView`, `drawChanges`, `undoChange`) and `SayFlow`, `AdviseFlow`, `BoundFlowChanges`, `FlowChangeLog` (Go, `pkg/autobalance`) and the apply and undo routes' refusals (`flow_apply.go`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1553,11 +1553,12 @@ Where the figures are from is in each hover and under *How we know*:
 - *Time on hold, blocked or waiting for a person does not count.*
 - *What is usual is known from Jan 7, 10:00.*
 
-The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
+The card shows the switch *Off / Advise / Auto*, one sentence and, when the hive offers it,
 a button beside the sentence:
 *Start a fix* while the base branch is red (its words below),
 *Run producers less often / Run producers more often* while the advice moves
-producers and the hive stands behind the plan (its words below) or
+producers and the hive stands behind the plan (its words below; in Auto the
+button is away and a note of what Auto did stands there instead) or
 *Request upgrade* (its words in The Flow card's upgrade words below).
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
@@ -1625,6 +1626,26 @@ Details also has four target boxes, form notes and two validation messages.
 - *Saving…*
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
+
+Details also has, while the switch is on Auto, the bounds form and Auto's own lines, with the switch's Auto position carrying its own hover (hivecommons/hive#28692, plan step 3):
+
+- *The hive applies the advice itself, one step at a time, within bounds. Only at level 5 and 6* (the switch's Auto position, its hover)
+- *Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.* (Details, unless Auto is held)
+- *Auto is held to Advise: the lowest level in force on the watched repositories is 4, and Auto needs 5.* (Details and the answer's `auto_held`; the switch keeps the owner's choice)
+- *Auto may move quality, scanner.* (Details, the producers the bounds name)
+- *Auto may move every producer the advice names.* (Details, with none set)
+- *Producers Auto may move* (the box's label)
+- *The producers Auto may move, by name. Empty is every one the advice names* (its hover)
+- *all* (its placeholder)
+- *At least every* (a box's label, in minutes)
+- *The least time between turns Auto leaves in place* (its hover)
+- *at most every* (a box's label, in minutes)
+- *The most time between turns Auto leaves in place* (its hover)
+- *Wait after a change* (a box's label, in minutes)
+- *How long Auto waits after a change before another* (its hover)
+- *Save Auto’s bounds* (its button)
+- *At least every must be a number of minutes from 1 to 1440.* (a validation message, its label leading it)
+- *flow controller changed quality in busy from 3h to 4h, Dec 31, 10:00. Undo it in Details.* (the note where the advice's button was, from the change log's newest entry by the flow controller)
 
 The *Start a fix* button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
 
