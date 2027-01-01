@@ -66,7 +66,7 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_model_input_tokens_total{model}`, `hive_model_output_tokens_total{model}` | Cumulative tokens per model. |
 | `hive_prs_by_model_total{model,outcome}` | Attributed PR outcomes per model. |
 | `hive_pr_rework_by_model{model,metric}` | All-time rework evidence for merged attributed PRs. |
-| `hive_reviews_by_model_pair_total{author_model,review_model,verdict}` | Review verdicts by author/reviewer model pair. |
+| `hive_reviews_by_model_pair_total{author_model,review_model,verdict}` | Review verdicts by author/reviewer model pair. A verdict whose reviewer model is missing or `unknown` is not counted. |
 | `hive_review_outcome_prs{reviewed,outcome}`, `hive_review_outcome_median_hours_to_merge{reviewed}` | 30-day PR outcomes and median hours to merge, by reviewed cohort. |
 | `hive_pr_followup_*` | PR follow-up routing (resumed, fallback, skipped, deferred, handoffs, pruned pointers). Appear only once follow-ups have run. |
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |

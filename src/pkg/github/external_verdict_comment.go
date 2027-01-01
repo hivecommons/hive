@@ -250,10 +250,12 @@ func externalVerdictOrderReports(latest map[review.Perspective]review.Perspectiv
 const externalReviewModelMaxLen = 128
 
 // externalReviewModelPattern is a plain model id after modelfamily.Normalize:
-// up to two provider prefixes, the id, and a ":variant". The name is posted in
-// public, so the shapes that carry private detail do not fit it: an ARN (an
-// account number), a URL or host (an internal endpoint), a file path.
-var externalReviewModelPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/){0,2}[a-z][a-z0-9._@+-]*(:[a-z0-9._-]+)?$`)
+// up to two provider prefixes, the id, an "@date" and a ":variant". The name is
+// posted in public, so the shapes that carry private detail do not fit it: an
+// ARN (an account number), a URL or host:port (an internal endpoint), an email
+// address, a file path. A bare dotted host does fit: "us.anthropic.claude-x" is
+// a real id of the same shape.
+var externalReviewModelPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/){0,2}[a-z][a-z0-9._+-]*(@[0-9]+)?(:([0-9]{1,2}|[0-9._-]*[a-z][a-z0-9._-]*))?$`)
 
 // externalReviewModel cleans a reported model name. A missing or malformed
 // one is modelfamily.Unknown.
