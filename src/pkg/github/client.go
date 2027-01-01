@@ -1620,13 +1620,12 @@ type PullRequest struct {
 	State          string    `json:"state,omitempty"`
 	URL            string    `json:"url"`
 	// HiveAttributed is true when the PR body carries the `— hive:`
-	// attribution trailer (HasAttributionTrailer). It is how a PR a hive agent
-	// opened on a PERSON's credentials — a contributor relay, or an operator
-	// running agents under their own GitHub auth — is recognised as
-	// hive-mediated even though GitHub shows the person as its author. The
-	// review-thread reconciler keys on it alongside the author login
-	// (hivecommons/hive#7638). Derived from the list payload at enumeration
-	// time; the body itself is not kept, so the queue snapshot stays small.
+	// attribution trailer (HasAttributionTrailer). It records metadata for a
+	// PR a hive agent opened on a person's credentials, but a body trailer is
+	// unverified input and must not by itself grant authorship trust. Trust
+	// gates must cross-check the relay audit trail or GitHub author identity.
+	// Derived from the list payload at enumeration time; the body itself is
+	// not kept, so the queue snapshot stays small.
 	HiveAttributed bool `json:"hive_attributed,omitempty"`
 	// WorkflowOpened is true when the PR body says a workflow of this
 	// repository opened it (authorkind.WorkflowRun): it is not its author's
