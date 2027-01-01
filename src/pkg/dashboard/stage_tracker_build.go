@@ -316,6 +316,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if stageTrackerAdoptParkStage(it.Stage) {
 			it.Adoptable = stageTrackerAdoptable(*it, rec, hasRec, adoptionClock, maintainerPolicy)
+			it.AdoptFenced = it.Adoptable && s.stageTrackerAdoptWorkflowFenced(*it, rec, hasRec)
 			// The activity monitor's Adopt reads item.adoption, not
 			// item.adoptable: a parked row whose author lane is dead offers
 			// the same takeover the decision park does, so a maintainer can
@@ -327,7 +328,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// the operator's offer instead of leaving it saying Adopt now
 			// cannot take the head over (hivecommons/hive#24311).
 			forkBlocked := it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused
-			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
+			if it.Adoptable && !it.AdoptFenced && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
 				if offer := stageTrackerAdoptRowOffer(*it, rec, hasRec, presence, adoptionClock, maintainerPolicy, now); offer != nil {
 					it.Adoption = offer
 					it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
@@ -347,6 +348,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.TrustedAuthorMerges = rec.TrustedAuthorMergesOn(it.Head, now)
 		}
 		if stage == stagelabels.ReadyForHumanMerge {
+			// The 090 card's adopt-signed answer rides the same fence as the
+			// parks (hivecommons/hive#28704): a head the hive will not
+			// supersede is offered that answer disabled with the reason, not
+			// enabled. Computed here because the free decision builders have
+			// no server to read the fence evidence with.
+			it.AdoptFenced = s.stageTrackerAdoptWorkflowFenced(*it, rec, hasRec)
 			it.HumanMergeReason, _, it.HumanMergeReasonText = stageTrackerHumanMergeReason(it.Reason)
 			// An untrusted author gets the specific why-and-how-to-fix
 			// instead of the generic trust sentence (hivecommons/hive#15078).
@@ -586,10 +593,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
-		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
+		relayPushed := stageTrackerRelayPushed(pr)
+		it.hiveAuthored = !relayPushed && (pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author)))
 		it.workflowOpened = pr.WorkflowOpened
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
-		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
+		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed, relayPushed)
 		it.attrAgent, it.attrBackend, it.attrModel = pr.HiveAgent, pr.HiveBackend, pr.HiveModel
 		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)
 		if it.AuthorKindSource == authorKindSrcLabel {
@@ -600,7 +608,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Tier = strings.ToLower(strings.TrimSpace(verdict.Tier))
 		}
 		it.Lane = laneContributor
-		if it.AuthorKind == authorKindHive || pr.AppAuthored {
+		if it.AuthorKind == authorKindHive || it.hiveAuthored {
 			it.Lane = laneHive
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)

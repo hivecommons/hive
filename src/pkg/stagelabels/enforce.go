@@ -16,6 +16,17 @@ import (
 	"strings"
 )
 
+// Item is the kind of item a stage is written to.
+type Item int
+
+const (
+	// IssueItem and PRItem are forge kinds with stage labels. CandidateItem
+	// is one record per image digest or tag and has no forge stage label.
+	IssueItem Item = iota
+	PRItem
+	CandidateItem
+)
+
 // Labeler is the label I/O Enforce needs on one forge item.
 type Labeler interface {
 	// Labels returns the item's current labels (a fresh read, not a cache).

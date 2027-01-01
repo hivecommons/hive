@@ -284,7 +284,7 @@ hub:
 `standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:112`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:382`) and
-`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:824`) with its two
+`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:827`) with its two
 neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch`,
 `failover_on_degraded` and `kick_failover` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
@@ -729,7 +729,9 @@ trigger is the governor observing that a kick could not reach its native
 agent. The `kick_failover` switch permits the work list of that kick to be
 matched against same-lane admission-queue rows and dispatched through the
 same tail. A delivered kick is not a trigger, and the released probe from the
-quota hold is never offered.
+quota hold is never offered. Neither is a healthy-but-occupied lane: a
+shared-pool busy bounce or a benign start race is expected backpressure
+retried next cycle, not a lane being down, so it never fails a lane over.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 

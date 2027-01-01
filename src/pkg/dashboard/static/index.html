@@ -1399,6 +1399,7 @@
     .gh-auth-banner { background: var(--panel-strong); border-bottom: 1px solid var(--line); color: var(--text); padding: var(--sp-5) var(--sp-8); display: flex; align-items: center; justify-content: center; gap: var(--sp-5); font-size: 0.9rem; z-index: 200; }
     .agent-identity { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; }
     .gh-auth-banner .gh-auth-user { color: var(--blue); font-weight: 600; }
+    .gh-auth-banner.gh-auth-reconnecting { color: var(--muted); }
     .gh-app-install-banner { background: color-mix(in srgb, var(--red) 12%, var(--panel)); border: 1px solid var(--red); border-radius: 8px; padding: var(--sp-6); margin-bottom: var(--sp-6); display: flex; align-items: center; gap: var(--sp-5); }
     .gh-app-install-banner[hidden] { display: none !important; }
     .gh-app-install-banner .gh-app-title { font-weight: 600; margin-bottom: var(--sp-2); color: var(--text); }
@@ -31314,8 +31315,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Plain words for author_kind in hover text (hivecommons/hive#15394).
       const akPlain = { human: 'person', clanker: 'agent', hive: 'hive', bot: 'bot' };
       // How the kind was read: author/<kind> label (said nothing), hive
-      // markers, or the author's contributor-hub profile (hivecommons/hive#16015).
-      const akSource = { inferred: ', inferred', registry: ', registered contributor' }[item.author_kind_source] || '';
+      // markers, the author's contributor-hub profile (hivecommons/hive#16015),
+      // or hub-verified relay evidence from the audit trail, which outranks
+      // the App login and stale author/* labels (hivecommons/hive#29474).
+      const akSource = { inferred: ', inferred', registry: ', registered contributor', relay: ', relay evidence' }[item.author_kind_source] || '';
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const sinceMs = Date.parse(item.stage_since || '');
       const trail = stageTrackerTrailText(item);
@@ -129430,6 +129433,22 @@ function burnAreaChart() {
     const HIVE_ROLE_RETRY_BASE_MS = 500;
     const HIVE_ROLE_SERVER_ERROR_STATUS = 500;
     const GH_AUTH_SUCCESS_DISMISS_MS = 1500;
+    // While the hive boots or restarts (the readiness gate is still closed),
+    // the allowlist a session is checked against has not loaded yet, so
+    // /api/role and /api/gh-user-auth/status answer "signed out" for a session
+    // that is fine (#29446). The banner then says "Hive is restarting" instead
+    // of offering a sign-in, and the check runs again with a backoff that
+    // starts at 2 s and doubles up to 30 s.
+    const HIVE_READY_PATH = '/api/readyz';
+    const HIVE_NOT_READY_STATUS = 503;
+    // A sidecar outage alone also closes the gate, but it does not stop the
+    // session check from answering, so it is not a restart.
+    const HIVE_READY_NON_BOOT_REASONS = ['crux runtime unavailable'];
+    const HIVE_RECONNECT_BASE_MS = 2000;
+    const HIVE_RECONNECT_MAX_MS = 30000;
+    const HIVE_RECONNECTING_MSG = 'Hive is restarting. Reconnecting…';
+    let hiveReconnectDelayMs = 0;
+    let hiveReconnectTimer = null;
 
     function copyDeviceCode() {
       const el = document.getElementById('gh-device-code');
@@ -129480,7 +129499,68 @@ function burnAreaChart() {
       };
     }
 
+    /* True while the hive is booting, restarting or shutting down:
+       /api/readyz answers 503 for a reason other than a sidecar outage, or
+       does not answer at all. Any other answer (200, or a 404 from a static
+       host or an older hive without the endpoint) means the auth answer can
+       be trusted. */
+    async function hiveIsRestarting() {
+      let resp;
+      try { resp = await fetch(HIVE_READY_PATH, { cache: 'no-store' }); } catch (e) { return true; }
+      if (resp.status !== HIVE_NOT_READY_STATUS) return false;
+      let reasons = [];
+      try {
+        const body = await resp.json();
+        if (body && Array.isArray(body.reasons)) reasons = body.reasons;
+      } catch (e) { return true; }
+      if (!reasons.length) return true;
+      return reasons.some(function(r) { return HIVE_READY_NON_BOOT_REASONS.indexOf(String(r)) === -1; });
+    }
+
+    /* Show the restarting state in place of the sign-in prompt, keep the rest
+       of the page as it was, and check again after the next backoff step. */
+    function hiveShowReconnecting() {
+      const banner = document.getElementById('gh-auth-banner');
+      const msg = document.getElementById('gh-auth-msg');
+      const btn = document.getElementById('gh-auth-btn');
+      if (banner) {
+        banner.classList.add('gh-auth-reconnecting');
+        banner.setAttribute('role', 'status');
+        banner.style.display = 'flex';
+      }
+      if (msg) {
+        if (msg.dataset.signinText === undefined) msg.dataset.signinText = msg.textContent;
+        msg.textContent = HIVE_RECONNECTING_MSG;
+      }
+      if (btn) btn.style.display = 'none';
+      hiveReconnectDelayMs = hiveReconnectDelayMs
+        ? Math.min(hiveReconnectDelayMs * 2, HIVE_RECONNECT_MAX_MS)
+        : HIVE_RECONNECT_BASE_MS;
+      if (hiveReconnectTimer) clearTimeout(hiveReconnectTimer);
+      hiveReconnectTimer = setTimeout(function() {
+        hiveReconnectTimer = null;
+        checkGHAuth();
+      }, hiveReconnectDelayMs);
+    }
+
+    /* Leave the restarting state: the banner goes back to its sign-in text
+       and button, and the next check follows the normal schedule. */
+    function hiveClearReconnecting() {
+      hiveReconnectDelayMs = 0;
+      if (hiveReconnectTimer) { clearTimeout(hiveReconnectTimer); hiveReconnectTimer = null; }
+      const banner = document.getElementById('gh-auth-banner');
+      if (!banner || !banner.classList.contains('gh-auth-reconnecting')) return;
+      banner.classList.remove('gh-auth-reconnecting');
+      banner.removeAttribute('role');
+      banner.style.display = 'none';
+      const msg = document.getElementById('gh-auth-msg');
+      if (msg && msg.dataset.signinText !== undefined) msg.textContent = msg.dataset.signinText;
+      const btn = document.getElementById('gh-auth-btn');
+      if (btn) btn.style.display = '';
+    }
+
     function showGHAuthState(loggedIn, username, avatarURL, role, displayName, linkedLogin) {
+      if (typeof hiveClearReconnecting === 'function') hiveClearReconnecting();
       const repaintTracker = hiveAuthResolved();
       if (username) window._hiveUser = username;
       const login = String(username || '').replace(/^github:/i, '');
@@ -129903,7 +129983,15 @@ function burnAreaChart() {
       }
       try {
         const resp = await fetch('/api/gh-user-auth/status');
-        const data = await resp.json();
+        const data = resp.ok ? await resp.json() : null;
+        /* A "signed out" answer, or no answer, while the hive restarts says
+           nothing about the session (#29446): show the restarting state and
+           ask again once the hive is up. */
+        if ((!data || !data.logged_in) && await hiveIsRestarting()) {
+          hiveShowReconnecting();
+          return;
+        }
+        if (!data) throw new Error('HTTP ' + resp.status);
         showGHAuthState(data.logged_in, data.username, data.avatar_url);
       } catch (e) {
         /* Neither endpoint answered: the viewer is anonymous as far as the

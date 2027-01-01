@@ -677,20 +677,22 @@ func TestStageTrackerAuthorKindFallback(t *testing.T) {
 		labels            []string
 		author            string
 		app, attributed   bool
+		relayPushed       bool
 		wantKind, wantSrc string
 	}{
-		{[]string{"author/clanker", "author/human"}, "x", false, false, authorKindClanker, authorKindSrcLabel},
-		{nil, "hive-app[bot]", true, false, authorKindHive, authorKindSrcInfer},
-		{nil, "zoe", false, true, authorKindClanker, authorKindSrcInfer},
-		{[]string{"agent/scanner"}, "someone", false, false, authorKindHive, authorKindSrcInfer},
-		{nil, "dependabot[bot]", false, false, "", ""},
-		{nil, "pat", false, false, authorKindHuman, authorKindSrcInfer},
-		{nil, "", false, false, "", ""},
+		{[]string{"author/clanker", "author/human"}, "x", false, false, false, authorKindClanker, authorKindSrcLabel},
+		{[]string{"author/hive"}, "hive-app[bot]", true, true, true, authorKindClanker, authorKindSrcRelay},
+		{nil, "hive-app[bot]", true, false, false, authorKindHive, authorKindSrcInfer},
+		{nil, "zoe", false, true, false, authorKindClanker, authorKindSrcInfer},
+		{[]string{"agent/scanner"}, "someone", false, false, false, authorKindHive, authorKindSrcInfer},
+		{nil, "dependabot[bot]", false, false, false, "", ""},
+		{nil, "pat", false, false, false, authorKindHuman, authorKindSrcInfer},
+		{nil, "", false, false, false, "", ""},
 	}
 	for _, c := range cases {
-		k, src := stageTrackerAuthorKind(c.labels, c.author, c.app, c.attributed)
+		k, src := stageTrackerAuthorKind(c.labels, c.author, c.app, c.attributed, c.relayPushed)
 		if k != c.wantKind || src != c.wantSrc {
-			t.Errorf("%v/%q/app=%v/attr=%v: got %q/%q want %q/%q", c.labels, c.author, c.app, c.attributed, k, src, c.wantKind, c.wantSrc)
+			t.Errorf("%v/%q/app=%v/attr=%v/relay=%v: got %q/%q want %q/%q", c.labels, c.author, c.app, c.attributed, c.relayPushed, k, src, c.wantKind, c.wantSrc)
 		}
 	}
 }
