@@ -161,14 +161,22 @@ func TestObservePostMergeRunsAttributesTektonColumns(t *testing.T) {
 		runs       []map[string]any
 		wantStatus string
 		wantColumn string
+		wantReason string
 	}{
 		// The runs cover both bound states, so a failure fails the first.
-		{"green", "", []map[string]any{prRun("rel-1", tekC3, "True")}, "green", ""},
-		{"red", "", []map[string]any{prRun("rel-1", tekC2, "False")}, "red", workflowmodel.StateMainCI},
-		{"unknown", "", nil, "unknown", workflowmodel.StateMainCI},
+		{"green", "", []map[string]any{prRun("rel-1", tekC3, "True")}, "green", "", ""},
+		{"red", "", []map[string]any{prRun("rel-1", tekC2, "False")}, "red", workflowmodel.StateMainCI, ""},
+		{"unknown", "", nil, "unknown", workflowmodel.StateMainCI, ""},
 		// A tektonRuns column naming the release state keeps the runs out
 		// of main-ci: that column stays unknown with its reason.
-		{"column override", workflowmodel.StateRelease, []map[string]any{prRun("rel-1", tekC3, "True")}, "unknown", workflowmodel.StateMainCI},
+		{"column override", workflowmodel.StateRelease, []map[string]any{prRun("rel-1", tekC3, "True")}, "unknown", workflowmodel.StateMainCI, ""},
+		// A PipelineRun still in flight over the merge commit reads
+		// running, not unknown — the verdict the GitHub Actions half
+		// gives a covering pending run (#28725).
+		{"running", "", []map[string]any{prRun("rel-2", tekC3, "Unknown")}, "running", workflowmodel.StateMainCI, "run rel-2 is running"},
+		// A run in flight whose revision precedes the merge commit
+		// covers nothing: the column stays unknown with its reason.
+		{"pending before the merge", "", []map[string]any{prRun("rel-0", tekC0, "Unknown")}, "unknown", workflowmodel.StateMainCI, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := tektonLister
@@ -206,6 +214,9 @@ func TestObservePostMergeRunsAttributesTektonColumns(t *testing.T) {
 			pm := got[1]
 			if pm == nil || pm.Status != tc.wantStatus || pm.Column != tc.wantColumn {
 				t.Fatalf("PR 1: got %+v, want status %s column %s", pm, tc.wantStatus, tc.wantColumn)
+			}
+			if tc.wantReason != "" && !strings.Contains(pm.Reason, tc.wantReason) {
+				t.Fatalf("PR 1: reason %q, want it to contain %q", pm.Reason, tc.wantReason)
 			}
 		})
 	}

@@ -32192,10 +32192,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // active one leads its word with the icon (hivecommons/hive#18033).
     // A merged item claims nothing past its terminal column: the columns
     // after Merged (Main CI, Release, Deploy, Done on an ingested model)
-    // draw dashed and read "not observed" on hover, never done, because
-    // the live sweep has no fact for them — pipeline.status stays
-    // unknown while only Simulate runs the post-merge observer
-    // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
+    // draw dashed and read "not observed" on hover, never done, until a
+    // post-merge fact covers them — the follow reads pipeline.status
+    // while the merged pull request's post-merge pipelines run
+    // (hivecommons/hive#28698, #28725). `item.post_merge.status` "green" is an
     // observer's evidence that every post-merge pipeline ran, and the
     // only thing that marks those columns done — the final terminal
     // Done column included, which the terminal-active rule below would

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -146,7 +147,8 @@ func TestStageTrackerPostMergeObserveCapsFollowed(t *testing.T) {
 }
 
 // Missing evidence never counts as passed: a failed observation is
-// recorded as unknown with its reason.
+// recorded as unknown with its reason. The follow window stays anchored
+// to the merge time, so a failed read does not extend it.
 func TestStageTrackerPostMergeObserveRecordsFailedRead(t *testing.T) {
 	s, deps, snapshots := postMergeFollowFixture(t, nil)
 	deps.WorkflowPostMerge = func(ctx context.Context, repo string, m *workflowmodel.Model, defaultBranch string, prs []workflowmodel.MergedPR) (map[int]*stageengine.PostMergeFacts, error) {
@@ -161,8 +163,43 @@ func TestStageTrackerPostMergeObserveRecordsFailedRead(t *testing.T) {
 	if f == nil || f.Status != workflowmodel.PostMergeUnknown || f.Reason == "" {
 		t.Fatalf("failed read: %+v", f)
 	}
+	if !f.FollowedUntil.Equal(now.Add(-time.Hour).Add(stageTrackerPostMergeFollowWindow)) {
+		t.Fatalf("followed until %v, want merge + window", f.FollowedUntil)
+	}
 	if *snapshots != 1 {
 		t.Fatalf("read %d snapshots, want 1", *snapshots)
+	}
+}
+
+// The per-refresh cap bounds forge reads, not facts: a pull request
+// whose snapshot read fails still spends one of them, so a repository
+// whose reads all fail cannot spend one per merged pull request in the
+// window.
+func TestStageTrackerPostMergeObserveCapsFailedSnapshotReads(t *testing.T) {
+	s, deps, _ := postMergeFollowFixture(t, func(int) *stageengine.PostMergeFacts { return nil })
+	reads := 0
+	deps.WorkflowItemSnapshot = func(ctx context.Context, repo string, number int) (ghpkg.WorkflowItemSnapshot, error) {
+		reads++
+		return ghpkg.WorkflowItemSnapshot{}, errors.New("snapshot read failed")
+	}
+	now := postMergeFollowNow
+	led := s.mergedLedger()
+	for i := 1; i <= stageTrackerPostMergeFollowMax+1; i++ {
+		led.Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: i, MergedAt: now.Add(-time.Hour)}, now)
+	}
+
+	facts := s.stageTrackerPostMergeObserve(context.Background(), now, s.deps, led)
+	if reads != stageTrackerPostMergeFollowMax {
+		t.Fatalf("spent %d snapshot reads, want the cap %d", reads, stageTrackerPostMergeFollowMax)
+	}
+	if len(facts) != stageTrackerPostMergeFollowMax {
+		t.Fatalf("recorded %d facts, want one per spent read (%d)", len(facts), stageTrackerPostMergeFollowMax)
+	}
+	for i := 1; i <= stageTrackerPostMergeFollowMax; i++ {
+		f := facts[stageTrackerPostMergeKey("myorg/repo1", i)]
+		if f == nil || f.Status != workflowmodel.PostMergeUnknown {
+			t.Fatalf("repo1#%d: %+v, want unknown", i, f)
+		}
 	}
 }
 

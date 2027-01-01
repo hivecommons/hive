@@ -323,8 +323,8 @@ composes on top of it:
    wired into Simulate (`POST /api/workflows/{name}/{version}/simulate` on a merged PR read from
    the forge fills `pr.pipeline` from it) and, since
    [#28725](https://github.com/hivecommons/hive/issues/28725), into the Activity Monitor's
-   post-merge follow: the tracker build kicks a bounded background refresh (at most one every few
-   minutes, at most a handful of merged pull requests, newest first, each within a day of its
+   post-merge follow: the tracker build kicks a bounded background refresh (at most one every
+   five minutes, at most fifteen merged pull requests, newest first, each within a day of its
    merge and only until its status reads green) that observes the merged pull requests of every
    repository bound to a model with post-merge pipelines and carries the facts on the payload's
    merged lists (`post_merge` on each entry) — the hook a merged row's column strip reads. The

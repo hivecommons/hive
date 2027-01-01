@@ -125,6 +125,19 @@ func observePostMergeWithTekton(ctx context.Context, req PostMergeRequest, in gi
 	}
 	// tek holds the Tekton verdicts per PR and state column.
 	tek := map[int]map[string]workflowmodel.PostMergeColumnVerdict{}
+	// pos places each first-parent commit on the chain, and mergeOf a
+	// PR's merge commit, so a PipelineRun still in flight can be placed
+	// against the merge it may cover.
+	pos := make(map[string]int, len(in.History))
+	for i, sha := range in.History {
+		if _, dup := pos[sha]; !dup {
+			pos[sha] = i
+		}
+	}
+	mergeOf := make(map[int]string, len(req.PRs))
+	for _, pr := range req.PRs {
+		mergeOf[pr.Number] = pr.MergeCommit
+	}
 	for _, c := range tektonCols {
 		for _, p := range c.Pipelines {
 			// A tektonRuns column names the one state the runs report
@@ -137,6 +150,16 @@ func observePostMergeWithTekton(ctx context.Context, req PostMergeRequest, in gi
 				v := workflowmodel.PostMergeColumnVerdict{Status: a.Status, Reason: a.Reason}
 				if a.Status == workflowmodel.AttributionFailed {
 					v.Reason = fmt.Sprintf("run %s failed", a.RunID)
+				}
+				if a.Status == workflowmodel.AttributionUnknown {
+					// A PipelineRun still queued or in flight whose
+					// revision covers the merge commit reads running,
+					// not unknown — the same verdict the GitHub Actions
+					// half gives a covering pending run.
+					if r, ok := tektonCoveringPending(runsByPipeline[p.ID], mergeOf[n], pos); ok {
+						v.Running = true
+						v.Reason = fmt.Sprintf("run %s is %s", r.ID, r.Conclusion)
+					}
 				}
 				if cur, ok := tek[n][c.ID]; ok {
 					v = workflowmodel.MergePostMergeColumnVerdicts(cur, v)
@@ -169,6 +192,31 @@ func observePostMergeWithTekton(ctx context.Context, req PostMergeRequest, in gi
 		out[n] = &stageengine.PostMergeFacts{Status: status, Column: column, Reason: reason}
 	}
 	return out, nil
+}
+
+// tektonCoveringPending returns the oldest PipelineRun that is still
+// queued or in flight and whose revision is the merge commit or a later
+// default-branch commit — the Tekton counterpart of the GitHub Actions
+// observer's coveringPending, so a column a live PipelineRun may still
+// settle reads running rather than unknown (hivecommons/hive#28725).
+// Runs are oldest first; a finished run (succeeded, failed or cancelled)
+// never covers, and a run whose revision is undeterminable or off the
+// observed history cannot be placed.
+func tektonCoveringPending(runs []tekton.ObservedRun, merge string, pos map[string]int) (tekton.ObservedRun, bool) {
+	at, ok := pos[merge]
+	if merge == "" || !ok {
+		return tekton.ObservedRun{}, false
+	}
+	for _, r := range runs {
+		switch r.Conclusion {
+		case workflowmodel.RunSuccess, workflowmodel.RunFailure, "cancelled":
+			continue
+		}
+		if p, ok := pos[r.Revision]; ok && p >= at {
+			return r, true
+		}
+	}
+	return tekton.ObservedRun{}, false
 }
 
 // ObservePostMerge is ObservePostMergeRuns over the client's own forge

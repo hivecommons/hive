@@ -27,7 +27,9 @@ import (
 //     same window as merged_24h, so a fact is only followed while some
 //     surface can still name the pull request;
 //   - how many: stageTrackerPostMergeFollowMax pull requests per refresh,
-//     across every bound repository, newest merged first;
+//     across every bound repository, newest merged first — a pull request
+//     whose snapshot read fails still spends one of them, so the cap
+//     bounds forge reads, not facts;
 //   - how often: one refresh at most every stageTrackerPostMergeRefresh,
 //     kicked in the background so a payload build never waits on a forge
 //     read, and a pull request whose status already reads green is not
@@ -45,7 +47,8 @@ const (
 	stageTrackerPostMergeFollowWindow = 24 * time.Hour
 	// stageTrackerPostMergeFollowMax caps how many merged pull requests
 	// one refresh observes, across every bound repository, so the follow
-	// costs a bounded number of forge reads per refresh.
+	// costs a bounded number of forge reads per refresh. Every snapshot
+	// read spends one, succeeded or not.
 	stageTrackerPostMergeFollowMax = 15
 	// stageTrackerPostMergeRefresh is how often the follow re-reads the
 	// post-merge runs of the pull requests it still follows.
@@ -135,10 +138,11 @@ func (s *Server) stageTrackerPostMergeRefresh(now time.Time, deps *Dependencies,
 // stageTrackerPostMergeObserve is one follow pass: the merged pull
 // requests of every repository bound to a model with post-merge
 // pipelines, newest first, within the follow window and the per-refresh
-// cap. Pure with respect to the runtime: it returns what it read, from
-// the deps and ledger handed to it rather than the server's fields —
-// the background refresh calls it after the build that spawned it has
-// moved on (see stageTrackerPostMergeFacts).
+// cap. It works from the deps and ledger handed to it rather than the
+// server's fields — the background refresh calls it after the build
+// that spawned it has moved on (see stageTrackerPostMergeFacts) — and
+// reads the follow runtime only for the prior facts it keeps, under
+// its mutex.
 func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time, deps *Dependencies, ledger *MergedLedger) map[string]*StageTrackerPostMerge {
 	if deps == nil || deps.Config == nil || deps.WorkflowStore == nil ||
 		deps.WorkflowPostMerge == nil || deps.WorkflowItemSnapshot == nil {
@@ -161,7 +165,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 	r.mu.Unlock()
 
 	byRepo := map[string][]MergedLedgerEntry{}
-	binding := map[string]config.WorkflowBinding{}
+	models := map[string]*workflowmodel.Model{}
 	var repoOrder []string
 	for _, e := range ledger.Since(now.Add(-stageTrackerPostMergeFollowWindow), now) {
 		b, ok := cfg.WorkflowBindingFor(e.Repo)
@@ -175,7 +179,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 				continue
 			}
 			repoOrder = append(repoOrder, repo)
-			binding[repo] = b
+			models[repo] = m
 		}
 		byRepo[repo] = append(byRepo[repo], e)
 	}
@@ -187,16 +191,18 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 		if followed >= stageTrackerPostMergeFollowMax {
 			break
 		}
-		m, _, err := deps.WorkflowStore.Get(binding[repo].Name, binding[repo].Version)
-		if err != nil || !stageTrackerPostMergeDeclared(m) {
-			continue
-		}
+		m := models[repo]
 
 		mergedAt := map[int]time.Time{}
 		var prs []workflowmodel.MergedPR
 		defaultBranch := ""
+		// spent counts the snapshot reads this repository's pass has
+		// spent, succeeded or not: the per-refresh cap bounds forge
+		// reads, not facts, so a repository whose reads all fail cannot
+		// spend one per merged pull request in the window.
+		spent := 0
 		for _, e := range entries {
-			if followed+len(prs) >= stageTrackerPostMergeFollowMax {
+			if followed+spent >= stageTrackerPostMergeFollowMax {
 				break
 			}
 			key := stageTrackerPostMergeKey(repo, e.Number)
@@ -207,6 +213,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 				facts[key] = f
 				continue
 			}
+			spent++
 			snap, err := deps.WorkflowItemSnapshot(ctx, repo, e.Number)
 			if err != nil || snap.MergeCommitSHA == "" || snap.DefaultBranch == "" {
 				// Missing evidence leaves the item where it is; the row
@@ -215,7 +222,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 					Status:        workflowmodel.PostMergeUnknown,
 					Reason:        "the merge commit or default branch could not be read",
 					ObservedAt:    now,
-					FollowedUntil: e.MergedAt.Add(stageTrackerPostMergeFollowWindow),
+					FollowedUntil: stageTrackerPostMergeUntil(e.MergedAt, now),
 				}
 				continue
 			}
@@ -224,10 +231,10 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 			}
 			prs = append(prs, workflowmodel.MergedPR{Number: e.Number, MergeCommit: snap.MergeCommitSHA})
 		}
+		followed += spent
 		if len(prs) == 0 || defaultBranch == "" {
 			continue
 		}
-		followed += len(prs)
 		got, err := deps.WorkflowPostMerge(ctx, repo, m, defaultBranch, prs)
 		if err != nil {
 			// A failed read is recorded, never guessed around: every
@@ -237,7 +244,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 					Status:        workflowmodel.PostMergeUnknown,
 					Reason:        "observing the post-merge runs failed: " + err.Error(),
 					ObservedAt:    now,
-					FollowedUntil: now.Add(stageTrackerPostMergeFollowWindow),
+					FollowedUntil: stageTrackerPostMergeUntil(mergedAt[pr.Number], now),
 				}
 			}
 			continue
@@ -247,10 +254,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 				Status:        workflowmodel.PostMergeUnknown,
 				Reason:        "no post-merge observation was reported",
 				ObservedAt:    now,
-				FollowedUntil: now.Add(stageTrackerPostMergeFollowWindow),
-			}
-			if merged := mergedAt[pr.Number]; !merged.IsZero() {
-				f.FollowedUntil = merged.Add(stageTrackerPostMergeFollowWindow)
+				FollowedUntil: stageTrackerPostMergeUntil(mergedAt[pr.Number], now),
 			}
 			if got != nil && got[pr.Number] != nil {
 				f.Status, f.Column, f.Reason = got[pr.Number].Status, got[pr.Number].Column, got[pr.Number].Reason
@@ -259,6 +263,17 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 		}
 	}
 	return facts
+}
+
+// stageTrackerPostMergeUntil is when the follow stops looking for one
+// pull request: its merge time plus the follow window — the observation
+// time when the merge time is unknown — so no failure path extends the
+// window past the merge it follows.
+func stageTrackerPostMergeUntil(mergedAt, now time.Time) time.Time {
+	if !mergedAt.IsZero() {
+		return mergedAt.Add(stageTrackerPostMergeFollowWindow)
+	}
+	return now.Add(stageTrackerPostMergeFollowWindow)
 }
 
 // stageTrackerPostMergeDeclared reports whether the model declares
