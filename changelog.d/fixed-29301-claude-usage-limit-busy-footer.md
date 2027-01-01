@@ -1,1 +1,0 @@
-- Prevent Claude Code's usage-limit auto-continue banner (`esc to cancel`) from being misclassified as a mid-turn working state, and recognize Claude Code's weekly/usage-limit messages in `paneShowsQuotaExhausted` so quota-limited agents are held by the governor instead of looping through `busy-no-activity` restarts and `kick_failed_repeatedly` self-reports (#29301).
