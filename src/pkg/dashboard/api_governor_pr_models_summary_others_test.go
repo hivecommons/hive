@@ -93,8 +93,9 @@ process.stdout.write(governorPRModelsSummaryHtml());
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"Each model is compared with how the other models did in the same repos over the same period (the baseline).",
-		"The comparison shows whether a model does better or worse than you would normally get here.",
+		"Each model has its own bar, set by the other models&#39; results in the repos it worked in.",
+		"To be Good, its whole score range must be above its bar.",
+		"Bars differ between models, so don&#39;t use them to rank models.",
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the PRs by model page does not say: %s", want)
