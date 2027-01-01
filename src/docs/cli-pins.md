@@ -4,20 +4,20 @@ Every agent CLI hive drives is baked into the images at a fixed version:
 
 | CLI | Pin (`ARG`) | Source of truth | Verified by |
 |---|---|---|---|
-| Claude Code | `CLAUDE_CODE_VERSION` | npm `@anthropic-ai/claude-code` | npm (no download hash) |
-| Codex | `CODEX_VERSION` | npm `@openai/codex` | npm |
-| Copilot | `COPILOT_VERSION` | npm `@github/copilot` | npm |
+| Claude Code | `CLAUDE_CODE_VERSION` | npm `@anthropic-ai/claude-code` | Committed lockfile with integrity pins in `src/deploy/claude-code` and Docker ARG version check |
+| Codex | `CODEX_VERSION` | npm `@openai/codex` | Committed lockfile with integrity pins in `src/deploy/codex` and Docker ARG version check |
+| Copilot | `COPILOT_VERSION` | npm `@github/copilot` | Committed lockfile with integrity pins in `src/deploy/copilot` and Docker ARG version check |
 | pi | `PI_VERSION` (hub), `PI_CODING_AGENT_VERSION` (contributor), and the same version in `src/deploy/pi/package.json` with its `package-lock.json` | npm `@earendil-works/pi-coding-agent` | npm, from the committed lockfile: both images run `npm ci` on `src/deploy/pi`, so pi's dependencies are the recorded ones and a new publish upstream cannot change or break a build ([#27712](https://github.com/hivecommons/hive/issues/27712)). `cli-pin-bump.sh bump pi` moves all four together; after a hand edit, run `npm install --package-lock-only --ignore-scripts` in `src/deploy/pi` |
 | Goose | `GOOSE_VERSION`, `GOOSE_SHA256_{AMD64,ARM64}` | GitHub releases `aaif-goose/goose` | SHA-256 per arch |
 | Antigravity (agy) | `AGY_VERSION` + `AGY_BUILD`, `AGY_SHA512_*` (hub); `AGY_VERSION=<ver>-<build>`, `AGY_SHA256_*` (contributor) | Google's updater artifact, as tracked by the Homebrew `antigravity-cli` cask | SHA-512 (hub) / SHA-256 (contributor) per arch |
 | spektacular | `SPEKTACULAR_VERSION` = `0.35.0`, `SPEKTACULAR_SHA256_{AMD64,ARM64}`; must equal `spektacular.PinnedVersion` | GitHub releases `hivecommons/spektacular` | SHA-256 per arch, from the release `checksums.txt` (manual bump for now; not yet in `cli-pin-bump.sh`). See [the spektacular pin](#the-spektacular-pin) |
-| quorum (meetings bundle, not a CLI backend) | `QUORUM_VERSION`, `QUORUM_SHA256`, `QUORUM_DAVEY_VERSION` | GitHub releases `hivecommons/quorum` (`quorum.mjs` asset); `@snazzah/davey` at the version quorum's `package-lock.json` pins | SHA-256 of the single arch-independent bundle from the release `quorum.mjs.sha256`; davey through npm (manual bump; also add any new non-secret `QUORUM_*` setting to `quorumPodEnvNames` in `src/crux/kubejob/quorumpod.go`, or the Quorum pod will not receive it) |
+| quorum (meetings bundle, not a CLI backend) | `QUORUM_VERSION`, `QUORUM_SHA256`, `QUORUM_DAVEY_VERSION` | GitHub releases `hivecommons/quorum` (`quorum.mjs` asset); `@snazzah/davey` at the version quorum's `package-lock.json` pins | SHA-256 of the single arch-independent bundle from the release `quorum.mjs.sha256`; davey from the committed lockfile in `src/deploy/davey` (see [manual npm pin bumps](#manual-npm-pin-bumps); also add any new non-secret `QUORUM_*` setting to `quorumPodEnvNames` in `src/crux/kubejob/quorumpod.go`, or the Quorum pod will not receive it) |
 | Oh My Pi (omp) | `OMP_VERSION`, `OMP_SHA256_*` | GitHub releases `can1357/oh-my-pi` | SHA-256 per arch, cross-checked with `SHA256SUMS.txt` |
 | OpenHands CLI (openhands) | `OPENHANDS_VERSION`, `OPENHANDS_SHA256_{AMD64,ARM64}` (contributor only) | GitHub releases `OpenHands/OpenHands-CLI` | SHA-256 per arch, the digests GitHub publishes for the assets (bumped by hand) |
 | Muse Code | `MUSE_VERSION`, `MUSE_SHA256_*` | `api.meta.ai/muse-code/channels/muse-stable` and its release manifest | SHA-256 per arch, cross-checked with the manifest |
-| bobshell (bob) | `BOBSHELL_VERSION`, `BOBSHELL_SHA256_*` | `bobshell2-version.txt` on IBM COS | SHA-256, cross-checked with the vendor `.tgz.sha256` |
+| bobshell (bob) | `BOBSHELL_VERSION`, `BOBSHELL_SHA256_*` | `bobshell2-version.txt` on IBM COS | SHA-256 of the vendor tarball, cross-checked with the vendor `.tgz.sha256`; registry dependencies pinned by integrity in the committed `src/deploy/bobshell` lockfile |
 | gh | `GH_VERSION`, `GH_SHA256_*` (hub only); also `GITHUB_CLI_VERSION` and `GITHUB_CLI_SHA256_{AMD64,ARM64}` in `src/deploy/ci-runners/Dockerfile` | GitHub releases `cli/cli` | SHA-256 per arch, cross-checked with `gh_<v>_checksums.txt` |
-| pluk | `PLUK_VERSION` (hub only; the contributor image installs no pluk) | npm `@hivecommons/pluk` | npm (no download hash) |
+| pluk | `PLUK_VERSION` (hub only; the contributor image installs no pluk) | npm `@hivecommons/pluk` | Committed lockfile with integrity pins in `src/deploy/pluk` and Docker ARG version check |
 | openspec (optional planning engine) | `OPENSPEC_VERSION` = `2.3.0`, `OPENSPEC_SHA256_{AMD64,ARM64}`; must equal `openspec.PinnedVersion` | GitHub releases `Fission-AI/OpenSpec` | SHA-256 per arch from the release `SHA256SUMS`, checked with `sha256sum -c` before extraction; linux-x64 `2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59`, linux-arm64 `350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551` (the darwin-arm64 digest verified at bump time is `21084a5aa4b82ebc2a828bbebdb9d31272505cdebd96781bdce7c1d3b753ebc9`). Manual bump for now (not yet in `cli-pin-bump.sh`). See [the planning-engine pins](#the-planning-engine-pins) |
 | specify (Spec Kit, optional planning engine) | `SPECIFY_CLI_VERSION` = `1.4.9`, `SPECIFY_CLI_SHA256`, `SPECIFY_CLI_WHEEL_DIR`; must equal `speckit.PinnedVersion` | GitHub releases `github/spec-kit`, CLI published as the `specify-cli` wheel on PyPI | PyPI wheel digest, checked with `sha256sum -c` before install; the `specify_cli-1.4.9-py3-none-any.whl` SHA-256 is `7c55e5672dd696f28517c506c893c096ea95642452bc3008b042c1021c37451b`. Manual bump for now (not yet in `cli-pin-bump.sh`). See [the planning-engine pins](#the-planning-engine-pins) |
 
@@ -146,11 +146,13 @@ For eligible version changes, the job:
    from a page and never guessed: the script refuses to write anything that is
    not a 64- or 128-hex-character value, and it validates every value before
    the first edit so a Dockerfile is never left half-updated.
-2. **Edit.** Both Dockerfiles are rewritten in place (the `ARG` lines only),
-   plus `src/pkg/config/dockerfile_contributor_test.go`, which asserts pi's
-   exact `ARG` line, and `bin/hive.sh`, whose copilot and claude pins move
-   with the images (`set_hive_sh_pin`; its gemini and litellm pins stay
-   hand-kept).
+2. **Edit.** Update the relevant Dockerfile `ARG` lines. For Claude Code,
+   Codex, Copilot, pluk, and Bob, regenerate the manifest and lockfile pair
+   under `src/deploy/<tool>/`. Bob's manifest keeps its local tarball reference
+   and the lockfile is rebuilt from the SHA-256-verified vendor tarball. For
+   pi, update its manifest and lockfile and the exact `ARG` assertion in
+   `src/pkg/config/dockerfile_contributor_test.go`. Copilot and Claude Code
+   also update the matching host pins in `bin/hive.sh`.
 3. **Smoke before the PR exists.** The job builds `src/Dockerfile` for
    linux/amd64 with the new pin and runs `<cli> --version` inside the image
    (for claude also an unauthenticated `claude --help`; for pluk its
@@ -300,9 +302,10 @@ src/scripts/cli-pin-bump.sh bump claude
 
 `resolve` and `bump` need `curl`, `jq` and `sha256sum`/`shasum`; set
 `GH_TOKEN` to avoid the anonymous GitHub API rate limit. `apply <cli> <kv>`
-edits from a saved `KEY=VALUE` file with no network at all, which is what the
-self-test (`src/scripts/test-cli-pin-bump.sh`, run by the workflow's
-`selftest` job on any PR that touches the script or workflow) exercises.
+edits from a saved `KEY=VALUE` file without network access. After applying
+an npm pin, regenerate its lockfile before building. The workflow's
+`selftest` job runs `src/scripts/test-cli-pin-bump.sh` to exercise the offline
+edit path.
 
 To bump one CLI on demand from the Actions tab, dispatch **CLI pin bump**
 with `cli=<name>`; `all` checks every pin. Leave `include_patch=false` for the
@@ -311,14 +314,38 @@ patch-only bump PR.
 
 ## Adding a CLI
 
-1. Add the `ARG` lines to both Dockerfiles following an existing
-   download-verified layer (version plus per-arch digest, `sha256sum -c`
-   before install, never a `curl | sh` installer).
+1. Add version `ARG` lines to the Dockerfiles that install the tool. For a
+   direct download, follow an existing verified layer with per-architecture
+   digests and `sha256sum -c` before install. For an npm tool, commit
+   `src/deploy/<tool>/package.json` with an exact dependency version and its
+   generated `package-lock.json`. Copy both into the image, check the locked
+   version against the Dockerfile `ARG`, and install with
+   `npm ci --ignore-scripts --prefix <install-dir>`.
 2. Add a `resolve_<cli>` function and the `apply_cli` / `hub_version_arg`
    cases to `src/scripts/cli-pin-bump.sh`, and a fixture line plus assertions
-   to `src/scripts/test-cli-pin-bump.sh`.
+   to `src/scripts/test-cli-pin-bump.sh`. For an automated npm pin, also
+   wire lockfile regeneration and stage both files in the bump workflow.
 3. Add the name to the workflow's matrix and dispatch `options`, and to the
    `CLIS` list in the script.
+
+## Manual npm pin bumps
+
+| Dockerfile pin | Lockfile directory |
+|---|---|
+| `KILO_CLI_VERSION` | `src/deploy/kilo` |
+| `COPILOT_SDK_VERSION` | `src/deploy/copilot-sdk` |
+| `COPILOT_SDK_V2_VERSION` | `src/deploy/copilot-sdk-v2` |
+| `CCUSAGE_VERSION` | `src/deploy/ccusage` |
+| `QUORUM_DAVEY_VERSION` | `src/deploy/davey` |
+| `PI_KIRO_API_VERSION` | `src/deploy/pi-kiro-api` |
+| `WS_VERSION` (contributor and fake hub) | `src/deploy/ws` |
+
+Update every matching Dockerfile `ARG` and the exact dependency version in
+the directory's `package.json`. From that directory, run
+`npm install --package-lock-only --ignore-scripts --install-strategy=nested --no-audit --no-fund`.
+Include `--legacy-peer-deps` for `pi-kiro-api`, as the image does. Commit the
+Dockerfile changes, manifest, and lockfile together. For davey, use the
+version pinned by the quorum release's lockfile.
 
 ## Not covered (yet)
 
@@ -332,8 +359,6 @@ patch-only bump PR.
 - No fast lane from a "this model needs version X" runtime error
   ([#8418](https://github.com/hivecommons/hive/issues/8418)) to a dispatch of
   this workflow. Dispatching by hand with `cli=<name>` is the interim path.
-- `KILO_CLI_VERSION`, `COPILOT_SDK_VERSION` and `COPILOT_SDK_V2_VERSION` are
-  pinned but not bumped by this workflow.
 - The Copilot CLI and the model-discovery SDKs are **protocol-coupled** and
   the workflow bumps only the CLI. The CLI negotiates a JSON-RPC protocol
   version: 1.0.88 speaks 3, 1.0.118 speaks 4. `@github/copilot-sdk` (legacy,

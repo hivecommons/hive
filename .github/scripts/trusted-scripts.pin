@@ -25,7 +25,7 @@
 100755 9a2b63b596ab4bfb9543f862e9ee8704fe2e5c30 src/scripts/check-warning-budget-ratchet.sh
 100755 fdff5a32e9ad17225cefb3f58adf5983e39bff71 src/scripts/ci-flake-tally.sh
 100644 ba6374ad9b64edb31a3d93e4a9f1e7e49079a436 src/scripts/cli-model-requirements.txt
-100755 c396a7f8386d1efd93e45bbd8e826feec84fe8ab src/scripts/cli-pin-bump.sh
+100755 dc7b818c3736ff29d2f6083a8450c81bebc26d77 src/scripts/cli-pin-bump.sh
 100755 d864f129f9032a7554c08af8e883fd36a22e0d76 src/scripts/cli-pin-signoff.sh
 100755 c9f92f1c2ae74c772d52503ec726c2871cb0747b src/scripts/comment-merged-refs.sh
 100755 58097de06b417a7c97e0085c4992439cead9ed61 src/scripts/compile-changelog.sh
@@ -89,7 +89,7 @@
 100755 cba950704549fd9aeca87ffe463420a582fdf0b9 src/scripts/test-check-security-docs-readability.sh
 100755 81d454c4b8ab0bf6daede9571957fe3926c940c8 src/scripts/test-check-squash-signoff-attribution.sh
 100755 5fba0699a0ff132aef0ba83cb0d58aa0c5d502c4 src/scripts/test-check-warning-budget-ratchet.sh
-100755 79c4ba4e144cc12a1e4076818b1303d6391fc589 src/scripts/test-cli-pin-bump.sh
+100755 cd19a29ca48a73523e0d337ddc2720c1961851c0 src/scripts/test-cli-pin-bump.sh
 100755 62af4a489d0de5f871478e7b34b82f1873f210a8 src/scripts/test-cli-pin-signoff.sh
 100755 66b32943b51930931a4f5aef3642f9bd25084a9d src/scripts/test-comment-merged-refs.sh
 100755 28205e8e100e4e956ecdcc25f990f0127d69cf0f src/scripts/test-compile-changelog.sh

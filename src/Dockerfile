@@ -443,8 +443,11 @@ ARG COPILOT_VERSION=1.0.129
 # does not show it and #7365 first read as a missing package. Do not "fix"
 # this layer by adding a platform-package install; the gap was in
 # bin/copilot-models.mjs, which never told the SDK where the CLI was.
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    "@github/copilot@${COPILOT_VERSION}" && npm cache clean --force || \
+COPY src/deploy/image-npm-tool.cjs /usr/local/share/hive/image-npm-tool.cjs
+COPY src/deploy/copilot/package.json src/deploy/copilot/package-lock.json /opt/hive/npm/copilot/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot COPILOT_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot "$(npm root -g)" && npm cache clean --force || \
     echo "WARN: GitHub Copilot CLI install failed — skipping"
 # Wrap the platform binary so it starts through glibc's ld.so (#17729): the
 # Bun single-file ET_EXEC the package ships is rejected with ENOEXEC by Linux
@@ -483,11 +486,15 @@ RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
 # run sat 945s past the 120s SIGTERM), so a bare timeout is no bound at all.
 ARG COPILOT_SDK_VERSION=1.0.8
 ARG COPILOT_SDK_V2_VERSION=2.0.6
-RUN timeout -k 15s 120s npm install -g --ignore-scripts --no-fund --no-audit \
-    "@github/copilot-sdk@${COPILOT_SDK_VERSION}" && npm cache clean --force || \
+COPY src/deploy/copilot-sdk/package.json src/deploy/copilot-sdk/package-lock.json /opt/hive/npm/copilot-sdk/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot-sdk COPILOT_SDK_VERSION
+RUN timeout -k 15s 120s npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot-sdk \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot-sdk "$(npm root -g)" && npm cache clean --force || \
     echo "WARN: legacy GitHub Copilot SDK install failed — skipping"
-RUN timeout -k 15s 180s npm install -g --ignore-scripts --no-fund --no-audit \
-    "@microsoft/copilot-sdk@${COPILOT_SDK_V2_VERSION}" && npm cache clean --force || \
+COPY src/deploy/copilot-sdk-v2/package.json src/deploy/copilot-sdk-v2/package-lock.json /opt/hive/npm/copilot-sdk-v2/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot-sdk-v2 COPILOT_SDK_V2_VERSION
+RUN timeout -k 15s 180s npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot-sdk-v2 \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot-sdk-v2 "$(npm root -g)" && npm cache clean --force || \
     echo "WARN: Microsoft Copilot SDK install failed — skipping"
 
 # --- Layer 4: OpenAI Codex CLI (pinned; backend: codex + live model discovery) ---
@@ -525,7 +532,10 @@ RUN attempt=1; \
     done \
     && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
     && cline --version
-RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_VERSION} && npm cache clean --force || \
+COPY src/deploy/codex/package.json src/deploy/codex/package-lock.json /opt/hive/npm/codex/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/codex CODEX_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/codex \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/codex "$(npm root -g)" && npm cache clean --force || \
     echo "WARN: OpenAI Codex CLI install failed — skipping"
 
 # --- ccusage (pinned; report-only token-metering parallel run, #26111) ---
@@ -544,7 +554,10 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_V
 # executable: EPERM ... chmod" (#26111). Set the bit here, where the build is
 # root, and fail this step if no native binary ends up executable.
 ARG CCUSAGE_VERSION=20.0.20
-RUN { npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERSION}" && npm cache clean --force \
+COPY src/deploy/ccusage/package.json src/deploy/ccusage/package-lock.json /opt/hive/npm/ccusage/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/ccusage CCUSAGE_VERSION
+RUN { npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/ccusage \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/ccusage "$(npm root -g)" && npm cache clean --force \
       && chmod 0755 /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage \
       && ls -l /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage; } || \
     echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"
@@ -563,7 +576,10 @@ ARG CLAUDE_CODE_VERSION=2.1.358
 # install step explicitly: still auditable (one named script, not "whatever any
 # dependency wants"), and it writes into the global package dir, so the fix
 # applies to every agent UID rather than one $HOME.
-RUN npm install -g --ignore-scripts --no-fund --no-audit @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force && \
+COPY src/deploy/claude-code/package.json src/deploy/claude-code/package-lock.json /opt/hive/npm/claude-code/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/claude-code CLAUDE_CODE_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/claude-code \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/claude-code "$(npm root -g)" && npm cache clean --force && \
     node /usr/local/lib/node_modules/@anthropic-ai/claude-code/install.cjs && \
     claude --version
 
@@ -689,6 +705,8 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 ARG QUORUM_VERSION=v0.8.0
 ARG QUORUM_SHA256=84914efbb2512a6e5bc51ba8149ab88e5011384678465a20475dc4bb53e2bcdc
 ARG QUORUM_DAVEY_VERSION=0.1.12
+COPY src/deploy/davey/package.json src/deploy/davey/package-lock.json /usr/local/lib/quorum/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /usr/local/lib/quorum QUORUM_DAVEY_VERSION
 RUN if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \
       mkdir -p /usr/local/lib/quorum && \
@@ -696,7 +714,7 @@ RUN if [ -n "${QUORUM_VERSION}" ]; then \
       echo "${QUORUM_SHA256}  /tmp/quorum.mjs" | sha256sum -c - && \
       install -m 0644 /tmp/quorum.mjs /usr/local/lib/quorum/quorum.mjs && \
       rm -f /tmp/quorum.mjs && \
-      ( npm install --prefix /usr/local/lib/quorum --no-save --ignore-scripts --no-audit --no-fund "@snazzah/davey@${QUORUM_DAVEY_VERSION}" \
+      ( npm ci --ignore-scripts --no-audit --no-fund --install-strategy=nested --prefix /usr/local/lib/quorum \
         || echo "WARN: @snazzah/davey install failed - Discord meetings unavailable in this image" ) && \
       ( npm cache clean --force >/dev/null 2>&1 || true ); \
     else \
@@ -852,8 +870,10 @@ RUN npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi && npm ca
 # failure like the pi layer above: pi still launches, Kiro models stay
 # unavailable.
 ARG PI_KIRO_API_VERSION=0.3.1
-RUN npm install -g --ignore-scripts --legacy-peer-deps --no-fund --no-audit \
-    "pi-kiro-api@${PI_KIRO_API_VERSION}" && npm cache clean --force || \
+COPY src/deploy/pi-kiro-api/package.json src/deploy/pi-kiro-api/package-lock.json /opt/hive/npm/pi-kiro-api/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/pi-kiro-api PI_KIRO_API_VERSION
+RUN npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pi-kiro-api \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/pi-kiro-api "$(npm root -g)" && npm cache clean --force || \
     echo "WARN: pi-kiro-api install failed, skipping"
 
 # --- Layer 9: Bob CLI (IBM bobshell — backend: bob) ---
@@ -872,8 +892,8 @@ RUN npm install -g --ignore-scripts --legacy-peer-deps --no-fund --no-audit \
 # policy watcher is used), so the same layer still serves linux/amd64 and
 # linux/arm64.
 # package.json declares "bin": {"bob": "dist/bob.js"} — npm therefore creates
-# /usr/local/bin/bob directly, matching the binary name the agent launcher
-# invokes (manager.go maps "bob" -> "bob"). No symlink is required.
+# the bob bin entry in the locked prefix. Link it into /usr/local/bin for
+# the agent launcher (manager.go maps "bob" -> "bob").
 ARG BOBSHELL_VERSION=2.0.5
 ARG BOBSHELL_BASE_URL=https://s3.us-south.cloud-object-storage.appdomain.cloud/bob-shell
 ARG BOBSHELL_SHA256_AMD64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8d06199f566
@@ -907,6 +927,9 @@ ARG BOBSHELL_SHA256_ARM64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8
 # Per-attempt bounds (--connect-timeout/--speed-time/--max-time) still kill
 # stalled IBM COS connections so a single hung attempt cannot consume the
 # whole retry budget on its own (issue #4941).
+# The verified tarball still declares registry dependencies. Lock those too.
+COPY src/deploy/bobshell/package.json src/deploy/bobshell/package-lock.json /opt/hive/npm/bobshell/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/bobshell BOBSHELL_VERSION
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     case "$ARCH" in \
       amd64) BOBSHELL_SHA256="$BOBSHELL_SHA256_AMD64" ;; \
@@ -915,12 +938,13 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     esac && \
     if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
       --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 180 \
-      -o /tmp/bobshell.tgz "${BOBSHELL_BASE_URL}/bobshell-${BOBSHELL_VERSION}.tgz"; then \
-      echo "${BOBSHELL_SHA256}  /tmp/bobshell.tgz" | sha256sum -c - && \
-      npm install -g /tmp/bobshell.tgz && \
+      -o /opt/hive/npm/bobshell/bobshell.tgz "${BOBSHELL_BASE_URL}/bobshell-${BOBSHELL_VERSION}.tgz"; then \
+      echo "${BOBSHELL_SHA256}  /opt/hive/npm/bobshell/bobshell.tgz" | sha256sum -c - && \
+      npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/bobshell \
+    && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/bobshell "$(npm root -g)" && \
       npm cache clean --force && \
       which bob && \
-      rm -f /tmp/bobshell.tgz; \
+      rm -f /opt/hive/npm/bobshell/bobshell.tgz; \
     else \
       echo "WARN: Bob CLI download failed — skipping (backend: bob will be unavailable)"; \
     fi
@@ -1202,7 +1226,10 @@ RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" 
 # and a pin it lacks must fail the build rather than silently install a stale
 # release from the old package (#27031). cli-pin-bump.sh keeps the pin current.
 ARG PLUK_VERSION=0.15.0
-RUN npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" && npm cache clean --force
+COPY src/deploy/pluk/package.json src/deploy/pluk/package-lock.json /opt/hive/npm/pluk/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/pluk PLUK_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pluk \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/pluk "$(npm root -g)" && npm cache clean --force
 # Hive-shipped pluk pattern sets for backends the pinned pluk lacks; pluk is
 # pointed at this dir with --patterns-dir (see plukPatternsDirFor).
 COPY src/deploy/pluk-patterns/ /opt/hive/pluk-patterns/
