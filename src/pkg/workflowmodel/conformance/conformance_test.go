@@ -34,6 +34,15 @@ const (
 	issueNo   = 1
 	prNo      = 2
 
+	// The release-candidate script's digests (#28730). They match the
+	// sha256:* pattern bluefin-release counts; a pull request the script
+	// merges but no candidate holds is prInNoCandidate.
+	digestOne       = "sha256:1111"
+	digestTwo       = "sha256:2222"
+	digestThree     = "sha256:3333"
+	digestFour      = "sha256:4444"
+	prInNoCandidate = 9
+
 	// transcriptLevel is the ACMM level every transcript's header pins as the
 	// level its script ran under. The transition engine takes no level, but
 	// the scripts assume L6: their pull request steps feed the engine a merge
@@ -213,6 +222,88 @@ func play(t *testing.T, p *workflowmodel.Profile, kind stagelabels.Item, number 
 	return out
 }
 
+// candStep is one thing that happens to a release candidate (#28730): an
+// observation of a digest — the change requests in it, its own test
+// results, the evidence a person promoted it — or a membership query about
+// a pull request. The human actor is named where a person acts: a
+// maintainer promotes, which is the ACMM cap — the hive promotes nothing
+// by itself, at any level.
+type candStep struct {
+	name     string
+	digest   string
+	prs      []int
+	tests    string
+	promoted bool
+	query    int
+}
+
+// The candidate script covers the Bluefin case: a candidate with three
+// pull requests passes its tests and is promoted; a newer digest replaces
+// a candidate that is still being tested; a new digest starts again, so
+// results for one digest never count for another; and a pull request that
+// is in no candidate.
+var candidateScript = []candStep{
+	{name: "digest one built with three pull requests", digest: digestOne, prs: []int{2, 3, 4}, tests: "running"},
+	{name: "digest one's tests pass", digest: digestOne, prs: []int{2, 3, 4}, tests: "green"},
+	{name: "a maintainer promotes digest one", digest: digestOne, prs: []int{2, 3, 4}, tests: "green", promoted: true},
+	{name: "digest two built", digest: digestTwo, prs: []int{6}, tests: "running"},
+	{name: "digest three replaces digest two while it is still being tested", digest: digestThree, prs: []int{7, 8}, tests: "unknown"},
+	{name: "digest three's tests pass", digest: digestThree, prs: []int{7, 8}, tests: "green"},
+	{name: "digest four replaces digest three, whose results never count for it", digest: digestFour, prs: []int{10}, tests: "unknown"},
+	{name: "which candidate holds pull request 2", query: 2},
+	{name: "a pull request that is in no candidate", query: prInNoCandidate},
+}
+
+// playCandidates runs the candidate script under p and returns a line per
+// transition: which digest moved where, why, and whether it ended.
+func playCandidates(t *testing.T, p *workflowmodel.Profile) []string {
+	t.Helper()
+	eng := stageengine.NewCandidateEngine(stageengine.CandidateOptions{
+		WorkflowFor: func(string, string) *workflowmodel.Profile { return p },
+		Now:         func() time.Time { return time.Unix(0, 0).UTC() },
+	})
+	// Each step is an hour after the last, as the item scripts are.
+	now := time.Unix(0, 0).UTC()
+	state := func(s string) string {
+		if s == "" {
+			return "none"
+		}
+		return s
+	}
+	var out []string
+	for _, s := range candidateScript {
+		now = now.Add(time.Hour)
+		if s.query != 0 {
+			recs := eng.CandidatesForPR(testOwner, testRepo, s.query)
+			if len(recs) == 0 {
+				out = append(out, fmt.Sprintf("%-42s pull request %d: none", s.name, s.query))
+				continue
+			}
+			for _, rec := range recs {
+				out = append(out, fmt.Sprintf("%-42s pull request %d: @%s %s", s.name, s.query, rec.Ref.Digest, state(rec.State)))
+			}
+			continue
+		}
+		f := stageengine.Facts{
+			Ref:        stageengine.Ref{Owner: testOwner, Repo: testRepo, Kind: stagelabels.CandidateItem, Digest: s.digest},
+			ObservedAt: now,
+			Candidate:  &stageengine.CandidateFacts{PRs: s.prs, Tests: s.tests, Promoted: s.promoted},
+		}
+		trs, err := eng.Observe(f)
+		if err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		for _, tr := range trs {
+			line := fmt.Sprintf("%-42s @%s %s: %s", s.name, tr.Ref.Digest, state(tr.To), tr.Reason)
+			if tr.Ended {
+				line += " | ended"
+			}
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
 // transcript is what m does with every script.
 func transcript(t *testing.T, m *workflowmodel.Model) string {
 	t.Helper()
@@ -225,6 +316,14 @@ func transcript(t *testing.T, m *workflowmodel.Model) string {
 	for _, role := range []stagelabels.Role{stagelabels.RoleTrusted, stagelabels.RoleNewcomer} {
 		lines = append(lines, "", "# pull request, author role "+role.Label())
 		lines = append(lines, play(t, p, stagelabels.PRItem, prNo, role, prScript)...)
+	}
+	// The release-candidate script runs for every shipped workflow too, but
+	// a workflow that declares no candidates (hive-default and every
+	// unedited copy of it) records nothing, so its transcript keeps no
+	// section for it (#28730).
+	if p.Candidates != nil {
+		lines = append(lines, "", "# release candidate")
+		lines = append(lines, playCandidates(t, p)...)
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

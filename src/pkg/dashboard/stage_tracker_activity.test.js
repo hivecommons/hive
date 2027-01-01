@@ -94,6 +94,16 @@ test('repair display projection returns to PR progress then current-head tracks;
   assert.equal(getAnchor(70, stages, 'pr'), 50, '070 without source observation does not manufacture coding');
 });
 
+test('a structurally withheld issue does not keep the actionable band', () => {
+  const item = {
+    kind: 'issue', stage: 10,
+    withheld: { reason: 'umbrella', short: 'tracker' },
+    simple: { stage: 'Open', needs_decision: true },
+  };
+  assert.equal(getAnchor(item.stage, stages, item.kind, item), 0);
+  assert.equal(getAnchor(item.stage, stages, item.kind, item, false), 10, 'filters and labels retain the native stage');
+});
+
 test('linked PRs carry independent evidence and hidden issue columns stay aligned', () => {
   const layout = fs.readFileSync(path.join(root, 'tracker-row-layout.js'), 'utf8');
   const linked = new Function('stageTrackerLinkedPROpen', 'STAGE_TRACKER_TERMINAL', fn(layout, 'stageTrackerLinkedPRItem') + ';return stageTrackerLinkedPRItem;')(() => true, 110);

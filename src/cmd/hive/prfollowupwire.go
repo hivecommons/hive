@@ -201,7 +201,7 @@ func heldPRFollowUpCandidates(ctx context.Context, cfg *config.Config, client *g
 		pr.Repo = qualifyPRFollowUpRepo(org, pr.Repo)
 		agent := prFixAgent(pr, prAgents[fmt.Sprintf("%s#%d", pr.Repo, pr.Number)])
 		_, hasPointer := prfollowup.PointerCreatedAt(ctx, dir, pr.Repo, pr.Number)
-		if !heldPRNeedsReviewFollowUp(pr) || (!hiveAuthoredPR(pr) && agent == "" && !hasPointer) {
+		if !heldPRNeedsReviewFollowUp(pr) || (!hiveAuthoredPR(pr, false) && agent == "" && !hasPointer) {
 			continue
 		}
 		if client != nil && fetched < prFollowUpCommentsMaxPRsPerPass {
