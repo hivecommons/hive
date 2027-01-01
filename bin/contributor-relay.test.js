@@ -2314,6 +2314,61 @@ test('#7790 headless mode sweeps the checkout after killing the one-shot child',
   } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+test('#29402 headless revoke kills the agent\'s whole process tree, not just the direct child', () => {
+  // SIGKILL on the child PID alone orphaned every descendant: they were
+  // reparented to PID 1 and kept running into the relay's next task. The
+  // revoke must freeze the root (so it cannot spawn more while the tree is
+  // walked), then kill the snapshot leaves-first.
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { defer: true } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 0, (pid, sig) => signals.push([pid, sig]),
+    pid => (pid === 5555 ? [6666] : []));
+  try {
+    const task = { task_id: 't-29402-revoke', task_gen: 1, kind: 'issue', repo: 'x/y', number: 5, title: 'revoke' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.pid = 5555; // an agent root with one background subprocess
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: task.task_id, reason: 'operator stop' }));
+    assert.strictEqual(child.killed, true, 'revoke did not kill the child');
+    assert.ok(signals.some(([pid, sig]) => pid === 5555 && sig === 'SIGSTOP'),
+      `expected the root to be frozen before the tree walk; got ${JSON.stringify(signals)}`);
+    const killed = signals.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid);
+    assert.deepStrictEqual(killed, [6666, 5555],
+      `expected the whole tree to be killed leaves-first; got ${JSON.stringify(signals)}`);
+  } finally { teardown(relay); }
+});
+
+test('#29402 a cline tree kill keeps SIGTERM, then force-kills the survivors after the grace period', async () => {
+  const relay = loadRelay({ backend: 'cline', mode: 'headless', model: 'openrouter/test', execFileResult: { defer: true },
+    env: { HIVE_CHILD_TERM_GRACE_MS: '40' } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 0, (pid, sig) => signals.push([pid, sig]),
+    pid => (pid === 5555 ? [6666] : []));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    const task = { task_id: 't-29402-cline', task_gen: 1, kind: 'issue', repo: 'x/y', number: 6, title: 'revoke' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.pid = 5555;
+    let killSignal = '';
+    child.kill = sig => { child.killed = true; killSignal = sig; };
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: task.task_id, reason: 'operator stop' }));
+    assert.strictEqual(killSignal, 'SIGTERM', 'cline keeps its graceful shutdown signal');
+    // The whole tree is offered the graceful shutdown — and continued, since a
+    // stopped process holds a pending SIGTERM until it runs again.
+    assert.ok(signals.some(([pid, sig]) => pid === 5555 && sig === 'SIGSTOP'), `expected the root frozen first; got ${JSON.stringify(signals)}`);
+    assert.ok(signals.some(([pid, sig]) => pid === 6666 && sig === 'SIGTERM'), `expected the descendant offered SIGTERM; got ${JSON.stringify(signals)}`);
+    assert.ok(signals.some(([pid, sig]) => pid === 6666 && sig === 'SIGCONT'), `expected the tree continued; got ${JSON.stringify(signals)}`);
+    assert.ok(!signals.some(([, sig]) => sig === 'SIGKILL'), 'no force kill before the grace period expires');
+    await sleep(150);
+    const killed = signals.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid);
+    assert.deepStrictEqual(killed, [6666, 5555],
+      `expected the survivors force-killed leaves-first after the grace; got ${JSON.stringify(signals)}`);
+  } finally { teardown(relay); }
+});
+
 test('#7790 the sweep never touches a directory it cannot prove is the task checkout', () => {
   // Three ways the relay could end up pointing git at somebody else's tree,
   // each of which must produce NO git command at all:
