@@ -1008,3 +1008,140 @@ func TestMaybeRefreshToken_TokenRepoScopeTaskAndFixRepo(t *testing.T) {
 		t.Fatal("the refreshed credential must reach the relay")
 	}
 }
+
+// TestSelectTask_PinsTokenRepoScopeOnAssignmentAndLease: the scope mode an
+// assignment mints under is pinned on the assignment and recorded on the
+// lease (#29478), so the heartbeat refresh fence and a post-reconnect resume
+// re-mint under it rather than the live config.
+func TestSelectTask_PinsTokenRepoScopeOnAssignmentAndLease(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeTaskAndFixRepo
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("expected task_assign, got %+v", msg)
+	}
+	hub.mu.RLock()
+	var held *ContributorConnection
+	for _, c := range hub.connections {
+		if c.currentTask != nil && c.currentTask.TaskID == msg.TaskID {
+			held = c
+		}
+	}
+	hub.mu.RUnlock()
+	if held == nil {
+		t.Fatalf("no connection holds task %s", msg.TaskID)
+	}
+	held.mu.Lock()
+	pinned := held.currentTask.TokenRepoScope
+	held.mu.Unlock()
+	if pinned != config.TokenRepoScopeTaskAndFixRepo {
+		t.Fatalf("assignment pinned scope %q, want %q", pinned, config.TokenRepoScopeTaskAndFixRepo)
+	}
+	lease := hub.lookupLease("c-alice", msg.TaskID, "myorg/repo1", 101, msg.TaskGen, time.Now())
+	if lease == nil {
+		t.Fatalf("no lease for task %s", msg.TaskID)
+	}
+	if lease.scopeMode != config.TokenRepoScopeTaskAndFixRepo {
+		t.Fatalf("lease scope mode = %q, want %q", lease.scopeMode, config.TokenRepoScopeTaskAndFixRepo)
+	}
+	// The mint itself ran under the pinned mode.
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa", "repo1"}) {
+		t.Fatalf("expected one mint for [vexa repo1], got %v", *asked)
+	}
+}
+
+// TestMaybeRefreshToken_KeepsAssignmentScopeMode: flipping
+// hub.contribute_token_repo_scope back to task narrows the NEXT assignment,
+// never a credential an in-flight task already holds — the heartbeat refresh
+// re-mints under the mode pinned on the assignment, not the live config
+// (#29478).
+func TestMaybeRefreshToken_KeepsAssignmentScopeMode(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{
+		TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github",
+		// Assigned while the hive ran task_and_fix_repo.
+		TokenRepoScope: config.TokenRepoScopeTaskAndFixRepo,
+	}
+	conn.tokenMintedAt = time.Now().Add(-wsTokenRefreshPeriod - time.Minute)
+	conn.mu.Unlock()
+	// The operator flips the mode back to task mid-flight.
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeTask
+
+	hub.maybeRefreshToken(conn)
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa", "repo1"}) {
+		t.Fatalf("the refresh must keep the assignment-time scope [vexa repo1], got %v", *asked)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after refresh mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the refreshed credential must reach the relay")
+	}
+}
+
+// TestResumeTaskToken_KeepsLeaseScopeMode: a resumed task re-mints under the
+// scope mode recorded on its lease, so a config flip between the assignment
+// and the reconnect cannot narrow the resumed session's credential either
+// (#29478).
+func TestResumeTaskToken_KeepsLeaseScopeMode(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{
+		TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github",
+		TokenRepoScope: config.TokenRepoScopeTaskAndFixRepo,
+	}
+	conn.mu.Unlock()
+	lease := &taskLease{
+		identity: "c-alice", taskID: "ct-1", tier: "contributor",
+		repo: "myorg/repo1", forge: "github", number: 101,
+		fixRepo: "myorg/vexa", fixForge: "github",
+		// Assigned while the hive ran task_and_fix_repo.
+		scopeMode: config.TokenRepoScopeTaskAndFixRepo,
+	}
+	// The live config has since been flipped back to task.
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeTask
+
+	hub.resumeTaskToken(conn, lease)
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa", "repo1"}) {
+		t.Fatalf("the resume must keep the lease's scope [vexa repo1], got %v", *asked)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after resumed mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the resumed session must receive the refreshed credential")
+	}
+}

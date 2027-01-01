@@ -320,3 +320,113 @@ func TestStandbyAutoDispatchApprovesViaClankerRegistration(t *testing.T) {
 		t.Fatalf("standby lane = %q, want quality", msg.StandbyLane)
 	}
 }
+
+// standbyFixRepoStatus seeds one queued quality-lane item in alice/repo whose
+// body is body, so a test can drive the fix-repository declaration through
+// the standby dispatch path.
+func standbyFixRepoStatus(body string) *StatusPayload {
+	return &StatusPayload{Governor: FrontendGovernor{SuppressedLanes: []string{"quality"}}, Repos: []FrontendRepo{{
+		Name: "repo",
+		Full: "alice/repo",
+		ActionableIssues: []any{map[string]any{
+			"repo":   "alice/repo",
+			"number": float64(1),
+			"title":  "tiny standby item",
+			"lane":   "quality",
+			"labels": []any{"standby-e2e-t3"},
+			"body":   body,
+		}},
+	}}}
+}
+
+// TestStandbyDispatchScopesCredentialToDeclaredFixRepo: the standby dispatch
+// resolves the item's fix-repository declaration exactly as the selection
+// path does (#29478, the standby gap in #28829): the credential is minted for
+// the declared repository, the task_assign frame and the assignment carry the
+// target, the prompt sends the work there, and the lease records both the
+// target and the scope mode so a resume re-mints the same credential.
+func TestStandbyDispatchScopesCredentialToDeclaredFixRepo(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	cfg.Project.Repos = []string{"repo", "vexa"}
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	s.statusMu.Lock()
+	s.status = standbyFixRepoStatus("Fix repository: alice/vexa")
+	s.statusMu.Unlock()
+
+	s.contributeHub.AutoDispatchStandby([]string{"quality"})
+	msg := readMsg(t, conn)
+	if msg.Type != "task_assign" {
+		t.Fatalf("auto dispatch msg = %s: %s", msg.Type, msg.Reason)
+	}
+	if msg.FixRepo != "alice/vexa" || msg.FixForge != "github" {
+		t.Fatalf("task_assign fix target = %q (%q), want alice/vexa (github)", msg.FixRepo, msg.FixForge)
+	}
+	// The credential was minted for the fix repository alone (default task mode).
+	if len(*asked) != 1 || len((*asked)[0]) != 1 || (*asked)[0][0] != "vexa" {
+		t.Fatalf("expected exactly one mint scoped to [vexa], got %v", *asked)
+	}
+	// The prompt sends the work to the fix repository.
+	if !strings.Contains(msg.Prompt, "alice/vexa") {
+		t.Fatalf("the standby prompt must send the work to the fix repository: %q", msg.Prompt)
+	}
+	// The assignment pins the target and the scope mode, so the heartbeat
+	// refresh and a resume re-mint the same credential.
+	hub := s.contributeHub
+	hub.mu.RLock()
+	var held *ContributorConnection
+	for _, c := range hub.connections {
+		if c.currentTask != nil && c.currentTask.TaskID == msg.TaskID {
+			held = c
+		}
+	}
+	hub.mu.RUnlock()
+	if held == nil {
+		t.Fatalf("no connection holds task %s", msg.TaskID)
+	}
+	held.mu.Lock()
+	repo, forge := held.currentTask.taskCredentialTarget()
+	scope := held.currentTask.TokenRepoScope
+	held.mu.Unlock()
+	if repo != "alice/vexa" || forge != "github" {
+		t.Fatalf("assignment credential target = %s (%s), want alice/vexa (github)", repo, forge)
+	}
+	if scope != config.DefaultTokenRepoScope {
+		t.Fatalf("assignment pinned scope %q, want the default %q", scope, config.DefaultTokenRepoScope)
+	}
+	lease := hub.lookupLease(identityOf(held), msg.TaskID, "alice/repo", 1, msg.TaskGen, time.Now())
+	if lease == nil {
+		t.Fatalf("no lease for task %s", msg.TaskID)
+	}
+	if lrepo, _ := lease.leaseCredentialTarget(); lrepo != "alice/vexa" {
+		t.Fatalf("lease credential target = %s, want alice/vexa", lrepo)
+	}
+	if lease.scopeMode != config.DefaultTokenRepoScope {
+		t.Fatalf("lease scope mode = %q, want %q", lease.scopeMode, config.DefaultTokenRepoScope)
+	}
+}
+
+// TestStandbyDispatchRefusesUnhonourableFixRepoDeclaration: a declaration
+// naming a repository the hive does not manage refuses the dispatch before
+// any candidate is claimed or credential minted — the standby worker could
+// prepare the work but never push it, exactly the dead end the selection
+// path withholds the item for.
+func TestStandbyDispatchRefusesUnhonourableFixRepoDeclaration(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	s.statusMu.Lock()
+	s.status = standbyFixRepoStatus("Fix repository: alice/notmanaged")
+	s.statusMu.Unlock()
+
+	s.contributeHub.AutoDispatchStandby([]string{"quality"})
+	_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("no task may be dispatched for a declaration the hive cannot honour")
+	}
+	if len(*asked) != 0 {
+		t.Fatalf("no credential may be minted for an unhonourable declaration, got %v", *asked)
+	}
+}

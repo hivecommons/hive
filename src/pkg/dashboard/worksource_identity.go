@@ -132,3 +132,27 @@ func forEachActionableIssue(logger *slog.Logger, logTag string, repoFull string,
 		}
 	}
 }
+
+// identityKey returns the canonical identity of the assigned item. It prefers
+// the explicit Key and falls back to the GitHub "repo#number" spelling, so a
+// task assigned before this field existed — or restored from a persisted
+// pre-upgrade record — keys exactly as it always did.
+func (t *WSTaskAssign) identityKey() string {
+	if t == nil {
+		return ""
+	}
+	if t.Key != "" {
+		return t.Key
+	}
+	return worksource.Ref{Repo: t.Repo, Number: t.Number}.Key()
+}
+
+// heldKeys is every work item this assignment holds: the assigned item and,
+// for a bundle claim, each bundled child.
+func (t *WSTaskAssign) heldKeys() []string {
+	key := t.identityKey()
+	if key == "" {
+		return nil
+	}
+	return append([]string{key}, t.BundleKeys...)
+}

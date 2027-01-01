@@ -1355,6 +1355,14 @@ type WSTaskAssign struct {
 	// omitted on every ordinary task.
 	FixRepo  string `json:"fix_repo,omitempty"`
 	FixForge string `json:"fix_forge,omitempty"`
+	// TokenRepoScope is the hub.contribute_token_repo_scope mode the task's
+	// credential was minted under (hivecommons/hive#29478): the heartbeat
+	// refresh and a post-reconnect resume re-mint under it, not the live
+	// config, so an operator flipping the key back to task cannot narrow an
+	// in-flight task's credential mid-flight. Set at assignment (selection
+	// and standby dispatch) and rebuilt from the lease on resume; empty on
+	// tasks assigned before the key existed reads as the live config.
+	TokenRepoScope string `json:"token_repo_scope,omitempty"`
 	// Labels are the assigned issue's labels as of dispatch. The wrong-base
 	// verdict resolver reads them to refuse re-routing a task onto a frozen
 	// release line it is not exempt for (hivecommons/hive#26399); the
@@ -1405,30 +1413,6 @@ type WSTaskMCP struct {
 	URL       string `json:"url"`
 	Token     string `json:"token"`
 	ExpiresAt string `json:"expires_at"`
-}
-
-// identityKey returns the canonical identity of the assigned item. It prefers
-// the explicit Key and falls back to the GitHub "repo#number" spelling, so a
-// task assigned before this field existed — or restored from a persisted
-// pre-upgrade record — keys exactly as it always did.
-func (t *WSTaskAssign) identityKey() string {
-	if t == nil {
-		return ""
-	}
-	if t.Key != "" {
-		return t.Key
-	}
-	return worksource.Ref{Repo: t.Repo, Number: t.Number}.Key()
-}
-
-// heldKeys is every work item this assignment holds: the assigned item and,
-// for a bundle claim, each bundled child.
-func (t *WSTaskAssign) heldKeys() []string {
-	key := t.identityKey()
-	if key == "" {
-		return nil
-	}
-	return append([]string{key}, t.BundleKeys...)
 }
 
 // assignDesc renders one assigned work item for the activity feed:
@@ -6269,10 +6253,14 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				// #28829: a resumed fix-repository task keeps its credential
 				// target, so the refresh cycle re-mints for the repository the
 				// fix belongs to.
-				FixRepo:  lease.fixRepo,
-				FixForge: lease.fixForge,
-				Host:     resumeHost,
-				ForgeURL: resumeForgeURL,
+				FixRepo: lease.fixRepo,
+				// #29478: a resumed task also keeps the repo-scope mode its
+				// credential was minted under, so the refresh cycle
+				// re-mints under it rather than the live config.
+				TokenRepoScope: lease.scopeMode,
+				FixForge:       lease.fixForge,
+				Host:           resumeHost,
+				ForgeURL:       resumeForgeURL,
 				// The relay credits a Forgejo PR to the task only when this user
 				// opened it; rebuild it per contributor, as task_assign does —
 				// resolved from the credential target repository (#28829).

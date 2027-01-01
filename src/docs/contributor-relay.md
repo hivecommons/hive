@@ -3828,7 +3828,10 @@ of [`contribute.token_repo_scope`](operator-reference/README.md#notable-fields),
 whose `task_and_fix_repo` mode adds the issue's own repository to a declared fix
 repository and whose `all_managed` mode covers every GitHub repository in the
 hive's contribution-eligible set, with every mint naming its scope mode and
-repository count in the audit log. It is delivered *after* the task's acceptance
+repository count in the audit log. The mode is chosen once, at assignment,
+and pinned on the assignment and the lease, so a heartbeat refresh or a
+post-reconnect resume re-mints the same scope even after the operator flips
+the key back to `task`. It is delivered *after* the task's acceptance
 decision, on the `token_refresh` wire shape rather than inside `task_assign`
 itself — under the default auto-accept this is immediate, and under the opt-in
 explicit-acceptance mode it waits for the human. The relay's handler writes it

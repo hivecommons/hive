@@ -1,9 +1,13 @@
 package dashboard
 
 import (
+	"fmt"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/worksource"
 )
 
 // taskCredentialTarget reports the repository and forge a task's credential
@@ -74,7 +78,8 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 }
 
 // scopedTokenRepoNames resolves the bare repository names a task credential is
-// minted for, under hub.contribute_token_repo_scope:
+// minted for, under the LIVE hub.contribute_token_repo_scope — the mode an
+// assignment is minted under and pinned with (see scopedTokenRepoNamesUnder):
 //
 //   - task (default, C4): [primary] alone.
 //   - task_and_fix_repo: primary plus every non-empty extra (the issue's
@@ -87,11 +92,26 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 // The result is never empty when primary names a repository, so a widened mode
 // can never degrade to the installation-wide token.
 func (h *ContributeWSHub) scopedTokenRepoNames(primary string, extras ...string) []string {
+	return h.scopedTokenRepoNamesUnder(h.tokenRepoScopeMode(), primary, extras...)
+}
+
+// scopedTokenRepoNamesUnder is scopedTokenRepoNames under one explicit mode.
+// mode is the ASSIGNMENT-TIME scope mode the credential was pinned to: ""
+// reads the live config (the assignment mint, where pin and config agree). The
+// heartbeat refresh and the resume path pass the mode recorded on the
+// assignment or lease, so an operator flipping
+// hub.contribute_token_repo_scope back to task cannot narrow an in-flight
+// task's credential at its next refresh (#29478) — the scope a task is minted
+// under is decided once, at assignment, and held for the task's life.
+func (h *ContributeWSHub) scopedTokenRepoNamesUnder(mode, primary string, extras ...string) []string {
 	name := repoNameOnly(primary)
 	if name == "" {
 		return nil
 	}
-	switch h.tokenRepoScopeMode() {
+	if mode == "" {
+		mode = h.tokenRepoScopeMode()
+	}
+	switch mode {
 	case config.TokenRepoScopeAllManaged:
 		names := h.managedTokenRepoNames()
 		if len(names) == 0 {
@@ -118,8 +138,10 @@ func (h *ContributeWSHub) scopedTokenRepoNames(primary string, extras ...string)
 
 // taskTokenRepoNames is scopedTokenRepoNames for a task's assignment: the
 // credential target plus, under task_and_fix_repo, the issue's own repository
-// when the credential targets a declared fix repository. It is what the audit
-// row counts, and what every mint path for an assigned task resolves through.
+// when the credential targets a declared fix repository, resolved under the
+// mode the assignment PINNED (TokenRepoScope; the live config when the
+// assignment carries none). It is what the audit row counts, and what every
+// mint path for an assigned task resolves through.
 func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign) []string {
 	if t == nil {
 		return nil
@@ -132,5 +154,106 @@ func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign) []string {
 	if t.FixRepo != "" {
 		extra = t.Repo
 	}
-	return h.scopedTokenRepoNames(repo, extra)
+	return h.scopedTokenRepoNamesUnder(t.TokenRepoScope, repo, extra)
+}
+
+// standbyItemCredentialTarget resolves the fix-repository target a standby
+// dispatch must scope its credential to: "" when the item's issue declares no
+// fix repository (the item's own repository is the target, as before). The
+// queue row does not carry the issue body, so the issue is read from the same
+// status snapshot the queue was built from, and the declaration is resolved by
+// the same resolveTaskFixRepo the selection path uses — including its refusal
+// of a target this hive cannot honour (unmanaged repository, wrong forge) and
+// the mint-failure cooldown check. Without this, a standby-dispatched
+// fix-repository task was minted for the issue's repository while every other
+// mint path scoped to the declared target — the standby worker could prepare
+// the work but never push it (#28829, the standby gap on #29478).
+func (h *ContributeWSHub) standbyItemCredentialTarget(item ReadyQueueItem) (fixRepo, fixForge string, err error) {
+	if h == nil || h.server == nil {
+		return "", "", nil
+	}
+	h.server.statusMu.RLock()
+	status := h.server.status
+	h.server.statusMu.RUnlock()
+	if status == nil {
+		return "", "", fmt.Errorf("standby item %s: no status snapshot to read the issue's fix-repository declaration from", item.identityKey())
+	}
+	key := item.identityKey()
+	body := ""
+	found := false
+	for _, repo := range status.Repos {
+		if repo.Full != item.Repo {
+			continue
+		}
+		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
+			if found || ref.Key() != key {
+				return
+			}
+			found = true
+			body, _ = issue["body"].(string)
+		})
+		if found {
+			break
+		}
+	}
+	if !found {
+		return "", "", fmt.Errorf("standby item %s: not in the status snapshot, cannot resolve its fix-repository declaration", key)
+	}
+	fixRepo, err = resolveTaskFixRepo(h.fixRepoConfig(), body, item.Repo)
+	if err != nil {
+		return "", "", err
+	}
+	if fixRepo != "" {
+		if h.repoUnmintable(fixRepo, time.Now()) {
+			return "", "", fmt.Errorf("no task credential can currently be minted for repository %q", fixRepo)
+		}
+		fixForge = h.fixRepoConfig().ForgeKindForRepo(fixRepo)
+	}
+	return fixRepo, fixForge, nil
+}
+
+// setLeaseFixTarget records on the lease that the task's credential targets
+// a managed repository other than the issue's, so a task resumed after a
+// reconnect or a hub restart is still minted for the repository the fix
+// belongs to (the resume path re-mints from the lease, and without this it
+// would hand the resumed session a credential for the issue's repository —
+// the original #28829 failure, recurring on every flap). A failed save is
+// only logged: the lease in memory keeps the target, like setLeaseFinishPR.
+func (h *ContributeWSHub) setLeaseFixTarget(identity, taskID, fixRepo, fixForge string) {
+	if h == nil || identity == "" || taskID == "" || strings.TrimSpace(fixRepo) == "" {
+		return
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	l := h.leases[leaseKey(identity, taskID)]
+	if l == nil {
+		return
+	}
+	l.fixRepo = strings.TrimSpace(fixRepo)
+	l.fixForge = strings.TrimSpace(fixForge)
+	if err := h.saveLeasesLocked(); err != nil {
+		h.logger.Warn("[contribute-ws] lease fix-repository target not persisted", "task", taskID, "error", err)
+	}
+}
+
+// setLeaseTokenScopeMode records on the lease the repo-scope mode the task's
+// credential was minted under (hivecommons/hive#29478), so a task resumed
+// after a reconnect or a hub restart re-mints under the assignment-time mode
+// rather than the live config — an operator flipping
+// hub.contribute_token_repo_scope back to task cannot narrow an in-flight
+// task's credential. A failed save is only logged, like setLeaseFixTarget.
+func (h *ContributeWSHub) setLeaseTokenScopeMode(identity, taskID, mode string) {
+	if h == nil || identity == "" || taskID == "" || strings.TrimSpace(mode) == "" {
+		return
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	l := h.leases[leaseKey(identity, taskID)]
+	if l == nil {
+		return
+	}
+	l.scopeMode = strings.TrimSpace(mode)
+	if err := h.saveLeasesLocked(); err != nil {
+		h.logger.Warn("[contribute-ws] lease token-scope mode not persisted", "task", taskID, "error", err)
+	}
 }

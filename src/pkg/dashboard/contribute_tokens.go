@@ -66,7 +66,7 @@ func (h *ContributeWSHub) maybeRefreshToken(c *ContributorConnection) {
 		return
 	}
 
-	tok, err := h.mintTaskToken(fence.forge, tier, fence.repo, c.profile.GitHubUsername, fence.extraRepo)
+	tok, err := h.mintTaskTokenUnder(fence.scopeMode, fence.forge, tier, fence.repo, c.profile.GitHubUsername, fence.extraRepo)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] token refresh: mint failed, will retry next heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -116,7 +116,11 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 	if lease.fixRepo != "" && !strings.EqualFold(strings.TrimSpace(lease.fixRepo), strings.TrimSpace(lease.repo)) {
 		extra = lease.repo
 	}
-	tok, err := h.mintTaskToken(forge, tier, repo, c.profile.GitHubUsername, extra)
+	// The lease also carries the scope mode the assignment minted under
+	// (#29478): a resumed task keeps it, so an operator flipping
+	// hub.contribute_token_repo_scope back to task cannot narrow a resumed
+	// session's credential either.
+	tok, err := h.mintTaskTokenUnder(lease.scopeMode, forge, tier, repo, c.profile.GitHubUsername, extra)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] resume token refresh: mint failed, refresh will re-arm on next resume/heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -162,6 +166,13 @@ type taskCredentialFence struct {
 	// assignment mint did, or a mid-task refresh would quietly narrow the
 	// credential back to one repository (the #29459 shape).
 	extraRepo string
+	// scopeMode is the repo-scope mode the assignment minted under
+	// (WSTaskAssign.TokenRepoScope, #29478). The refresh re-mints under it,
+	// not the live config, so flipping hub.contribute_token_repo_scope back
+	// to task cannot narrow an in-flight task's credential mid-flight; the
+	// scope is decided once, at assignment. Empty falls back to the live
+	// config (assignments minted before the field existed).
+	scopeMode string
 	pending   bool
 }
 
@@ -185,7 +196,7 @@ func tokenRefreshSnapshot(c *ContributorConnection, now time.Time) (tier string,
 	if t.FixRepo != "" {
 		extra = t.Repo
 	}
-	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: repo, forge: forge, extraRepo: extra}, true
+	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: repo, forge: forge, extraRepo: extra, scopeMode: t.TokenRepoScope}, true
 }
 
 // sendTokenRefreshFailed tells the relay that a mid-task re-mint FAILED, so the
@@ -319,7 +330,14 @@ func (h *ContributeWSHub) auditTokenMinted(c *ContributorConnection, task *WSTas
 			kv = append(kv, "installation", id)
 		}
 	}
-	if mode := h.tokenRepoScopeMode(); mode != "" {
+	// The row names the mode the task's credential was PINNED to — the
+	// assignment-time mode, not the live config, so an audit of a refresh
+	// after a config flip still records the scope actually minted.
+	mode := task.TokenRepoScope
+	if mode == "" {
+		mode = h.tokenRepoScopeMode()
+	}
+	if mode != "" {
 		kv = append(kv, "token_repo_scope", mode)
 		if names := h.taskTokenRepoNames(task); len(names) > 0 {
 			kv = append(kv, "token_repo_count", len(names))
@@ -429,6 +447,15 @@ func (h *ContributeWSHub) acceptTaskCredential(c *ContributorConnection, taskID 
 // adds (the issue's repository for a fix-repository task); under the task and
 // all_managed modes it is ignored.
 func (h *ContributeWSHub) mintScopedToken(tier, repo string, extraRepos ...string) (string, error) {
+	return h.mintScopedTokenUnder("", tier, repo, extraRepos...)
+}
+
+// mintScopedTokenUnder is mintScopedToken under one explicit repo-scope mode:
+// "" reads the live config (the assignment mint, where the mode is pinned
+// from), while the heartbeat refresh and resume paths pass the mode recorded
+// on the assignment or lease so a live config change cannot narrow an
+// in-flight task's credential (#29478).
+func (h *ContributeWSHub) mintScopedTokenUnder(mode, tier, repo string, extraRepos ...string) (string, error) {
 	if h.server != nil && h.server.deps != nil && h.server.deps.GHAppAuth != nil {
 		ctx := h.server.deps.Ctx
 		if ctx == nil {
@@ -440,7 +467,7 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string, extraRepos ...strin
 		// empty repo (synthetic/pr-review tasks with no single repo) falls back to the
 		// tier-scoped installation token — still permission-scoped, unchanged behavior.
 		if name := repoNameOnly(repo); name != "" {
-			return h.server.deps.GHAppAuth.ScopedTokenForRepos(ctx, ghpkg.TokenTier(tier), h.scopedTokenRepoNames(name, extraRepos...))
+			return h.server.deps.GHAppAuth.ScopedTokenForRepos(ctx, ghpkg.TokenTier(tier), h.scopedTokenRepoNamesUnder(mode, name, extraRepos...))
 		}
 		return h.server.deps.GHAppAuth.ScopedToken(ctx, ghpkg.TokenTier(tier))
 	}
@@ -454,6 +481,15 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string, extraRepos ...strin
 // extraRepos is the GitHub widening carry-through (see mintScopedToken); the
 // Forgejo path is per-repository by construction and ignores it.
 func (h *ContributeWSHub) mintTaskToken(forge, tier, repo, contributor string, extraRepos ...string) (string, error) {
+	return h.mintTaskTokenUnder("", forge, tier, repo, contributor, extraRepos...)
+}
+
+// mintTaskTokenUnder is mintTaskToken under one explicit repo-scope mode, the
+// same pin mintScopedTokenUnder carries: the assignment paths pass the mode
+// they are about to pin on the assignment (so pin and mint cannot disagree),
+// and the refresh and resume paths pass the mode recorded on the assignment
+// or lease (#29478).
+func (h *ContributeWSHub) mintTaskTokenUnder(mode, forge, tier, repo, contributor string, extraRepos ...string) (string, error) {
 	if forge == "" {
 		forge = config.ForgeGitHub
 	}
@@ -470,7 +506,7 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo, contributor string, e
 	}
 	switch forge {
 	case "github":
-		return h.mintScopedToken(tier, repo, extraRepos...)
+		return h.mintScopedTokenUnder(mode, tier, repo, extraRepos...)
 	case "forgejo":
 		switch tier {
 		case "contributor", "trusted", "merger":

@@ -127,6 +127,17 @@ func (h *ContributeWSHub) dispatchStandbyItem(cfg *config.Config, lane string, i
 	if err := h.requireStandbyRepoVisibility(cfg, item.Repo); err != nil {
 		return nil, err
 	}
+	// #29478 (the standby gap in #28829): resolve the item's fix-repository
+	// declaration BEFORE any candidate is claimed, exactly as the selection
+	// path resolves it before an item can become a candidate. A declaration
+	// this hive cannot honour refuses the dispatch — the standby worker
+	// could prepare the work but never push it — and a resolvable target
+	// scopes the credential (and the prompt) to the repository the fix
+	// belongs to, like every other mint path.
+	fixRepo, fixForge, err := h.standbyItemCredentialTarget(item)
+	if err != nil {
+		return nil, err
+	}
 	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
 	standbyItem := standbypkg.Item{Repo: item.Repo, Labels: item.Labels}
 	itemMatch := itemTiers.Match(standbyItem, standbyProposeItemTier(standbyItem))
@@ -134,7 +145,7 @@ func (h *ContributeWSHub) dispatchStandbyItem(cfg *config.Config, lane string, i
 	if err != nil {
 		return nil, err
 	}
-	return h.assignStandbyTask(cand.conn, item, lane, cand.tier, cand.state)
+	return h.assignStandbyTask(cand.conn, item, lane, cand.tier, cand.state, fixRepo, fixForge)
 }
 
 func (h *ContributeWSHub) standbyLaneCurrentlyPaused(lane string) bool {
@@ -329,7 +340,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 	return standbyDispatchCandidate{}, fmt.Errorf("no qualified standby contributor for lane %q", lane)
 }
 
-func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item ReadyQueueItem, lane string, tier standbypkg.Tier, state StandbyConnectionState) (*WSMessage, error) {
+func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item ReadyQueueItem, lane string, tier standbypkg.Tier, state StandbyConnectionState, fixRepo, fixForge string) (*WSMessage, error) {
 	if c == nil || c.profile == nil {
 		return nil, fmt.Errorf("standby contributor unavailable")
 	}
@@ -359,21 +370,34 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	taskID := fmt.Sprintf("ct-%s-%s-%d", item.Repo, taskIDSegment(ref), time.Now().Unix())
 	gen := h.nextTaskGen()
 	assignedAt := time.Now()
+	// #29478: the scope mode this assignment's credential is minted under,
+	// read once so the assignment's pin, the lease's record and the mint
+	// below cannot disagree — the same one-read contract selectTaskPass
+	// keeps. A refresh or resume of this task re-mints under the pinned
+	// mode, never the live config.
+	scopeMode := h.tokenRepoScopeMode()
 	assignment := &WSTaskAssign{
-		TaskID:      taskID,
-		Kind:        "issue",
-		Role:        lane,
-		Repo:        item.Repo,
-		Number:      item.Number,
-		Title:       item.Title,
-		Labels:      item.Labels,
-		Key:         item.identityKey(),
-		SourceType:  item.SourceType,
-		ExternalID:  item.ExternalID,
-		URL:         item.URL,
-		Complexity:  taskComplexityFromLabels(item.Labels),
-		StandbyLane: lane,
-		StandbyTier: tier.String(),
+		TaskID: taskID,
+		Kind:   "issue",
+		Role:   lane,
+		Repo:   item.Repo,
+		// #28829 (the standby gap, #29478): the assignment carries the
+		// fix-repository target so the heartbeat refresh fence and the
+		// resume path re-mint for the repository the fix belongs to,
+		// exactly as a selection-path assignment does.
+		FixRepo:        fixRepo,
+		FixForge:       fixForge,
+		TokenRepoScope: scopeMode,
+		Number:         item.Number,
+		Title:          item.Title,
+		Labels:         item.Labels,
+		Key:            item.identityKey(),
+		SourceType:     item.SourceType,
+		ExternalID:     item.ExternalID,
+		URL:            item.URL,
+		Complexity:     taskComplexityFromLabels(item.Labels),
+		StandbyLane:    lane,
+		StandbyTier:    tier.String(),
 	}
 	c.currentTask = assignment
 	c.currentTaskGen = gen
@@ -391,24 +415,50 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	c.mu.Unlock()
 
 	h.recordLeaseForKey(identityOf(c), taskID, item.Repo, item.Number, item.identityKey(), c.profile.TrustTier, gen, assignedAt)
+	// #28829 / #29478: the lease carries the fix-repository target and the
+	// scope mode, so a standby task resumed after a reconnect or restart
+	// re-mints for the same repositories at the same scope a selection-path
+	// assignment would.
+	h.setLeaseFixTarget(identityOf(c), taskID, fixRepo, fixForge)
+	h.setLeaseTokenScopeMode(identityOf(c), taskID, scopeMode)
 	h.recordAssignment(tierMeterKey(c), assignedAt)
 	h.selectMu.Unlock()
 
-	ghToken, err := h.mintScopedToken(c.profile.TrustTier, item.Repo)
+	// #28829 (the standby gap, #29478): the credential is scoped to the
+	// repository the fix belongs to when the item declares one — the one the
+	// standby worker must be able to push to — with the issue's own
+	// repository riding along as the extra under task_and_fix_repo, exactly
+	// as the selection path's mint resolves it. The standby mint stays on
+	// the GitHub App path it always used; resolveTaskFixRepo refuses a
+	// cross-forge declaration, so the target is on the issue's forge.
+	credentialRepo := item.Repo
+	credentialExtra := ""
+	if fixRepo != "" {
+		credentialRepo = fixRepo
+		credentialExtra = item.Repo
+	}
+	ghToken, err := h.mintScopedTokenUnder(scopeMode, c.profile.TrustTier, credentialRepo, credentialExtra)
 	if err != nil {
 		h.rollbackAssignment(c, taskID)
 		return nil, fmt.Errorf("standby token mint failed: %w", err)
 	}
-	canPush := h.contributorCanPush(item.Repo, c.profile.GitHubUsername)
+	// #28829: push access and the archived-fork check are resolved against
+	// the repository the work happens in — the fix repository when the item
+	// declares one.
+	canPush := h.contributorCanPush(credentialRepo, c.profile.GitHubUsername)
 	// hivecommons/hive#28935: a contributor who pushes to a fork must not be
 	// dispatched against an archived one; every push would be refused.
 	if !canPush {
-		if fork, archived := h.contributorForkArchived(context.Background(), item.Repo, c.profile.GitHubUsername); archived {
+		if fork, archived := h.contributorForkArchived(context.Background(), credentialRepo, c.profile.GitHubUsername); archived {
 			h.rollbackAssignment(c, taskID)
-			return nil, fmt.Errorf("standby dispatch refused: fork %s of %s is archived; %s", fork, item.Repo, forkArchivedFix(false))
+			return nil, fmt.Errorf("standby dispatch refused: fork %s of %s is archived; %s", fork, credentialRepo, forkArchivedFix(false))
 		}
 	}
-	hints := h.taskPromptRepoHints(item.Repo)
+	hints := h.taskPromptRepoHints(credentialRepo)
+	// #28829: a fix-repository task's prompt names the repository the work
+	// happens in (checkout, base, PR), while the issue reference keeps
+	// naming the issue's own.
+	hints.FixRepo = fixRepo
 	hints.UnparkDecision = item.UnparkDecision
 	hints.RemainderAsk = item.RemainderAsk
 	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, item.Labels, canPush, h.writingGuideSection(), hints)
@@ -443,6 +493,8 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		Number:         item.Number,
 		Title:          item.Title,
 		URL:            item.URL,
+		FixRepo:        fixRepo,
+		FixForge:       fixForge,
 		TaskKey:        item.identityKey(),
 		SourceType:     item.SourceType,
 		ExternalID:     item.ExternalID,
