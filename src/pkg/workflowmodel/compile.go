@@ -62,6 +62,9 @@ const (
 	// CodeBadReviewPerspective refuses an invalid or duplicate review
 	// perspective in spec.review.perspectives (#28661).
 	CodeBadReviewPerspective = "bad-review-perspective"
+	// CodeBadTime is a spec.time declaration or time predicate the engine
+	// cannot read.
+	CodeBadTime = "bad-time"
 )
 
 // CurrentEngineContract changes when a shipped workflow needs a new
@@ -131,6 +134,8 @@ type Profile struct {
 	// replyEffects maps state id → NormalizeReply(verb) → the transition
 	// the verb releases (replies.go). Derived; never serialised.
 	replyEffects map[string]map[string]ReplyEffect
+	// Time is the compiled spec.time; nil when the workflow declares none.
+	Time *Timing `json:"-"`
 	// stopped is Stopped; set by StoppedProfile only.
 	stopped string
 }
@@ -242,6 +247,7 @@ func (c *compiler) run() {
 	c.exits()
 	c.roles()
 	c.events()
+	c.timing()
 	c.derivation()
 	c.dispatch()
 	c.review()
@@ -513,6 +519,9 @@ func (c *compiler) events() {
 	byFact := map[string]string{}
 	for _, e := range m.Spec.Events {
 		ids[e.ID] = true
+		if IsTimeFact(e.Fact.Fact) {
+			c.errorf(CodeBadTime, e.ID, "event %q tests %s; time facts are read by derivation rules only", e.ID, e.Fact.Fact)
+		}
 		c.predicate(e.ID, e.Fact)
 		k := e.Fact.Fact + "|" + string(e.Fact.Op) + "|" + e.Fact.Value
 		if prev, dup := byFact[k]; dup {
@@ -543,19 +552,47 @@ func (c *compiler) predicate(subject string, p Predicate) {
 		return
 	}
 	valid := map[FactType][]Op{
-		FactBool:   {OpTrue, OpFalse},
-		FactScalar: {OpIs, OpNot},
-		FactSet:    {OpHas, OpLacks},
+		FactBool:     {OpTrue, OpFalse},
+		FactScalar:   {OpIs, OpNot},
+		FactSet:      {OpHas, OpLacks},
+		FactDuration: {OpAtLeast, OpUnder},
+		FactWindow:   {OpIn, OpOutside},
 	}[ft]
 	for _, op := range valid {
 		if op == p.Op {
 			if ft != FactBool && p.Value == "" {
 				c.errorf(CodeBadOp, subject, "fact %q %s needs a value", p.Fact, p.Op)
+				return
 			}
+			c.timePredicate(subject, ft, p)
 			return
 		}
 	}
 	c.errorf(CodeBadOp, subject, "fact %q is %s; operator %q does not apply", p.Fact, ft, p.Op)
+}
+
+// timing compiles spec.time.
+func (c *compiler) timing() {
+	t, errs := CompileTiming(c.m.Spec.Time)
+	for _, e := range errs {
+		c.errorf(CodeBadTime, "spec.time", "%s", e)
+	}
+	c.p.Time = t
+}
+
+// timePredicate checks a time predicate's value: a positive age, or a
+// window spec.time declares.
+func (c *compiler) timePredicate(subject string, ft FactType, p Predicate) {
+	switch ft {
+	case FactDuration:
+		if _, err := ParseAge(p.Value); err != nil {
+			c.errorf(CodeBadTime, subject, "fact %q %s %q: %v", p.Fact, p.Op, p.Value, err)
+		}
+	case FactWindow:
+		if c.m.Spec.Time == nil || !windowDeclared(c.m.Spec.Time, p.Value) {
+			c.errorf(CodeBadTime, subject, "fact %q %s names window %q, which spec.time.windows does not declare", p.Fact, p.Op, p.Value)
+		}
+	}
 }
 
 // derivation checks the mode and compiles the rules.

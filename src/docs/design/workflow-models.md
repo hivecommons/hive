@@ -100,6 +100,54 @@ A workflow can declare its own stage in the reserved range 200–299. Set the st
 the rule's target. A merged change request can match a rule on the `merged` fact while
 retaining its completed action.
 
+### Time as a condition (hivecommons/hive#28728)
+
+A workflow declares time under `spec.time`. A workflow that declares nothing keeps its hash, so
+hive-default's golden file and transcript do not change.
+
+```json
+"time": {
+  "zone": "America/New_York",
+  "windows": [
+    {"id": "release-day", "days": ["tue"], "from": "09:00", "to": "17:00"},
+    {"id": "year-end", "start": "2026-12-20", "end": "2027-01-05"}
+  ],
+  "freeze": ["year-end"],
+  "restartOnPush": true
+}
+```
+
+- **Time in a state** is the rule fact `state.age`, tested with `atLeast` or `under` and a Go
+  duration (`48h`) or whole days (`2d`). It counts from the time the hive's own stage record says
+  the item entered the stage it is recorded at. The record outlives a restart of the hive and a
+  label taken off and put back. With `restartOnPush`, a new commit starts the count again. An
+  unknown time is "not yet": a lost record or a missing time makes `atLeast` false and `under`
+  true, so an item waits instead of skipping its soak.
+- **A schedule** is the rule fact `time.window`, tested with `in` or `outside` and a window id.
+  A weekly window names days and an optional `from`/`to` clock range (from inclusive, to
+  exclusive). An absolute window names `start` and `end`, either RFC 3339 times or dates and
+  times read in the zone. Clock times are read in `zone`, which is required as soon as a window is
+  declared, so a change of clocks moves the window with local time. Durations are real elapsed
+  time.
+- **A freeze** names windows in which the hive moves no item on its own. The item keeps the stage
+  it carries and the verdict waits (`wait`, for `freeze`). A person's act still shows: closing or
+  merging, a hold, triage and a hand-off to a person pass through, and an item with no stage yet
+  may take its first one. A freeze window holds back what the hive does. It does not stop a person
+  from merging on the forge, and it is not a scheduled Actions run.
+
+Only derivation rules may test time facts. An event on one is refused with `bad-time`, and so is a
+window the rule names but `spec.time` does not declare, as well as an unreadable zone, day, clock
+time or duration. Because time conditions only select a rule's state, a wait that ends allows
+nothing the ACMM level does not. Where a person has to act, time only makes the item ready for
+them.
+
+`state.age` counts from entering the *recorded* stage. A rule that moves an item on after a soak
+must therefore also check that the item is still at the soaking stage (`labels has
+stage/201-soaking`), and the stage it moves to needs a rule that keeps it there. Otherwise the
+new stage's age starts at zero and the item falls back. The conformance suite runs this pattern
+for every shipped workflow: a 48 hour soak that ends on a Tuesday release window, a freeze, a
+change of clocks and a restart of the hive between passes.
+
 `Compile` refuses (error diagnostics, no profile): `state-no-exit`, `gate-no-owner`,
 `agent-no-human-gate` (every path from an agent-granted state to a terminal outcome must cross a
 transition gated by a role with `human: true`; closure edges — the item closed unmerged — are

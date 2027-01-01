@@ -13,6 +13,44 @@ import (
 // Evaluate computes the whole Verdict for an item from the workflow bundle,
 // forge-neutral facts, and the ACMM/opener Cap. It performs no I/O.
 func Evaluate(bundle *workflowmodel.Profile, facts EvalFacts, cap Cap) Verdict {
+	return freezeVerdict(bundle, facts, evaluate(bundle, facts, cap))
+}
+
+// freezeVerdict keeps the item at the stage it carries while a freeze
+// window is open, as the deriver does (modelDeriver.freeze): the hive
+// waits, and a person's act still shows. The end of the window allows
+// nothing the level does not: the verdict it gives back is the one the
+// cap already produced.
+func freezeVerdict(bundle *workflowmodel.Profile, facts EvalFacts, verdict Verdict) Verdict {
+	if verdict.Stage.Abstain || !facts.Open || facts.Merged || verdict.Hold != nil || verdict.Ask != nil ||
+		!canOverrideStage(verdict.Stage.Stage) {
+		return verdict
+	}
+	window := bundle.Frozen(facts.Clock.Now)
+	if window == "" {
+		return verdict
+	}
+	current := stagelabels.Current(facts.Labels)
+	if current == stagelabels.None || current.Number() == verdict.Stage.Stage.Number() {
+		return verdict
+	}
+	why := frozenReason(bundle, window, current)
+	info := resolveBundleStage(bundle, current, false)
+	if info.Abstain {
+		info = StageInfo{Stage: current}
+	}
+	verdict.Stage = info
+	verdict.Ready = false
+	verdict.Next = EvalAction{Kind: ActionWait, WaitFor: "freeze", Reason: why}
+	verdict.Row.Stage = current.String()
+	if info.Label != "" {
+		verdict.Row.Stage = strings.TrimPrefix(info.Label, stagelabels.Prefix)
+	}
+	verdict.Row.Why = why
+	return verdict
+}
+
+func evaluate(bundle *workflowmodel.Profile, facts EvalFacts, cap Cap) Verdict {
 	if bundle == nil {
 		return abstainVerdict("no workflow bundle")
 	}
@@ -36,7 +74,7 @@ func Evaluate(bundle *workflowmodel.Profile, facts EvalFacts, cap Cap) Verdict {
 		return verdict
 	}
 	rule, reason := matchRule(bundle, facts.Kind, func(p workflowmodel.Predicate) bool {
-		return holdsEvalFact(facts, cap.Opener, p)
+		return holdsEvalFactIn(bundle, facts, cap.Opener, p)
 	})
 	if rule == nil {
 		return verdict
