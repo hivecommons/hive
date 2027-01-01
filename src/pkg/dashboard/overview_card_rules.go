@@ -63,6 +63,8 @@ func cardLaneReasonBand(reason, code string) (OverviewCardBand, bool) {
 		return cardBand(cardBandNotWork, code, "A standing meta-tracker; its child issues carry the work."), true
 	case withheldReasonPartiallyAddressed:
 		return cardBand(cardBandDecide, code, "It is partly done; a person says what is left, or closes it."), true
+	case withheldReasonClosePermission:
+		return cardBand(cardBandQueued, code, "It is waiting for a worker with verified permission to close issues in this repository."), true
 	case filterRoleMismatch:
 		return cardBand(cardBandNotWork, code, "It is not in this role's lane; another role or stage owns it."), true
 	case withheldReasonSettledAfterPush:

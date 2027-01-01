@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -114,10 +115,28 @@ func issueRequiresCloseCapability(labels []string, direction string) bool {
 		}
 		return false
 	}
+
 	for _, label := range labels {
 		if hasLabelFold(verifiedDoneLabels, label) {
 			return true
 		}
 	}
 	return false
+}
+
+// closeCapabilitySkipLabels keeps verified-done work eligible for the
+// close-permission gate instead of treating its label as a skip.
+func closeCapabilitySkipLabels(hub config.HubConfig, subject contributeSkipSubject) []string {
+	labels := subject.labels
+	alreadyDone := hub.ContributeAlreadyDoneLabelOrDefault()
+	if !issueRequiresCloseCapability(labels, "") {
+		return labels
+	}
+	labels = make([]string, 0, len(subject.labels))
+	for _, label := range subject.labels {
+		if !strings.EqualFold(strings.TrimSpace(label), alreadyDone) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
 }
