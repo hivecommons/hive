@@ -221,6 +221,7 @@
           "AutoMerge": null,
           "MaintainerPolicy": "",
           "AskWait": "",
+          "AskIdle": "",
           "CloseSuperseded": "",
           "PersonAfter": "",
           "PersonGrace": "",

@@ -778,6 +778,15 @@ type StageAdoptionConfig struct {
 	// got (after_offline, after_unregistered or contributor_grace_*); "0" sets
 	// no deadline while the author's relay is connected (offline: after_offline, #29304).
 	AskWait string `yaml:"ask_wait,omitempty"`
+	// AskIdle bounds a question with no deadline (ask_wait "0") while the
+	// author's relay is connected (hivecommons/hive#29407): connected is not
+	// progress, and a relay can heartbeat for days without pushing. Counted
+	// from the question or the author's last comment or review on the PR,
+	// whichever is later; a push moves the head, which asks again and
+	// restarts it. Unset or invalid reads as contributor_grace_online (2h),
+	// the wait the author's own clock gives; "0" keeps waiting for as long
+	// as the relay is connected.
+	AskIdle string `yaml:"ask_idle,omitempty"`
 	// CloseSuperseded says when a supersede adoption closes a clanker- or
 	// hive-authored original once the hive's copy carries its commits
 	// (hivecommons/hive#15526 sat open as "Adopted → #15574 · superseded"
@@ -906,6 +915,22 @@ func (c StageAdoptionConfig) EffectiveAskWait() time.Duration {
 		return 0
 	case d == 0:
 		return AdoptionAskWaitForever
+	}
+	return d
+}
+
+// AdoptionAskIdleOff is EffectiveAskIdle's value for ask_idle "0".
+const AdoptionAskIdleOff time.Duration = -1
+
+// EffectiveAskIdle parses AskIdle: 0 means contributor_grace_online,
+// AdoptionAskIdleOff means no bound while the relay is connected.
+func (c StageAdoptionConfig) EffectiveAskIdle() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.AskIdle))
+	switch {
+	case err != nil || d < 0:
+		return 0
+	case d == 0:
+		return AdoptionAskIdleOff
 	}
 	return d
 }

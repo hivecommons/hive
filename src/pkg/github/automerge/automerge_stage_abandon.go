@@ -254,9 +254,25 @@ const abandonReadPages = 10
 // hive or bot comments cannot hide an author's reply; reviews are one page
 // plus the last page when there are more, so the newest are always seen.
 func (c *Engine) lastOutsideActivitySince(ctx context.Context, obs stageObservation, since time.Time) (time.Time, error) {
+	return c.lastActivitySince(ctx, obs, since, c.outsideActor)
+}
+
+// lastAuthorActivitySince is the same read limited to the PR's author: their
+// latest comment or review after since (a reply in a review thread is a
+// review too), zero when there is none (hivecommons/hive#29407).
+func (c *Engine) lastAuthorActivitySince(ctx context.Context, obs stageObservation, since time.Time) (time.Time, error) {
+	author := strings.TrimSpace(obs.Author)
+	return c.lastActivitySince(ctx, obs, since, func(u *gh.User) bool {
+		return author != "" && strings.EqualFold(strings.TrimSpace(u.GetLogin()), author)
+	})
+}
+
+// lastActivitySince is the latest issue comment or review submission on the
+// PR after since by someone who counts.
+func (c *Engine) lastActivitySince(ctx context.Context, obs stageObservation, since time.Time, counts func(*gh.User) bool) (time.Time, error) {
 	var latest time.Time
 	note := func(at time.Time, u *gh.User) {
-		if at.After(since) && at.After(latest) && c.outsideActor(u) {
+		if at.After(since) && at.After(latest) && counts(u) {
 			latest = at
 		}
 	}

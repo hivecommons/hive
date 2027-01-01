@@ -1375,7 +1375,16 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    push-held from the repository) cannot answer or push, so the question then
    gets the offline wait, `adoption.after_offline` counted from the question
    or the relay's last heartbeat, whichever is later; the row shows that
-   countdown and a reconnect removes it again (hivecommons/hive#29304). One comment per head
+   countdown and a reconnect removes it again (hivecommons/hive#29304).
+   Connected is not progress either: while the relay is connected (or no
+   presence is reported) the question is bounded by
+   `governor.labels.stage.adoption.ask_idle`, counted from the question or
+   the author's latest comment or review on the PR, whichever is later; unset
+   it reads as `contributor_grace_online` (2h), and `"0"` keeps waiting for as
+   long as the relay is connected. A push moves the head, which asks again
+   and restarts the bound; before it acts on the bound the sweep reads the
+   PR's comments and reviews once, and an author's later one moves the
+   countdown on instead (hivecommons/hive#29407). One comment per head
    (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
    time, if there is one, and how to answer; the clock starts only once that comment is posted.
    Releasing it to the fix queue or rerouting it answers the question for
@@ -1404,8 +1413,8 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    (a human's PR: "no clanker registered — waiting for a human reply", pill
    `waiting on @zoe (human · no clanker)`; another hive's PR: the
    unregistered clock). A held adoption (`never`, `adoption.enabled: false`,
-   or `ask` while the question has no deadline — `ask_wait: "0"` with a
-   connected relay) keeps `next: wait` with no `adopt_at`, so the indicator
+   or `ask` while the question has no deadline — `ask_wait: "0"` and
+   `ask_idle: "0"` with a connected relay) keeps `next: wait` with no `adopt_at`, so the indicator
    never promises an adoption the pill text denies; once an open `ask`
    question has a deadline, `next` becomes `adopt` with that `adopt_at`.
    An operator can end the wait early from the activity monitor

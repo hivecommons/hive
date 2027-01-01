@@ -39,7 +39,8 @@ func TestStageTrackerAskForeverOfflineRelayShowsTheTakeoverClock(t *testing.T) {
 	}
 }
 
-// A connected relay keeps today's behaviour: the question has no deadline.
+// With ask_idle "0" a connected relay keeps the pre-#29407 behaviour: the
+// question has no deadline.
 func TestStageTrackerAskForeverConnectedRelayWaits(t *testing.T) {
 	now := time.Date(2026, 12, 31, 19, 0, 0, 0, time.UTC)
 	online := func(login string) (automerge.ContributorPresence, bool) {
@@ -47,6 +48,7 @@ func TestStageTrackerAskForeverConnectedRelayWaits(t *testing.T) {
 	}
 	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAsk, online)
 	s.deps.Config.Governor.Labels.Stage.Adoption.AskWait = "0"
+	s.deps.Config.Governor.Labels.Stage.Adoption.AskIdle = "0"
 	key := stagelabels.Key("hivecommons/hive", 14524)
 	store.NoteAdoptionBlocked(key, "feed", stagelabels.AdoptBlockedAuthorMaintainer, now.Add(-48*time.Hour))
 	store.NoteAdoptionAsked(key, "feed", now.Add(-48*time.Hour))
@@ -75,5 +77,46 @@ func TestStageTrackerAskNeverPolicyHidesTakeoverClock(t *testing.T) {
 	}
 	if p := it.Presence; p == nil || p.Next != presenceNextWait || p.AdoptAt != nil {
 		t.Fatalf("presence = %+v", p)
+	}
+}
+
+// hivecommons/hive#29407: an online relay that never pushed sat 17h with no
+// countdown. The row now shows the ask_idle bound (unset: the online grace),
+// counted from the question or the author's later comment, the same clock the
+// sweep acts on.
+func TestStageTrackerAskForeverIdleConnectedRelayShowsTheTakeoverClock(t *testing.T) {
+	now := time.Date(2027, 1, 1, 17, 0, 0, 0, time.UTC)
+	online := func(login string) (automerge.ContributorPresence, bool) {
+		return automerge.ContributorPresence{Registered: true, Online: true, LastSeen: now}, login == "hanthor"
+	}
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAsk, online)
+	s.deps.Config.Governor.Labels.Stage.Adoption.AskWait = "0"
+	key := stagelabels.Key("hivecommons/hive", 14524)
+	asked := now.Add(-17 * time.Hour)
+	store.NoteAdoptionBlocked(key, "feed", stagelabels.AdoptBlockedAuthorMaintainer, asked)
+	store.NoteAdoptionAsked(key, "feed", asked)
+	want := asked.Add(config.DefaultContributorGraceOnline)
+
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	if a := it.Adoption; a == nil || a.AutoAdoptAt == nil || !a.AutoAdoptAt.Equal(want) || !a.AutoDue {
+		t.Fatalf("adoption = %+v, want takeover due since %s", a, want)
+	}
+	if p := it.Presence; p == nil || p.Next != presenceNextAdopt || p.AdoptAt == nil || !p.AdoptAt.Equal(want) {
+		t.Fatalf("presence = %+v, want adopt at %s", p, want)
+	}
+
+	// The author commented 30m ago: the bound counts from there.
+	store.NoteAdoptionAskAuthorActivity(key, "feed", now.Add(-30*time.Minute))
+	want = now.Add(-30*time.Minute + config.DefaultContributorGraceOnline)
+	it = trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	if a := it.Adoption; a == nil || a.AutoAdoptAt == nil || !a.AutoAdoptAt.Equal(want) || a.AutoDue {
+		t.Fatalf("adoption = %+v, want takeover at %s", a, want)
+	}
+
+	s.deps.Config.Governor.Labels.Stage.Adoption.AskIdle = "45m"
+	want = now.Add(-30*time.Minute + 45*time.Minute)
+	it = trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	if p := it.Presence; p == nil || p.AdoptAt == nil || !p.AdoptAt.Equal(want) {
+		t.Fatalf("presence = %+v, want adopt at %s with ask_idle 45m", p, want)
 	}
 }

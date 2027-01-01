@@ -33,7 +33,7 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 	}
 	asked := stagelabels.Record{AdoptAskedHead: obs.HeadSHA, AdoptAskedAt: now, NudgeOnline: rec.TakeoverClock().Online}
 	at, _ := AskTakeoverAt(asked, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
-	body := AdoptionAskComment(obs, at, policy.AdoptAskWait)
+	body := AdoptionAskComment(obs, at, policy.AdoptionClock())
 	existing, err := c.findOwnMarkerComment(ctx, obs.Owner, obs.Repo, obs.Number, func(b string) bool {
 		return strings.HasPrefix(b, adoptionAskMarkerFor(obs.HeadSHA))
 	})
@@ -61,23 +61,29 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 }
 
 // AdoptionAskComment is that comment. takeover is when the hive acts with no
-// answer, as it stands now. wait is AdoptionClock.AskWait: zero follows the
-// author's relay, negative waits without a deadline while the relay is
-// connected and falls back to the offline wait when it is offline or push-held.
-func AdoptionAskComment(obs stageObservation, takeover time.Time, wait time.Duration) string {
+// answer, as it stands now. clock.AskWait zero follows the author's relay;
+// negative waits without a deadline while the relay is connected, bounded by
+// clock.AskIdle with no push, comment or review (hivecommons/hive#29407), and
+// falls back to the offline wait when it is offline or push-held.
+func AdoptionAskComment(obs stageObservation, takeover time.Time, clock AdoptionClock) string {
 	deadline := fmt.Sprintf("**With no answer, the hive adopts it after %s.**", takeover.UTC().Format(markerHistoryTimeLayout))
 	keep := "push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again."
 	switch {
-	case wait < 0:
-		// No deadline while the relay is connected; an offline or push-held
-		// relay gets the offline wait (AskTakeoverAt, hivecommons/hive#29304).
-		deadline = "**The hive waits for your answer while your relay is connected and can push: `adoption.ask_wait` is `0`.** If your relay is offline or push-held from this repository, the hive adopts this head after the offline wait (`adoption.after_offline`)"
-		if !takeover.IsZero() {
-			deadline += fmt.Sprintf(", which as things stand is after %s", takeover.UTC().Format(markerHistoryTimeLayout))
-		}
-		deadline += "."
+	case clock.AskWait < 0:
+		// No deadline while the relay is connected and active; an offline or
+		// push-held relay gets the offline wait (AskTakeoverAt,
+		// hivecommons/hive#29304, #29407).
+		deadline = "**The hive waits for your answer while your relay is connected and can push: `adoption.ask_wait` is `0`.**"
 		keep = "do nothing while your relay is connected and can push, push a new head, or add the `hold` label."
-	case wait == 0:
+		if clock.AskIdle >= 0 {
+			deadline += fmt.Sprintf(" Connected is not enough on its own: with no push, comment or review from you for %s (`adoption.ask_idle`), the hive adopts this head.", askIdleWords(durationOr(clock.AskIdle, clock.graceOnline())))
+			keep = "push a new head, comment or review here (either restarts the idle wait), or add the `hold` label."
+		}
+		deadline += " If your relay is offline or push-held from this repository, the hive adopts this head after the offline wait (`adoption.after_offline`)."
+		if !takeover.IsZero() {
+			deadline += fmt.Sprintf(" As things stand, with no answer the hive adopts it after %s.", takeover.UTC().Format(markerHistoryTimeLayout))
+		}
+	case clock.AskWait == 0:
 		deadline += " That time can move if your relay connects or disconnects."
 	}
 	return fmt.Sprintf("%s-->\n@%s this pull request is waiting on its author, and the hive can adopt it and finish it. "+
@@ -87,4 +93,16 @@ func AdoptionAskComment(obs stageObservation, takeover time.Time, wait time.Dura
 		"- **Hand it over now:** choose **Adopt now** on its row in the activity monitor.\n"+
 		"- **Give it to a worker:** choose **Release to the fix queue** on the same row.",
 		adoptionAskMarkerFor(obs.HeadSHA), obs.Author, deadline, keep)
+}
+
+// askIdleWords renders the ask_idle bound: whole hours or days as
+// durationWords does, a shorter bound in minutes.
+func askIdleWords(d time.Duration) string {
+	if d >= time.Hour {
+		return durationWords(d)
+	}
+	if m := int(d / time.Minute); m > 1 {
+		return fmt.Sprintf("%d minutes", m)
+	}
+	return "1 minute"
 }

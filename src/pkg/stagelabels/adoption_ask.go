@@ -17,6 +17,7 @@ func (s *Store) NoteAdoptionAsked(key, head string, now time.Time) {
 			return false
 		}
 		r.AdoptAskedHead, r.AdoptAskedAt, r.AdoptAskAnswered = head, now, false
+		r.AdoptAskAuthorActiveAt = time.Time{}
 		return true
 	})
 }
@@ -34,6 +35,31 @@ func (s *Store) AnswerAdoptionAsk(key string) {
 	})
 }
 
+// NoteAdoptionAskAuthorActivity records that the author commented or reviewed
+// on the PR at at while the question on head stood, so the ask_idle bound
+// counts from there (hivecommons/hive#29407). An older time, or one for a
+// head the question is not on, changes nothing.
+func (s *Store) NoteAdoptionAskAuthorActivity(key, head string, at time.Time) {
+	s.updateAdoptionAsk(key, func(r *Record) bool {
+		if head == "" || r.AdoptAskedHead != head || !at.After(r.AdoptAskedAt) || !at.After(r.AdoptAskAuthorActiveAt) {
+			return false
+		}
+		r.AdoptAskAuthorActiveAt = at
+		return true
+	})
+}
+
+// AdoptionAskIdleSince is where the ask_idle bound on head counts from: the
+// question, or the author's later recorded comment or review. ok is false
+// when no unanswered question stands on head.
+func (r Record) AdoptionAskIdleSince(head string) (since time.Time, ok bool) {
+	since, ok = r.AdoptionAskOpen(head)
+	if ok && r.AdoptAskAuthorActiveAt.After(since) {
+		since = r.AdoptAskAuthorActiveAt
+	}
+	return since, ok
+}
+
 // DropAdoptionAsk forgets the question: the policy no longer asks it.
 func (s *Store) DropAdoptionAsk(key string) {
 	s.updateAdoptionAsk(key, func(r *Record) bool {
@@ -41,6 +67,7 @@ func (s *Store) DropAdoptionAsk(key string) {
 			return false
 		}
 		r.AdoptAskedHead, r.AdoptAskedAt, r.AdoptAskAnswered = "", time.Time{}, false
+		r.AdoptAskAuthorActiveAt = time.Time{}
 		return true
 	})
 }

@@ -193,7 +193,7 @@ takeover's below, `adopt` + `force: true`, when that offer is live — switched
 off or already spent, the ask's own `adopt` entry is the one that survives),
 and adopts it when the question goes unanswered for as long as the author was
 given (hivecommons/hive#27329; `adoption.ask_wait` sets a separate wait, and `"0"`
-waits for an answer while the author's relay is connected, and an offline or push-held relay still gets `adoption.after_offline` from the question or its last heartbeat, hivecommons/hive#29304; one comment per head on the PR names the time; a release to the fix queue or a reroute
+waits for an answer while the author's relay is connected, and an offline or push-held relay still gets `adoption.after_offline` from the question or its last heartbeat, hivecommons/hive#29304, while a connected relay that neither pushes nor comments gets `adoption.ask_idle`, default `contributor_grace_online`, `"0"` to wait while connected, hivecommons/hive#29407; one comment per head on the PR names the time; a release to the fix queue or a reroute
 stops that, and `hold` stops it only while the label is on);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.

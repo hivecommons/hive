@@ -849,6 +849,9 @@ governor:
       #                                 # of its last heartbeat and the first stage/072 nudge
       #   after_unregistered: 15m       # default 15m; no contributor profile, wait after the nudge with no new head
       #   ask_wait: 24h                 # maintainer_policy: ask deadline; default the author's own wait, "0" waits for an answer
+      #   ask_idle: 2h                  # with ask_wait "0": takeover after this long with no push, comment or review
+      #                                 # by the author while the relay is connected; default contributor_grace_online,
+      #                                 # "0" waits for as long as the relay is connected
       #   rebase_attempt_timeout: 15m   # default 15m; a fixer rebase attempt with no push by then (counted from the
       #                                 # fixer kick that carried it) counts as failed;
       #                                 # once attempts are spent an in-place adoption re-homes to a superseding PR

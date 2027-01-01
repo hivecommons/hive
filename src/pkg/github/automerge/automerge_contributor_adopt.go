@@ -1291,7 +1291,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedHumanClaim, now)
 		c.info("stage labels: adoption due but a person holds a claim on the issue; not adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "claim", claim, "requested", requested)
 		return 0, nil
-	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(obs, rec, policy, presence, hasPresence, now) {
+	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(ctx, store, key, obs, rec, policy, presence, hasPresence, now) {
 		if held && !deferred {
 			// Recorded so the activity monitor says why (hivecommons/hive#14524):
 			// under ask the row offers Adopt, under never it names the policy.
@@ -2511,15 +2511,34 @@ func (c *Engine) maintainerHoldsAdoption(ctx context.Context, obs stageObservati
 // question stood on this head for its whole wait with no answer: ask means
 // "tell me first", not "wait for me forever", so the hive adopts it as it
 // would any contributor's (hivecommons/hive#27329).
-func (c *Engine) askWentUnanswered(obs stageObservation, rec stagelabels.Record, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) bool {
+//
+// When the deadline is the ask_idle bound on a connected relay
+// (hivecommons/hive#29407), the author may have answered in words instead:
+// one read of the PR's comments and reviews since the bound started confirms
+// nobody did. An author's comment or review is recorded, which moves the
+// bound (and the tracker's countdown) on; an unreadable PR defers.
+func (c *Engine) askWentUnanswered(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, rec stagelabels.Record, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) bool {
 	if policy.maintainerPolicy() != config.AdoptionMaintainerPolicyAsk {
 		return false
 	}
-	at, ok := AskTakeoverAt(rec, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
+	at, idle, ok := askTakeover(rec, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
 	if !ok || now.Before(at) {
 		return false
 	}
-	c.info("stage labels: the owner did not answer whether to adopt a maintainer's PR; adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "asked_at", rec.AdoptAskedAt)
+	if idle {
+		since, _ := rec.AdoptionAskIdleSince(obs.HeadSHA)
+		active, err := c.lastAuthorActivitySince(ctx, obs, since)
+		if err != nil {
+			c.warn("stage labels: reading the author's activity before an idle takeover failed; deferred", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "error", err)
+			return false
+		}
+		if !active.IsZero() {
+			store.NoteAdoptionAskAuthorActivity(key, obs.HeadSHA, active)
+			c.info("stage labels: the author of a maintainer's PR was active since the question; idle bound restarted", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "activity_at", active)
+			return false
+		}
+	}
+	c.info("stage labels: the owner did not answer whether to adopt a maintainer's PR; adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "asked_at", rec.AdoptAskedAt, "idle", idle)
 	return true
 }
 

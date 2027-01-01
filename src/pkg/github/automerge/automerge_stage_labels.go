@@ -155,6 +155,9 @@ type StageLabelPolicy struct {
 	// AdoptAskWait is governor.labels.stage.adoption.ask_wait
 	// (config.StageAdoptionConfig.EffectiveAskWait).
 	AdoptAskWait time.Duration
+	// AdoptAskIdle is governor.labels.stage.adoption.ask_idle
+	// (config.StageAdoptionConfig.EffectiveAskIdle).
+	AdoptAskIdle time.Duration
 	// AdoptSupersedeCloseFirst closes the original as soon as the hive's
 	// superseding copy is open and reopens it if the copy fails
 	// (governor.labels.stage.adoption.supersede.close_first, default on;

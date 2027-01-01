@@ -388,6 +388,7 @@ func TestMaintainerPolicyAskWait(t *testing.T) {
 	}
 
 	policy.AdoptAskWait = config.AdoptionAskWaitForever
+	policy.AdoptAskIdle = config.AdoptionAskIdleOff
 	h, pass = askHarness(t, policy, &ContributorPresence{Registered: true, Online: true})
 	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], "waits for your answer") {
 		t.Fatalf("question promises a deadline: %v", asks)

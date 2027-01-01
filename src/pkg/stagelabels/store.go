@@ -803,6 +803,11 @@ type Record struct {
 	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
 	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
 	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
+	// AdoptAskAuthorActiveAt is the author's latest comment or review on the
+	// PR seen while the question on AdoptAskedHead stood: the ask_idle bound
+	// counts from it when it is later than the question
+	// (hivecommons/hive#29407). A new question clears it.
+	AdoptAskAuthorActiveAt time.Time `json:"adopt_ask_author_active_at,omitzero"`
 	// DraftTakeoverHead is the head of a contributor's draft the takeover
 	// clock ran out on (draft_takeover.go, hivecommons/hive#27329).
 	// DraftMovedAt is when that draft last moved, and DraftAuthorOnline
