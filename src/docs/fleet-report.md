@@ -344,6 +344,18 @@ still crossed the repeat threshold on its own (hivecommons/hive#26187). The
 WARN and its `repo` / `number` / `suppressed` fields stay in local logs;
 gate status-post and canary failures remain reportable.
 
+It also skips the exact WARN `agent busy with no deliverable kick visibility
+condition` (`refreshBusyVisibilityLocked`, `src/crux/agent/busy_visibility.go`):
+the visibility-only busy condition logs once per agent per episode to surface
+`busy-no-activity` or `busy-over-ceiling` to local logs and the dashboard before
+`busyNoActivityStall` restarts the pane (hivecommons/hive#12787, sibling of
+hivecommons/hive#15313). Because `slogfeed` keys `unclassified_error_repeated`
+on the message alone without the `agent` attribute, multiple agents entering
+the condition within 10 minutes crossed the repeat threshold
+(hivecommons/hive#29339). The WARN and its `agent` / `condition` fields stay in
+local logs; kicks that keep failing after a restart remain reportable under
+`kick_failed_repeatedly`.
+
 The re-engagement, review-feedback and analysis fact-check sweeps (`deliverReEngagement` in `src/cmd/hive/main_sweeps.go`, `reviewFeedbackSweep` in `src/cmd/hive/review_feedback_wire.go`, and `factCheckSweep` in `src/cmd/hive/factcheck_wire.go`) log their `kick undeliverable` lines at INFO rather than WARN when the cause is `shared session pool is busy` or `crux.ErrAgentBusy` (`agent turn in progress`): a busy agent mid-turn or a saturated shared CLI session pool refusing another session is expected backpressure. The kick is retried on a later sweep without spending retry/repair budget (and `reviewFeedbackSweep` defers further PRs for that same agent until the next pass), so a burst across PRs is not filed as `agent_pane_timeout` (hivecommons/hive#15350, hivecommons/hive#23575). Other undeliverable-kick causes stay at WARN and remain reportable.
 
 Deferred to follow-ups (defined, not yet wired): `upgrade_stalled`,
