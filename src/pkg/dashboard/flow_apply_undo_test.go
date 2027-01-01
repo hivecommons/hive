@@ -153,7 +153,14 @@ func doPostUnprivileged(s *Server, path string, body interface{}) *httptest.Resp
 
 func TestFlowApplyIsTheOwners(t *testing.T) {
 	s, _, advice := flowAdviceReady(t)
-	rec := doPostUnprivileged(s, "/api/flow-balance/apply", map[string]string{"id": advice.ID})
+	req := httptest.NewRequest(http.MethodGet, "/api/flow-balance", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("get without the owner role: status %d, want 403", rec.Code)
+	}
+	rec = doPostUnprivileged(s, "/api/flow-balance/apply", map[string]string{"id": advice.ID})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("apply without the owner role: status %d, want 403", rec.Code)
 	}

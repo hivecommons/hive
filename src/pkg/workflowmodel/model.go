@@ -120,6 +120,9 @@ type Spec struct {
 	Pipelines   []Pipeline   `json:"pipelines,omitempty"`
 	Coverage    Coverage     `json:"coverage"`
 	Intake      Intake       `json:"intake,omitzero"`
+	// Time declares time conditions, schedules and freeze windows
+	// (timing.go). Nil on a workflow that declares none.
+	Time *TimeSpec `json:"time,omitempty"`
 }
 
 // Intake declares how the model's request form is read beyond the state
@@ -325,7 +328,8 @@ func New(name string, scope Scope) *Model {
 // stage labels are the engine's own. A copy takes over exactly what it
 // declares beyond that.
 func (m *Model) RunsHiveLifecycle() bool {
-	return m.Spec.Derivation.Mode == DerivationBuiltin && m.Spec.Meta.Source == SourceBuiltIn
+	return m.Spec.Meta.Source == SourceBuiltIn &&
+		(m.Spec.Derivation.Mode == DerivationBuiltin || m.Spec.Derivation.Mode == DerivationOverrides)
 }
 
 // Hash is the content hash of the spec: the same spec always hashes the

@@ -321,14 +321,16 @@
     function renderWorkflowEnabledToggle(enabled, owner, busy) {
       const on = !!enabled;
       const locked = !owner || !!busy;
+      // Binding a repository turns its workflow on; this switch is the
+      // hive-wide emergency stop (hivecommons/hive#28680).
       const explain = on
-        ? 'On: a bound repository\'s stages are derived by its model\'s rules and the model\'s labels are provisioned in the repository.'
-        : 'Off: a binding only changes the Activity Monitor\'s columns; stages are still derived by the built-in engine.';
+        ? 'On: a bound repository\'s stages are derived by its model\'s rules and the model\'s labels are provisioned in the repository. Binding a repository turns its workflow on; turn this off only as an emergency stop for every bound workflow.'
+        : 'Off: the emergency stop is on. A binding only changes the Activity Monitor\'s columns; stages are still derived by the built-in engine for every bound repository. A hive that had bindings before this switch became an emergency stop starts here.';
       return '<div class="config-toggle wf-enabled-toggle" data-wf-enabled="' + (on ? 'on' : 'off') + '">' +
         '<div class="config-toggle-switch' + (on ? ' on' : '') + (locked ? ' disabled' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" ' +
         (locked ? 'aria-disabled="true" ' : 'data-action="wfToggleEnabled" data-arg-types="t" ') +
-        'title="' + (owner ? 'Turn model-based stage derivation ' + (on ? 'off' : 'on') : 'Owner role is required to change workflow.enabled') + '"></div>' +
-        '<span class="config-toggle-label">Derive stages from bound models <span class="text-muted">(' + yamlHint('workflow.enabled') + ')</span></span>' +
+        'title="' + (owner ? (on ? 'Stop every bound workflow (emergency stop)' : 'Lift the emergency stop: bound workflows run again') : 'Owner role is required to change workflow.enabled') + '"></div>' +
+        '<span class="config-toggle-label">Derive stages from bound models <span class="text-muted">(' + yamlHint('workflow.enabled') + '; off is the emergency stop)</span></span>' +
         '</div>' +
         '<p class="text-muted fs-sm wf-enabled-explain">' + explain + '</p>';
     }
@@ -883,7 +885,7 @@
         const bound = (_workflowState.bindings || []).length;
         const ok = await hiveConfirm({
           title: 'Derive stages from bound models?',
-          message: 'Stages for ' + (bound ? bound + ' bound repositor' + (bound === 1 ? 'y' : 'ies') : 'any repository you bind') + ' will be derived by the bound model\'s rules instead of the built-in engine, and each model\'s labels are created in the repository now. Unbound repositories are unaffected. You can turn this off again at any time.',
+          message: 'This lifts the emergency stop. Stages for ' + (bound ? bound + ' bound repositor' + (bound === 1 ? 'y' : 'ies') : 'any repository you bind') + ' will be derived by the bound model\'s rules instead of the built-in engine, and each model\'s labels are created in the repository now. Unbound repositories are unaffected. You can stop every bound workflow again at any time.',
           confirmLabel: 'Turn on',
         });
         if (!ok) return;

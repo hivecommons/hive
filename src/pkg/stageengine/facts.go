@@ -8,6 +8,7 @@ import (
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
 
 // Ref identifies one forge item. Key() equals stagelabels.Key(owner/repo, number)
@@ -67,6 +68,20 @@ type Facts struct {
 	Origin   string // the origin/<source> label, "" for a human filing
 	Issue    *IssueFacts
 	PR       *PRFacts
+	// Clock is what a workflow's time conditions read
+	// (hivecommons/hive#28728). Clock.Now falls back to ObservedAt; the
+	// reconciler fills EnteredAt and HeadAt from the hive's own stage
+	// record. A zero time is unknown, and unknown is "not yet".
+	Clock workflowmodel.Clock
+}
+
+// clock is f.Clock with Now defaulted to ObservedAt.
+func (f Facts) clock() workflowmodel.Clock {
+	c := f.Clock
+	if c.Now.IsZero() {
+		c.Now = f.ObservedAt
+	}
+	return c
 }
 
 // AuthorFacts is who wrote the item.

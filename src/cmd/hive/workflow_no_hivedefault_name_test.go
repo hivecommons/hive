@@ -84,7 +84,7 @@ func TestStageEngineWorkflowForUnboundPath(t *testing.T) {
 	st := wfstore.Open(t.TempDir())
 	cfg := &config.Config{
 		Project:  config.ProjectConfig{Org: "acme", Repos: []string{"widgets"}},
-		Workflow: config.WorkflowConfig{Enabled: true},
+		Workflow: config.WorkflowConfig{Enabled: new(true)},
 	}
 	if p := stageEngineWorkflowFor(cfg, st, discardLogger())("acme", "widgets"); p != nil {
 		t.Fatalf("default unbound_path returned profile %+v, want nil", p)

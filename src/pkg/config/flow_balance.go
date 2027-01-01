@@ -25,6 +25,137 @@ type FlowBalanceConfig struct {
 	AverageSince *time.Time `yaml:"average_since,omitempty" json:"average_since,omitempty"`
 	// Stages says when the panel calls a stage the slowest and an item old.
 	Stages FlowStagesConfig `yaml:"stages,omitempty" json:"stages,omitzero"`
+	// Mode is the panel's switch beyond on and off (hivecommons/hive#28692,
+	// plan step 3): "advise" (the default) or "auto", where the hive applies
+	// the advice itself. Auto acts only while every watched repository runs
+	// at ACMM level 5 or 6; one held lower keeps the hive on Advise.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	// Bounds say what Auto may change. Nothing in them moves a value by
+	// itself; they clip the advice Auto applies.
+	Bounds FlowAutoBoundsConfig `yaml:"bounds,omitempty" json:"bounds,omitzero"`
+}
+
+// The panel's switch values for governor.flow_balance.mode.
+const (
+	FlowModeAdvise = "advise"
+	FlowModeAuto   = "auto"
+)
+
+// FlowAutoLevel is the lowest ACMM level at which Auto may act: the level in
+// force on every watched repository must be this or higher, because a
+// repository held lower keeps its cadence changes a person's click
+// (hivecommons/hive#28692: "Auto is allowed at L5 and L6 only").
+const FlowAutoLevel = 5
+
+// FlowAutoBoundsConfig is governor.flow_balance.bounds, what Auto may change
+// (hivecommons/hive#28692, plan step 3). Every key is optional; 0 means the
+// default. The bounds clip the advice before Auto applies it, so a step that
+// would leave them is not taken.
+type FlowAutoBoundsConfig struct {
+	// Producers names the producers Auto may move, by agent name. Empty is
+	// every movable one, the same set the advice names.
+	Producers []string `yaml:"producers,omitempty" json:"producers,omitempty"`
+	// CadenceMinS is the least time between turns Auto leaves in place: a
+	// step that would run a producer more often than this is not taken
+	// (default DefaultFlowAutoCadenceMinS, the ladder's fastest rung).
+	CadenceMinS int `yaml:"cadence_min_s,omitempty" json:"cadence_min_s,omitempty"`
+	// CadenceMaxS is the most time between turns Auto leaves in place
+	// (default DefaultFlowAutoCadenceMaxS, the ladder's slowest rung).
+	CadenceMaxS int `yaml:"cadence_max_s,omitempty" json:"cadence_max_s,omitempty"`
+	// WaitAfterChangeS is how long Auto waits after a change before another
+	// (default DefaultFlowAutoWaitS, the advice's own cool-down of an hour:
+	// autobalance.FlowCooldown).
+	WaitAfterChangeS int `yaml:"wait_after_change_s,omitempty" json:"wait_after_change_s,omitempty"`
+	// Reviewers lets Auto move reviewer capacity (hivecommons/hive#28692,
+	// plan step 3), its own switch and off by default: one more reviewer
+	// above the reviewer autoscaler's maximum while review is the limit and
+	// every reviewer the lane may run is running with changes still waiting,
+	// and one of those back when none wait. It writes
+	// review.reviewers.autoscale.flow_added, never the maximum the owner set,
+	// and does nothing while the reviewer autoscaler is off.
+	Reviewers bool `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
+}
+
+// The Auto bounds' defaults: the cadence ladder's own ends
+// (pkg/autobalance's 30m to 8h) and the advice's cool-down, so Auto left
+// unbounded moves exactly what the advice says, one rung at a time.
+const (
+	DefaultFlowAutoCadenceMinS = 30 * 60
+	DefaultFlowAutoCadenceMaxS = 8 * 60 * 60
+	DefaultFlowAutoWaitS       = 60 * 60
+	// FlowAutoCadenceBoundS caps a hand-set cadence bound: the ladder itself
+	// runs 30 minutes to 8 hours, and a bound far outside it would only
+	// silence Auto where the owner meant to widen it.
+	FlowAutoCadenceBoundS = 24 * 60 * 60
+)
+
+// Validate refuses an Auto bound outside what the ladder can reach, an
+// upside-down cadence range, and a wait shorter than a minute or longer than
+// a day. Zero means not set and is always allowed.
+func (b FlowAutoBoundsConfig) Validate() error {
+	check := func(name string, v, min, max int) error {
+		if v != 0 && (v < min || v > max) {
+			return fmt.Errorf("bounds.%s must be between %d and %d seconds, or 0 for the default", name, min, max)
+		}
+		return nil
+	}
+	if err := check("cadence_min_s", b.CadenceMinS, 60, FlowAutoCadenceBoundS); err != nil {
+		return err
+	}
+	if err := check("cadence_max_s", b.CadenceMaxS, 60, FlowAutoCadenceBoundS); err != nil {
+		return err
+	}
+	if err := check("wait_after_change_s", b.WaitAfterChangeS, 60, 24*60*60); err != nil {
+		return err
+	}
+	if b.CadenceMaxS > 0 && b.CadenceMinS > 0 && b.CadenceMaxS < b.CadenceMinS {
+		return fmt.Errorf("bounds.cadence_max_s must not be below bounds.cadence_min_s")
+	}
+	return nil
+}
+
+// sanitised drops what Validate would refuse. A hand-edited hive.yaml with a
+// bad bound still loads, and that bound reads as not set.
+func (b FlowAutoBoundsConfig) sanitised() FlowAutoBoundsConfig {
+	ok := func(v int) int {
+		if v < 60 || v > FlowAutoCadenceBoundS {
+			return 0
+		}
+		return v
+	}
+	out := FlowAutoBoundsConfig{Producers: b.Producers, CadenceMinS: ok(b.CadenceMinS), CadenceMaxS: ok(b.CadenceMaxS), Reviewers: b.Reviewers}
+	if b.WaitAfterChangeS >= 60 && b.WaitAfterChangeS <= 24*60*60 {
+		out.WaitAfterChangeS = b.WaitAfterChangeS
+	}
+	if out.CadenceMaxS > 0 && out.CadenceMinS > 0 && out.CadenceMaxS < out.CadenceMinS {
+		out.CadenceMaxS = 0
+	}
+	return out
+}
+
+// FlowAutoBounds is the bounds in force: the ones set, and the defaults for
+// the rest.
+func (g GovernorConfig) FlowAutoBounds() FlowAutoBoundsConfig {
+	b := g.FlowBalance.Bounds.sanitised()
+	if b.CadenceMinS == 0 {
+		b.CadenceMinS = DefaultFlowAutoCadenceMinS
+	}
+	if b.CadenceMaxS == 0 {
+		b.CadenceMaxS = DefaultFlowAutoCadenceMaxS
+	}
+	if b.WaitAfterChangeS == 0 {
+		b.WaitAfterChangeS = DefaultFlowAutoWaitS
+	}
+	return b
+}
+
+// FlowMode is the switch as the owner set it: FlowModeAdvise (also when the
+// key holds anything else) or FlowModeAuto. Off is Enabled, not this.
+func (g GovernorConfig) FlowMode() string {
+	if g.FlowBalance.Mode == FlowModeAuto {
+		return FlowModeAuto
+	}
+	return FlowModeAdvise
 }
 
 // FlowStagesConfig is governor.flow_balance.stages (hivecommons/hive#28911).

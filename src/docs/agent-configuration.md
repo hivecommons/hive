@@ -1497,7 +1497,7 @@ Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the 
 
 ### The deterministic auto-balancer
 
-`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it never applies anything by itself. When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
+`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it applies nothing by itself — save in the Flow panel's **Auto** position, where the hive applies the advice itself within bounds (below). When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
 
 The rules:
 
@@ -1514,9 +1514,9 @@ governor:
     interval_s: 14400  # minimum spacing between suggestions (4h)
 ```
 
-With a merge, in-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
+With a merge, in-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead. The panel's switch also has an **Auto** position (`governor.flow_balance.mode: auto`, with what it may change under `governor.flow_balance.bounds`): the hive then applies the panel's advice itself, at ACMM level 5 and 6 only — see [the Flow panel](flow-panel.md#auto). With `governor.flow_balance.bounds.reviewers: true` it may also add a reviewer above `review.reviewers.autoscale.max` while review is the limit, written as `review.reviewers.autoscale.flow_added` and taken back when nothing waits ([reviewer capacity](flow-panel.md#reviewer-capacity)).
 
-Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The id also names a Flow panel advice: the panel's one button sends the plan's own id, which is stable while the plan is. Every applied plan, from either adviser, is recorded in the Flow panel's change log with who, what, from, to and why; `POST /api/flow-balance/undo {"id":"..."}` puts one entry's values back, refusing with `409` when somebody changed a value since, and is audited as `flow_balance_undo`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
+Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The id also names a Flow panel advice: the panel's one button sends the plan's own id, which is stable while the plan is. Every applied plan, from either adviser, is recorded in the Flow panel's change log with who, what, from, to and why; `POST /api/flow-balance/undo {"id":"..."}` puts one entry's values back, refusing with `409` when somebody changed a value since, and is audited as `flow_balance_undo`. Auto's own applies are audited as `flow_auto_apply` and recorded the same way, as the flow controller. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
 
 ## ACMM levels: agent rosters as packs
 

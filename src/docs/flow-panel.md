@@ -2,7 +2,7 @@
 
 The Flow panel is the first card of the dashboard's **Throughput** section.
 It says whether work is flowing, and the one thing that matters now if it is not.
-It works with nothing set and changes nothing by itself ([#28692](https://github.com/hivecommons/hive/issues/28692)).
+It works with nothing set, and nothing changes by itself until you switch on [Auto](#auto) ([#28692](https://github.com/hivecommons/hive/issues/28692)).
 
 ## What you see
 
@@ -12,8 +12,8 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how a change's time in them divides between waiting for a runner and running, where Buzzsaw measures that, and otherwise how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
 - Beside that sentence, and only for it, a button: **Start a fix**, shown while the base is red and no fix is under way ([#28743](https://github.com/hivecommons/hive/issues/28743)). It files or reuses the shared `[shared-ci]` tracking issue for the checks failing on the base, at most five checks a click, and kicks the agent that issue is routed to, the `ci-maintainer`. It never reverts or merges anything. It is the owner's: the endpoint refuses anybody else, and the button is hidden for one. A second click reuses the tracker the first filed; it files nothing twice. Which checks, since when and the fix under way are in Details.
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
-- **Run producers less often** / **Run producers more often**, the advice's own button beside the sentence, only while the advice moves producers and no cool-down holds. One click applies the whole plan — every movable producer one step — and the sentence then says to wait for the effect. It is the owner's, like any change of how often a producer runs. What it did is in the change log in Details, and can be undone there.
-- **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
+- **Run producers less often** / **Run producers more often**, the advice's own button beside the sentence, only while the advice moves producers and no cool-down holds. One click applies the whole plan — every movable producer one step — and the sentence then says to wait for the effect. It is the owner's, like any change of how often a producer runs. What it did is in the change log in Details, and can be undone there. In **Auto** the button is not there: the hive applies the advice itself, and a note of what it did, with Undo in Details, stands in its place.
+- **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change. **Auto** applies the advice itself, one step at a time, within bounds set in Details — and only while every watched repository runs at level 5 or 6; one held lower keeps the hive on Advise, and Details says so ([below](#auto)).
 - **Request upgrade**, a button under the sentence, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
@@ -257,26 +257,53 @@ If you set only one end of the range and the default for the other contradicts i
 governor:
   flow_balance:
     enabled: true                 # the switch: false is Off
+    mode: auto                    # advise (the default) or auto
     targets:
       merges_per_hour_min: 2
       merges_per_hour_max: 5
       in_work_max: 15
     average_since: 2026-12-30T14:00:00Z
+    bounds:                       # what Auto may change, with the defaults
+      producers: [strategist, scanner]
+      cadence_min_s: 1800
+      cadence_max_s: 28800
+      wait_after_change_s: 3600
+      reviewers: false            # may Auto move reviewer capacity (off)
 ```
 
 Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
 
+## Auto
+
+**Auto** is the switch's third position ([#28692](https://github.com/hivecommons/hive/issues/28692), plan step 3): the hive applies the advice itself, where **Advise** waits for the owner's click. The rules are the same — `AdviseFlow` decides what to change, one step at a time — and every hold that stops the advice stops Auto with it: a restart, unread repositories, an upgrade being applied, Drain mode, a red base branch, a spent forge request budget, the one rule being off, and the cool-down after a change.
+
+- **Auto is allowed at level 5 and 6 only.** Cadences are per hive, so the lowest level in force on any watched repository decides: one repository held at L4 keeps the whole hive on Advise. The switch keeps showing what you set, and Details says why Auto is held.
+- **What Auto changes is bounded** (see the keys above): which producers it may move (empty is every one the advice names), the least and most time between turns it leaves in place (the ladder's own 30 minutes to 8 hours), and how long it waits after a change (the advice's own hour). A step that would leave the bounds is not taken; a plan the bounds clip to nothing changes nothing, and is tried again once you widen them. One step at a time is fixed, not a setting.
+- **Every change Auto makes is recorded** in the change log as the *flow controller*, with what, from, to and why, and can be undone there like any other. It is audited (`flow_auto_apply`) and starts the cool-down, so Auto moves one step and then waits.
+- A value you change by hand always wins: Auto never writes over it, and your change starts the cool-down for Auto as it does for the advice.
+- Auto moves cadences, and reviewer capacity when you let it (below). It never approves, merges, labels, pauses the hub or changes autonomy, and it does not decide how many workers run or move the per-turn issue limit. The per-turn issue limit is not a bound waiting for a mover: the worker autoscaler already sets it ([#28779](https://github.com/hivecommons/hive/pull/28779)), and Auto does not.
+
+### Reviewer capacity
+
+With `governor.flow_balance.bounds.reviewers: true` (the *Reviewers may change too* box in the bounds; off by default) and the [reviewer autoscaler](review-swarm.md#reviewer-autoscale-reviewreviewersautoscale) on, Auto also moves the most reviewers the lane may run, one reviewer at a time:
+
+- **One more** while review is the limit, changes wait for a reviewer (the autoscaler's backlog: every eligible reviewer busy, or no review slot free) and the lane already runs every reviewer its maximum allows, up to the replica cap of 5.
+- **One fewer** when no change waits, and only one Auto added: it never goes below the maximum you set.
+- It writes `review.reviewers.autoscale.flow_added`, the reviewers Auto added above your `max`, never `max` itself. Setting `max` by hand clears what Auto added, so your value wins.
+- The holds that stop the advice stop it too, but its wait is its own: after a move of reviewer capacity (or an undo of one) it waits the same time as after a change of how often a producer runs, while a producer's change does not hold it, nor it a producer's.
+- Each move is recorded in the change log as the *flow controller* ("the most reviewers from 4 to 5"), audited as `flow_auto_reviewers` and undone there like any other; the undo is refused when the most reviewers changed since.
+
 ## The change log
 
-Every applied plan is recorded: who asked for it, which producer in which governor mode, from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first. It is kept for 30 days, but the board's answer carries only the last 7 days of it, so Details shows a week and no more; what is older stays stored, out of sight and without an Undo.
+Every applied plan is recorded: who asked for it, what moved (which producer in which governor mode, or the reviewer lane's maximum), from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first. It is kept for 30 days, but the board's answer carries only the last 7 days of it, so Details shows a week and no more; what is older stays stored, out of sight and without an Undo.
 
-- Each entry has one **Undo**. Undo puts the from-values back, one click, and it is the owner's like the apply. It starts the cool-down too, as any change of how often a producer runs does.
-- Undo is refused when somebody changed a value since the apply, and the refusal says which producer now runs what: quietly putting back an older value would discard their change.
+- Each entry has one **Undo**. Undo puts the from-values back, one click, and it is the owner's like the apply. It starts the cool-down too, as any change of how often a producer runs or of reviewer capacity does.
+- Undo is refused when somebody changed a value since the apply, and the refusal says what the value is now: quietly putting back an older value would discard their change.
 - An entry says who undid it. Nothing is undone twice.
 
-The panel's button applies through `POST /api/flow-balance/apply` with the plan's `id`; `POST /api/flow-balance/undo` with an entry's `id` puts it back. Both are owner-only, audited (`flow_balance_apply`, `flow_balance_undo`) and refused with `409` when the id is stale — the hive no longer stands behind that plan, or a value moved since. The entries also ride the `changes` field of the `flow.control` block.
+The panel's button applies through `POST /api/flow-balance/apply` with the plan's `id`; `POST /api/flow-balance/undo` with an entry's `id` puts it back. Both are owner-only, audited (`flow_balance_apply`, `flow_balance_undo`) and refused with `409` when the id is stale — the hive no longer stands behind that plan, or a value moved since. The entries also ride the `changes` field of the `flow.control` block. Auto's own applies are audited as `flow_auto_apply` and recorded the same way, as the *flow controller*.
 
-The panel saves its settings through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
+The panel saves its settings through `PUT /api/config/governor/flow-balance` with any of `enabled`, `mode`, `bounds`, `targets` and `average_since`. The mode carries the switch's whole position — the radio sends it alone — so `advise` and `auto` also switch the panel on and `off` switches it off.
 Its numbers are the `flow.control` block of `GET /api/stage-tracker`, whose field-level shape is in [the API reference](api-reference/dashboard-misc.md).
 
 ## How the advice is made
@@ -291,7 +318,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | The hive has used up its requests to the forge | Wait until they reset |
 | The one rule is off, so the work in progress is not counted | Wait |
-| A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
+| A cadence changed in the last hour, by anyone — in Auto, the wait the bounds set | Wait: the effect takes that long to show |
 | Over the in-work or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and the producers opened nothing in the last hour | Nothing: slowing them would not help |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |
@@ -304,11 +331,11 @@ A producer that is paused, continuous or on a schedule is never moved.
 Neither is one that is disabled, on demand, or exempt from Drain mode.
 With `governor.cadence_scope: per_repo` there is no single mode to move, so the panel names no producers.
 
-To act on the advice, change the producers' cadences in **Settings → Governor**.
+To act on the advice, change the producers' cadences in **Settings → Governor**, press the advice's button, or switch on [Auto](#auto).
 
 ## What it does not do
 
-The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
+The advice, the auto-balancer and Auto do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
 The [Your turn](#your-turn) list and the [Request upgrade](#details) button are the exceptions: **Approve** records the approvals you give it, **Request upgrade** asks for one upgrade of the hive itself, and nothing is approved or upgraded without your click.
 

@@ -1,11 +1,8 @@
 package dashboard
 
 import (
-	"fmt"
 	"math"
-	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +35,13 @@ type flowBalanceState struct {
 	// with the id it was given so Apply can refuse a stale one. The alert's
 	// suggestion above is the other, older adviser.
 	advice *autobalance.FlowAdvice
+	// autoDoneKey is the last plan (with the bounds it was judged against)
+	// that Auto applied or clipped away, and autoBusy marks an apply in
+	// flight; both keep Auto from applying one plan twice when board builds
+	// overlap. The guards themselves (autoBegin/autoEnd) live with Auto, in
+	// flow_auto.go.
+	autoDoneKey string
+	autoBusy    bool
 }
 
 func (st *flowBalanceState) gates() (time.Time, string) {
@@ -268,20 +272,6 @@ func governorCadenceMap(gov config.GovernorConfig) map[string]map[string]string 
 	return out
 }
 
-// handleFlowBalanceGet returns the outstanding suggestion, or {"none":true}.
-func (s *Server) handleFlowBalanceGet(w http.ResponseWriter, r *http.Request) {
-	if s.deps == nil || s.deps.Config == nil {
-		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	cur := s.flowBalance.currentSuggestion()
-	if cur == nil {
-		jsonResponse(w, map[string]bool{"none": true})
-		return
-	}
-	jsonResponse(w, cur)
-}
-
 // The Flow panel (hivecommons/hive#28692): what the hive produces, works on
 // and merges, against the targets the owner set. The rules are
 // autobalance.AdviseFlow; this only reads the board for them.
@@ -301,6 +291,14 @@ type StageTrackerFlowControl struct {
 	// Enabled is false when the owner switched the advice off; Advice is then
 	// absent.
 	Enabled bool `json:"enabled"`
+	// Mode is the switch as the owner set it: "off", "advise" or "auto"
+	// (hivecommons/hive#28692, plan step 3). AutoHeld says why Auto reads as
+	// Advise now, in one sentence; empty when Auto may act or is not set.
+	Mode     string `json:"mode"`
+	AutoHeld string `json:"auto_held,omitempty"`
+	// AutoBounds are Auto's bounds in force, with the defaults filled in:
+	// what Auto may change. The owner-set ones ride the settings answer.
+	AutoBounds config.FlowAutoBoundsConfig `json:"auto_bounds"`
 	// Say is the one sentence at the top of the panel, given either way.
 	Say autobalance.FlowSentence `json:"say"`
 	// Targets are the ones the owner set, InForce those with the defaults for
@@ -383,6 +381,19 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		YourTurn:     flowYourTurn(cfg, s.clankerLaneClaims(), resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
+	// The switch as the owner set it, and why Auto may not act if it may not.
+	// Auto is on only with every watched repository at level 5 or 6; the
+	// switch itself keeps showing the owner's choice either way.
+	if out.Enabled {
+		out.Mode = gov.FlowMode()
+	} else {
+		out.Mode = "off"
+	}
+	out.AutoBounds = gov.FlowAutoBounds()
+	autoOn := flowAutoOn(cfg, status)
+	if out.Mode == config.FlowModeAuto && !autoOn {
+		out.AutoHeld = flowAutoHeld(cfg, status)
+	}
 	if resp.Health != nil {
 		out.InWork = resp.Health.Moving
 	}
@@ -400,6 +411,16 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	if baseRed != nil {
 		out.BaseRed = baseRed.detail
 	}
+	// Auto's wait after a change (bounds.wait_after_change_s) rules the same
+	// cool-down every holder reads, the audit lookback that dates the last
+	// change included: a wait above the hour must still see a change older
+	// than the hour, or it would hold nothing and Auto would move the next
+	// rung early. In Advise the default hour stands, so nothing changes for
+	// an owner who never switches Auto on.
+	cooldown := autobalance.FlowCooldown
+	if autoOn {
+		cooldown = time.Duration(gov.FlowAutoBounds().WaitAfterChangeS) * time.Second
+	}
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: baseRed != nil, BaseRedDetail: out.BaseRed, Budget: out.Budget,
@@ -407,8 +428,8 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		// counted: the readings hold instead of reading 0 as a measurement.
 		NoHealth:       resp.Health == nil,
 		MergedLastHour: out.MergedHour, InWork: out.InWork, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
-		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
-		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
+		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now, cooldown), Cadences: cadences, NoSingleMode: !singleMode,
+		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading, Cooldown: cooldown,
 	}
 	r.Times, r.RunnerWait = flowLimitTimes(s, resp, now)
 	r.CISplit = flowCISplit(s, now)
@@ -441,6 +462,18 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 			s.flowBalance.rememberAdvice(nil)
 		}
 		out.Advice = &advice
+		// Auto applies what the owner's click did, once per plan: the guards
+		// in flowAutoConsider keep a second board build from applying it
+		// again, and the cool-down its change starts holds the advice.
+		if autoOn {
+			s.flowAutoConsider(out.Advice, now)
+			// Reviewer capacity, with its own bound on
+			// (governor.flow_balance.bounds.reviewers): one reviewer at a
+			// time, on its own cool-down (flow_auto_reviewers.go).
+			if gov.FlowAutoBounds().Reviewers {
+				s.flowAutoReviewers(r, want, now)
+			}
+		}
 	}
 	// The change log rides the same answer: the panel's Details shows it, and
 	// a nil log (a server whose flow state a test fixed up) answers nothing.
@@ -525,23 +558,30 @@ func flowReadySince(it StageTrackerItem, now time.Time) time.Duration {
 }
 
 // flowCadenceActions are the audit actions that move a producer's cadence.
-// An undo moves them too, so it starts the cool-down like any other change.
-var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply", "flow_balance_undo", "producer_hold", "producer_release"}
+// An undo moves them too, so it starts the cool-down like any other change,
+// and so does Auto's own apply (plan step 3).
+var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply", "flow_balance_undo", "flow_auto_apply", "producer_hold", "producer_release"}
 
 // flowCadenceReadEvery spaces the reads of the audit files: the board is built
 // several times a minute.
 const flowCadenceReadEvery = time.Minute
 
-// flowLastCadenceChange is when a cadence last changed within the cool-down,
-// by hand or by a suggestion; zero when none did. The audit files are the
-// record: the log in memory keeps its last few hundred entries only, less than
-// an hour's on a busy hive. It is read too, for a change made since the files
-// were.
-func (s *Server) flowLastCadenceChange(now time.Time) time.Time {
+// flowLastCadenceChange is when a cadence last changed within the cool-down
+// in force, by hand or by a suggestion; zero when none did. The cool-down is
+// the one the caller passes — Auto's wait, which can outlast the default
+// hour, must look back that far or a change older than the hour would read
+// as none and the wait would hold nothing; 0 reads as the default hour. The
+// audit files are the record: the log in memory keeps its last few hundred
+// entries only, less than an hour's on a busy hive. It is read too, for a
+// change made since the files were.
+func (s *Server) flowLastCadenceChange(now time.Time, cooldown time.Duration) time.Time {
 	if s.audit == nil {
 		return time.Time{}
 	}
-	since := now.Add(-autobalance.FlowCooldown)
+	if cooldown <= 0 {
+		cooldown = autobalance.FlowCooldown
+	}
+	since := now.Add(-cooldown)
 	latest := func(last time.Time, read func(action string) []AuditEntry) time.Time {
 		for _, action := range flowCadenceActions {
 			for _, e := range read(action) {
@@ -591,110 +631,4 @@ func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Agent < out[j].Agent })
 	return out, true
-}
-
-// handleFlowBalanceSettingsPut stores what the Flow panel's controls set:
-// governor.flow_balance.enabled, governor.flow_balance.average_since and
-// governor.flow_balance.targets.merges_per_hour_min,
-// governor.flow_balance.targets.merges_per_hour_max,
-// governor.flow_balance.targets.in_work_max and
-// governor.flow_balance.targets.waiting_for_person_max. A key that is absent
-// is left alone; targets are replaced as a block; an empty average_since goes
-// back to the default window.
-func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
-		return
-	}
-	if s.deps == nil || s.deps.Config == nil {
-		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	var body struct {
-		Enabled      *bool                     `json:"enabled"`
-		Targets      *config.FlowTargetsConfig `json:"targets"`
-		AverageSince *string                   `json:"average_since"`
-	}
-	if err := decodeBody(r, &body); err != nil {
-		jsonError(w, "invalid body", http.StatusBadRequest)
-		return
-	}
-	s.agentConfigMu.Lock()
-	defer s.agentConfigMu.Unlock()
-	fb := &s.deps.Config.Governor.FlowBalance
-	next, detail := *fb, []string{"section", "flow_balance"}
-	if body.Enabled != nil {
-		next.Enabled = body.Enabled
-		detail = append(detail, "enabled", fmt.Sprintf("%t", *body.Enabled))
-	}
-	if body.Targets != nil {
-		if err := body.Targets.Validate(); err != nil {
-			jsonError(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		detail = append(detail, "targets", auditChange(flowTargetsText(fb.Targets), flowTargetsText(*body.Targets)))
-		next.Targets = *body.Targets
-	}
-	if body.AverageSince != nil {
-		next.AverageSince = nil
-		if raw := strings.TrimSpace(*body.AverageSince); raw != "" {
-			at, err := time.Parse(time.RFC3339, raw)
-			if err != nil || at.After(time.Now()) || time.Since(at) > config.FlowAverageMaxAge {
-				jsonError(w, "average_since must be a time in the last 90 days, such as 2026-12-30T14:00:00Z", http.StatusBadRequest)
-				return
-			}
-			at = at.UTC()
-			next.AverageSince = &at
-		}
-		detail = append(detail, "average_since", strings.TrimSpace(*body.AverageSince))
-	}
-	prev := *fb
-	*fb = next
-	if status, err := s.saveConfigStrict(); err != nil {
-		*fb = prev
-		s.logger.Error("failed to persist config after flow targets update", "error", err)
-		jsonError(w, "flow settings not saved: "+err.Error(), status)
-		return
-	}
-	for _, c := range flowTargetChanges(prev.Targets, next.Targets) {
-		s.flowHistory().NoteChange(c, time.Now().UTC())
-	}
-	s.auditFromRequest(r, "config_flow_balance", auditDetail(detail...), "")
-	s.refreshAndPersist()
-	jsonResponse(w, map[string]any{"ok": true, "enabled": s.deps.Config.Governor.FlowBalanceEnabled(), "targets": fb.Targets, "average_since": fb.AverageSince})
-}
-
-// flowTargetsText is the targets in one audit value, 0 for one not set.
-func flowTargetsText(t config.FlowTargetsConfig) string {
-	return fmt.Sprintf("merges %d to %d per hour; in work %d; waiting for a person %d", t.MergesPerHourMin, t.MergesPerHourMax, t.InWorkMax, t.WaitingForPersonMax)
-}
-
-// flowTargetChanges lists what one targets save changed, in a fixed order, as
-// the hourly record of what changed keeps it (hivecommons/hive#28750).
-func flowTargetChanges(prev, next config.FlowTargetsConfig) []autobalance.FlowChange {
-	rows := []struct {
-		what     string
-		from, to int
-	}{
-		{"minimum merges per hour", prev.MergesPerHourMin, next.MergesPerHourMin},
-		{"maximum merges per hour", prev.MergesPerHourMax, next.MergesPerHourMax},
-		{"maximum in work", prev.InWorkMax, next.InWorkMax},
-		{"maximum waiting for a person", prev.WaitingForPersonMax, next.WaitingForPersonMax},
-	}
-	var out []autobalance.FlowChange
-	for _, r := range rows {
-		if r.from == r.to {
-			continue
-		}
-		out = append(out, autobalance.FlowChange{What: r.what, From: flowTargetValue(r.from), To: flowTargetValue(r.to), By: autobalance.FlowChangeByOwner})
-	}
-	return out
-}
-
-// flowTargetValue is one target's value as the change log says it, "none" for
-// one not set.
-func flowTargetValue(n int) string {
-	if n == 0 {
-		return "none"
-	}
-	return strconv.Itoa(n)
 }

@@ -1,0 +1,9 @@
+methods +2
+root-files +1
+flow_auto.go is the Flow panel's Auto (hivecommons/hive#28692, plan step 3):
+the ACMM level gate that reads the watched repositories, and the apply the
+hive makes itself where the owner's click did. Both read Server state — the
+config, the flow balance memory, the change log and the audit log — exactly
+like the owner's Apply they sit beside (flow_apply.go), whose pattern they
+follow; the rules that pick what to change stay in pkg/autobalance, and the
+switch and bounds in pkg/config, so this file is wiring only.

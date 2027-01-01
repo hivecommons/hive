@@ -124,7 +124,7 @@ func TestClassifyWebhookIssue_AgentProposalGate(t *testing.T) {
 			if tc.assignee != "" {
 				issue.Assignees = []*gh.User{{Login: gh.Ptr(tc.assignee)}}
 			}
-			patch := c.classifyWebhookIssue(repo, issue, 0, tc.labels, time.Now())
+			patch := c.classifyWebhookIssue(context.Background(), repo, issue, 0, tc.labels, time.Now())
 			if patch.Bucket != tc.want {
 				t.Errorf("bucket = %q, want %q", patch.Bucket, tc.want)
 			}
@@ -162,7 +162,7 @@ func TestClassifyWebhookIssue_AgentProposalAdmittedWhenHoldOff(t *testing.T) {
 	c.SetIssueFilter(config.IssueFilterConfig{})
 	c.SetSelfAuthorizationHoldEnabled(func(string) bool { return false })
 	issue := &gh.Issue{Number: gh.Ptr(1), Title: gh.Ptr("proposal"), User: &gh.User{Login: gh.Ptr("hive[bot]")}, Labels: []*gh.Label{{Name: gh.Ptr("agent/strategist")}}}
-	if patch := c.classifyWebhookIssue(repo, issue, 0, []string{"agent/strategist"}, time.Now()); patch.Bucket != WebhookBucketActionable {
+	if patch := c.classifyWebhookIssue(context.Background(), repo, issue, 0, []string{"agent/strategist"}, time.Now()); patch.Bucket != WebhookBucketActionable {
 		t.Fatalf("bucket = %q, want %q", patch.Bucket, WebhookBucketActionable)
 	}
 }

@@ -23,9 +23,7 @@ import (
 //   - the issues wait for each other in a circle,
 //   - the wait is older than blockedWaitAskAfter (an issue or pull request)
 //     or blockedOutsideWaitAskAfter (an outside event),
-//   - nothing recorded says what it waits for, unless the hive restarted and
-//     has not read the issue's comments again yet
-//     (stage_tracker_blocked_reason.go), or
+//   - nothing recorded says what it waits for, or
 //   - it waits for the owner (the owner-action marker).
 //
 // A blocker that itself needs a decision is named on the waiting row; the
@@ -108,10 +106,7 @@ func stageTrackerWaitEndsByItself(it StageTrackerItem, now time.Time) bool {
 	case it.BlockedOutsideReason != "":
 		return !stageTrackerOutsideWaitOverdue(it, now)
 	case stageTrackerIssueBlocked(it):
-		// The `blocked` label and nothing that says why. Right after a
-		// restart that only means the hive has not read the issue's comments
-		// again: it waits for that read and asks nobody.
-		return it.blockedReasonUnread
+		return false // the `blocked` label and nothing that says why
 	}
 	return stageTrackerTracksOpenChildren(it)
 }

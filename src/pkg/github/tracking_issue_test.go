@@ -110,7 +110,7 @@ func TestEnumerateActionableFiltersTrackingIssue(t *testing.T) {
 func TestClassifyWebhookIssueSidelinesTrackingIssue(t *testing.T) {
 	c := newTestClient(t, httptest.NewServer(http.NotFoundHandler()), "o", []string{"r"})
 	issue := trackingTestIssue(14613, nil, trackingTestBody)
-	p := c.classifyWebhookIssue("o/r", issue, 0, issueLabelNames(issue.Labels), issue.GetCreatedAt().Time)
+	p := c.classifyWebhookIssue(context.Background(), "o/r", issue, 0, issueLabelNames(issue.Labels), issue.GetCreatedAt().Time)
 	if p.Bucket != WebhookBucketSidelined || p.WorkIssue == nil || p.WorkIssue.Bucket != workBucketFiltered || p.WorkIssue.Reason != trackingFilterReason {
 		t.Fatalf("patch = %+v", p)
 	}

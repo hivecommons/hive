@@ -225,12 +225,13 @@ const off = renderWorkflowEnabledToggle(false, true, false);
 assert.ok(off.includes('data-wf-enabled="off"') && off.includes('aria-checked="false"'), 'off state');
 assert.ok(off.includes('data-action="wfToggleEnabled"'), 'owner can flip');
 assert.ok(!off.includes('config-toggle-switch on'), 'switch not on');
-assert.ok(off.includes('Off: a binding only changes'), 'off explanation');
+assert.ok(off.includes('Off: the emergency stop is on. A binding only changes'), 'off explanation');
+assert.ok(off.includes('off is the emergency stop'), 'the switch says it is the emergency stop');
 assert.ok(off.includes('workflow.enabled'), 'names the yaml key');
 
 const on = renderWorkflowEnabledToggle(true, true, false);
 assert.ok(on.includes('config-toggle-switch on') && on.includes('aria-checked="true"'), 'on state');
-assert.ok(on.includes('On: a bound repository'), 'on explanation');
+assert.ok(on.includes('On: a bound repository') && on.includes('Binding a repository turns its workflow on'), 'on explanation');
 
 const viewer = renderWorkflowEnabledToggle(false, false, false);
 assert.ok(!viewer.includes('data-action="wfToggleEnabled"') && viewer.includes('aria-disabled="true"') && viewer.includes(' disabled'), 'non-owner sees a locked switch');

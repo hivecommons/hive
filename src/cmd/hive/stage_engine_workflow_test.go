@@ -36,10 +36,13 @@ func TestStageEngineWorkflowFor(t *testing.T) {
 	}
 	lookup := stageEngineWorkflowFor(cfg, st, discardLogger())
 
+	// Binding turned the workflow on (hivecommons/hive#28680); the
+	// explicit false is the emergency stop.
+	cfg.Workflow.SetEnabled(false)
 	if lookup("cncf", "techdocs") != nil {
-		t.Fatal("flag off must resolve nothing")
+		t.Fatal("emergency stop must resolve nothing")
 	}
-	cfg.Workflow.Enabled = true
+	cfg.Workflow.SetEnabled(true)
 	if p := lookup("cncf", "techdocs"); p == nil || p.Name != "cncf-techdocs" {
 		t.Fatalf("%+v", p)
 	}

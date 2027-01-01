@@ -1,0 +1,2 @@
+fields -3
+Whether an issue is blocked is read live from GitHub (blocked_now.go) instead of remembered, so the three in-memory copies on Client went with it: the owner-action reasons, the outside-event reasons and the scan memory of which issues the sweep had read.

@@ -119,6 +119,32 @@ func (c *Config) WorkflowHandoffRetry() WorkflowHandoffRetryConfig {
 	return *c.Workflow.Dispatch.HandoffRetry
 }
 
+// WorkflowHandoffRetryFor is handoff_retry for the hand-offs of workflow (a
+// bare name or name@version): each field its workflow.per_workflow entry
+// sets, the hive's value for every other one (hivecommons/hive#28680). Like
+// the hive's block, a value out of bounds is clamped by the Effective*
+// methods rather than failing the config.
+func (c *Config) WorkflowHandoffRetryFor(workflow string) WorkflowHandoffRetryConfig {
+	r := c.WorkflowHandoffRetry()
+	if c == nil {
+		return r
+	}
+	o := c.Workflow.override(workflow).HandoffRetry
+	if o == nil {
+		return r
+	}
+	if o.MaxAttempts > 0 {
+		r.MaxAttempts = o.MaxAttempts
+	}
+	if o.CooldownS > 0 {
+		r.CooldownS = o.CooldownS
+	}
+	if o.MaxCooldownS > 0 {
+		r.MaxCooldownS = o.MaxCooldownS
+	}
+	return r
+}
+
 // SetWorkflowHandoffRetry replaces workflow.dispatch.handoff_retry after
 // validating it; all-zero clears the block back to the defaults. It reports
 // whether anything changed; the caller saves the config.

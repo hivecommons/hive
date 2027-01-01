@@ -56,24 +56,22 @@ func TestBlockedRowsKeepTheirReasonAcrossARestart(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		row  StageTrackerItem
-		// bucket is the enumeration's reason; unread whether the sweep has
-		// not read the issue's comments since the restart.
+		// bucket is the enumeration's reason.
 		bucket string
-		unread bool
 		others []StageTrackerItem
 		asks   bool
 		why    string
 	}{
-		{name: "hive#24795: an outside event", bucket: "blocked", unread: true,
+		{name: "hive#24795: an outside event", bucket: "blocked",
 			row: live(24795, "blocked outside-event: Amp has to ship a supported unattended mode and a bad-credential exit that fails within a bounded time", 132*time.Hour, "agent/scanner", "hive/verified-open", "hive/partially-addressed"),
 			why: "Waiting for Amp has to ship a supported unattended mode."},
-		{name: "hive#26155: upstream releases", bucket: "blocked", unread: true,
+		{name: "hive#26155: upstream releases", bucket: "blocked",
 			row: live(26155, "blocked outside-event: Substrate releases (per-method read-only policy; egress gateway originating TLS with pod SVID) and a hosted cluster with podcert feature gates for measurements", 76*time.Hour, "triage/accepted", "approved-direction"),
 			why: "Waiting for Substrate releases."},
-		{name: "hive#27276: its blocker needs a decision, and the row points there", bucket: "blocked", unread: true,
+		{name: "hive#27276: its blocker needs a decision, and the row points there", bucket: "blocked",
 			row: live(27276, "blocked on issue hivecommons/hive#27275", 6*time.Hour, "enhancement", "kind/feature", "v6"), others: []StageTrackerItem{covered, asking},
 			why: "Waiting for #27275 to be done. #27275 needs a decision first."},
-		{name: "hive#27298: blocked on an issue somebody works on", bucket: "blocked", unread: true,
+		{name: "hive#27298: blocked on an issue somebody works on", bucket: "blocked",
 			row: live(27298, "blocked on issue hivecommons/hive#27268", 4*time.Hour, "bug", "kind/bug", "v6"), others: []StageTrackerItem{working, draft},
 			why: "Waiting for #27268 to be done."},
 		{name: "the same row once the sweep has read it again", bucket: "blocked on issue hivecommons/hive#27268",
@@ -82,11 +80,9 @@ func TestBlockedRowsKeepTheirReasonAcrossARestart(t *testing.T) {
 		{name: "what the sweep read now wins over what the record kept", bucket: "blocked on issue hivecommons/hive#27268",
 			row: live(27298, "blocked outside-event: an old reason", 4*time.Hour), others: []StageTrackerItem{working, draft},
 			why: "Waiting for #27268 to be done."},
-		{name: "the record lost the reason too, and the sweep has not read the issue yet: it waits for that read", bucket: "blocked", unread: true,
-			row: live(27299, "blocked", 4*time.Hour), why: simpleBlockedUnreadWhy},
 		{name: "the sweep read the issue and found no reason: the owner is asked", bucket: "blocked",
 			row: live(27299, "blocked", 4*time.Hour), asks: true, why: github.BlockedReasonUnknown},
-		{name: "an outside event past its age limit says for how long and for what", bucket: "blocked", unread: true,
+		{name: "an outside event past its age limit says for how long and for what", bucket: "blocked",
 			row:  live(24795, "blocked outside-event: Amp has to ship a supported unattended mode", blockedOutsideWaitAskAfter+25*time.Hour),
 			asks: true, why: "Waiting for Amp has to ship a supported unattended mode. It has waited 61 days."},
 		{name: "an outside event at fifteen days is still quiet", bucket: "blocked",
@@ -95,7 +91,7 @@ func TestBlockedRowsKeepTheirReasonAcrossARestart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := tc.row
-			stageTrackerApplyBlockedReason(&row, repo, "", tc.bucket, tc.unread, "", nil)
+			stageTrackerApplyBlockedReason(&row, repo, "", tc.bucket, "", nil)
 			resp := consistencyApply(append([]StageTrackerItem{row}, tc.others...)...)
 			got := resp.Items[0]
 			consistencyInvariants(t, tc.name, got)

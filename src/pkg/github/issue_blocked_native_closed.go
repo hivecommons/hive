@@ -14,9 +14,10 @@ import (
 // liftBlockedNativeClosed lifts a marker-less `blocked` the hive applied when
 // what the issue waited on was its native GitHub "blocked by" links and they
 // have all closed. RecordVerdictBlocker writes such a link, and no marker, for
-// a blocked verdict that names an open issue. ReconcileHiveHardSuppress lifts
-// the same block, but every 30 minutes; this sweep runs every few minutes and
-// used to ask a maintainer first (hivecommons/hive#26779).
+// a blocked verdict that names an open issue. The live blocked read
+// (blockedNow) already works the issue the moment every link closes; this
+// sweep, running every few minutes, takes the hive's label off, and used to
+// ask a maintainer first (hivecommons/hive#26779).
 //
 // At least one blocker must have closed after the label went on. A block put on
 // while every link was already closed is about something else, and lifting it

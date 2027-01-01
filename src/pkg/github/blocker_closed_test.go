@@ -58,22 +58,4 @@ func TestLiftingABlockRecordsWhenTheBlockerClosed(t *testing.T) {
 		}
 		check(t, "acme/widgets", 80)
 	})
-
-	t.Run("hard-suppress reconcile", func(t *testing.T) {
-		labelled := labelEvent("labeled", testHiveAppBotLogin, "2026-12-24T11:04:01Z", "blocked")
-		native := blocker(9500, "closed")
-		native["closed_at"] = "2026-12-24T13:01:37Z"
-		for _, fx := range []hardSuppressFixture{
-			{number: 9304, label: "blocked", events: []map[string]any{labelled}, blockedBy: []map[string]any{native}},
-			{number: 9305, label: "blocked", events: []map[string]any{labelled}, body: "<!-- hive:blocked-on issue=o/r#4 -->", targets: map[string]string{
-				"/repos/o/r/issues/4":          `{"number":4,"state":"closed","state_reason":"completed",` + at + `}`,
-				"/repos/o/r/issues/4/comments": `[]`,
-			}},
-		} {
-			if res, _, _ := runHardSuppressFixture(t, testHiveAppBotLogin, fx); res.Lifted != 1 {
-				t.Fatalf("#%d: result = %+v, want Lifted=1", fx.number, res)
-			}
-			check(t, "testorg/console", fx.number)
-		}
-	})
 }

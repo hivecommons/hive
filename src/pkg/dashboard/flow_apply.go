@@ -105,24 +105,7 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 
 	gov := &s.deps.Config.Governor
 	prevCadences := deepCopyCadences(gov)
-	applied := []autobalance.Change{}
-	for _, c := range changes {
-		mode, ok := gov.Modes[c.Mode]
-		if !ok {
-			continue
-		}
-		if mode.Cadences == nil {
-			mode.Cadences = map[string]config.Cadence{}
-		}
-		// What the click replaced, stamped on the recorded change so undo puts
-		// it back (hivecommons/hive#28750): the plan's own From is what it saw
-		// when it was built, not what the apply moved.
-		c.From = string(mode.Cadences[c.Agent])
-		mode.Cadences[c.Agent] = config.Cadence(c.To)
-		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
-		gov.Modes[c.Mode] = mode
-		applied = append(applied, c)
-	}
+	applied := writeCadenceChanges(gov, changes)
 
 	if _, err := s.saveConfigStrict(); err != nil {
 		restoreCadences(gov, prevCadences)
@@ -158,6 +141,30 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 	), "")
 	s.refreshAndPersist()
 	jsonResponse(w, map[string]any{"ok": true, "applied": len(applied), "change": entry})
+}
+
+// writeCadenceChanges writes the changes into the governor's cadences and
+// returns the ones it wrote, each stamped with what the write replaced so undo
+// puts that back (hivecommons/hive#28750): the plan's own From is what it saw
+// when the plan was built, not what the apply moved. The owner's Apply and
+// Auto share this write (flow_apply.go, flow_auto.go) so the two cannot drift.
+func writeCadenceChanges(gov *config.GovernorConfig, changes []autobalance.Change) []autobalance.Change {
+	applied := []autobalance.Change{}
+	for _, c := range changes {
+		mode, ok := gov.Modes[c.Mode]
+		if !ok {
+			continue
+		}
+		if mode.Cadences == nil {
+			mode.Cadences = map[string]config.Cadence{}
+		}
+		c.From = string(mode.Cadences[c.Agent])
+		mode.Cadences[c.Agent] = config.Cadence(c.To)
+		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
+		gov.Modes[c.Mode] = mode
+		applied = append(applied, c)
+	}
+	return applied
 }
 
 // handleFlowBalanceUndo puts back what one applied change moved. It is
@@ -199,7 +206,16 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gov := &s.deps.Config.Governor
+	reviewers := &s.deps.Config.Review.Reviewers.Autoscale
 	for _, c := range entry.Changes {
+		if c.Mode == autobalance.FlowReviewersMode {
+			// Reviewer capacity Auto moved (flow_auto_reviewers.go).
+			if why := flowUndoReviewersRefused(*reviewers, c); why != "" {
+				jsonStatusResponse(w, http.StatusConflict, map[string]any{"ok": false, "error": why})
+				return
+			}
+			continue
+		}
 		mode, ok := gov.Modes[c.Mode]
 		if !ok {
 			jsonStatusResponse(w, http.StatusConflict, map[string]any{"ok": false, "error": undoRefused(c, "")})
@@ -212,8 +228,14 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prevCadences := deepCopyCadences(gov)
+	prevAdded := reviewers.FlowAdded
 	undone := 0
 	for _, c := range entry.Changes {
+		if c.Mode == autobalance.FlowReviewersMode {
+			flowUndoReviewers(reviewers, c)
+			undone++
+			continue
+		}
 		mode := gov.Modes[c.Mode]
 		mode.Cadences[c.Agent] = config.Cadence(c.From)
 		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
@@ -222,6 +244,7 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.saveConfigStrict(); err != nil {
 		restoreCadences(gov, prevCadences)
+		reviewers.FlowAdded = prevAdded
 		s.logger.Error("failed to persist config after flow-balance undo", "error", err)
 		jsonError(w, "flow-balance undo not applied: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -234,7 +257,11 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 		if c.To == c.From {
 			continue
 		}
-		s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: c.To, To: c.From, By: autobalance.FlowChangeByOwner}, now)
+		what := c.Agent
+		if c.Mode == autobalance.FlowReviewersMode {
+			what = flowReviewersWhat
+		}
+		s.flowHistory().NoteChange(autobalance.FlowChange{What: what, From: c.To, To: c.From, By: autobalance.FlowChangeByOwner}, now)
 	}
 	s.flow.changes.MarkUndone(id, requestUser(r), now)
 	s.auditFromRequest(r, "flow_balance_undo", auditDetail(
