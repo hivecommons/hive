@@ -231,12 +231,12 @@ Prerequisites:
   blocks; bots connect at startup so restart after saving) with `enabled: true`,
   `app_token: ${SLACK_APP_TOKEN}`, `bot_token: ${SLACK_BOT_TOKEN}`,
   `channel_id`, and `allowed_users` containing the maintainer's Slack user ID
-  (`src/docs/design/slack-integration.md:113-128`). The backend refuses to
+  (`src/docs/design/slack-integration.md:125-134`). The backend refuses to
   start without app token, bot token, and channel ID
   (`Bot.Start` in `src/pkg/slack/bot.go`).
 - Slack app scopes/events must cover Socket Mode and messages as documented:
   `chat:write`, channel history/manage as needed, `connections:write`, and
-  `message.channels` (`src/docs/design/slack-integration.md:140-143`).
+  `message.channels` (`src/docs/design/slack-integration.md:145-147`).
 
 Run:
 
@@ -558,7 +558,7 @@ Evidence checklist:
 Prerequisites:
 
 - Use the v6 push/on-call sinks. The escalation design records ntfy, Pushover,
-  and PagerDuty as the shipped push providers (`src/docs/design/escalation-surfaces.md:130-155`).
+  and PagerDuty as the shipped push providers (`src/docs/design/escalation-surfaces.md:150-168`).
 - Configure (also from **Settings → Channels → Escalation & on-call**)
   `escalation.push.enabled`, `min_severity` (`decision` or `page`),
   and at least one provider: `ntfy.url` plus optional `token`, Pushover

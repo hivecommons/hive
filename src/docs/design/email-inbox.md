@@ -201,7 +201,7 @@ secret from `inbox.email.webhook_secret_env`.
 - **Sender verification.** The hub trusts only the provider's authentication
   results: accept when DKIM passes with the `From` domain aligned, or SPF passes
   and DMARC is `pass`; otherwise drop and audit. This is the rule
-  `escalation-surfaces.md` already set (`src/docs/design/escalation-surfaces.md:116-119`).
+  `escalation-surfaces.md` already set (`src/docs/design/escalation-surfaces.md:135-138`).
 - **Sender allowlist.** Empty allowlist means nothing is accepted. The default
   set is the verified emails of the hive's authorized users (GitHub
   `user/emails` needs the `user:email` scope; otherwise owner-entered), plus

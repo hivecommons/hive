@@ -22,7 +22,11 @@ were **waived by the operator** — *"Not exercised live, closing anyway per
 operator"*, in the words of the
 [epic's closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831):
 Slack, Discord reconnect, Teams / Matrix / Telegram, Email escalation, and
-Push / on-call. The same decision closed the epic's own section 4
+Push / on-call — the comment's own list item was "Email reply-to-act",
+renamed here for the outbound-only surface left after inbound reply-to-act
+was descoped on
+[#26030](https://github.com/hivecommons/hive/issues/26030). The same
+decision closed the epic's own section 4
 scope-discipline checkbox, which this page keeps as the standing rules in
 [section 4](#4-scope-discipline). The GitHub Actions OIDC dispatch row was not
 part of the waiver: it is still open, skipped as optional per

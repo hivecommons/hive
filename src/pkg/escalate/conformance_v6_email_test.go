@@ -2,7 +2,7 @@ package escalate
 
 // v6 guard-invariant conformance for the EMAIL surface — outbound escalation
 // and digest mail, shipped in #7613 / #7618, plus the inbound reply-to-act
-// path that is designed but deliberately unshipped.
+// path that the owner decision on #26030 descoped.
 //
 // src/docs/v6-readiness.md §2 states the line's single non-negotiable: every
 // non-dashboard surface routes through the *same* authorization and safety
@@ -15,14 +15,15 @@ package escalate
 //  4. the dashboard role floor on actor/allowlist authorization;
 //  5. the proxy mode ladder/capability check before a reply drives agent work.
 //
-// Email ships outbound-only today. Inbound reply-to-act is phase 2 by design
-// (src/docs/design/escalation-surfaces.md, "Inbound reply-to-act (phase 2,
-// explicitly later)"), so mechanisms 1, 2, 4 and 5 are conformed to by
-// *unreachability* — which counts only where the unreachability is pinned.
-// Email is the sharper case of that than push/on-call: push has no inbound
-// design at all, while email has a written one waiting to land, and the design
-// doc itself calls inbound mail "the weakest-authenticity surface Hive will
-// have". So this file asserts:
+// Email ships outbound-only today. Inbound reply-to-act is descoped by owner
+// decision (src/docs/design/escalation-surfaces.md, "Inbound reply-to-act
+// (descoped design record)", #26030), so mechanisms 1, 2, 4 and 5 are
+// conformed to by *unreachability* — which counts only where the
+// unreachability is pinned. Email is the sharper case of that than
+// push/on-call: push has no inbound design at all, while email has a written
+// design record whose guard set any reopening must satisfy, and the design
+// doc itself calls inbound mail "the weakest-authenticity surface considered
+// here". So this file asserts:
 //
 //   - mechanism 3 behaviourally, over the whole SMTP session (envelope,
 //     headers, body) on both outbound paths — the immediate escalation mail
@@ -235,7 +236,8 @@ func TestV6ConformanceEmail_DigestIsScrubbedInBufferAndOnTheWire(t *testing.T) {
 
 // mailReadingImports are dependency shapes that only a surface which *reads*
 // mail needs. An outbound SMTP sink needs none of them, so one appearing is
-// the earliest visible sign that inbound reply-to-act has started to land.
+// the earliest visible sign that an inbound reply-to-act path is being added
+// back despite the #26030 descope.
 // Matched as substrings so a new IMAP or message-parsing library is caught
 // without this list being updated first.
 var mailReadingImports = []string{"imap", "go-message", "go-sasl", "net/mail", "mailbox"}
@@ -317,12 +319,12 @@ func TestV6ConformanceEmail_NoUnscannedInboundMailPath(t *testing.T) {
 // TestV6ConformanceEmail_InboundConfigCannotShipWithoutGuards covers
 // mechanisms 1, 2, 4 and 5 at the config surface.
 //
-// Reply-to-act is configuration-first: per the design doc it arrives as a
-// mailbox to poll, a sender allowlist, and a DKIM requirement, and it is
-// disabled when the allowlist is empty. So the config struct is where the
-// feature becomes visible earliest — before any handler is written. A field
-// naming any of that, in a package that cannot even scan the text it would
-// admit, means the guards have not been wired.
+// Reply-to-act is configuration-first: the descoped design record describes
+// it as a mailbox to poll, a sender allowlist, and a DKIM requirement,
+// disabled when the allowlist is empty. So the config struct is where a
+// reopening would become visible earliest — before any handler is written.
+// A field naming any of that, in a package that cannot even scan the text it
+// would admit, means the guards have not been wired.
 func TestV6ConformanceEmail_InboundConfigCannotShipWithoutGuards(t *testing.T) {
 	files := parseSurface(t)
 	scansInbound := surfaceImports(files, ioscanImport)
