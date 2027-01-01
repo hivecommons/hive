@@ -1,0 +1,10 @@
+root-files +1
+stage_tracker_covering_block.go is the covering-block predicate and the ride
+it feeds (hivecommons/hive#29404, repairing #29410): stageTrackerRidePR moved
+verbatim out of stage_tracker_consistency.go beside the new
+stageTrackerBlockedOnCoveringPR so that file stays inside its
+.go-file-size-ratchet.txt baseline, following the same split-for-the-ratchet
+root pattern as hold_labels.go (hivecommons/hive#29248). Both read the same
+package-root row state (StageTrackerItem, the listed rows) as
+stage_tracker_consistency.go and own no Server state, so a subpackage move
+would only add an indirection.
