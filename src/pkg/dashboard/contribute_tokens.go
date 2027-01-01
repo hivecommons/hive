@@ -709,15 +709,30 @@ func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.T
 // names it (admin, write, read, none), lower-cased; the repository owner is
 // admin without a read (hivecommons/hive#25022).
 func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) (string, error) {
-	return h.contributorPermissionLevelCtx(nil, repoFull, username)
+	return h.contributorPermissionLevelCtx(h.standalonePermissionCtx(), repoFull, username)
+}
+
+// standalonePermissionCtx is the context a permission lookup runs under when
+// its caller has no bounded context of its own — every surface outside the
+// selection pass: the server lifetime context, or Background on a hub the
+// tests assembled without one. The selection pass hands its gateCtx budget
+// instead, so the selectMu section cannot stall on the forge read
+// (hivecommons/hive#7775).
+func (h *ContributeWSHub) standalonePermissionCtx() context.Context {
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Ctx != nil {
+		return h.server.deps.Ctx
+	}
+	return context.Background()
 }
 
 // contributorPermissionLevelCtx is contributorPermissionLevel for a caller
 // that must bound the forge read itself (the selection pass budget runs under
 // the hub's selectMu, hivecommons/hive#7775): the read is refused, not
 // extended, once ctx is done. The repoPermissionTimeout cap still applies on
-// top of whichever context runs. A nil ctx falls back to the server context,
-// exactly as contributorPermissionLevel does.
+// top of whichever context runs. A caller with no budget of its own passes
+// standalonePermissionCtx rather than a bare nil (staticcheck SA1012 rejects
+// a nil Context at the call site); a nil ctx still falls back to the server
+// context rather than panicking.
 func (h *ContributeWSHub) contributorPermissionLevelCtx(ctx context.Context, repoFull, username string) (string, error) {
 	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
 	username = strings.TrimSpace(username)
