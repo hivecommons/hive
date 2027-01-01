@@ -339,7 +339,7 @@ None. No controlled load testing has been performed on the project. The 39-repo 
 
 #### Describe the recommended limits of users, requests, system resources, etc. and how they were obtained.
 
-None. The project defines no recommended limits of users, requests, or system resources, and none were obtained through measurement. The only enforced numeric ceilings found are code-level defaults, not user-facing capacity recommendations: agent replicas ≤ 5 per agent, and the in-memory audit-log ring capped at 500 entries before it relies on the on-disk JSONL file (`src/docs/audit-log.md`).
+None. The project defines no recommended limits of users, requests, or system resources, and none were obtained through measurement. The only enforced numeric ceilings found are code-level defaults, not user-facing capacity recommendations: agent replicas ≤ 5 per agent by default (operator-raised via the top-level `max_agent_replicas` knob), and the in-memory audit-log ring capped at 500 entries before it relies on the on-disk JSONL file (`src/docs/audit-log.md`).
 
 #### Describe which resilience pattern the project uses and how, including the circuit breaker pattern.
 

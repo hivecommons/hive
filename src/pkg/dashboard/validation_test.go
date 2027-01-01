@@ -266,6 +266,28 @@ func TestValidateAgentGeneralInput(t *testing.T) {
 			body:    map[string]interface{}{"staleTimeout": float64(0)},
 			wantErr: false,
 		},
+		{
+			name:    "replicas zero refused",
+			body:    map[string]interface{}{"replicas": float64(0)},
+			wantErr: true,
+			errMsg:  "replicas must be between 1 and",
+		},
+		{
+			name:    "replicas one allowed",
+			body:    map[string]interface{}{"replicas": float64(1)},
+			wantErr: false,
+		},
+		{
+			name:    "replicas at cap allowed",
+			body:    map[string]interface{}{"replicas": float64(config.DefaultMaxAgentReplicas)},
+			wantErr: false,
+		},
+		{
+			name:    "replicas above cap refused",
+			body:    map[string]interface{}{"replicas": float64(config.DefaultMaxAgentReplicas + 1)},
+			wantErr: true,
+			errMsg:  "replicas must be between 1 and",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -277,6 +299,36 @@ func TestValidateAgentGeneralInput(t *testing.T) {
 				if !strings.Contains(err.Error(), tt.errMsg) {
 					t.Errorf("expected error containing %q, got %q", tt.errMsg, err.Error())
 				}
+			}
+		})
+	}
+}
+
+// The replicas bound follows the configured fleet replica cap
+// (max_agent_replicas), not the default: a raised cap admits a count the
+// default would refuse, and still refuses one past it.
+func TestValidateAgentGeneralInputReplicasFollowConfiguredCap(t *testing.T) {
+	const raisedCap = config.DefaultMaxAgentReplicas + 3
+	cases := []struct {
+		name    string
+		replica int
+		wantErr bool
+	}{
+		{"at the raised cap", raisedCap, false},
+		{"above the raised cap", raisedCap + 1, true},
+		{"below one", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateAgentGeneralInput(map[string]interface{}{"replicas": float64(tc.replica)}, raisedCap)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateAgentGeneralInput(replicas=%d, cap=%d) error = %v, wantErr %v", tc.replica, raisedCap, err, tc.wantErr)
+			}
+			if tc.wantErr && err != nil && !strings.Contains(err.Error(), "replicas must be between 1 and") {
+				t.Errorf("error = %q, want the replicas bound message", err.Error())
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("unexpected error: %v", err)
 			}
 		})
 	}

@@ -1,0 +1,10 @@
+root-files +1
+Config.methods +2
+The fleet replica cap (max_agent_replicas) has to resolve on Config itself:
+MaxAgentReplicasCap() is the one resolver every surface shares (agent
+validation, review heads, both autoscale bands, the dashboard and admin MCP
+bounds), and StampReplicaCaps() writes the resolved cap into the bands'
+unexported stamp fields, which no type outside Config can reach. The
+resolver, the stamp and the load-time guard live together in the new
+agent_replica_cap.go so the knob owns one file instead of spreading through
+validate.go and defaults.go.
