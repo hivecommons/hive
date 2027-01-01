@@ -1507,7 +1507,21 @@ func runEvalCycle(
 		kept, quotaWithheld, quotaProbes := agentQuotaHold.gate(messages, agentMgr.AllStatuses(), time.Now(), providerBudgetProbeInterval)
 		if len(quotaWithheld) > 0 || len(quotaProbes) > 0 {
 			logger.Warn("provider quota exhausted: withholding agent kicks",
-				"withheld", quotaWithheld, "probe", quotaProbes, "probe_interval", providerBudgetProbeInterval)
+				"withheld", kickMessageAgents(quotaWithheld), "probe", quotaProbes, "probe_interval", providerBudgetProbeInterval)
+		}
+		// Kick failover (hivecommons/hive#29406): a kick withheld here dies
+		// with its work — for a kick-shaped lane (the scanner's cadence kick
+		// over the actionable band) there are no admission-queue rows of the
+		// lane's name for the standby path to dispatch, so the work would
+		// park while clankers of the role sit idle. Note each withheld kick
+		// (lane, issue refs, reason) on the dashboard: a lane whose standby
+		// block opted into agents.<lane>.standby.kick_failover has the refs
+		// matched against the admission queue by the standby dispatch path,
+		// the same admission ladder deciding what is dispatchable. A
+		// delivered kick (the probe below, or a later cycle's kick) clears
+		// the lane's mark.
+		for _, msg := range quotaWithheld {
+			dashSrv.NoteKickFailover(msg.Agent, msg.IssueRefs, "kick withheld: provider quota exhausted")
 		}
 		for _, agent := range quotaProbes {
 			quotaProbeNow[agent] = true
@@ -1941,6 +1955,14 @@ func runEvalCycle(
 	// previously unreachable without a tmux session and a live governor.
 	var deliveredReviewKicks []review.DispatchKick
 	var deliveredKicks []scheduler.KickMessage
+	// Kick failover (hivecommons/hive#29406): lanes whose kick failed to
+	// deliver this pass. A delivered kick clears its lane's failover mark —
+	// a delivered kick routes nothing to clankers — but a lane that had one
+	// message fail and a later one deliver keeps the mark: the failed
+	// message's work died with it. Effects run in message order and a lane's
+	// messages are attempted in order, so the failure is always recorded
+	// before the delivery that would clear it.
+	kickFailedThisPass := map[string]bool{}
 	fixQueue := reviewFixKickQueue{governor: gov, org: cfg.Project.Org, kicks: reviewKickByMessage}
 	if len(messages) > 0 {
 		// #22337: drop a message identical to one the no-progress ledger
@@ -2028,9 +2050,28 @@ func runEvalCycle(
 				if k, ok := reviewKickByMessage[reviewKickKey(msg)]; ok {
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
+				// Kick failover (hivecommons/hive#29406): a kick the runtime
+				// could not deliver — the native agent is down (crash-looping,
+				// needs-login, stopped, send failed) — dies with its work.
+				// Note it for the standby dispatch path like a withheld kick.
+				// A healthy-but-occupied lane is NOT down: a shared-pool busy
+				// bounce and a benign start race (already running, launch in
+				// progress) retry next cycle and must not fail the lane over —
+				// parity, not preference.
+				if reason := kickDeliveryFailoverReason(err); reason != "" {
+					kickFailedThisPass[msg.Agent] = true
+					dashSrv.NoteKickFailover(msg.Agent, msg.IssueRefs, reason)
+				}
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)
+				// Kick failover (hivecommons/hive#29406): the kick reached the
+				// native agent, so its work is with the lane — nothing is
+				// routed to clankers for it. A lane that also had a message
+				// fail this pass keeps its mark: that message's work died.
+				if !kickFailedThisPass[msg.Agent] {
+					dashSrv.ClearKickFailover(msg.Agent)
+				}
 				if quotaProbeNow[msg.Agent] {
 					// The only kick a held agent can receive is its probe;
 					// stamp it on delivery so a failed or deferred probe

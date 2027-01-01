@@ -1,0 +1,10 @@
+fields +1
+methods +2
+root-files +1
+kick_failover.go (#29406): the withheld-or-undeliverable kick latch is one
+Server field beside laneHealth (the governor's kick pass writes it through
+NoteKickFailover / ClearKickFailover, the two admitted methods, and the
+standby dispatch path reads it through hub-side helpers), following
+lane_health.go's one-latch-one-file pattern for the #29294/#29386 triggers
+this extends; the eligibility and lane-list halves are latch methods and
+free functions, not Server methods, for the same reason.

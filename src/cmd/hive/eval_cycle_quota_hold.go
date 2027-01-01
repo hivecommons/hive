@@ -83,7 +83,7 @@ func (s *agentQuotaHoldState) quotaExhaustedAgents(statuses map[string]*crux.Pro
 // the flags from statuses (so cleared agents forget their probe time), then
 // returns messages unchanged when no agent is held or there is nothing to
 // gate; otherwise it defers to gateKickMessagesForAgentQuota.
-func (s *agentQuotaHoldState) gate(messages []scheduler.KickMessage, statuses map[string]*crux.Process, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []string, probes []string) {
+func (s *agentQuotaHoldState) gate(messages []scheduler.KickMessage, statuses map[string]*crux.Process, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []scheduler.KickMessage, probes []string) {
 	exhausted := s.quotaExhaustedAgents(statuses)
 	if len(exhausted) == 0 || len(messages) == 0 {
 		return messages, nil, nil
@@ -98,9 +98,12 @@ func (s *agentQuotaHoldState) gate(messages []scheduler.KickMessage, statuses ma
 // kept; the rest of that agent's messages are withheld this cycle. Agents
 // that are not exhausted pass through untouched. Message order is preserved.
 //
-// withheld and probes name agents in message order; an agent appears in
-// withheld once per withheld message, and in probes at most once.
-func gateKickMessagesForAgentQuota(messages []scheduler.KickMessage, quotaExhausted func(agent string) bool, lastProbe func(agent string) time.Time, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []string, probes []string) {
+// withheld carries the withheld MESSAGES (hivecommons/hive#29406: a withheld
+// kick's work — its issue refs — must survive the gate for the kick-failover
+// note; kickMessageAgents renders the agent names the log line always
+// printed, one per withheld message, order kept) and probes names agents in
+// message order, at most once each.
+func gateKickMessagesForAgentQuota(messages []scheduler.KickMessage, quotaExhausted func(agent string) bool, lastProbe func(agent string) time.Time, now time.Time, probeInterval time.Duration) (kept []scheduler.KickMessage, withheld []scheduler.KickMessage, probes []string) {
 	decided := map[string]bool{}
 	for _, msg := range messages {
 		if !quotaExhausted(msg.Agent) {
@@ -115,9 +118,21 @@ func gateKickMessagesForAgentQuota(messages []scheduler.KickMessage, quotaExhaus
 				continue
 			}
 		}
-		withheld = append(withheld, msg.Agent)
+		withheld = append(withheld, msg)
 	}
 	return kept, withheld, probes
+}
+
+// kickMessageAgents names the agents of msgs in order, one name per message,
+// duplicates kept — the shape the quota hold's "withheld" log attribute
+// always carried (hivecommons/hive#29406 moved the gate's withheld list from
+// names to messages so a withheld kick's refs survive; this renders it back).
+func kickMessageAgents(msgs []scheduler.KickMessage) []string {
+	out := make([]string, 0, len(msgs))
+	for _, msg := range msgs {
+		out = append(out, msg.Agent)
+	}
+	return out
 }
 
 // compactDuration renders an operator-facing interval without the zero tails

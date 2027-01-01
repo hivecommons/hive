@@ -330,9 +330,11 @@ func sameDay(t, now time.Time) bool {
 // opted into failover_on_degraded, plus the healthy lanes whose standby
 // block opted into parity (hivecommons/hive#29386) — a parity lane's queue
 // is offerable exactly like a paused or degraded one's, which is what
-// "clankers used as equals" means at the gate. A hive where no lane opted
-// in gets exactly the suppressed list, byte for byte the previous
-// behaviour.
+// "clankers used as equals" means at the gate — plus the lanes whose latest
+// kick was withheld or undeliverable and whose standby block opted into
+// kick_failover (hivecommons/hive#29406), whose work is the kick's refs
+// rather than a lane-named queue. A hive where no lane opted in gets
+// exactly the suppressed list, byte for byte the previous behaviour.
 func (s *Server) standbyDispatchLanes(status *StatusPayload) []string {
 	if status == nil {
 		return nil
@@ -352,6 +354,22 @@ func (s *Server) standbyDispatchLanes(status *StatusPayload) []string {
 		}
 		if !seen {
 			lanes = append(lanes, row.Lane)
+		}
+	}
+	var kickCfg *config.Config
+	if s.deps != nil {
+		kickCfg = s.deps.Config
+	}
+	for _, lane := range kickFailoverDispatchLanes(&s.kickFailover, kickCfg, time.Now()) {
+		seen := false
+		for _, l := range lanes {
+			if strings.EqualFold(l, lane) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			lanes = append(lanes, lane)
 		}
 	}
 	return lanes

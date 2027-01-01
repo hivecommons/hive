@@ -21,9 +21,10 @@ const (
 	// taskUnavailableLanePaused refuses a lane that is none of: paused by
 	// the governor, degraded with failover_on_degraded on
 	// (hivecommons/hive#29294), healthy with parity on
-	// (hivecommons/hive#29386). The wire value predates both triggers and
-	// is kept so existing clients keep matching it; the error text names
-	// all three conditions.
+	// (hivecommons/hive#29386), carrying a kick withheld or undeliverable
+	// with kick_failover on (hivecommons/hive#29406). The wire value
+	// predates those triggers and is kept so existing clients keep
+	// matching it; the error text names every condition.
 	taskUnavailableLanePaused  = "standby_lane_not_paused"
 	taskUnavailablePrivateRepo = "private_repo"
 )
@@ -102,13 +103,15 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	// A lane's queue is handed to standby contributors while the governor
 	// pauses it (the original trigger), while the lane-health latch marks
 	// it degraded and its standby block opted into failover_on_degraded
-	// (hivecommons/hive#29294), or while it is healthy and its standby
-	// block opted into parity — clankers used as equals of native agents,
-	// not only as failover (hivecommons/hive#29386). Everything downstream
-	// — qualification, floors, caps, suspension, hold-gated completion —
-	// is the same path either way.
-	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.standbyLaneParityEligible(lane) {
-		return nil, fmt.Errorf("%s: lane %q is not paused by the governor, not degraded for failover, and not opted into parity", taskUnavailableLanePaused, lane)
+	// (hivecommons/hive#29294), while it is healthy and its standby block
+	// opted into parity — clankers used as equals of native agents, not
+	// only as failover (hivecommons/hive#29386) — or while its latest kick
+	// was withheld or undeliverable and its standby block opted into
+	// kick_failover (hivecommons/hive#29406). Everything downstream —
+	// qualification, floors, caps, suspension, hold-gated completion — is
+	// the same path either way.
+	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.standbyLaneParityEligible(lane) && !h.kickFailoverEligible(lane) {
+		return nil, fmt.Errorf("%s: lane %q is not paused by the governor, not degraded for failover, not opted into parity, and has no kick withheld or undeliverable for kick failover", taskUnavailableLanePaused, lane)
 	}
 	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
@@ -173,7 +176,9 @@ func (h *ContributeWSHub) requireStandbyRepoVisibility(cfg *config.Config, repoF
 // paused by the governor, plus lanes the lane-health latch marked degraded
 // whose standby block opted into failover_on_degraded
 // (hivecommons/hive#29294), plus healthy lanes opted into parity
-// (hivecommons/hive#29386) — the caller passes Server.standbyDispatchLanes'
+// (hivecommons/hive#29386), plus lanes whose latest kick was withheld or
+// undeliverable and whose standby block opted into kick_failover
+// (hivecommons/hive#29406) — the caller passes Server.standbyDispatchLanes'
 // answer, which is exactly that set. It deliberately reuses DispatchStandby,
 // so the manual path remains the single implementation of qualification,
 // caps, floors, suspension checks, task packaging and hold-gated completion.
@@ -181,8 +186,9 @@ func (h *ContributeWSHub) requireStandbyRepoVisibility(cfg *config.Config, repoF
 // A parity lane — healthy, neither paused nor degraded — additionally
 // passes the parity balance (standbyParityBalanced): the side with fewer
 // in-flight items takes the lane's next queued item, so clankers are used
-// as equals of native agents rather than as overflow only. Paused and
-// degraded lanes dispatch unconditionally, exactly as before.
+// as equals of native agents rather than as overflow only. Paused,
+// degraded and kick-failover lanes dispatch unconditionally, exactly as
+// paused and degraded lanes did before.
 func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return
@@ -201,7 +207,11 @@ func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", filterCIPressure)
 			continue
 		}
-		if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.standbyParityBalanced(lane) {
+		// A kick-failover lane dispatches unconditionally like a paused or
+		// degraded one (hivecommons/hive#29406): the kick died, so the work
+		// behind it would die with it. It is a failover signal, not a
+		// parity one — the balance rule below is the healthy lane's.
+		if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.kickFailoverEligible(lane) && !h.standbyParityBalanced(lane) {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", "parity_balance")
 			continue
 		}
@@ -240,6 +250,21 @@ func standbyModeCeilingReason(cfg *config.Config, lane, repo string) string {
 }
 
 func (h *ContributeWSHub) standbyDispatchItem(lane, key string) (ReadyQueueItem, error) {
+	// Kick failover (hivecommons/hive#29406): a kick-shaped lane's work is
+	// named by the withheld or undeliverable kick's issue refs, not by the
+	// queue rows carrying its lane name (it has none). The refs join the
+	// SAME admission snapshot — the one ladder decides what is honestly
+	// dispatchable — so this widens the candidate predicate, never the
+	// gates behind it. Only an opted-in lane's mark widens it: a lane
+	// without the switch keeps today's candidate set even while marked, so
+	// default off means off (a paused lane must not quietly dispatch a
+	// withheld kick's refs because it happens to be paused).
+	var kickRefs map[string]bool
+	kickReason := ""
+	kickMarked := h.kickFailoverEligible(lane)
+	if kickMarked {
+		kickRefs, kickReason = h.kickFailoverRefs(lane)
+	}
 	snap := h.admissionQueueSnapshot(readyQueueDefaultLimit, withheldNone)
 	for _, it := range snap.queue {
 		if it.Held {
@@ -248,7 +273,7 @@ func (h *ContributeWSHub) standbyDispatchItem(lane, key string) (ReadyQueueItem,
 		if key != "" && it.identityKey() != key {
 			continue
 		}
-		if lane != "" && !strings.EqualFold(strings.TrimSpace(it.Lane), lane) {
+		if lane != "" && !strings.EqualFold(strings.TrimSpace(it.Lane), lane) && !kickRefs[it.identityKey()] {
 			continue
 		}
 		return it, nil
@@ -257,6 +282,9 @@ func (h *ContributeWSHub) standbyDispatchItem(lane, key string) (ReadyQueueItem,
 		return ReadyQueueItem{}, fmt.Errorf("standby item %q is not dispatchable", key)
 	}
 	if lane != "" {
+		if kickMarked {
+			return ReadyQueueItem{}, fmt.Errorf("no dispatchable standby item behind lane %q's withheld or undeliverable kick (%s; refs matched none of the admission queue)", lane, kickFailoverReasonText(kickReason))
+		}
 		return ReadyQueueItem{}, fmt.Errorf("no dispatchable standby item in lane %q", lane)
 	}
 	return ReadyQueueItem{}, fmt.Errorf("no dispatchable standby item")
