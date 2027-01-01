@@ -375,12 +375,14 @@ func transcript(t *testing.T, m *workflowmodel.Model) string {
 		lines = append(lines, "", "# pull request, author role "+role.Label())
 		lines = append(lines, play(t, p, stagelabels.PRItem, prNo, role, prScript, nil)...)
 	}
-	if !m.DeclaresStreams() {
-		return strings.Join(lines, "\n") + "\n"
-	}
-	for _, role := range []stagelabels.Role{stagelabels.RoleTrusted, stagelabels.RoleNewcomer} {
-		lines = append(lines, "", "# pull request, streams, author role "+role.Label())
-		lines = append(lines, play(t, p, stagelabels.PRItem, prNo, role, streamScript, streamSuffix(p))...)
+	// The stream sections run for every shipped workflow too, but a model
+	// that declares no streams — every one shipped today — emits none of
+	// them, so its transcript is unchanged (#28729).
+	if m.DeclaresStreams() {
+		for _, role := range []stagelabels.Role{stagelabels.RoleTrusted, stagelabels.RoleNewcomer} {
+			lines = append(lines, "", "# pull request, streams, author role "+role.Label())
+			lines = append(lines, play(t, p, stagelabels.PRItem, prNo, role, streamScript, streamSuffix(p))...)
+		}
 	}
 	// The release-candidate script runs for every shipped workflow too, but
 	// a workflow that declares no candidates (hive-default and every
