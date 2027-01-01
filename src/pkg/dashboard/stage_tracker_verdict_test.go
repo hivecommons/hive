@@ -1,12 +1,15 @@
 package dashboard
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -135,8 +138,10 @@ func TestBoardVerdictHeldRowKeepsItsColumn(t *testing.T) {
 	}
 }
 
-// TestBoardVerdictAutomaticRow: a row the verdict does not ask about says
-// what the hive is doing next and offers no lead button.
+// TestBoardVerdictAutomaticRow: a row the verdict does not ask about offers
+// no lead button, carries the verdict for the decision endpoint, and keeps
+// the presentation the row pipeline settled — the board renders the same row
+// in both modes (hivecommons/hive#28657's soak).
 func TestBoardVerdictAutomaticRow(t *testing.T) {
 	s := newTestServer()
 	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
@@ -152,9 +157,224 @@ func TestBoardVerdictAutomaticRow(t *testing.T) {
 	if row.NeedsDecision || row.Approve != "" {
 		t.Fatalf("an automatic row offers no decision: %+v", *row)
 	}
-	if row.Outcome == nil || row.Outcome.State != string(askpolicy.StateMoving) {
-		t.Fatalf("the row's outcome = %+v, want moving", row.Outcome)
+	if !row.Ready {
+		t.Fatalf("an automatic row carries the verdict's readiness: %+v", *row)
 	}
+}
+
+// TestBoardVerdictReviewTrackMatchesThePipeline: the rows the row pipeline
+// resolves for the review track render identically under evaluate and legacy
+// — every row the verdict pass does not ask about and does not hold comes
+// out of it exactly as the pipeline built it (hivecommons/hive#28657's
+// soak).
+func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	// The shield is the Review column's: a head whose checks run reads CI
+	// first (a running check outranks the review), so the security
+	// hand-off is pinned on a checked head whose review is counting.
+	inReview := consistencyPR(stagelabels.ReviewPending.Number(), "passing", "reviewing")
+	inReview.ReviewActivity.PerspectivesDone, inReview.ReviewActivity.PerspectivesTotal = 2, 5
+	inReview.ReviewActivity.Perspectives = []StageTrackerPerspective{
+		{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: reviewVerdictRequiresHuman},
+		{Name: "tests", Verdict: "pending"}, {Name: "design", Verdict: "pending"},
+	}
+	approvedWhileChecksRun := consistencyPR(stagelabels.ReviewPending.Number(), "running", "approved")
+	changesRequested := consistencyPR(stagelabels.ReviewPending.Number(), "passing", "changes_requested")
+	reviewed := consistencyPR(stagelabels.Reviewed.Number(), "passing", "approved")
+	items := []StageTrackerItem{inReview, approvedWhileChecksRun, changesRequested, reviewed}
+	resp := consistencyApply(items...)
+	if !resp.Items[0].Simple.Security {
+		t.Fatal("a security hand-off did not carry the pipeline's security shield")
+	}
+	want := make([]StageTrackerSimple, len(resp.Items))
+	for i := range resp.Items {
+		want[i] = *resp.Items[i].Simple
+	}
+	checked := 0
+	stageTrackerVerdictPass(s, &resp)
+	securityVerdict := resp.Items[0].Simple.Verdict
+	if securityVerdict == nil || securityVerdict.abstained() || securityVerdict.Ask != nil || securityVerdict.Hold != nil {
+		t.Fatalf("the security hand-off did not take the no-ask/no-hold path: %+v", securityVerdict)
+	}
+	for i := range resp.Items {
+		before, after := want[i], *resp.Items[i].Simple
+		verdict := after.Verdict
+		after.Verdict, after.Ready = nil, false
+		if verdict != nil && !verdict.abstained() && (verdict.Ask != nil || verdict.Hold != nil) {
+			// A row the verdict asks about or holds is the verdict's by
+			// design; the ask and hold tests pin those.
+			continue
+		}
+		if !reflect.DeepEqual(after, before) {
+			t.Fatalf("row %d: the verdict pass moved a row it does not ask about: got %+v, want %+v",
+				resp.Items[i].Number, after, before)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatalf("no row was compared")
+	}
+}
+
+// TestBoardVerdictKeepsReviewTrackProgress: the soak's regression
+// (hivecommons/hive#28657): a row the verdict does not ask about and does not
+// hold keeps the review track's progress exactly as the row pipeline settled
+// it — the perspective counts, the reviewing and passed states, the
+// merge-admission captions — so the board renders the review track
+// identically under evaluate and legacy.
+func TestBoardVerdictKeepsReviewTrackProgress(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	inReview := StageTrackerItem{Kind: "pr", Repo: "acme/repo", Number: 7, hiveAuthored: true,
+		Stage: stagelabels.ReviewPending.Number(),
+		ReviewActivity: &StageTrackerActivity{State: "running", Perspectives: []StageTrackerPerspective{
+			{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: "approve"},
+			{Name: "tests", Verdict: "pending"}, {Name: "design", Verdict: "pending"}, {Name: "docs", Verdict: "pending"},
+		}},
+		CIActivity: &StageTrackerActivity{State: "unknown", ChecksTotal: 3, ChecksPassed: 3},
+		Simple: &StageTrackerSimple{Stage: simpleStageReview, Fact: "2/5",
+			Why:     "the review is running",
+			Outcome: &StageTrackerOutcome{State: string(askpolicy.StateMoving), Line: "the reviewer is on it"}}}
+	mergeAdmission := readyPRRow(func(it *StageTrackerItem) {
+		it.Stage = stagelabels.AwaitingMergeAdmission.Number()
+		it.Simple.Stage, it.Simple.Fact = simpleStageMerge, "passed"
+		it.Simple.Why = "Review passed; waiting for merge admission"
+	})
+	checksPending := readyPRRow(func(it *StageTrackerItem) {
+		it.Stage = stagelabels.ReviewPending.Number()
+		it.CIActivity = &StageTrackerActivity{State: "running", ChecksTotal: 3, ChecksPassed: 1}
+		it.Simple.Stage, it.Simple.Fact = simpleStageReview, "1/3"
+		it.Simple.Why = "CI is running"
+	})
+	rows := []StageTrackerItem{inReview, mergeAdmission, checksPending}
+	want := make([]StageTrackerSimple, len(rows))
+	for i := range rows {
+		want[i] = *rows[i].Simple
+	}
+	stageTrackerVerdictPass(s, &StageTrackerResponse{Items: rows})
+	for i, it := range rows {
+		before, after := want[i], *it.Simple
+		verdict := after.Verdict
+		after.Verdict, after.Ready = nil, false
+		if !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s: the verdict pass moved the row's presentation: got %+v, want %+v",
+				it.Simple.Why, after, before)
+		}
+		if verdict == nil || verdict.Ask != nil {
+			t.Fatalf("%s: no automatic verdict carried: %+v", it.Simple.Why, verdict)
+		}
+		if after.Blocked {
+			t.Fatalf("%s: an in-progress review rendered blocked", it.Simple.Why)
+		}
+	}
+	if kind := rows[0].Simple.Verdict.Next.Kind; kind != string(stageengine.ActionHandToWorker) {
+		t.Fatalf("an in-review pull request's verdict = %q, want the reviewer hand-off", kind)
+	}
+	if kind := rows[2].Simple.Verdict.Next.Kind; kind != string(stageengine.ActionWait) || rows[2].Simple.Verdict.Next.WaitFor != "checks" {
+		t.Fatalf("a checks-pending pull request's verdict = %+v, want a wait for checks", rows[2].Simple.Verdict.Next)
+	}
+}
+
+// TestBoardVerdictSettledDisagreementReplacesAsk: a row the pipeline asked
+// about but the verdict does not is one of the disagreements the owner
+// settled — the ask goes, the verdict's answer words replace it, and a wait
+// the row's own progress owes renders as moving, never as blocked.
+func TestBoardVerdictSettledDisagreementReplacesAsk(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	asked := readyPRRow(func(it *StageTrackerItem) {
+		it.Simple.NeedsDecision, it.Simple.Approve = true, decisionActionApprove
+		it.Simple.Why = "an approval is recorded while the row keeps asking"
+	})
+	waiting := readyPRRow(func(it *StageTrackerItem) {
+		it.Simple.NeedsDecision, it.Simple.Approve = true, decisionActionApprove
+		it.Simple.Why = "the row keeps asking while its checks run"
+		it.CIActivity = &StageTrackerActivity{State: "running", ChecksTotal: 3, ChecksPassed: 1}
+	})
+	rows := []StageTrackerItem{asked, waiting}
+	stageTrackerVerdictPass(s, &StageTrackerResponse{Items: rows})
+	for _, it := range rows {
+		row := it.Simple
+		if row.NeedsDecision || row.Approve != "" {
+			t.Fatalf("a settled disagreement still asks: %+v", *row)
+		}
+		if row.Blocked || row.Marker != "" {
+			t.Fatalf("a row the verdict re-answered rendered parked: blocked %v marker %q", row.Blocked, row.Marker)
+		}
+		if row.Outcome == nil || row.Outcome.State != string(askpolicy.StateMoving) {
+			t.Fatalf("the re-answered row's outcome = %+v, want moving", row.Outcome)
+		}
+		if row.Why == "" {
+			t.Fatalf("the re-answered row kept the ask's words: %+v", *row)
+		}
+	}
+}
+
+// TestVerdictWaitIsOutside: the one rule's line between a wait the item's own
+// progress owes (moving) and a wait on something outside it (blocked).
+func TestVerdictWaitIsOutside(t *testing.T) {
+	wait := func(on string) stageengine.Verdict {
+		return stageengine.Verdict{Next: stageengine.EvalAction{Kind: stageengine.ActionWait, WaitFor: on}}
+	}
+	for _, progress := range []string{"checks", "mergeability", "soak", "merge-queue", "author-ready", "covering-pr", ""} {
+		if verdictWaitIsOutside(wait(progress)) {
+			t.Fatalf("a wait for %q rendered outside", progress)
+		}
+		if got := verdictOutcomeState(wait(progress)); got != askpolicy.StateMoving {
+			t.Fatalf("a wait for %q = %s, want moving", progress, got)
+		}
+	}
+	for _, outside := range []string{"blocker", "base-ci", "ci-incident", "freeze"} {
+		if !verdictWaitIsOutside(wait(outside)) {
+			t.Fatalf("a wait for %q did not render outside", outside)
+		}
+		if got := verdictOutcomeState(wait(outside)); got != askpolicy.StateOutsideWait {
+			t.Fatalf("a wait for %q = %s, want waiting-outside", outside, got)
+		}
+	}
+	if got := verdictOutcomeState(wait("person")); got != askpolicy.StateOwnerWait {
+		t.Fatalf("a wait for a person = %s, want waiting-for-you", got)
+	}
+}
+
+// TestBoardVerdictReviewTrackRendersItsProgress: the page draws a
+// verdict-carrying review row's progress — the perspective counts, the
+// passed state — exactly as a legacy row's, and a verdict wait for the row's
+// own checks never renders the row as parked (hivecommons/hive#28657's
+// soak: the review track showed "Review · blocked" instead).
+func TestBoardVerdictReviewTrackRendersItsProgress(t *testing.T) {
+	health, err := os.ReadFile("static-src/js/tracker-health.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark, err := os.ReadFile("static-src/js/tracker-work-mark.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	simple, err := os.ReadFile("static-src/js/tracker-row-simple.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNodeScript(t, string(health)+"\n"+string(mark)+"\n"+string(simple)+`
+const assert = require('assert');
+const row = (fact, verdict) => ({ simple: { stage: 'Review', fact, outcome: { state: 'moving', line: 'the reviewer is on it' }, verdict } });
+const inReview = row('2/5', { stage: '050-review-pending', next: { kind: 'hand-to-worker', worker: 'reviewer' } });
+const checks = row('1/3', { stage: '050-review-pending', next: { kind: 'wait', wait_for: 'checks' } });
+const passed = row('passed', { stage: '080-awaiting-merge-admission', ready: true, next: { kind: 'merge' } });
+const legacy = (fact) => row(fact, undefined);
+const say = (item) => stageTrackerSimpleLabel(item.simple, item, 0, {}).words;
+assert.deepStrictEqual(say(inReview), 'Review · 2/5');
+assert.deepStrictEqual(say(checks), 'Review · 1/3');
+assert.deepStrictEqual(say(passed), 'Review · passed');
+// The same words the legacy row draws, verdict or none.
+assert.deepStrictEqual(say(inReview), say(legacy('2/5')));
+assert.deepStrictEqual(say(passed), say(legacy('passed')));
+// A verdict wait for the row's own progress is not a park.
+for (const item of [inReview, checks, passed]) {
+  assert.strictEqual(stageTrackerParkedWord(item), '', 'a verdict wait for the row\'s own progress is not blocked');
+}
+`)
 }
 
 // TestApproveRefusalReadsTheVerdict: the decision endpoint reads the same
