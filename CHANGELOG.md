@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.534.1)
+
+### Fixed
+
+- Fixed the stage tracker classifying `needs-human` and `needs-decision` modifiers, stale decision records, and own human-gate checks from hardcoded label spellings instead of the owner-configured `project.issue_filter.hard_suppress_labels` buckets, so an issue wearing one of those labels now counts as needing a person even while a covering PR carries its stage (#29241).
+- The activity monitor preserves the Open · blocked and Actionable · blocked chevrons and their wait reasons when the board uses the evaluated verdict ([#29419](https://github.com/hivecommons/hive/issues/29419)).
+
 ## 2027-01-01 (v6.534.0)
 
 ### Added

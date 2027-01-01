@@ -110,6 +110,17 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.standbyLaneParityEligible(lane) {
 		return nil, fmt.Errorf("%s: lane %q is not paused by the governor, not degraded for failover, and not opted into parity", taskUnavailableLanePaused, lane)
 	}
+	return h.dispatchStandbyItem(cfg, lane, item)
+}
+
+// dispatchStandbyItem is the dispatch tail DispatchStandby and kick failover
+// (hivecommons/hive#29406) share: the mode ceiling, the repo-visibility gate,
+// the item tiers, candidate qualification and the assignment itself. The two
+// callers differ only in WHICH item they bring (a lane's queued row vs the
+// work behind a withheld kick) and in the lane gate that admitted them —
+// everything a contributor is handed is decided here, once, so a kick-failover
+// task can never be less guarded than a paused lane's queue row.
+func (h *ContributeWSHub) dispatchStandbyItem(cfg *config.Config, lane string, item ReadyQueueItem) (*WSMessage, error) {
 	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
 	}

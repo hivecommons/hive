@@ -1,0 +1,7 @@
+methods +1
+root-files +1
+contribute_kick_failover.go adds Server.OfferWithheldKickWork at the
+governor/dashboard boundary and a root file beside the existing standby
+dispatch implementation. The provider executes the same lane-scoped
+admission and dispatch tail as paused-lane standby rather than growing
+Server state or duplicating its safety controls (hivecommons/hive#29406).
