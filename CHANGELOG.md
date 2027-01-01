@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.1)
+
+### Changed
+
+- The activity monitor shows which workflow assumptions a repository’s forge cannot supply, with the workflow’s fallback when one is documented ([#28657](https://github.com/hivecommons/hive/issues/28657)).
+
 ## 2027-01-01 (v6.529.0)
 
 ### Added
