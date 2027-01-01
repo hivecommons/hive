@@ -17,7 +17,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/config"
-	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
