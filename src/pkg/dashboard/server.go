@@ -211,12 +211,8 @@ type Server struct {
 	// laneHealth is the provider lane-health latch the standby failover
 	// trigger and the status rows read (lane_health.go,
 	// hivecommons/hive#29294); built lazily on first observe.
-	laneHealth laneHealthLatch
-	// kickFailover is the withheld-or-undeliverable kick latch the standby
-	// kick-failover trigger reads (kick_failover.go,
-	// hivecommons/hive#29406); written by the governor's kick pass, never
-	// by a client.
-	kickFailover kickFailoverLatch
+	laneHealth   laneHealthLatch
+	kickFailover kickFailoverLatch // kick_failover.go (#29406); governor-written, standby-read
 	// flowBalance is the auto-balancer's in-memory last-suggestion state
 	// (flow_balance.go, hivecommons/hive#22459). Deliberately not persisted.
 	flowBalance flowBalanceState
