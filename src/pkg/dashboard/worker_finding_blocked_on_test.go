@@ -167,8 +167,11 @@ func TestALaneReportWithoutABlockerStillAsksTheOwner(t *testing.T) {
 }
 
 // A lane blocked report that names nothing the hive can check (including a
-// self-reference, a closed blocker, or a missing blocker) is refused: nothing
-// is booked, nothing is written, and the item stays workable.
+// self-reference, a closed blocker, or a missing blocker) is refused: no
+// no-work verdict is booked and nothing is written, so the item stays
+// workable — but an idle turn is, exactly as the lane books a worker's own
+// failure to finish (#27695), so a worker that keeps the phrasing is not
+// handed the row straight back (hivecommons/hive#2492, #2557).
 func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -190,13 +193,45 @@ func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 			if got["withheld"] != false || got["refused"] != true {
 				t.Fatalf("answer = %v, want withheld=false refused=true", got)
 			}
-			if _, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: it.Repo, Number: it.Number}.Key(), time.Now()); ok {
+			key := worksource.Ref{Repo: it.Repo, Number: it.Number}.Key()
+			if _, ok := s.contributeHub.simpleIssueFinding(key, time.Now()); ok {
 				t.Fatal("refused report booked a no-work verdict")
+			}
+			s.contributeHub.completedMu.Lock()
+			idle, bookedIdle := s.contributeHub.idleCompletions[key]
+			s.contributeHub.completedMu.Unlock()
+			if !bookedIdle || idle.Reporter != "bob" {
+				t.Errorf("refused report booked no idle turn (booked = %v, record %+v), so the row is instantly re-offered", bookedIdle, idle)
 			}
 			if writes := forge.all(); len(writes) != 0 {
 				t.Errorf("writes = %v, want none", writes)
 			}
 		})
+	}
+}
+
+// The documented `blocked <why>` release form lets the why name the blocker
+// anywhere in the sentence. The lane path judges such a reason with the same
+// check the websocket and relay paths use (isCheckableBlockedReport), so a
+// blocker named mid-sentence is not refused with "name an open issue or pull
+// request…" the report already names: it is booked like any checkable report
+// that parks nothing, and the owner is asked.
+func TestALaneReportNamingItsBlockerMidSentenceIsNotRefused(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	reason := "still waiting for myorg/repo1#8 to merge"
+	got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1")
+	if got["refused"] == true || got["withheld"] != true {
+		t.Fatalf("answer = %v, want withheld=true and no refusal", got)
+	}
+	if writes := forge.all(); len(writes) != 0 {
+		t.Errorf("writes = %v, want none: only a report that opens with the reference parks on it", writes)
+	}
+	if _, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: it.Repo, Number: it.Number}.Key(), time.Now()); !ok {
+		t.Fatal("accepted report booked no verdict")
+	}
+	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now().Add(2*verdictSettleTimeout))
+	if writes := forge.all(); len(writes) != 2 || !strings.Contains(writes[0], "needs-human") {
+		t.Errorf("writes = %v, want the owner asked once", writes)
 	}
 }
 

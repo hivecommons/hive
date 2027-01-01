@@ -15573,6 +15573,7 @@ function isToolingFailureBlockedReason(reason) {
 // verdict is routed to the parking path a person answers (NEEDS_HUMAN_LABEL).
 // BLOCKED_ON_ITEM_RE wins over it: a reason that names another issue/PR, an
 // upstream or a release is waiting on that item, so it keeps `blocked`.
+// Keep in sync with blockedPersonRolePattern in src/pkg/dashboard/worker_finding_blocked_on.go.
 const BLOCKED_PERSON_ROLE = String.raw`(?:human|person|(?:org(?:anization)?\s+|repo(?:sitory)?\s+)?(?:admin(?:istrator)?|owner|maintainer|operator)s?)`;
 const BLOCKED_ON_PERSON_RE = new RegExp([
   String.raw`\b${BLOCKED_PERSON_ROLE}\b.{0,40}\b(?:must|needs? to|has to|have to|is required to)\b`,

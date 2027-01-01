@@ -102,6 +102,7 @@ const blockedReportRefusedReason = "blocked report refused: name an open issue o
 var (
 	// blockedPersonRolePattern matches role nouns used when a blocked reason
 	// names a person or maintainer action.
+	// Keep in sync with BLOCKED_PERSON_ROLE in bin/contributor-relay.js.
 	blockedPersonRolePattern = `(?:human|person|(?:org(?:anization)?\s+|repo(?:sitory)?\s+)?(?:admin(?:istrator)?|owner|maintainer|operator)s?)`
 	// blockedOnPersonRE matches prose stating that a human or maintainer action
 	// is required to unblock the item.
@@ -268,13 +269,23 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 // issue: it parks the issue on the blocker the reason names when there is
 // one, and refuses the report when it names nothing the hive can check — a
 // self-reference, a closed or missing blocker — so the item stays workable
-// (hivecommons/hive#29179). It returns the booking the caller hands back to
-// the worker.
+// (hivecommons/hive#29179). A reason that names its blocker anywhere, not
+// only at the front, is judged by the same check the websocket and relay
+// paths judge theirs by (isCheckableBlockedReport), so a worker using the
+// `blocked <why>` release form is not refused for naming the blocker
+// mid-sentence. A refused report is booked as an idle turn, exactly as the
+// lane books a worker's own failure to finish (hivecommons/hive#27695): no
+// no-work verdict is recorded — the item stays workable — but the reporting
+// worker is kept off it for the reclaim cooldown and the turn counts, so a
+// worker that keeps the phrasing does not burn a turn every re-offer
+// (hivecommons/hive#2492, #2557). It returns the booking the caller hands
+// back to the worker.
 func recordLaneIssueBlockedOutcome(s *Server, repo string, number int, login, reason string) map[string]any {
 	blocker, status := s.parkLaneIssueOnBlocker(repo, number, reason)
 	defer s.laneSnapshots().invalidate()
 	if (status == laneBlockerParkRefused && !isPersonBlockedReason(reason)) ||
-		(status == laneBlockerParkNotRef && !isCheckableNonRefBlockedReason(reason)) {
+		(status == laneBlockerParkNotRef && !isCheckableBlockedReport(reason, repo, number)) {
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
 		return map[string]any{
 			"outcome":  completionVerdictBlocked,
 			"withheld": false,
