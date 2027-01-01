@@ -1,0 +1,7 @@
+root-files +1
+governor_adoption_ask.go keeps the ask question's waits in one place:
+EffectiveAskIdle (ask_idle, hivecommons/hive#29407) sits beside
+EffectiveAskWait, moved out of governor_config.go, because both parse
+StageAdoptionConfig's yaml-only strings into the one shape the sweep and the
+stage tracker consume — a subpackage would have to export the pair to say the
+same thing.

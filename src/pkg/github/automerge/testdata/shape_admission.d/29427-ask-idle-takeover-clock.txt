@@ -1,0 +1,6 @@
+Engine.methods +1
+askAuthorProgressNotes (hivecommons/hive#29407) reads the author's comments
+and reviews on a maintainer's PR once the ask_wait "0" idle bound ran out,
+over the same Engine client and the same authorReplyAfter path the reply read
+before an adoption already uses, so it is one more method on the CI-facing
+Engine rather than a subpackage reached through a small interface.

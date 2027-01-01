@@ -1,0 +1,12 @@
+Record.fields +1
+Record.methods +1
+Store.methods +1
+root-files +1
+AdoptAskProgressAt is the author's last word on the pull request while the
+ask question stands (hivecommons/hive#29407): NoteAdoptionAskProgress records
+it beside the question it moves and AdoptionAskSince reads it back, so both
+belong with the adoption ask record a subpackage would have to reach through
+a new exported interface. adoption_state.go groups the adoption ownership
+helpers (IntentBaseHead, AdoptionLive, AdoptedHeadSince) this change moved
+out of store.go, the everything-file, so the move is review-visible rather
+than silently swelling that file's share of the count.
