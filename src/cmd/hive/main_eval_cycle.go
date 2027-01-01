@@ -1503,21 +1503,23 @@ func runEvalCycle(
 	// agent, from the QuotaExhausted flag every backend reports. Review-swarm
 	// kicks are in this list too, so a held reviewer gets no review work.
 	quotaProbeNow := map[string]bool{}
-	// Kick failover (hivecommons/hive#29406): withheld- and undeliverable-
-	// kick bookkeeping for this pass (kick_failover_note.go).
-	kickFailovers := newKickFailoverNotes(dashSrv)
+	var kickFailoverQuotaMsgs []scheduler.KickMessage
 	{
 		kept, quotaWithheld, quotaProbes := agentQuotaHold.gate(messages, agentMgr.AllStatuses(), time.Now(), providerBudgetProbeInterval)
 		if len(quotaWithheld) > 0 || len(quotaProbes) > 0 {
-			logger.Warn("provider quota exhausted: withholding agent kicks",
-				"withheld", kickMessageAgents(quotaWithheld), "probe", quotaProbes, "probe_interval", providerBudgetProbeInterval)
+			logger.Warn(kickFailoverReasonQuota,
+				"withheld", quotaWithheld, "probe", quotaProbes, "probe_interval", providerBudgetProbeInterval)
 		}
-		// Kick failover (hivecommons/hive#29406): a kick withheld here
-		// dies with its work — note it (kick_failover_note.go).
-		kickFailovers.noteWithheld(quotaWithheld)
 		for _, agent := range quotaProbes {
 			quotaProbeNow[agent] = true
 		}
+		// Kick failover (#29406): snapshot the messages the hold dropped,
+		// before kept replaces messages, so their work can be offered to
+		// standby clankers of each lane's role after the status publish
+		// below — a failing native agent must not withhold work from
+		// clankers-as-hive-agents. The offer itself is gated per lane
+		// (agents.<lane>.standby.kick_failover) inside the dashboard.
+		kickFailoverQuotaMsgs = kickFailoverQuotaOffers(messages, kept, quotaWithheld)
 		messages = kept
 	}
 	// Self-upgrade drain (#11876): a hub-instructed upgrade is waiting for
@@ -1655,6 +1657,14 @@ func runEvalCycle(
 		statusPayload.AdvisoryDigest = d
 	}
 	statusPublished := dashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)
+
+	// Kick failover (#29406): the work behind the quota-withheld kicks goes
+	// to standby clankers of each lane's role. Offered here, after the
+	// publish, so the admission queue the offer matches the kick's refs
+	// against is this cycle's enumeration — the same freshness the standby
+	// auto-dispatch just served. A lane without the switch is silent; the
+	// hub's own log names every other refusal.
+	offerKickFailoverWork(dashSrv, kickFailoverQuotaMsgs, kickFailoverReasonQuota)
 
 	// Advisory digest: build from beads (the source of truth).
 	primaryRepo := primaryAdvisoryRepo(cfg)
@@ -2034,17 +2044,17 @@ func runEvalCycle(
 				if k, ok := reviewKickByMessage[reviewKickKey(msg)]; ok {
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
-				// Kick failover (hivecommons/hive#29406): a kick the
-				// runtime could not deliver dies with its work — note it
-				// like a withheld one.
-				kickFailovers.noteDeliveryFailed(msg, err)
+				// Kick failover (#29406): the native agent could not take
+				// this kick (down — crash-looping, needs-login, stopped — or
+				// the send itself failed), so its work is offered to standby
+				// clankers of the lane's role instead of dying with the
+				// delivery — unless the lane is merely occupied, which
+				// kick_failover_note.go keeps out. Gated per lane inside the
+				// dashboard; a healthy lane never reaches this effect.
+				offerFailedKickWork(dashSrv, msg, err)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)
-				// Kick failover (hivecommons/hive#29406): the kick reached
-				// the native agent, so its work is with the lane — clear
-				// its failover mark.
-				kickFailovers.noteDelivered(msg)
 				if quotaProbeNow[msg.Agent] {
 					// The only kick a held agent can receive is its probe;
 					// stamp it on delivery so a failed or deferred probe

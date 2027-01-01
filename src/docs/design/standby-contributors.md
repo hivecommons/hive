@@ -265,6 +265,9 @@ agents:
   quality:
     standby:
       enabled: false                 # default
+      auto_dispatch: false           # default; automatic attempts while paused
+      failover_on_degraded: false    # default; also hand over a degraded lane
+      kick_failover: false           # default; offer a dead kick's same-lane work
       min_model_capability: T1       # default T1
       daily_cap_per_contributor: 0   # default 0 — nothing dispatches
 
@@ -282,7 +285,8 @@ hub:
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
 `HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:824`) with its two
-neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
+neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch`,
+`failover_on_degraded` and `kick_failover` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
 validation pass are `src/pkg/config/standby.go`.
 
@@ -719,13 +723,15 @@ block set `failover_on_degraded` — the trigger widened, the path and its
 guards did not. Since [#29386](https://github.com/hivecommons/hive/issues/29386)
 a healthy lane whose standby block set `parity` is a third trigger of the same
 control, and the degraded trigger's inputs widened beyond provider guards to
-agent liveness, so a lane whose native fleet cannot run fails over too. Since
-[#29406](https://github.com/hivecommons/hive/issues/29406) a lane whose latest
-kick was withheld (the per-agent provider quota hold) or undeliverable (the
-native agent down) is a fourth trigger, for lanes whose standby block also set
-`kick_failover` — a kick-shaped lane's work is the kick's issue refs, not
-queue rows of its lane name, so this trigger matches the refs against the
-admission queue instead of selecting by lane.
+agent liveness, so a lane whose native fleet cannot run fails over too.
+Since [#29406](https://github.com/hivecommons/hive/issues/29406), a fourth
+trigger is the governor observing that a kick could not reach its native
+agent. The `kick_failover` switch permits the work list of that kick to be
+matched against same-lane admission-queue rows and dispatched through the
+same tail. A delivered kick is not a trigger, and the released probe from the
+quota hold is never offered. Neither is a healthy-but-occupied lane: a
+shared-pool busy bounce or a benign start race is expected backpressure
+retried next cycle, not a lane being down, so it never fails a lane over.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -786,18 +792,18 @@ with a policy attached: a parity lane's automatic dispatch passes a load
 balance first — the standby side hands the lane's next queued item over only
 while it holds at most as many tasks as the native side has agents mid-turn,
 so clankers are used as equals of native agents rather than as overflow only.
-Since [#29406](https://github.com/hivecommons/hive/issues/29406) a lane whose
-latest kick was withheld or undeliverable is a fourth trigger, dispatching
-unconditionally like a paused or degraded one — the kick died, so the work
-behind it would die with it — with the withheld or failed kick's issue refs
-matched against the admission queue rather than selected by lane name (a
-kick-shaped lane has no rows of its own). A delivered kick clears the lane's
-trigger, and a healthy-but-occupied lane (a shared-pool busy bounce) never
-sets it.
 The automatic path calls the manual standby dispatcher with
 no contributor key, so zero qualified contributors, exhausted caps, below-floor
 configurations, suspended contributors, ACMM mode ceilings and hold-gated PR
 completion all behave exactly as the manual path does.
+
+Kick-shaped work has a distinct opt-in trigger rather than pretending the
+lane was paused or degraded. With `kick_failover` enabled, the governor offers
+work only from messages the quota hold actually withheld, plus kicks whose
+delivery to the native agent failed. Matching is constrained to the target
+lane's admission rows; each offer takes at most one row. The shared dispatch
+tail preserves the same qualification and safety controls, while
+`auto_dispatch` remains independent and may stay off.
 
 ## Test plan
 

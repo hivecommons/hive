@@ -940,7 +940,7 @@ agents.<key>.standby.auto_dispatch # TODO #11854
 agents.<key>.standby.daily_cap_per_contributor # TODO #11854
 agents.<key>.standby.enabled # TODO #11854
 agents.<key>.standby.failover_on_degraded # edited in hive.yaml; the Governor board's lane-health tile names it when a degraded lane has not set it (#29294)
-agents.<key>.standby.kick_failover # edited in hive.yaml; a withheld or undeliverable kick's work is offered to standby clankers of the lane's role when set (#29406)
+agents.<key>.standby.kick_failover # edited in hive.yaml; an opted-in kick failover logs the dispatch lane and delivery cause when work is handed to a standby clanker (#29406)
 agents.<key>.standby.min_model_capability # TODO #11854
 agents.<key>.standby.parity # edited in hive.yaml; the Governor board's lane-health tile names the lane's parity split when it is set (#29386)
 agents.<key>.task_mcp.drop_stuffed_context # TODO #11854

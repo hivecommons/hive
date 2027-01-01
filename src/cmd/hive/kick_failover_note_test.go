@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"reflect"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -36,20 +35,12 @@ func TestKickDeliveryFailoverReason(t *testing.T) {
 	}
 }
 
-// kickMessageAgents renders the agent names the quota hold's "withheld" log
-// attribute always carried: one per withheld message, order and duplicates
-// kept (hivecommons/hive#29406 moved the gate's list from names to messages
-// so a withheld kick's refs survive the gate).
-func TestKickMessageAgents(t *testing.T) {
-	msgs := []scheduler.KickMessage{
-		{Agent: "healthy", Message: "a"},
-		{Agent: "held", Message: "review"},
-		{Agent: "held", Message: "gov"},
-	}
-	if got := kickMessageAgents(msgs); !reflect.DeepEqual(got, []string{"healthy", "held", "held"}) {
-		t.Fatalf("kickMessageAgents = %v, want [healthy held held]", got)
-	}
-	if got := kickMessageAgents(nil); got == nil || len(got) != 0 {
-		t.Fatalf("kickMessageAgents(nil) = %v, want an empty non-nil slice", got)
-	}
+// offerFailedKickWork must be safe with no dashboard (an embedded hive) for
+// both a real failure and an occupied lane, and must route nothing for an
+// occupied lane: the offer is the down-lane trigger's, not the busy pool's.
+func TestOfferFailedKickWork(t *testing.T) {
+	msg := scheduler.KickMessage{Agent: "scanner", IssueRefs: []string{"hivecommons/hive#1"}}
+	offerFailedKickWork(nil, msg, errors.New("send failed: pane closed"))
+	offerFailedKickWork(nil, msg, errors.New("shared session pool is busy"))
+	offerFailedKickWork(nil, msg, nil)
 }

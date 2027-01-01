@@ -53,8 +53,8 @@ func TestQuotaHoldGate_HeldAgentNotDueIsWithheld(t *testing.T) {
 	if len(kept) != 0 {
 		t.Fatalf("kept = %v, want the held agent's kick withheld", kickAgents(kept))
 	}
-	if !reflect.DeepEqual(kickMessageAgents(withheld), []string{"copilot"}) || len(probes) != 0 {
-		t.Fatalf("withheld=%v probes=%v, want [copilot] and no probe", kickMessageAgents(withheld), probes)
+	if !reflect.DeepEqual(withheld, []string{"copilot"}) || len(probes) != 0 {
+		t.Fatalf("withheld=%v probes=%v, want [copilot] and no probe", withheld, probes)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestQuotaHoldGate_HeldAgentDueGetsOneProbe(t *testing.T) {
 	if want := []string{"copilot:fix"}; !reflect.DeepEqual(kickAgents(kept), want) {
 		t.Fatalf("kept = %v, want %v (first message only)", kickAgents(kept), want)
 	}
-	if !reflect.DeepEqual(probes, []string{"copilot"}) || !reflect.DeepEqual(kickMessageAgents(withheld), []string{"copilot"}) {
+	if !reflect.DeepEqual(probes, []string{"copilot"}) || !reflect.DeepEqual(withheld, []string{"copilot"}) {
 		t.Fatalf("probes=%v withheld=%v, want one probe and one withheld", probes, withheld)
 	}
 }
@@ -88,8 +88,8 @@ func TestQuotaHoldGate_MixedHeldAndHealthyKeepsOrder(t *testing.T) {
 	if want := []string{"healthy-1:a", "healthy-2:b"}; !reflect.DeepEqual(kickAgents(kept), want) {
 		t.Fatalf("kept = %v, want %v", kickAgents(kept), want)
 	}
-	if !reflect.DeepEqual(kickMessageAgents(withheld), []string{"held", "held"}) || len(probes) != 0 {
-		t.Fatalf("withheld=%v probes=%v, want [held held] and no probe", kickMessageAgents(withheld), probes)
+	if !reflect.DeepEqual(withheld, []string{"held", "held"}) || len(probes) != 0 {
+		t.Fatalf("withheld=%v probes=%v, want [held held] and no probe", withheld, probes)
 	}
 }
 
@@ -184,8 +184,8 @@ func TestQuotaHoldState_GateShortCircuitsAndGates(t *testing.T) {
 		if got := kickAgents(kept); !reflect.DeepEqual(got, []string{"ok:2"}) {
 			t.Fatalf("kept = %v, want only ok:2", got)
 		}
-		if !reflect.DeepEqual(kickMessageAgents(withheld), []string{"held", "held"}) || len(probes) != 0 {
-			t.Fatalf("withheld=%v probes=%v, want held twice and no probe", kickMessageAgents(withheld), probes)
+		if !reflect.DeepEqual(withheld, []string{"held", "held"}) || len(probes) != 0 {
+			t.Fatalf("withheld=%v probes=%v, want held twice and no probe", withheld, probes)
 		}
 	})
 }
