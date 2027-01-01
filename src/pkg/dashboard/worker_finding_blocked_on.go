@@ -222,3 +222,40 @@ func (s *Server) parkLaneIssueOnBlockerStatus(repo string, number int, reason st
 	s.logger.Info("lane blocked report: issue waits for its blocker", "repo", full, "number", number, "blocker", blockerKey)
 	return blockerKey, "parked"
 }
+
+// recordLaneIssueBlockedOutcome books a lane worker's "blocked" report on an
+// issue: it parks the issue on the blocker the reason names when there is
+// one, and refuses the report when it names nothing the hive can check — a
+// self-reference, a closed or missing blocker — so the item stays workable
+// (hivecommons/hive#29179). It returns the booking the caller hands back to
+// the worker.
+func (s *Server) recordLaneIssueBlockedOutcome(repo string, req clankerRoleClaimRequest, login, outcome, reason string) map[string]any {
+	blocker, status := s.parkLaneIssueOnBlockerStatus(repo, req.Number, reason)
+	switch {
+	case blocker != "":
+		s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
+		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+	case status == "unreadable":
+		s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
+	case status == "refused" && !isPersonBlockedReason(reason):
+		s.laneSnapshots().invalidate()
+		return map[string]any{
+			"outcome":  outcome,
+			"withheld": false,
+			"refused":  true,
+			"reason":   blockedReportRefusedReason,
+		}
+	case status == "not_ref" && !isCheckableNonRefBlockedReason(reason):
+		s.laneSnapshots().invalidate()
+		return map[string]any{
+			"outcome":  outcome,
+			"withheld": false,
+			"refused":  true,
+			"reason":   blockedReportRefusedReason,
+		}
+	default:
+		s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
+	}
+	s.laneSnapshots().invalidate()
+	return map[string]any{"outcome": outcome, "withheld": true}
+}

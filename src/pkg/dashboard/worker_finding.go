@@ -327,34 +327,7 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		return map[string]any{"outcome": completionVerdictIdle}
 	}
 	if outcome == completionVerdictBlocked {
-		blocker, status := s.parkLaneIssueOnBlockerStatus(repo, req.Number, reason)
-		switch {
-		case blocker != "":
-			s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
-			s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
-		case status == "unreadable":
-			s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
-		case status == "refused" && !isPersonBlockedReason(reason):
-			s.laneSnapshots().invalidate()
-			return map[string]any{
-				"outcome":  outcome,
-				"withheld": false,
-				"refused":  true,
-				"reason":   blockedReportRefusedReason,
-			}
-		case status == "not_ref" && !isCheckableNonRefBlockedReason(reason):
-			s.laneSnapshots().invalidate()
-			return map[string]any{
-				"outcome":  outcome,
-				"withheld": false,
-				"refused":  true,
-				"reason":   blockedReportRefusedReason,
-			}
-		default:
-			s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
-		}
-		s.laneSnapshots().invalidate()
-		return map[string]any{"outcome": outcome, "withheld": true}
+		return s.recordLaneIssueBlockedOutcome(repo, req, login, outcome, reason)
 	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {

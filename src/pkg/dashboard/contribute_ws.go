@@ -7043,15 +7043,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			}
 			// A worker's blocked verdict that names nothing the hive can check
 			// is refused so the item stays workable (hivecommons/hive#29179).
-			blockedRefused := false
-			if verdict == completionVerdictBlocked && completedTask != nil && !isCheckableBlockedReport(verdictReason, completedTask.Repo, completedTask.Number) {
-				h.logger.Warn("[contribute-ws] blocked verdict refused: names nothing the hive can check",
-					"username", s.contributor.profile.GitHubUsername,
-					"task", msg.TaskID,
-					"verdict_reason", verdictReason)
-				blockedRefused = true
-				verdict = completionVerdictIdle
-			}
+			verdict, blockedRefused := h.refuseUncheckableBlockedVerdict(verdict, verdictReason, completedTask, s.contributor.profile.GitHubUsername, msg.TaskID)
 			// "Nothing left to do" whose reason is that the worker's claim,
 			// push or pull request failed says nothing about the issue: book
 			// the idle it is, never an offer to close (hivecommons/hive#27695).
