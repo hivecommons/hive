@@ -307,7 +307,9 @@ func DeriveCandidate(p *workflowmodel.Profile, f Facts) Decision {
 	}
 	for i := range p.Candidates.Rules {
 		r := &p.Candidates.Rules[i]
-		if !holdsAll(f, r.When) {
+		if slices.ContainsFunc(r.When, func(pred workflowmodel.Predicate) bool {
+			return !holdsIn(p, f, pred)
+		}) {
 			continue
 		}
 		id := r.ID

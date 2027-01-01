@@ -228,27 +228,7 @@ type Definition struct {
 	Issue, PR bool
 }
 
-// Item is the kind of forge item a stage is written to.
-type Item int
-
-const (
-	// IssueItem: an issue. Only Issue:true stages (010–045; 015 is the
-	// untriaged actionable issue, 017 the issue parked on its author by
-	// the prior-art gate, 018 the unclaimed proposal / design issue, 045
-	// the issue parked on a person) may land on it.
-	IssueItem Item = iota
-	// PRItem: a pull request. Only PR:true stages (050–100) may land on it.
-	PRItem
-	// CandidateItem: a release candidate, one record per image digest or
-	// tag (hivecommons/hive#28730). A candidate is not a forge item — no
-	// stage label can be written to a digest — so no numbered stage ever
-	// lands on it; its state is the workflow model's own. Appended after
-	// the forge kinds for the same persisted-record reason as the appended
-	// stages.
-	CandidateItem
-)
-
-// String is "issue", "pr" or "candidate".
+// String names the item kind.
 func (k Item) String() string {
 	switch k {
 	case PRItem:
@@ -270,23 +250,18 @@ func (s Stage) Applies(k Item) bool {
 	if !ok {
 		return false
 	}
-	if k == PRItem {
+	switch k {
+	case PRItem:
 		return d.PR
-	}
-	if k == CandidateItem {
+	case CandidateItem:
 		return false
+	default:
+		return d.Issue
 	}
-	return d.Issue
 }
 
-// For returns the stage to write on an item of kind k when the caller wants
-// s. An applicable stage is returned unchanged. 085 needs-decision asked of
-// an issue clamps to its issue-side twin 045 (the park survives, on the
-// issue's own stage); any other PR-only stage asked of an issue clamps to
-// 040-covered-by-pr (the PR exists, that is all the issue says). An
-// issue-only stage asked of a PR has no PR meaning and yields None.
-// A stage asked of a candidate has no label to land on and yields None.
-// Unknown stages yield None.
+// For returns the applicable stage for k. PR-only stages clamp to the
+// issue's covered-by-PR state, and candidates never receive a stage.
 func (s Stage) For(k Item) Stage {
 	if s.Applies(k) {
 		return s

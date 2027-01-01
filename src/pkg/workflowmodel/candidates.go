@@ -1,6 +1,9 @@
 package workflowmodel
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // This file holds the release-candidate half of the schema
 // (hivecommons/hive#28730 "Release candidates as a kind of work, next to
@@ -44,6 +47,16 @@ type Candidates struct {
 	Promoted string `json:"promoted,omitempty"`
 }
 
+// Release-candidate compiler refusals (hivecommons/hive#28730).
+const (
+	CodeCandidateNotDeclared   = "candidate-not-declared"
+	CodeCandidateNoSources     = "candidate-no-sources"
+	CodeCandidateNoRules       = "candidate-no-rules"
+	CodeCandidateState         = "candidate-not-candidate-state"
+	CodeCandidateNumberedState = "candidate-numbered-state"
+	CodeCandidatePromotion     = "candidate-promotion-not-human"
+)
+
 // Counts says whether a candidate with this identity (an image digest or a
 // tag name) counts under the declaration. A repository that builds on every
 // commit would fill the board; only the names the bundle declares count.
@@ -66,4 +79,117 @@ func matchCandidateName(pattern, identity string) bool {
 		return strings.HasPrefix(strings.ToLower(identity), strings.ToLower(suffix))
 	}
 	return strings.EqualFold(pattern, identity)
+}
+
+// candidates compiles spec.candidates. A state for candidates without the
+// declaration is dead, so the compiler refuses it.
+func (c *compiler) candidates() {
+	m := c.m
+	if m.Spec.Candidates == nil {
+		for i := range m.Spec.States {
+			s := &m.Spec.States[i]
+			if candidateState(s) {
+				c.errorf(CodeCandidateNotDeclared, s.ID, "state %q is for candidates but the model declares no spec.candidates", s.ID)
+			}
+		}
+		return
+	}
+	cd := *m.Spec.Candidates
+	cd.Tags = append([]string(nil), cd.Tags...)
+	cd.Releases = append([]string(nil), cd.Releases...)
+	cd.Rules = append([]Rule(nil), cd.Rules...)
+	if len(cd.Tags) == 0 && len(cd.Releases) == 0 {
+		c.errorf(CodeCandidateNoSources, "", "spec.candidates names no tag or release, so no candidate would ever count")
+	}
+	if len(cd.Rules) == 0 {
+		c.errorf(CodeCandidateNoRules, "", "spec.candidates declares no rules, so no candidate would ever be covered")
+	}
+	for i := range cd.Rules {
+		r := &cd.Rules[i]
+		subject := r.ID
+		if subject == "" {
+			subject = fmt.Sprintf("candidates.rules[%d]", i)
+		}
+		if r.Kind != "" && r.Kind != KindCandidate {
+			c.errorf(CodeCandidateState, subject, "candidate rule %s says kind %q; a rule under spec.candidates is a candidate rule", subject, r.Kind)
+			continue
+		}
+		st, ok := c.p.States[r.State]
+		if !ok {
+			c.errorf(CodeUnknownState, subject, "candidate rule %s puts candidates in unknown state %q", subject, r.State)
+			continue
+		}
+		if !candidateState(st) {
+			c.errorf(CodeCandidateState, subject, "candidate rule %s puts candidates in %q, which is not a state for candidates", subject, r.State)
+		}
+		for _, pred := range r.When {
+			c.predicate(subject, pred)
+		}
+		if r.State == cd.Promoted && !requiresPromotedEvidence(r.When) {
+			c.errorf(CodeCandidatePromotion, subject, "candidate rule %s reaches the promoted state %q without the candidate.promoted fact; the hive promotes nothing by itself, at any ACMM level", subject, r.State)
+		}
+	}
+	for i := range m.Spec.States {
+		s := &m.Spec.States[i]
+		if candidateState(s) && s.Lifecycle.Number != 0 {
+			c.errorf(CodeCandidateNumberedState, s.ID, "state %q is for candidates and carries stage number %d; a candidate is not a forge item, so no stage label can be written to it", s.ID, s.Lifecycle.Number)
+		}
+	}
+	if cd.Promoted == "" {
+		c.p.Candidates = &cd
+		return
+	}
+	st, ok := c.p.States[cd.Promoted]
+	if !ok {
+		c.errorf(CodeUnknownState, cd.Promoted, "spec.candidates.promoted %q is not a state", cd.Promoted)
+	} else if !candidateState(st) {
+		c.errorf(CodeCandidateState, cd.Promoted, "spec.candidates.promoted %q is not a state for candidates", cd.Promoted)
+	}
+	roles := map[string]RoleDef{}
+	for _, r := range m.Spec.Roles {
+		roles[r.ID] = r
+	}
+	for _, t := range m.Spec.Transitions {
+		if t.To != cd.Promoted {
+			continue
+		}
+		human := false
+		if g, ok := gateByID(m, t.GateRef); ok {
+			human = roles[g.ReleasedBy].Human
+		}
+		if !human {
+			c.errorf(CodeCandidatePromotion, t.From+"->"+t.To, "transition %s->%s reaches the promoted state %q without a gate a human releases; the hive promotes nothing by itself, at any ACMM level", t.From, t.To, cd.Promoted)
+		}
+	}
+	c.p.Candidates = &cd
+}
+
+func gateByID(m *Model, id string) (Gate, bool) {
+	if id == "" {
+		return Gate{}, false
+	}
+	for _, g := range m.Spec.Gates {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return Gate{}, false
+}
+
+func candidateState(s *State) bool {
+	for _, k := range s.Lifecycle.Kinds {
+		if k == KindCandidate {
+			return true
+		}
+	}
+	return false
+}
+
+func requiresPromotedEvidence(when []Predicate) bool {
+	for _, p := range when {
+		if p.Fact == "candidate.promoted" && p.Op == OpTrue {
+			return true
+		}
+	}
+	return false
 }
