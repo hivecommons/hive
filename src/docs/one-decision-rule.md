@@ -586,7 +586,11 @@ verdict's answer words replace the ask.
 The same line covers a row that speaks for another item: an issue's row
 carrying its pull request's ask and track is that pull request's
 presentation, and stands as built — the verdict for the issue is not the
-verdict for the row it shows. A row the verdict asks keeps the column the
+verdict for the row it shows. Such a row carries no verdict of its own
+(`simple.verdict` stays unset), so the "Let hive decide" dialog and the
+approval gates on it keep the legacy answer, as an abstaining verdict
+keeps; the pull request's own row carries the verdict when it is on the
+board. A row the verdict asks keeps the column the
 pipeline's ask grammar settled when the pipeline asked too (triage asks at
 Open, a held CI run at CI), and carries neither a park nor an answer the
 pipeline left on it. And a wait the hive itself chose — a freeze window, a
