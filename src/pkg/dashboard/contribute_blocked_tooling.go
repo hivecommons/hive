@@ -89,6 +89,19 @@ const reasonlessBlockedReleaseMarker = "<!-- hive:blocked-released kind=no-reaso
 // #29179): the report is refused and the issue stays actionable.
 const nothingCheckableBlockedReleaseMarker = "<!-- hive:blocked-released kind=nothing-checkable -->"
 
+// blockedReportMustNamePrompt is the task-prompt half of that refusal
+// (hivecommons/hive#29179, rule 3): it tells the worker what a blocked report
+// has to name — an issue or pull request, a person's action, an outside event
+// or a date — and that one naming nothing the hive can check is refused, so
+// the issue stays workable. The relay (bin/contributor-relay.js) and the hub
+// (reclassifyToolingBlockedVerdict below) both refuse such a report; the task
+// prompt (contribute_task_prompt.go) says so before the worker prints one.
+const blockedReportMustNamePrompt = "A blocked report must NAME what it waits on — an issue or pull " +
+	"request, a person's action, an outside event or a date. One that " +
+	"names nothing the hive can check ('cannot proceed', 'too complex', " +
+	"'out of scope') is refused: it changes nothing, and the issue is " +
+	"offered to another contributor. "
+
 // blockedVerdictFooterLineRE matches the lines a relay appends to every
 // comment (`---`, the 🐝 Hive Agent footer): they say nothing about what
 // the issue waits on.

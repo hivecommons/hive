@@ -162,3 +162,33 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	s.logger.Info("lane blocked report: issue waits for its blocker", "repo", full, "number", number, "blocker", blockerKey)
 	return blockerKey
 }
+
+// recordLaneIssueBlockedOutcome books a lane worker's "blocked" report on an
+// issue, beside the park it can end in. A report whose reason names nothing
+// the hive can check — or gives no reason at all — is refused
+// (hivecommons/hive#29179, rule 3): booked as blocked it would withhold the
+// issue behind a question (or an owner-action marker) naming nothing to wait
+// on; booked idle, the issue stays workable and is re-offered, and the answer
+// tells the worker why its report changed nothing. Any other blocked report is
+// booked and the issue parked on the blocker its reason names below. It
+// returns the booking recordLaneIssueOutcome hands back to the worker.
+func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, reason string) map[string]any {
+	if isBlockedVerdictNothingCheckable(reason) || isBlockedVerdictReasonless(reason) {
+		if s.logger != nil {
+			s.logger.Info("lane blocked report refused: it named nothing the hive can check; the issue stays workable",
+				"repo", repo, "number", number, "reporter", login, "reason", reason)
+		}
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
+		s.laneSnapshots().invalidate()
+		return map[string]any{
+			"outcome": completionVerdictIdle,
+			"note":    "blocked report refused: it named nothing the hive can check (no issue or pull request, person's action, outside event or date); the issue stays workable",
+		}
+	}
+	s.contributeHub.markTaskCompletedVerdict(repo, number, "", completionVerdictBlocked, login, reason)
+	if blocker := s.parkLaneIssueOnBlocker(repo, number, reason); blocker != "" {
+		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+	}
+	s.laneSnapshots().invalidate()
+	return map[string]any{"outcome": completionVerdictBlocked, "withheld": true}
+}

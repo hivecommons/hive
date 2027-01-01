@@ -910,17 +910,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"token missing a scope, a credential or permission error — is NOT a "+
 			"blocked issue: never print blocked for it; say what failed and print "+
 			"the complete line described below so the issue is offered to another "+
-			"contributor. "+
-			// hivecommons/hive#29179, rule 3: a blocked report that names
-			// nothing the hive can check is refused — no label, no marker, the
-			// issue stays workable — so the prompt must say what a blocked
-			// report has to name. The relay and the hub both refuse it
-			// (bin/contributor-relay.js, contribute_blocked_tooling.go).
-			"A blocked report must NAME what it waits on — an issue or pull "+
-			"request, a person's action, an outside event or a date. One that "+
-			"names nothing the hive can check ('cannot proceed', 'too complex', "+
-			"'out of scope') is refused: it changes nothing, and the issue is "+
-			"offered to another contributor. "+
+			"contributor. "+blockedReportMustNamePrompt+
 			// #7924 (second half): leave the finding on GitHub, not just in this
 			// hub's ledger. fsdk-containers#299 was correctly no_work_needed
 			// (fix in open PR #289) with nothing linking the two on GitHub —
