@@ -118,6 +118,10 @@
       return g ? `<span class="ham-badge ham-badge-wf-gap" title="${esc(g.tip)}">${esc(g.word)}</span>` : '';
     }
 
+    function stageTrackerForgeWarningsHtml(item) {
+      return (item.forge_warnings || []).map(warning => `<p class="ham-simple-why ham-simple-why-you">${esc(warning)}</p>`).join('');
+    }
+
     // Pure: the ⋯ menu entry for that hand-off — owner only, since it
     // kicks an agent with a prompt.
     function stageTrackerWorkflowDispatchAction(item, workflows, ctx) {

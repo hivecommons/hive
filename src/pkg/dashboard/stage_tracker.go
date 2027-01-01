@@ -401,6 +401,8 @@ type StageTrackerHop struct {
 
 // StageTrackerItem is one open issue or PR on the tracker.
 type StageTrackerItem struct {
+	// ForgeWarnings describe workflow assumptions the item's forge cannot supply.
+	ForgeWarnings  []string              `json:"forge_warnings,omitempty"`
 	CIActivity     *StageTrackerActivity `json:"ci_activity,omitempty"`
 	ReviewActivity *StageTrackerActivity `json:"review_activity,omitempty"`
 	CodeActivity   *StageTrackerActivity `json:"code_activity,omitempty"`

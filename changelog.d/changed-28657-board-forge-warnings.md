@@ -1,0 +1,1 @@
+- The activity monitor shows which workflow assumptions a repository’s forge cannot supply, with the workflow’s fallback when one is documented ([#28657](https://github.com/hivecommons/hive/issues/28657)).
