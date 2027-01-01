@@ -73,7 +73,36 @@ func (c *Config) SetWorkflowBinding(repo, name, version string) (bool, error) {
 	if changed {
 		c.Project.WorkflowBindings = kept
 	}
+	// Binding a repository turns its workflow on (hivecommons/hive#28680).
+	// A hive with no value writes true now, so the next load does not
+	// mistake this binding for one made while the switch was off and pin
+	// the emergency stop. An explicit false stays: it is the stop.
+	if name != "" && c.Workflow.Enabled == nil {
+		on := true
+		c.Workflow.Enabled = &on
+		changed = true
+	}
 	return changed, nil
+}
+
+// PinWorkflowEnabled keeps a hive that has bindings while workflow.enabled
+// is missing exactly as it ran before hivecommons/hive#28680: a missing key
+// then meant off, so it is pinned to an explicit false, the emergency stop,
+// and the Workflows page shows the stop on. The next save writes it. A hive
+// that sets workflow.unbound_path false with no value is pinned the same
+// way, since that also only ran with the switch on. It reports whether it
+// pinned. Bindings made on the dashboard write true (SetWorkflowBinding),
+// so they never reach here with no value.
+func (c *Config) PinWorkflowEnabled() bool {
+	if c == nil || c.Workflow.Enabled != nil {
+		return false
+	}
+	if len(c.Project.WorkflowBindings) == 0 && c.Workflow.UnboundPathEnabled() {
+		return false
+	}
+	off := false
+	c.Workflow.Enabled = &off
+	return true
 }
 
 // validateWorkflowBindings refuses only what cannot be attributed to one

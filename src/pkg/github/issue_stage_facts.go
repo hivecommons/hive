@@ -8,11 +8,15 @@ package github
 // golden corpus (issue_stage_goldens) call.
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -257,6 +261,82 @@ func issueInputFrom(f stageengine.Facts) IssueStageInput {
 		in.AuthorTrusted = f.Issue.AuthorTrusted
 	}
 	return in
+}
+
+// issueAuthorKind is the stage input's author kind from the enumeration's
+// verdict (Client.isHumanAuthor): Human when it said so, Hive — the App
+// bot, a `[bot]` login or a hive identity — when it did not. The verdict
+// is a tri-state like isKnownNonHumanAuthor: a row with no author login
+// at all ("we could not tell") is Unknown, never "a bot filed it".
+func issueAuthorKind(issue Issue) authorkind.Kind {
+	switch {
+	case issue.AuthorIsHuman:
+		return authorkind.Human
+	case strings.TrimSpace(issue.Author) == "":
+		return authorkind.Unknown
+	default:
+		return authorkind.Hive
+	}
+}
+
+// forgeIssueLabels returns the labels GitHub actually returned for the
+// issue. annotateIssueWithClaim adds stage/040-covered-by-pr to the
+// in-memory copy of an issue an open PR covers; planning against that
+// copy made Plan see the stage as already present, so the sweep that owns
+// the write never wrote it — hivecommons/hive#13221 lost its 040 to a
+// claim release and no cycle restored it (hivecommons/hive#13316).
+func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
+	if claim == nil || !claim.CoveredLabelSynthesized {
+		return labels
+	}
+	return removeIssueLabel(slices.Clone(labels), CoveredByPRLabel)
+}
+
+// issueStageInputFrom is the stage input for one actionable issue.
+func issueStageInputFrom(issue Issue) IssueStageInput {
+	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, ClaimAdvisory: issue.ClaimAdvisory, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees, Author: issue.Author, AuthorIsHuman: issue.AuthorIsHuman, DirectionAt: issue.UnparkDecisionAt, DirectionRead: issue.UnparkDecisionRead}
+}
+
+// IssueStageInputs flattens an enumeration result into one row per open
+// issue the cycle saw, actionable items first, then every work-detail row.
+func IssueStageInputs(result *ActionableResult) []IssueStageInput {
+	if result == nil {
+		return nil
+	}
+	var out []IssueStageInput
+	for _, issue := range result.Issues.Items {
+		// A Jira or Linear item has no GitHub issue (Number 0): there is no
+		// label to write, and every such item would collapse onto "repo#0".
+		if issue.Number <= 0 {
+			continue
+		}
+		out = append(out, issueStageInputFrom(issue))
+	}
+	// Held issues leave the pipeline at enumeration (Hold list, no
+	// work-detail row). They still have to be walked so a stage label
+	// written before the hold — #9846 wore stage/045-needs-decision beside
+	// `hold` — comes off and the store record is forgotten
+	// (hivecommons/hive#13012).
+	for _, held := range result.Hold.Items {
+		if held.Number <= 0 || !strings.EqualFold(held.Type, "issue") {
+			continue
+		}
+		out = append(out, IssueStageInput{Repo: held.Repo, Number: held.Number, Labels: held.Labels, Held: true})
+	}
+	repos := make([]string, 0, len(result.WorkDetailsByRepo))
+	for repo := range result.WorkDetailsByRepo {
+		repos = append(repos, repo)
+	}
+	sort.Strings(repos)
+	for _, repo := range repos {
+		for _, row := range result.WorkDetailsByRepo[repo].Issues {
+			if row.Number <= 0 {
+				continue
+			}
+			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, BlockedUnread: row.BlockedUnread, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, SpekUmbrella: row.SpekUmbrella, BundleDirective: row.BundleDirective, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
+		}
+	}
+	return out
 }
 
 // issueDeriver resolves the hive's label vocabulary over the Facts' labels

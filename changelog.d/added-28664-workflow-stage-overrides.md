@@ -1,1 +1,0 @@
-- Workflow bundles can override selected stage rules with `spec.derivation.mode: overrides` and declare their own `stage/200-…` through `stage/299-…` labels. Unmatched items follow built-in derivation, and repository ACMM limits still apply ([#28664](https://github.com/hivecommons/hive/issues/28664)).

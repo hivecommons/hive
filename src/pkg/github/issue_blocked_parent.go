@@ -87,10 +87,16 @@ func (c *Client) parentBelongingChanges(ctx context.Context, repo string, number
 // liftBlockedOnOwnParent ends a block whose blocker (blockerRepo#
 // blockerNumber, still open) is the issue's own parent, once a pull request
 // that belongs to the parent has merged after the block began. It reports
-// whether the block ended; every other case — the blocker is not the parent,
-// no such pull request has merged, a lookup failed — keeps the block, so the
-// normal open-blocker path (wait for the parent to close) still applies.
-func (c *Client) liftBlockedOnOwnParent(ctx context.Context, t blockedIssueTarget, blockerRepo string, blockerNumber int, res *BlockedIssueResult, logger *slog.Logger) bool {
+// whether the block ended (lifted) and whether the blocker is the issue's own
+// parent (isParent), so the caller leaves the parent case entirely to this
+// rule: while no such pull request has merged the block stays, and the caller
+// must not apply its own cannot-hold checks (blocksNothing) to it. Every
+// non-lift case — the blocker is not the parent, no such pull request has
+// merged, a lookup failed — keeps the block, so the normal open-blocker path
+// (wait for the parent to close) still applies. A blockerIsOwnParent lookup
+// that fails reports isParent false, because the sweep could not tell: the
+// caller's blocksNothing read then decides, and fails closed on its own error.
+func (c *Client) liftBlockedOnOwnParent(ctx context.Context, t blockedIssueTarget, blockerRepo string, blockerNumber int, res *BlockedIssueResult, logger *slog.Logger) (lifted bool, isParent bool) {
 	isParent, err := c.blockerIsOwnParent(ctx, t.repo, t.number, blockerRepo, blockerNumber)
 	if err != nil {
 		// The sweep cannot tell whether the blocker is the issue's own
@@ -99,10 +105,10 @@ func (c *Client) liftBlockedOnOwnParent(ctx context.Context, t blockedIssueTarge
 		// the next pass reads again. Not counted on res.Errors: the block's
 		// state did not change, so nothing the sweep reports changed either.
 		logger.Warn("blocked sweep: parent lookup failed; block kept", "repo", t.repo, "issue", t.number, "blocker", blockerRepo+"#"+strconv.Itoa(blockerNumber), "error", err)
-		return false
+		return false, false
 	}
 	if !isParent {
-		return false
+		return false, false
 	}
 	// When the block began: the label's own event. A label event GitHub does
 	// not name leaves the start unknown, and every belonging pull request
@@ -111,7 +117,7 @@ func (c *Client) liftBlockedOnOwnParent(ctx context.Context, t blockedIssueTarge
 	if err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: block start lookup failed; block on the parent kept", "repo", t.repo, "issue", t.number, "error", err)
-		return false
+		return false, true
 	}
 	start := applied.At
 	if !found {
@@ -121,10 +127,10 @@ func (c *Client) liftBlockedOnOwnParent(ctx context.Context, t blockedIssueTarge
 	if err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: parent timeline lookup failed; block kept", "repo", t.repo, "issue", t.number, "parent", blockerRepo+"#"+strconv.Itoa(blockerNumber), "error", err)
-		return false
+		return false, true
 	}
 	if len(changes) == 0 {
-		return false
+		return false, true
 	}
 	// parkChanges is oldest first: the newest merge is when the block was
 	// answered, as a closed blocker's closing time is for another lift.
@@ -132,13 +138,13 @@ func (c *Client) liftBlockedOnOwnParent(ctx context.Context, t blockedIssueTarge
 	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-		return false
+		return false, true
 	}
 	ref := blockerRepo + "#" + strconv.Itoa(blockerNumber)
 	c.postUnblockedNote(ctx, t.repo, t.number, blockedParentSettledNote(ref, changes, c.unblockAdmission(t.labels)), logger)
 	res.Unblocked++
 	logger.Info("blocked sweep: issue unblocked; a pull request belonging to its parent merged", "repo", t.repo, "issue", t.number, "parent", ref)
-	return true
+	return true, true
 }
 
 // blockedParentSettledNote is the note posted when a block on the issue's own

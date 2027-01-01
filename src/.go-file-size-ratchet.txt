@@ -39,7 +39,7 @@
 1227 pkg/config/forge_config.go
 1577 pkg/config/governor_config.go
 1251 pkg/config/hub_config.go
-892 pkg/config/load.go
+872 pkg/config/load.go
 1193 pkg/config/meetings_config.go
 925 pkg/config/meetings_persona.go
 1148 pkg/config/repo_policy.go
@@ -122,10 +122,10 @@
 6914 pkg/dashboard/server.go
 2398 pkg/dashboard/spek_hub_executor.go
 1647 pkg/dashboard/stage_leases.go
-1965 pkg/dashboard/stage_tracker.go
+1960 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
 812 pkg/dashboard/stage_tracker_ask_policy.go
-1696 pkg/dashboard/stage_tracker_build.go
+1676 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
 1329 pkg/dashboard/stage_tracker_consistency.go
 829 pkg/dashboard/stage_tracker_decision.go
@@ -170,10 +170,10 @@
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
 1246 pkg/github/external_verdict.go
-1992 pkg/github/issue_blocked.go
+1948 pkg/github/issue_blocked.go
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
-1503 pkg/github/issue_stage_labels.go
+1434 pkg/github/issue_stage_labels.go
 2649 pkg/github/issue_unpark_command.go
 1141 pkg/github/issue_unpark_menu.go
 1102 pkg/github/merge_request_watcher.go

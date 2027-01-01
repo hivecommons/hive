@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -433,7 +434,17 @@ type Config struct {
 
 // WorkflowConfig is the `workflow:` block (hivecommons/hive#17620).
 type WorkflowConfig struct {
-	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Enabled is the hive-wide emergency stop (hivecommons/hive#28680).
+	// Binding a repository turns its workflow on for that repository; an
+	// explicit false stops every bound workflow at once and the built-in
+	// engine derives their stages, as before a binding. nil means on.
+	//
+	// nil is never read as on for a hive that already had bindings while
+	// the switch was off: before #28680 a missing key meant off, so the
+	// loader pins it to false there (PinWorkflowEnabled), and the first
+	// binding on a hive with no value writes true. Read it through
+	// IsEnabled.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// LabelGC lets the stage engine delete a bound model's labels from a
 	// repository once the repository is unbound or rebound to a model that
 	// no longer declares them (RFC phase 4 follow-up). Only labels the hive
@@ -454,6 +465,11 @@ type WorkflowConfig struct {
 	// false runs them through the built-in hive-default bundle, the way a
 	// bound repository runs its workflow. Needs Enabled; applied live.
 	UnboundPath *bool `yaml:"unbound_path,omitempty" json:"unbound_path,omitempty"`
+	// PerWorkflow sets label_gc, sticky_label_removal and handoff_retry for
+	// one workflow, keyed by the bound model's name (the part before
+	// @version). A setting a workflow leaves out takes the hive's value
+	// above (hivecommons/hive#28680).
+	PerWorkflow map[string]WorkflowOverrides `yaml:"per_workflow,omitempty" json:"per_workflow,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).
 	Marketplace MarketplaceConfig `yaml:"marketplace,omitempty" json:"marketplace,omitempty"`
@@ -465,15 +481,75 @@ type WorkflowConfig struct {
 	Tasks WorkflowTasksConfig `yaml:"tasks,omitempty" json:"tasks,omitzero"`
 }
 
-// LabelGCEnabled is the effective workflow.label_gc (default true).
+// WorkflowOverrides is one workflow's entry under workflow.per_workflow:
+// each nil field takes the hive's value (hivecommons/hive#28680).
+type WorkflowOverrides struct {
+	// LabelGC is workflow.label_gc for the labels this workflow
+	// provisioned.
+	LabelGC *bool `yaml:"label_gc,omitempty" json:"label_gc,omitempty"`
+	// StickyLabelRemoval is workflow.sticky_label_removal for items this
+	// workflow derives.
+	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
+	// HandoffRetry is workflow.dispatch.handoff_retry for this workflow's
+	// hand-offs; a zero field takes the hive's value for that field.
+	HandoffRetry *WorkflowHandoffRetryConfig `yaml:"handoff_retry,omitempty" json:"handoff_retry,omitempty"`
+}
+
+// IsEnabled is the effective workflow.enabled: true unless the emergency
+// stop is set (see Enabled for how a missing value is pinned at load).
+func (c WorkflowConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// SetEnabled writes workflow.enabled explicitly: false is the emergency
+// stop.
+func (c *WorkflowConfig) SetEnabled(on bool) {
+	c.Enabled = &on
+}
+
+// Stopped reports whether workflow.enabled is explicitly false: the
+// hive-wide emergency stop is on.
+func (c WorkflowConfig) Stopped() bool {
+	return c.Enabled != nil && !*c.Enabled
+}
+
+// override returns workflow's per_workflow entry (the zero value when it has
+// none). workflow may be a bare name or name@version.
+func (c WorkflowConfig) override(workflow string) WorkflowOverrides {
+	name, _, _ := strings.Cut(strings.TrimSpace(workflow), "@")
+	if name == "" || c.PerWorkflow == nil {
+		return WorkflowOverrides{}
+	}
+	return c.PerWorkflow[name]
+}
+
+// LabelGCEnabled is the effective hive-wide workflow.label_gc (default true).
 func (c WorkflowConfig) LabelGCEnabled() bool {
 	return c.LabelGC == nil || *c.LabelGC
 }
 
-// StickyLabelRemovalEnabled is the effective workflow.sticky_label_removal
-// (default true).
+// LabelGCEnabledFor is workflow.label_gc for the labels workflow
+// provisioned: its per_workflow value, else the hive's.
+func (c WorkflowConfig) LabelGCEnabledFor(workflow string) bool {
+	if o := c.override(workflow); o.LabelGC != nil {
+		return *o.LabelGC
+	}
+	return c.LabelGCEnabled()
+}
+
+// StickyLabelRemovalEnabled is the effective hive-wide
+// workflow.sticky_label_removal (default true).
 func (c WorkflowConfig) StickyLabelRemovalEnabled() bool {
 	return c.StickyLabelRemoval == nil || *c.StickyLabelRemoval
+}
+
+// StickyLabelRemovalEnabledFor is workflow.sticky_label_removal for items
+// workflow derives: its per_workflow value, else the hive's.
+func (c WorkflowConfig) StickyLabelRemovalEnabledFor(workflow string) bool {
+	if o := c.override(workflow); o.StickyLabelRemoval != nil {
+		return *o.StickyLabelRemoval
+	}
+	return c.StickyLabelRemovalEnabled()
 }
 
 // UnboundPathEnabled is the effective workflow.unbound_path (default true).

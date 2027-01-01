@@ -65,7 +65,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,7 +75,6 @@ import (
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/prstatus"
-	"github.com/hivecommons/hive/pkg/spekmarker"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -220,11 +218,16 @@ type IssueStageInput struct {
 	Title string
 	// Body is the issue body when enumerated; used to parse a referenced
 	// GitHub Actions run URL without an extra issue read (hivecommons/hive#23245).
-	Body      string
-	Bucket    string // "" for an issue still in the actionable set
-	Reason    string // the bucket's reason; for "filtered", the label that parked it
-	ClaimKind string
-	ClaimedBy string
+	Body   string
+	Bucket string // "" for an issue still in the actionable set
+	Reason string // the bucket's reason; for "filtered", the label that parked it
+	// BlockedUnread mirrors RepoWorkIssue.BlockedUnread: the blocked reason is
+	// the bare label only because the pass could not read the issue's
+	// comments, so the record keeps the reason it held
+	// (keepRecordedBlockedReason).
+	BlockedUnread bool
+	ClaimKind     string
+	ClaimedBy     string
 	// ClaimAdvisory mirrors Issue.ClaimAdvisory: set when the live claim does
 	// not withhold the issue, so it must not stage it 020 either
 	// (hivecommons/hive#25661).
@@ -589,82 +592,6 @@ func stripFilerTag(s string) (string, bool) {
 	return s[end+1:], true
 }
 
-// issueAuthorKind is the stage input's author kind from the enumeration's
-// verdict (Client.isHumanAuthor): Human when it said so, Hive — the App
-// bot, a `[bot]` login or a hive identity — when it did not. The verdict
-// is a tri-state like isKnownNonHumanAuthor: a row with no author login
-// at all ("we could not tell") is Unknown, never "a bot filed it".
-func issueAuthorKind(issue Issue) authorkind.Kind {
-	switch {
-	case issue.AuthorIsHuman:
-		return authorkind.Human
-	case strings.TrimSpace(issue.Author) == "":
-		return authorkind.Unknown
-	default:
-		return authorkind.Hive
-	}
-}
-
-// forgeIssueLabels returns the labels GitHub actually returned for the
-// issue. annotateIssueWithClaim adds stage/040-covered-by-pr to the
-// in-memory copy of an issue an open PR covers; planning against that
-// copy made Plan see the stage as already present, so the sweep that owns
-// the write never wrote it — hivecommons/hive#13221 lost its 040 to a
-// claim release and no cycle restored it (hivecommons/hive#13316).
-func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
-	if claim == nil || !claim.CoveredLabelSynthesized {
-		return labels
-	}
-	return removeIssueLabel(slices.Clone(labels), CoveredByPRLabel)
-}
-
-// issueStageInputFrom is the stage input for one actionable issue.
-func issueStageInputFrom(issue Issue) IssueStageInput {
-	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, ClaimAdvisory: issue.ClaimAdvisory, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees, Author: issue.Author, AuthorIsHuman: issue.AuthorIsHuman, DirectionAt: issue.UnparkDecisionAt, DirectionRead: issue.UnparkDecisionRead}
-}
-
-// IssueStageInputs flattens an enumeration result into one row per open
-// issue the cycle saw, actionable items first, then every work-detail row.
-func IssueStageInputs(result *ActionableResult) []IssueStageInput {
-	if result == nil {
-		return nil
-	}
-	var out []IssueStageInput
-	for _, issue := range result.Issues.Items {
-		// A Jira or Linear item has no GitHub issue (Number 0): there is no
-		// label to write, and every such item would collapse onto "repo#0".
-		if issue.Number <= 0 {
-			continue
-		}
-		out = append(out, issueStageInputFrom(issue))
-	}
-	// Held issues leave the pipeline at enumeration (Hold list, no
-	// work-detail row). They still have to be walked so a stage label
-	// written before the hold — #9846 wore stage/045-needs-decision beside
-	// `hold` — comes off and the store record is forgotten
-	// (hivecommons/hive#13012).
-	for _, held := range result.Hold.Items {
-		if held.Number <= 0 || !strings.EqualFold(held.Type, "issue") {
-			continue
-		}
-		out = append(out, IssueStageInput{Repo: held.Repo, Number: held.Number, Labels: held.Labels, Held: true})
-	}
-	repos := make([]string, 0, len(result.WorkDetailsByRepo))
-	for repo := range result.WorkDetailsByRepo {
-		repos = append(repos, repo)
-	}
-	sort.Strings(repos)
-	for _, repo := range repos {
-		for _, row := range result.WorkDetailsByRepo[repo].Issues {
-			if row.Number <= 0 {
-				continue
-			}
-			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, SpekUmbrella: row.SpekUmbrella, BundleDirective: row.BundleDirective, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
-		}
-	}
-	return out
-}
-
 // SyncIssueStageLabels reconciles the stage labels on every open issue the
 // enumeration cycle saw. It runs after the claim guards and the in-progress
 // sweep so the buckets are final. store may be nil (the shared store is
@@ -873,7 +800,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			// A parent held for its open sub-issues leaves its merged PR's
 			// stage because the PR merged, not because work was lost: the
 			// fall is progress, so no regression is booked or narrated.
-			reason = client.keepRecordedBlockedReason(store, key, owner+"/"+name, in.Number, reason)
+			// A pass that could not read what a blocked issue waits for
+			// keeps the reason the record held: overwriting it with the
+			// bare label made the row ask "Blocked, and nobody recorded
+			// why" for a wait GitHub was merely not asked about
+			// (hivecommons/hive#27631, #29179).
+			reason = keepRecordedBlockedReason(store, key, reason, in.BlockedUnread)
 			tr = store.ObserveProgress(key, stage, reason, d.Progress || mergedPRHeldParentFallIsProgress(in, stage) || mergedPRUntickedFallIsProgress(in, stage))
 			noteIssueCoveringPR(client, store, key, in, stage)
 			rec, _ := store.Get(key)

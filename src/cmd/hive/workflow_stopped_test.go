@@ -39,7 +39,7 @@ func stoppedHive(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Project: config.ProjectConfig{Org: "acme"}}
-	cfg.Workflow.Enabled = true
+	cfg.Workflow.SetEnabled(true)
 	for repo, name := range map[string]string{"broken": "broken-fixture", "gone": "never-saved", "sound": "sound-fixture"} {
 		if _, err := cfg.SetWorkflowBinding(repo, name, hivedefault.Version); err != nil {
 			t.Fatal(err)
