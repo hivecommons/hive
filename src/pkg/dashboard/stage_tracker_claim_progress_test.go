@@ -93,6 +93,29 @@ func TestClaimProgressSeesLiveSessionActivity(t *testing.T) {
 	}
 }
 
+// Past taskSessionActivityLimit the row stops counting the relay's own
+// output report as work, in step with the release rule that stops keeping
+// the claim for it: the same pane growth reads quiet, not working.
+func TestClaimProgressSessionActivityIsBounded(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(taskSessionActivityLimit + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	conn.tmuxOutputTask = conn.currentTask.TaskID
+	conn.tmuxOutput = []string{"working"}
+	conn.tmuxOutputAt = now.Add(-2 * time.Minute)
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressQuiet || p.LastSessionActivityAt != nil {
+		t.Fatalf("work.claim = %+v", p)
+	}
+}
+
 // The caption and the stage actor stop saying "work is about to start" once
 // the tracker knows what the holder has shown.
 func TestClaimProgressRewordsTheRow(t *testing.T) {

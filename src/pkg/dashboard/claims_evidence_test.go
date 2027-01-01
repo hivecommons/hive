@@ -283,6 +283,39 @@ func TestClaimEvidence_LiveSessionGrowthKeepsTheClaim(t *testing.T) {
 	}
 }
 
+// The keep-alive is the relay's report about itself — the pane snapshot and
+// the heartbeat both come from the contributor-operated relay — so it is
+// bounded: past taskSessionActivityLimit the no-evidence rule proceeds
+// exactly as if the pane had gone quiet, and only a sign on the item keeps
+// the claim.
+func TestClaimEvidence_SessionActivityKeepAliveIsBounded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age     time.Duration
+		release bool
+	}{
+		"growth inside the limit": {age: taskSessionActivityLimit - time.Minute},
+		"growth past the limit":   {age: taskSessionActivityLimit + time.Minute, release: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(tc.age)
+			hub, _, l, conn := evidenceHub(t, 29473, t0, now)
+			conn.mu.Lock()
+			conn.lastLeaseRenew = now
+			conn.tmuxOutputTask = conn.currentTask.TaskID
+			conn.tmuxOutput = []string{"working"}
+			conn.tmuxOutputAt = now.Add(-time.Minute)
+			conn.mu.Unlock()
+
+			hub.releaseEvidencelessClaims(now)
+			_, held := l.Lookup("myorg/repo1", 29473)
+			if held == tc.release {
+				t.Fatalf("held = %v, want %v", held, !tc.release)
+			}
+		})
+	}
+}
+
 func TestClaimEvidence_SessionActivityTracksPaneGrowth(t *testing.T) {
 	conn := &ContributorConnection{}
 	first := time.Now().Add(-time.Minute)

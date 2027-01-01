@@ -11,7 +11,8 @@ import (
 // snapshot through rememberTmuxOutputLocked, the quiet-claim rules read
 // tmuxOutputAt for in-flight session activity (claims_work_seen.go), and the
 // task-run rows hand out the recorded pane through paneTailFor. It lives here
-// so contribute_ws.go, already over its size ratchet, does not grow with it.
+// so contribute_ws.go, already over its size ratchet, does not grow with it
+// (hivecommons/hive#29473).
 
 // rememberTmuxOutputLocked records one relay output snapshot and the instant the
 // snapshot changed for this task. The caller holds c.mu. Empty snapshots keep
@@ -34,4 +35,26 @@ func (c *ContributorConnection) paneTailFor(taskID string) []string {
 		return nil
 	}
 	return boundPaneTail(c.tmuxOutput)
+}
+
+// sessionActivityAt reports when the connection's captured output last
+// changed while its task lease was renewing: the in-flight signal behind the
+// row's working state and the claim's session-activity keep-alive. It is
+// zero unless the snapshot belongs to taskID and changed after the claim was
+// taken, the lease renewed inside wsTaskTimeout, and the claim is younger
+// than taskSessionActivityLimit — the pane snapshot and the heartbeat are
+// both the contributor-operated relay's own report, so past that bound the
+// signal no longer vouches for the claim. The caller holds c.mu.
+func (c *ContributorConnection) sessionActivityAt(taskID string, claimedAt, now time.Time) time.Time {
+	if c.tmuxOutputTask != taskID {
+		return time.Time{}
+	}
+	if !claimedAt.IsZero() && now.Sub(claimedAt) >= taskSessionActivityLimit {
+		return time.Time{}
+	}
+	if !c.tmuxOutputAt.After(claimedAt) ||
+		c.lastLeaseRenew.IsZero() || now.Sub(c.lastLeaseRenew) > wsTaskTimeout {
+		return time.Time{}
+	}
+	return c.tmuxOutputAt
 }

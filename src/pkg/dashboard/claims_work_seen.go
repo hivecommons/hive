@@ -34,7 +34,9 @@ func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
 	// Task-lent GitHub credentials open contributor relay PRs under the App
 	// login. A cross-reference is still visible output from the holder's
 	// claimed task; unlike a bot comment, it cannot be the claim bookkeeping
-	// itself.
+	// itself. The timeline event carries no task id to correlate with the
+	// claim, so the login is the trust boundary — the same one a commit
+	// pushed with the App's token already crosses.
 	if e.Event == "cross-referenced" && e.SourcePR > 0 &&
 		h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
 		author := e.SourceAuthor
@@ -91,9 +93,25 @@ func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo 
 	return status == "released"
 }
 
+// taskSessionActivityLimit bounds how long changing session output alone can
+// keep a claim. Both halves of the signal — the pane snapshot and the
+// heartbeat that vouches for it — come from the contributor-operated relay,
+// so like the work question's bound (workQuestionLimit, work_question.go) the
+// signal cannot hold a claim for longer than this past the claim's ClaimedAt,
+// which a renewal does not move: a relay that repaints its output forever (a
+// patched relay on purpose, an honest CLI spinner by accident) would otherwise
+// reopen the presence-only hold that no_evidence_release_s closed
+// (hivecommons/hive#26491, hivecommons/hive#29473). Past the bound the rule
+// proceeds as though the pane had gone quiet, and only the work question —
+// whose answers carry their own bound — can still keep the claim.
+const taskSessionActivityLimit = 3 * time.Hour
+
 // recentTaskSessionActivity reports in-flight relay output, not the progress
 // heartbeat by itself. The connection must still be fresh, its task lease
-// must be renewing, and its pane snapshot must have changed inside window.
+// must be renewing, and its pane snapshot must have changed inside window —
+// and, like every keep-alive the relay reports about itself, no later than
+// taskSessionActivityLimit past the claim. sessionActivityAt is the same read
+// the monitor row makes; the two must not drift.
 func (h *ContributeWSHub) recentTaskSessionActivity(c claims.Claim, now time.Time, window time.Duration) bool {
 	targets, parked := h.connectionsWorkingClaimItem(c, now)
 	if parked || len(targets) == 0 || window <= 0 {
@@ -101,13 +119,9 @@ func (h *ContributeWSHub) recentTaskSessionActivity(c claims.Claim, now time.Tim
 	}
 	for _, target := range targets {
 		target.conn.mu.Lock()
-		changed := target.conn.tmuxOutputTask == target.task.TaskID &&
-			target.conn.tmuxOutputAt.After(c.ClaimedAt) &&
-			now.Sub(target.conn.tmuxOutputAt) < window &&
-			!target.conn.lastLeaseRenew.IsZero() &&
-			now.Sub(target.conn.lastLeaseRenew) <= wsTaskTimeout
+		at := target.conn.sessionActivityAt(target.task.TaskID, c.ClaimedAt, now)
 		target.conn.mu.Unlock()
-		if changed {
+		if !at.IsZero() && now.Sub(at) < window {
 			return true
 		}
 	}

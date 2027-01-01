@@ -34,7 +34,8 @@ const (
 	// claimProgressStarting: inside the no-evidence window, nothing seen yet.
 	claimProgressStarting = "starting"
 	// claimProgressWorking: the holder commented, committed or opened a pull
-	// request inside the window.
+	// request inside the window, or the holder's live session wrote output
+	// inside it.
 	claimProgressWorking = "working"
 	// claimProgressQuiet: the window is over with nothing seen; the hive asks
 	// the worker or takes the claim back on its next pass.
@@ -276,12 +277,8 @@ func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimP
 		if at := tgt.conn.lastLeaseRenew; at.After(f.report) {
 			f.report = at
 		}
-		if tgt.conn.tmuxOutputTask == tgt.task.TaskID &&
-			tgt.conn.tmuxOutputAt.After(c.ClaimedAt) &&
-			tgt.conn.tmuxOutputAt.After(f.sessionActivity) &&
-			!tgt.conn.lastLeaseRenew.IsZero() &&
-			now.Sub(tgt.conn.lastLeaseRenew) <= wsTaskTimeout {
-			f.sessionActivity = tgt.conn.tmuxOutputAt
+		if at := tgt.conn.sessionActivityAt(tgt.task.TaskID, c.ClaimedAt, now); at.After(f.sessionActivity) {
+			f.sessionActivity = at
 		}
 		tgt.conn.mu.Unlock()
 	}
