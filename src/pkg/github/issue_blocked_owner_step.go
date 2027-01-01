@@ -284,9 +284,14 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 			what = fmt.Sprintf("#%d already carries branch `%s`", out.Number, branch)
 		}
 	case itemblocker.HiveStepRedispatch:
-		// The step is the re-offer itself: lifting `blocked` returns the
-		// issue to the queue, where the claim machinery offers it to a
-		// worker — the next one may have the permission this one lacked.
+		// The ordinary queue cannot verify that a worker's task credential
+		// can close issues on this repository. Keep the existing block
+		// rather than returning a close request to that same queue.
+		if closeRedispatchRequested(reason, ask) {
+			logger.Debug("blocked sweep: awaiting a close-capable worker",
+				"repo", t.repo, "issue", t.number)
+			return false
+		}
 		target = blockedOwnerStepRedispatchTarget
 		if blockedOwnerStepWasTaken(t.repo, t.number, step, target) {
 			return false
@@ -322,6 +327,22 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	logger.Info("blocked sweep: took an owner-action step itself and lifted the block",
 		"repo", t.repo, "issue", t.number, "step", string(step), "reason", reason)
 	return true
+}
+
+// closeRedispatchRequested accepts the explicit requirement and the legacy
+// verdict wording emitted before the marker could name a permission.
+func closeRedispatchRequested(reason string, ask *blockedStepAsk) bool {
+	if ask != nil && strings.EqualFold(ask.args["permission"], "close-issue") {
+		return true
+	}
+	switch strings.ToLower(strings.Join(strings.Fields(reason), " ")) {
+	case "hand the issue to a worker that has the permission to close it",
+		"redispatch to a worker with permission to close the issue",
+		"redispatch to a worker with permission to close":
+		return true
+	default:
+		return false
+	}
 }
 
 // blockedOwnerCoveringPR resolves the issue's covering pull request: the

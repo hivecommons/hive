@@ -964,6 +964,10 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"its name, like fix/123-short-name): the hive has "+
 			"the permission your session lacks, takes the step itself and "+
 			"lifts the block, so the issue never waits on a person for it. "+
+			"For an issue-close permission failure, use "+
+			"'<!-- hive:request step=redispatch permission=close-issue -->' "+
+			"and the reason 'redispatch to a worker with permission to close the issue'. "+
+			"The block stays in place while the hive cannot verify a worker's close permission. "+
 			"Never edit someone else's PR "+
 			"body to add 'Fixes #N': if that PR's merge should close this issue, say so "+
 			"in a comment on the PR instead, noting that only a maintainer editing the "+
