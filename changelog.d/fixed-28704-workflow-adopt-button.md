@@ -1,0 +1,1 @@
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).

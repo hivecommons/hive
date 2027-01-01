@@ -1,1 +1,0 @@
-- The Activity Monitor now shows structurally withheld issues in the Open band instead of Actionable, so the band reflects worker availability while preserving the native stage ([#29424](https://github.com/hivecommons/hive/issues/29424)).

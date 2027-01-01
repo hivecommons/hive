@@ -321,6 +321,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if stageTrackerAdoptParkStage(it.Stage) {
 			it.Adoptable = stageTrackerAdoptable(*it, rec, hasRec, adoptionClock, maintainerPolicy)
+			it.AdoptFenced = it.Adoptable && s.stageTrackerAdoptWorkflowFenced(*it, rec, hasRec)
 			// The activity monitor's Adopt reads item.adoption, not
 			// item.adoptable: a parked row whose author lane is dead offers
 			// the same takeover the decision park does, so a maintainer can
@@ -332,7 +333,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// the operator's offer instead of leaving it saying Adopt now
 			// cannot take the head over (hivecommons/hive#24311).
 			forkBlocked := it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused
-			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
+			if it.Adoptable && !it.AdoptFenced && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
 				if offer := stageTrackerAdoptRowOffer(*it, rec, hasRec, presence, adoptionClock, maintainerPolicy, now); offer != nil {
 					it.Adoption = offer
 					it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
@@ -352,6 +353,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.TrustedAuthorMerges = rec.TrustedAuthorMergesOn(it.Head, now)
 		}
 		if stage == stagelabels.ReadyForHumanMerge {
+			// The 090 card's adopt-signed answer rides the same fence as the
+			// parks (hivecommons/hive#28704): a head the hive will not
+			// supersede is offered that answer disabled with the reason, not
+			// enabled. Computed here because the free decision builders have
+			// no server to read the fence evidence with.
+			it.AdoptFenced = s.stageTrackerAdoptWorkflowFenced(*it, rec, hasRec)
 			it.HumanMergeReason, _, it.HumanMergeReasonText = stageTrackerHumanMergeReason(it.Reason)
 			// An untrusted author gets the specific why-and-how-to-fix
 			// instead of the generic trust sentence (hivecommons/hive#15078).

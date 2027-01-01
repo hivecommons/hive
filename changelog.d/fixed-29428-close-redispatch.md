@@ -1,1 +1,0 @@
-- Hive keeps issue-close redispatch requests blocked when the ordinary queue cannot verify a worker's close permission, preventing repeated offers to workers who cannot close the issue. ([#29428](https://github.com/hivecommons/hive/issues/29428))

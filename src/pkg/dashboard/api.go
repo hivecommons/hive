@@ -846,6 +846,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Hive News (#28901).
 	registerHiveNewsRoutes(s)
 	s.mux.HandleFunc("PUT /api/config/governor/producer-repo-weighting", s.handleProducerRepoWeightingPut)
+	registerStandingRulesRoutes(s)
 }
 
 var (
