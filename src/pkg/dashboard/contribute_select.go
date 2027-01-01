@@ -2704,12 +2704,17 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// scoped to the chosen issue's REPOSITORY, not the whole installation.
 	// #28829: when the fix belongs in a different managed repository, the
 	// credential is scoped to THAT repository — the one the worker must be
-	// able to push to — still a single repository and still at this tier.
+	// able to push to — still a single repository and still at this tier,
+	// unless hub.contribute_token_repo_scope widens the mint (the #29468
+	// follow-on gate), in which case the issue's own repository rides along
+	// as the extra so task_and_fix_repo covers both.
 	credentialRepo, credentialForge := chosen.repoFull, chosen.forge
+	credentialExtra := ""
 	if chosen.fixRepo != "" {
 		credentialRepo, credentialForge = chosen.fixRepo, chosen.fixForge
+		credentialExtra = chosen.repoFull
 	}
-	ghToken, err := h.mintTaskToken(credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername)
+	ghToken, err := h.mintTaskToken(credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername, credentialExtra)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown
@@ -3265,7 +3270,10 @@ func (h *ContributeWSHub) setLeaseFixTarget(identity, taskID, fixRepo, fixForge 
 // must be scoped to: the declared fix repository when the assignment carries
 // one, the issue's own repository otherwise. It is the one reader every mint
 // path (assignment, heartbeat refresh, resume) resolves through, so all
-// three advertise credentials scoped the same way for one task.
+// three advertise credentials scoped the same way for one task. It names the
+// PRIMARY target: hub.contribute_token_repo_scope may widen the mint around
+// it (ContributeWSHub.scopedTokenRepoNames), but the primary is what the
+// credential fences on and what the task(=default) mode mints for alone.
 func (t *WSTaskAssign) taskCredentialTarget() (repo, forge string) {
 	if t == nil {
 		return "", ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,7 +67,7 @@ func (h *ContributeWSHub) maybeRefreshToken(c *ContributorConnection) {
 		return
 	}
 
-	tok, err := h.mintTaskToken(fence.forge, tier, fence.repo, c.profile.GitHubUsername)
+	tok, err := h.mintTaskToken(fence.forge, tier, fence.repo, c.profile.GitHubUsername, fence.extraRepo)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] token refresh: mint failed, will retry next heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -109,7 +110,14 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 	// credential for the issue's repository instead.
 	tier := lease.tier
 	repo, forge := lease.leaseCredentialTarget()
-	tok, err := h.mintTaskToken(forge, tier, repo, c.profile.GitHubUsername)
+	// Under the task_and_fix_repo scope mode a resumed fix-repository task
+	// re-mints for BOTH repositories, exactly as the assignment did, so a
+	// reconnect cannot narrow the credential either.
+	extra := ""
+	if lease.fixRepo != "" && !strings.EqualFold(strings.TrimSpace(lease.fixRepo), strings.TrimSpace(lease.repo)) {
+		extra = lease.repo
+	}
+	tok, err := h.mintTaskToken(forge, tier, repo, c.profile.GitHubUsername, extra)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] resume token refresh: mint failed, refresh will re-arm on next resume/heartbeat",
 			"username", c.profile.GitHubUsername, "tier", tier, "error", err)
@@ -149,7 +157,13 @@ type taskCredentialFence struct {
 	generation uint64
 	repo       string
 	forge      string
-	pending    bool
+	// extraRepo is the issue's own repository when repo is a declared fix
+	// repository: under hub.contribute_token_repo_scope task_and_fix_repo
+	// the heartbeat re-mint must cover BOTH repositories, exactly as the
+	// assignment mint did, or a mid-task refresh would quietly narrow the
+	// credential back to one repository (the #29459 shape).
+	extraRepo string
+	pending   bool
 }
 
 func tokenRefreshSnapshot(c *ContributorConnection, now time.Time) (tier string, fence taskCredentialFence, due bool) {
@@ -168,7 +182,11 @@ func tokenRefreshSnapshot(c *ContributorConnection, now time.Time) (tier string,
 	// for, and a task that moved targets cannot be refreshed with a token
 	// for the wrong one.
 	repo, forge := t.taskCredentialTarget()
-	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: repo, forge: forge}, true
+	extra := ""
+	if t.FixRepo != "" {
+		extra = t.Repo
+	}
+	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: repo, forge: forge, extraRepo: extra}, true
 }
 
 // sendTokenRefreshFailed tells the relay that a mid-task re-mint FAILED, so the
@@ -286,7 +304,12 @@ func credentialFenceMatches(c *ContributorConnection, f taskCredentialFence, tok
 // auditTokenMinted records that an installation token was issued or re-minted
 // for a task and delivered to the relay. The row carries the expiry, the
 // installation id (the join key to GitHub's installation-token audit) and the
-// tier's permission scopes — never the token.
+// tier's permission scopes — never the token. It also names the repository
+// SCOPE MODE the mint ran under and how many repositories the token covers
+// (hivecommons/hive#29468 follow-on): a widened mode (task_and_fix_repo,
+// all_managed) must be distinguishable from the C4 single-repo default in the
+// audit trail, so an operator can see exactly when a token stopped being
+// single-repo.
 func (h *ContributeWSHub) auditTokenMinted(c *ContributorConnection, task *WSTaskAssign, expiresAt string) {
 	if task == nil || c.profile == nil {
 		return
@@ -295,6 +318,12 @@ func (h *ContributeWSHub) auditTokenMinted(c *ContributorConnection, task *WSTas
 	if h.server != nil && h.server.deps != nil && h.server.deps.GHAppAuth != nil {
 		if id := h.server.deps.GHAppAuth.InstallationID(); id != 0 {
 			kv = append(kv, "installation", id)
+		}
+	}
+	if mode := h.tokenRepoScopeMode(); mode != "" {
+		kv = append(kv, "token_repo_scope", mode)
+		if names := h.taskTokenRepoNames(task); len(names) > 0 {
+			kv = append(kv, "token_repo_count", len(names))
 		}
 	}
 	h.auditRelay(c, agentaudit.AuditRelayTokenMinted, task, kv...)
@@ -380,10 +409,110 @@ func (h *ContributeWSHub) acceptTaskCredential(c *ContributorConnection, taskID 
 	return h.deliverTaskCredential(c, "explicit_accept", taskID)
 }
 
+// tokenRepoScopeMode resolves hub.contribute_token_repo_scope nil-safely: a
+// hub without a Config (direct-in-test construction) or an unset key resolves
+// to task — the C4 single-repo default — so existing deployments and tests
+// keep minting exactly as before.
+func (h *ContributeWSHub) tokenRepoScopeMode() string {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.DefaultTokenRepoScope
+	}
+	return h.server.deps.Config.HubView().TokenRepoScopeMode()
+}
+
+// managedTokenRepoNames lists the bare GitHub repository names of the hive's
+// contribution-eligible managed set — the same source GET /api/contribute/
+// repositories serves (contributeEligibleRepositories) — for the all_managed
+// scope mode. Non-GitHub repositories are skipped: ScopedTokenForRepos mints a
+// GitHub App installation token, which can only name repositories on GitHub.
+func (h *ContributeWSHub) managedTokenRepoNames() []string {
+	if h == nil || h.server == nil {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, r := range h.server.contributeEligibleRepositories() {
+		if r.Forge != repoScopeDefaultForge {
+			continue
+		}
+		name := repoNameOnly(r.FullName)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+// scopedTokenRepoNames resolves the bare repository names a task credential is
+// minted for, under hub.contribute_token_repo_scope:
+//
+//   - task (default, C4): [primary] alone.
+//   - task_and_fix_repo: primary plus every non-empty extra (the issue's
+//     repository when primary is the declared fix repository), deduplicated.
+//   - all_managed: the managed set above, with primary appended when the
+//     managed list does not already name it (a task may legitimately target a
+//     repository that is momentarily absent from the eligible list, and the
+//     credential must always cover the repository the work happens in).
+//
+// The result is never empty when primary names a repository, so a widened mode
+// can never degrade to the installation-wide token.
+func (h *ContributeWSHub) scopedTokenRepoNames(primary string, extras ...string) []string {
+	name := repoNameOnly(primary)
+	if name == "" {
+		return nil
+	}
+	switch h.tokenRepoScopeMode() {
+	case config.TokenRepoScopeAllManaged:
+		names := h.managedTokenRepoNames()
+		if len(names) == 0 {
+			return []string{name}
+		}
+		for _, n := range names {
+			if n == name {
+				return names
+			}
+		}
+		return append(names, name)
+	case config.TokenRepoScopeTaskAndFixRepo:
+		names := []string{name}
+		for _, extra := range extras {
+			if n := repoNameOnly(extra); n != "" && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+		return names
+	default:
+		return []string{name}
+	}
+}
+
+// taskTokenRepoNames is scopedTokenRepoNames for a task's assignment: the
+// credential target plus, under task_and_fix_repo, the issue's own repository
+// when the credential targets a declared fix repository. It is what the audit
+// row counts, and what every mint path for an assigned task resolves through.
+func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign) []string {
+	if t == nil {
+		return nil
+	}
+	repo, _ := t.taskCredentialTarget()
+	if repo == "" {
+		return nil
+	}
+	extra := ""
+	if t.FixRepo != "" {
+		extra = t.Repo
+	}
+	return h.scopedTokenRepoNames(repo, extra)
+}
+
 // mintScopedToken produces a scoped GitHub token for the given trust tier via the
-// GitHub App auth path, scoped to a single repository when repo is non-empty
-// (hivecommons/hive C4). This is the single mint path shared by task_assign and the
-// heartbeat/resume token-refresh, so all three advertise tokens minted the same way.
+// GitHub App auth path, restricted to the repositories the configured
+// hub.contribute_token_repo_scope names when repo is non-empty (hivecommons/hive
+// C4, widened by the #29468 follow-on gate). This is the single mint path shared
+// by task_assign, the heartbeat token-refresh, the resume path and the standby
+// dispatch, so all of them advertise tokens minted the same way.
 // See #2393 item 2.
 //
 // C4 (CWE-862/639): the previous full-cache FALLBACK — when no App auth was
@@ -394,7 +523,11 @@ func (h *ContributeWSHub) acceptTaskCredential(c *ContributorConnection, taskID 
 // path. When there is no App auth to mint a properly scoped token, mint NOTHING: the
 // caller treats an empty token as "leave the relay's current token in place", and
 // selectTask surfaces token_mint_failed rather than leaking the full credential.
-func (h *ContributeWSHub) mintScopedToken(tier, repo string) (string, error) {
+//
+// extraRepos carries the additional repositories the task_and_fix_repo mode
+// adds (the issue's repository for a fix-repository task); under the task and
+// all_managed modes it is ignored.
+func (h *ContributeWSHub) mintScopedToken(tier, repo string, extraRepos ...string) (string, error) {
 	if h.server != nil && h.server.deps != nil && h.server.deps.GHAppAuth != nil {
 		ctx := h.server.deps.Ctx
 		if ctx == nil {
@@ -406,7 +539,7 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string) (string, error) {
 		// empty repo (synthetic/pr-review tasks with no single repo) falls back to the
 		// tier-scoped installation token — still permission-scoped, unchanged behavior.
 		if name := repoNameOnly(repo); name != "" {
-			return h.server.deps.GHAppAuth.ScopedTokenForRepos(ctx, ghpkg.TokenTier(tier), []string{name})
+			return h.server.deps.GHAppAuth.ScopedTokenForRepos(ctx, ghpkg.TokenTier(tier), h.scopedTokenRepoNames(name, extraRepos...))
 		}
 		return h.server.deps.GHAppAuth.ScopedToken(ctx, ghpkg.TokenTier(tier))
 	}
@@ -417,7 +550,9 @@ func (h *ContributeWSHub) mintScopedToken(tier, repo string) (string, error) {
 
 // mintTaskToken never substitutes a forge's broad credential for a task token.
 // Each Forgejo audience must identify an integration restricted to exactly repo.
-func (h *ContributeWSHub) mintTaskToken(forge, tier, repo, contributor string) (string, error) {
+// extraRepos is the GitHub widening carry-through (see mintScopedToken); the
+// Forgejo path is per-repository by construction and ignores it.
+func (h *ContributeWSHub) mintTaskToken(forge, tier, repo, contributor string, extraRepos ...string) (string, error) {
 	if forge == "" {
 		forge = config.ForgeGitHub
 	}
@@ -434,7 +569,7 @@ func (h *ContributeWSHub) mintTaskToken(forge, tier, repo, contributor string) (
 	}
 	switch forge {
 	case "github":
-		return h.mintScopedToken(tier, repo)
+		return h.mintScopedToken(tier, repo, extraRepos...)
 	case "forgejo":
 		switch tier {
 		case "contributor", "trusted", "merger":

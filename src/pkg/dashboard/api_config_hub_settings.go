@@ -32,6 +32,10 @@ type hubSettingsBody struct {
 	// Lent push key (hivecommons/hive#25022): off by default.
 	ContributeFixLentPush        *string `json:"contribute_fix_lent_push"`
 	ContributeFixLentPushMinTier *string `json:"contribute_fix_lent_push_min_tier"`
+	// ContributeTokenRepoScope is hub.contribute_token_repo_scope: task
+	// (default), task_and_fix_repo or all_managed. Resolved through
+	// config.HubConfig.TokenRepoScopeMode; unknown values are refused.
+	ContributeTokenRepoScope *string `json:"contribute_token_repo_scope"`
 	// WorkflowMode is hub.workflow_mode: simple or detailed.
 	WorkflowMode *string `json:"workflow_mode"`
 	// SimpleParkedFix is hub.simple_parked_fix.
@@ -131,6 +135,11 @@ func (b hubSettingsBody) prepare(ann *config.ContributeAnnouncement) (func(*conf
 		probe.ContributeFixLentPushMinTier = v
 		steps = append(steps, func(h *config.HubConfig) { h.ContributeFixLentPushMinTier = v })
 	}
+	if b.ContributeTokenRepoScope != nil {
+		v := strings.ToLower(strings.TrimSpace(*b.ContributeTokenRepoScope))
+		probe.ContributeTokenRepoScope = v
+		steps = append(steps, func(h *config.HubConfig) { h.ContributeTokenRepoScope = v })
+	}
 	if b.WorkflowMode != nil {
 		v := strings.ToLower(strings.TrimSpace(*b.WorkflowMode))
 		if v != "" && !slices.Contains(config.WorkflowModes, v) {
@@ -206,6 +215,10 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 		"contribute_fix_lent_push":          h.FixLentPushMode(),
 		"contribute_fix_lent_push_min_tier": h.FixLentPushMinTier(),
 
+		// Per-task push-token repository scope (hivecommons/hive#29468
+		// follow-on), resolved.
+		"contribute_token_repo_scope": h.TokenRepoScopeMode(),
+
 		"workflow_mode": h.EffectiveWorkflowMode(),
 		// Resolved: false in detailed mode, whatever is stored.
 		"simple_parked_fix": h.SimpleParkedFixEnabled(),
@@ -229,6 +242,7 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 			"upgrade_drain_timeout_s":           config.DefaultUpgradeDrainTimeoutS,
 			"contribute_fix_lent_push":          config.DefaultFixLentPushMode,
 			"contribute_fix_lent_push_min_tier": config.DefaultFixLentPushMinTier,
+			"contribute_token_repo_scope":       config.DefaultTokenRepoScope,
 			"workflow_mode":                     config.DefaultWorkflowMode,
 			"simple_parked_fix":                 config.DefaultSimpleParkedFix,
 			"close_on_verified_report":          config.DefaultCloseOnVerifiedReport,

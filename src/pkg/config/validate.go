@@ -191,6 +191,13 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if _, err := HeartbeatOmitClasses(c.HubView().HeartbeatOmit); err != nil {
 		return err
 	}
+	// The per-task push-token repository scope (hivecommons/hive#29468
+	// follow-on): an unknown mode is refused at boot and on every reload,
+	// and again by the settings editor on every write, so a typo can never
+	// silently widen or narrow what C4 minted.
+	if err := c.HubView().ValidateTokenRepoScope(); err != nil {
+		return err
+	}
 	if err := c.Governor.LiteLLM.Validate(); err != nil {
 		return err
 	}

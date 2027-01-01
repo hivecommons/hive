@@ -539,6 +539,24 @@ type HubConfig struct {
 	// be lent a push key: contributor (default), trusted or merger. Resolved
 	// by FixLentPushMinTier.
 	ContributeFixLentPushMinTier string `yaml:"contribute_fix_lent_push_min_tier,omitempty"`
+	// ContributeTokenRepoScope selects how many repositories a per-task
+	// contributor push token is minted for (the C4 single-repo contract and
+	// its widening, hivecommons/hive#29468 follow-on):
+	//   - task (DEFAULT, the C4 behaviour): the task's own repository, or the
+	//     declared fix repository when the issue body carries one
+	//     (hivecommons/hive#28829). One repository per token.
+	//   - task_and_fix_repo: the issue's repository PLUS the declared fix
+	//     repository — the minimal widening for the cross-repo shape where a
+	//     worker may need to reference or touch both.
+	//   - all_managed: every GitHub repository in the hive's managed
+	//     (contribution-eligible) set. A DELIBERATE, OPERATOR-SELECTED,
+	//     TEMPORARY widening that re-widens what C4 narrowed; it must be
+	//     turned back to task once filers emit the "Fix repository:"
+	//     declaration reliably (#29468). Every mint names its scope mode in
+	//     the audit log either way.
+	// Resolved by TokenRepoScopeMode; an unknown value is refused at load
+	// (Config.Validate) and on the settings editor (ValidateHubSettings).
+	ContributeTokenRepoScope string `yaml:"contribute_token_repo_scope,omitempty"`
 	// WorkflowMode is the issue-to-merge workflow: detailed (default) or
 	// simple. Resolved by EffectiveWorkflowMode (workflow_mode.go).
 	WorkflowMode string `yaml:"workflow_mode,omitempty"`
@@ -957,6 +975,51 @@ func (h HubConfig) FixLentPushMinTier() string {
 		return v
 	}
 	return DefaultFixLentPushMinTier
+}
+
+// Per-task push-token repository-scope modes (hivecommons/hive#29468
+// follow-on). The default keeps the C4 single-repo contract; the other two
+// are explicit, audited widenings an operator opts into.
+const (
+	// TokenRepoScopeTask is the default: one repository per token — the
+	// task's own, or its declared fix repository.
+	TokenRepoScopeTask = "task"
+	// TokenRepoScopeTaskAndFixRepo mints for the issue's repository and the
+	// declared fix repository together.
+	TokenRepoScopeTaskAndFixRepo = "task_and_fix_repo"
+	// TokenRepoScopeAllManaged mints for every GitHub repository in the
+	// hive's contribution-eligible managed set. Temporary operator-selected
+	// test mode: it re-widens what C4 narrowed, so it must not outlive the
+	// "Fix repository:" declaration rollout.
+	TokenRepoScopeAllManaged = "all_managed"
+
+	DefaultTokenRepoScope = TokenRepoScopeTask
+)
+
+// TokenRepoScopes are the accepted values of hub.contribute_token_repo_scope,
+// in order.
+var TokenRepoScopes = []string{TokenRepoScopeTask, TokenRepoScopeTaskAndFixRepo, TokenRepoScopeAllManaged}
+
+// TokenRepoScopeMode resolves hub.contribute_token_repo_scope: trimmed and
+// lower-cased; empty or unknown is task (the C4 default). Unknown values are
+// ALSO refused at load and by the settings editor, so this fallback only
+// covers a hub whose config predates the key.
+func (h HubConfig) TokenRepoScopeMode() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeTokenRepoScope)); slices.Contains(TokenRepoScopes, v) {
+		return v
+	}
+	return DefaultTokenRepoScope
+}
+
+// ValidateTokenRepoScope refuses a hub.contribute_token_repo_scope that is
+// neither empty nor one of TokenRepoScopes. It is the single shape rule
+// shared by Config.Validate (boot and reload) and ValidateHubSettings (the
+// settings editor), so the two can never disagree about what the key accepts.
+func (h HubConfig) ValidateTokenRepoScope() error {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeTokenRepoScope)); v != "" && !slices.Contains(TokenRepoScopes, v) {
+		return fmt.Errorf("hub.contribute_token_repo_scope must be one of %s", strings.Join(TokenRepoScopes, ", "))
+	}
+	return nil
 }
 
 func (h HubConfig) TaskMCPRelatedWorkRecencyDaysOrDefault() int {

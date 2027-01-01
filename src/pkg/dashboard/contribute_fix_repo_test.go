@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -843,5 +844,167 @@ func TestForgejoFixRepoPromptCarriesNoteAndReference(t *testing.T) {
 	}
 	if strings.Contains(prompt, "'Closes #101'") {
 		t.Errorf("Forgejo fix-repo prompt must not ask for a closing keyword: %q", prompt)
+	}
+}
+
+// TestSelectTask_TokenRepoScopeModes covers the per-task push-token mint-scope
+// gate hub.contribute_token_repo_scope on the ASSIGNMENT mint, for a
+// fix-repository task (issue in myorg/repo1, fix in myorg/vexa): the absent
+// key and task keep the C4 single-repo contract (the fix repository alone),
+// task_and_fix_repo mints for both repositories, and all_managed mints for
+// the managed set the contribute repositories endpoint serves (here
+// myorg/repo1 from the status snapshot) with the credential target appended
+// (hivecommons/hive#29468 follow-on).
+func TestSelectTask_TokenRepoScopeModes(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string // "" leaves the key absent: the default.
+		want []string
+	}{
+		{"absent key is the C4 single-repo default", "", []string{"vexa"}},
+		{"task", config.TokenRepoScopeTask, []string{"vexa"}},
+		{"task_and_fix_repo", config.TokenRepoScopeTaskAndFixRepo, []string{"vexa", "repo1"}},
+		{"all_managed appends the target to the managed set", config.TokenRepoScopeAllManaged, []string{"repo1", "vexa"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, s := covK2Hub(t)
+			fixRepoTestConfig(s)
+			fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+			if tc.mode != "" {
+				s.deps.Config.Hub.ContributeTokenRepoScope = tc.mode
+			}
+			auth, asked := recordingAppAuth(t)
+			s.deps.GHAppAuth = auth
+
+			msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+			if msg == nil || msg.Type != "task_assign" {
+				t.Fatalf("expected task_assign, got %+v", msg)
+			}
+			if len(*asked) != 1 {
+				t.Fatalf("expected exactly one mint, got %v", *asked)
+			}
+			if !slices.Equal((*asked)[0], tc.want) {
+				t.Fatalf("mint scope = %v, want %v", (*asked)[0], tc.want)
+			}
+		})
+	}
+}
+
+// TestSelectTask_TokenRepoScopeAllManagedFollowsEligibleSet: when the
+// credential target is already inside the managed set the repositories
+// endpoint serves, all_managed mints exactly that set — no duplicate entry
+// for the target, and nothing beyond the eligible repositories.
+func TestSelectTask_TokenRepoScopeAllManagedFollowsEligibleSet(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+	s.statusMu.Lock()
+	s.status.Repos = append(s.status.Repos, FrontendRepo{Name: "vexa", Full: "myorg/vexa"})
+	s.statusMu.Unlock()
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeAllManaged
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("expected task_assign, got %+v", msg)
+	}
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"repo1", "vexa"}) {
+		t.Fatalf("expected one mint over the eligible set [repo1 vexa], got %v", *asked)
+	}
+}
+
+// TestResumeTaskToken_TokenRepoScopeTaskAndFixRepo: a resumed fix-repository
+// task re-mints for BOTH repositories under task_and_fix_repo, so a reconnect
+// cannot narrow the credential the assignment minted.
+func TestResumeTaskToken_TokenRepoScopeTaskAndFixRepo(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeTaskAndFixRepo
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{
+		TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github",
+	}
+	conn.mu.Unlock()
+	lease := &taskLease{
+		identity: "c-alice", taskID: "ct-1", tier: "contributor",
+		repo: "myorg/repo1", forge: "github", number: 101,
+		fixRepo: "myorg/vexa", fixForge: "github",
+	}
+	hub.resumeTaskToken(conn, lease)
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa", "repo1"}) {
+		t.Fatalf("expected the resume to mint for [vexa repo1], got %v", *asked)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after resumed mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the resumed session must receive the refreshed credential")
+	}
+}
+
+// TestMaybeRefreshToken_TokenRepoScopeTaskAndFixRepo: the heartbeat re-mint
+// honors the scope mode too. The refresh fence carries the issue's repository
+// as the extra for a fix-repository task, so a mid-task refresh under
+// task_and_fix_repo re-mints for BOTH repositories instead of quietly
+// narrowing the credential back to one (the #29459 shape: a relay that
+// completed cross-repo work and lost push access on refresh).
+func TestMaybeRefreshToken_TokenRepoScopeTaskAndFixRepo(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeTaskAndFixRepo
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{
+		TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github",
+	}
+	conn.tokenMintedAt = time.Now().Add(-wsTokenRefreshPeriod - time.Minute)
+	conn.mu.Unlock()
+
+	// The fence the refresh will build names the credential target and the
+	// issue's repository as the extra.
+	_, fence, due := tokenRefreshSnapshot(conn, time.Now())
+	if !due {
+		t.Fatal("expected the refresh to be due")
+	}
+	if fence.repo != "myorg/vexa" || fence.extraRepo != "myorg/repo1" {
+		t.Fatalf("refresh fence = %s + %q, want myorg/vexa + myorg/repo1", fence.repo, fence.extraRepo)
+	}
+
+	hub.maybeRefreshToken(conn)
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa", "repo1"}) {
+		t.Fatalf("expected the heartbeat refresh to mint for [vexa repo1], got %v", *asked)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after refreshed mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the refreshed credential must reach the relay")
 	}
 }

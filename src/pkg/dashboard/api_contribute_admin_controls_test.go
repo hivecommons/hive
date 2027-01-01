@@ -817,3 +817,51 @@ func TestGovernorHubInvalidSnapshotFieldsRejectWholeSave(t *testing.T) {
 		})
 	}
 }
+
+// TestGovernorHubTokenRepoScopeRoundTrip pins the settings-editor surface of
+// hub.contribute_token_repo_scope (the per-task push-token mint-scope gate,
+// hivecommons/hive#29468 follow-on): PUT /api/config/governor/hub applies a
+// valid mode live (no restart), GET /api/config/governor round-trips the
+// resolved mode, and an unknown value is refused with 400 BEFORE any field
+// is applied, leaving the stored mode untouched.
+func TestGovernorHubTokenRepoScopeRoundTrip(t *testing.T) {
+	s, deps := apiServer(t)
+	rec := doPut(s, "/api/config/governor/hub", map[string]any{
+		"contribute_token_repo_scope": config.TokenRepoScopeTaskAndFixRepo,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/config/governor/hub got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.HubView().TokenRepoScopeMode(); got != config.TokenRepoScopeTaskAndFixRepo {
+		t.Fatalf("stored mode = %q, want %q", got, config.TokenRepoScopeTaskAndFixRepo)
+	}
+	got := doGet(s, "/api/config/governor")
+	if got.Code != http.StatusOK {
+		t.Fatalf("GET /api/config/governor got %d", got.Code)
+	}
+	if !strings.Contains(got.Body.String(), `"contribute_token_repo_scope":"task_and_fix_repo"`) {
+		t.Fatalf("GET did not round-trip the resolved token repo scope: %s", got.Body.String())
+	}
+
+	// An unknown value is refused and changes nothing.
+	rec = doPut(s, "/api/config/governor/hub", map[string]any{
+		"contribute_token_repo_scope": "everything",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT with an unknown mode got %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.HubView().TokenRepoScopeMode(); got != config.TokenRepoScopeTaskAndFixRepo {
+		t.Fatalf("a refused save must not change the stored mode, got %q", got)
+	}
+
+	// Clearing the key restores the default.
+	rec = doPut(s, "/api/config/governor/hub", map[string]any{
+		"contribute_token_repo_scope": "",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT clearing the mode got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.HubView().TokenRepoScopeMode(); got != config.DefaultTokenRepoScope {
+		t.Fatalf("cleared mode = %q, want the default %q", got, config.DefaultTokenRepoScope)
+	}
+}

@@ -455,6 +455,51 @@ agents:
 	}
 }
 
+// TestValidate_TokenRepoScope pins the load-time contract of
+// hub.contribute_token_repo_scope (the per-task push-token mint-scope gate):
+// every accepted mode loads, an unknown value is refused at boot and on every
+// reload, and an absent key loads (it resolves to the C4 single-repo default).
+func TestValidate_TokenRepoScope(t *testing.T) {
+	t.Setenv("HIVE_REPO", "")
+	for _, mode := range TokenRepoScopes {
+		yaml := fmt.Sprintf(`
+project:
+  org: my-org
+  repos:
+    - repo-a
+github:
+  token: ghp_tok
+agents:
+  w:
+    backend: claude
+hub:
+  contribute_token_repo_scope: %s
+`, mode)
+		path := writeTempConfig(t, yaml)
+		if _, err := Load(path); err != nil {
+			t.Errorf("mode %q: Load() unexpected error: %v", mode, err)
+		}
+	}
+	yaml := `
+project:
+  org: my-org
+  repos:
+    - repo-a
+github:
+  token: ghp_tok
+agents:
+  w:
+    backend: claude
+hub:
+  contribute_token_repo_scope: everything
+`
+	path := writeTempConfig(t, yaml)
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "contribute_token_repo_scope") {
+		t.Fatalf("Load() expected a contribute_token_repo_scope error for an unknown mode, got %v", err)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // validate — invalid backend
 // ---------------------------------------------------------------------------
