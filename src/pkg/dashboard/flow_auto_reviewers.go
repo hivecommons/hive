@@ -103,6 +103,11 @@ func flowUndoReviewersRefused(a config.ReviewerAutoscaleConfig, c autobalance.Ch
 	if now := strconv.Itoa(a.EffectiveMax()); now != c.To {
 		return fmt.Sprintf("the most reviewers is %s now, not %s, so somebody changed it since", now, c.To)
 	}
+	from, _ := strconv.Atoi(c.From)
+	to, _ := strconv.Atoi(c.To)
+	if a.FlowAdded < to-from {
+		return fmt.Sprintf("the most reviewers is %s now, set by hand, so somebody changed it since", c.To)
+	}
 	return ""
 }
 

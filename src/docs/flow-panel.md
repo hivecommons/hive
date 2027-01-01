@@ -295,10 +295,10 @@ With `governor.flow_balance.bounds.reviewers: true` (the *Reviewers may change t
 
 ## The change log
 
-Every applied plan is recorded: who asked for it, which producer in which governor mode, from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first. It is kept for 30 days, but the board's answer carries only the last 7 days of it, so Details shows a week and no more; what is older stays stored, out of sight and without an Undo.
+Every applied plan is recorded: who asked for it, what moved (which producer in which governor mode, or the reviewer lane's maximum), from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first. It is kept for 30 days, but the board's answer carries only the last 7 days of it, so Details shows a week and no more; what is older stays stored, out of sight and without an Undo.
 
-- Each entry has one **Undo**. Undo puts the from-values back, one click, and it is the owner's like the apply. It starts the cool-down too, as any change of how often a producer runs does.
-- Undo is refused when somebody changed a value since the apply, and the refusal says which producer now runs what: quietly putting back an older value would discard their change.
+- Each entry has one **Undo**. Undo puts the from-values back, one click, and it is the owner's like the apply. It starts the cool-down too, as any change of how often a producer runs or of reviewer capacity does.
+- Undo is refused when somebody changed a value since the apply, and the refusal says what the value is now: quietly putting back an older value would discard their change.
 - An entry says who undid it. Nothing is undone twice.
 
 The panel's button applies through `POST /api/flow-balance/apply` with the plan's `id`; `POST /api/flow-balance/undo` with an entry's `id` puts it back. Both are owner-only, audited (`flow_balance_apply`, `flow_balance_undo`) and refused with `409` when the id is stale — the hive no longer stands behind that plan, or a value moved since. The entries also ride the `changes` field of the `flow.control` block. Auto's own applies are audited as `flow_auto_apply` and recorded the same way, as the *flow controller*.

@@ -404,6 +404,9 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
 	// external_verdicts is validated before anything is mutated, so a bad
 	// grant rejects the whole request rather than saving a partial block.
 	var externalVerdicts *config.ExternalVerdictsConfig

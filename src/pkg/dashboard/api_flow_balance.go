@@ -21,6 +21,9 @@ import (
 
 // handleFlowBalanceGet returns the outstanding suggestion, or {"none":true}.
 func (s *Server) handleFlowBalanceGet(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
 	if s.deps == nil || s.deps.Config == nil {
 		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
 		return

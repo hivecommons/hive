@@ -125,6 +125,12 @@ func TestFlowAutoReviewersUndo(t *testing.T) {
 	if rec := doPostOwner(s, "/api/flow-balance/undo", map[string]string{"id": entries[0].ID}); rec.Code != http.StatusConflict {
 		t.Fatalf("undo over a hand-set max = %d %s, want 409", rec.Code, rec.Body.String())
 	}
+	// Even when the hand-set maximum coincides with the moved value, Auto's
+	// addition was cleared, so the undo must still be refused.
+	a.Max, a.FlowAdded = 4, 0
+	if rec := doPostOwner(s, "/api/flow-balance/undo", map[string]string{"id": entries[0].ID}); rec.Code != http.StatusConflict {
+		t.Fatalf("undo over a coinciding hand-set max = %d %s, want 409", rec.Code, rec.Body.String())
+	}
 	a.Max, a.FlowAdded = 3, 1
 	if rec := doPostOwner(s, "/api/flow-balance/undo", map[string]string{"id": entries[0].ID}); rec.Code != http.StatusOK {
 		t.Fatalf("undo = %d %s", rec.Code, rec.Body.String())
