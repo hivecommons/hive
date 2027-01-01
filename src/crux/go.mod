@@ -3,7 +3,7 @@ module github.com/hivecommons/hive/crux
 go 1.27.5
 
 require (
-	github.com/ai-openshell/sdk-go v0.1.13
+	github.com/ai-openshell/sdk-go v0.1.14
 	github.com/creack/pty v1.1.24
 	github.com/google/cel-go v0.31.0
 	github.com/nats-io/nats-server/v2 v2.15.4
@@ -28,7 +28,6 @@ require (
 	cel.dev/expr v0.25.3 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
-	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
