@@ -23,7 +23,7 @@ func TestKickFailoverQuotaOffersSelectsOnlyWithheld(t *testing.T) {
 	// was released as the hold's probe (kept, never offered).
 	withheld := []string{"scanner", "scanner"}
 
-	got := kickFailoverQuotaOffers(msgs, withheld)
+	got := kickFailoverQuotaOffers(msgs, msgs[2:], withheld)
 	if len(got) != 2 {
 		t.Fatalf("offers = %d, want the 2 withheld scanner messages", len(got))
 	}
@@ -34,18 +34,35 @@ func TestKickFailoverQuotaOffersSelectsOnlyWithheld(t *testing.T) {
 	}
 }
 
+func TestKickFailoverQuotaOffersExcludesHeldAgentProbe(t *testing.T) {
+	msgs := []scheduler.KickMessage{
+		{Agent: "scanner", IssueRefs: []string{"alice/repo#2"}},
+		{Agent: "quality", IssueRefs: []string{"alice/repo#4"}},
+		{Agent: "scanner", IssueRefs: []string{"alice/repo#3"}},
+	}
+	kept := []scheduler.KickMessage{msgs[0], msgs[1]}
+
+	got := kickFailoverQuotaOffers(msgs, kept, []string{"scanner"})
+	if len(got) != 1 {
+		t.Fatalf("offers = %d, want only scanner's withheld tail", len(got))
+	}
+	if got[0].IssueRefs[0] != "alice/repo#3" {
+		t.Fatalf("offered refs = %v, want withheld alice/repo#3, not the delivered probe", got[0].IssueRefs)
+	}
+}
+
 func TestKickFailoverQuotaOffersNoneWhenNothingWithheld(t *testing.T) {
 	msgs := []scheduler.KickMessage{
 		{Agent: "scanner", IssueRefs: []string{"alice/repo#2"}},
 		{Agent: "quality", IssueRefs: []string{"alice/repo#4"}},
 	}
-	if got := kickFailoverQuotaOffers(msgs, nil); got != nil {
+	if got := kickFailoverQuotaOffers(msgs, msgs, nil); got != nil {
 		t.Fatalf("offers with no withhold = %d, want none (a healthy lane routes nothing)", len(got))
 	}
-	if got := kickFailoverQuotaOffers(msgs, []string{"ci-maintainer"}); got != nil {
+	if got := kickFailoverQuotaOffers(msgs, msgs, []string{"ci-maintainer"}); got != nil {
 		t.Fatalf("offers for an agent with no message = %d, want none", len(got))
 	}
-	if got := kickFailoverQuotaOffers(nil, []string{"scanner"}); got != nil {
+	if got := kickFailoverQuotaOffers(nil, nil, []string{"scanner"}); got != nil {
 		t.Fatalf("offers with no messages = %d, want none", len(got))
 	}
 }

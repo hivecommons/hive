@@ -91,7 +91,7 @@ func (h *ContributeWSHub) OfferWithheldKick(lane string, refs []string, reason s
 	if !agentCfg.Standby.StandbyKickFailover() {
 		return nil, errKickFailoverNotConfigured
 	}
-	item, err := h.kickFailoverItem(refs)
+	item, err := h.kickFailoverItem(lane, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -110,9 +110,11 @@ func (h *ContributeWSHub) OfferWithheldKick(lane string, refs []string, reason s
 // refs. The queue is the ONE admission ladder's own output, so an issue
 // another worker holds, an operator-held row, or a candidate the ladder
 // withheld is never offered — the same honesty a paused lane's standby
-// dispatch gets. refs are the scheduler's worksource identity keys
-// ("owner/repo#42"), the same spelling ReadyQueueItem.identityKey returns.
-func (h *ContributeWSHub) kickFailoverItem(refs []string) (ReadyQueueItem, error) {
+// dispatch gets. The row must also belong to lane, because a kick may list
+// refs spanning several lanes. refs are the scheduler's worksource identity
+// keys ("owner/repo#42"), the same spelling ReadyQueueItem.identityKey
+// returns.
+func (h *ContributeWSHub) kickFailoverItem(lane string, refs []string) (ReadyQueueItem, error) {
 	wanted := make(map[string]bool, len(refs))
 	for _, ref := range refs {
 		if ref = strings.TrimSpace(ref); ref != "" {
@@ -125,6 +127,9 @@ func (h *ContributeWSHub) kickFailoverItem(refs []string) (ReadyQueueItem, error
 	snap := h.admissionQueueSnapshot(readyQueueDefaultLimit, withheldNone)
 	for _, it := range snap.queue {
 		if it.Held {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(it.Lane), lane) {
 			continue
 		}
 		if wanted[it.identityKey()] {

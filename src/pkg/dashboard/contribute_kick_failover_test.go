@@ -49,11 +49,10 @@ func kickFailoverConfig(switchOn bool) *config.Config {
 
 // kickFailoverStatus seeds the queue WITHOUT a suppressed lane: the scanner
 // lane is healthy by every existing trigger, so a dispatch here proves the
-// kick's own death is what admitted the offer. The issues carry no lane
-// field — the scanner band's shape, the exact case the admission queue could
-// never hand to standby dispatch by lane. Two rows so a test can point the
-// kick's refs at the second and prove the offer follows the refs, not the
-// queue's head.
+// kick's own death is what admitted the offer. Both rows carry the scanner
+// lane assignment the admission queue uses to keep one lane's kick from
+// matching another lane's work. Two rows let a test point the kick's refs at
+// the second and prove the offer follows the refs, not the queue's head.
 func kickFailoverStatus() *StatusPayload {
 	return &StatusPayload{Repos: []FrontendRepo{{
 		Name: "repo",
@@ -63,12 +62,14 @@ func kickFailoverStatus() *StatusPayload {
 				"repo":   "alice/repo",
 				"number": float64(1),
 				"title":  "scan me first",
+				"lane":   "scanner",
 				"labels": []any{"standby-e2e-t3"},
 			},
 			map[string]any{
 				"repo":   "alice/repo",
 				"number": float64(2),
 				"title":  "scan me second",
+				"lane":   "scanner",
 				"labels": []any{"standby-e2e-t3"},
 			},
 		},
@@ -148,6 +149,24 @@ func TestKickFailoverOffersWithheldKickWorkToClanker(t *testing.T) {
 	}
 	if msg.TaskID != assigned.TaskID {
 		t.Fatalf("hub task %q != relay task %q", msg.TaskID, assigned.TaskID)
+	}
+}
+
+func TestKickFailoverMatchesOnlyTheKicksLane(t *testing.T) {
+	s, conn := kickFailoverHarness(t, kickFailoverConfig(true))
+	s.statusMu.Lock()
+	first := s.status.Repos[0].ActionableIssues[0].(map[string]any)
+	first["lane"] = "quality"
+	s.statusMu.Unlock()
+
+	msg, err := s.contributeHub.OfferWithheldKick("scanner",
+		[]string{"alice/repo#1", "alice/repo#2"}, "provider quota exhausted")
+	if err != nil {
+		t.Fatalf("OfferWithheldKick: %v", err)
+	}
+	assigned := readMsg(t, conn)
+	if assigned.Number != 2 || msg.Number != 2 {
+		t.Fatalf("assigned number = relay %d, hub %d; want scanner-lane #2", assigned.Number, msg.Number)
 	}
 }
 

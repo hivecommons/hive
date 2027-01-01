@@ -1507,7 +1507,7 @@ func runEvalCycle(
 	{
 		kept, quotaWithheld, quotaProbes := agentQuotaHold.gate(messages, agentMgr.AllStatuses(), time.Now(), providerBudgetProbeInterval)
 		if len(quotaWithheld) > 0 || len(quotaProbes) > 0 {
-			logger.Warn("provider quota exhausted: withholding agent kicks",
+			logger.Warn(kickFailoverReasonQuota,
 				"withheld", quotaWithheld, "probe", quotaProbes, "probe_interval", providerBudgetProbeInterval)
 		}
 		for _, agent := range quotaProbes {
@@ -1519,7 +1519,7 @@ func runEvalCycle(
 		// below — a failing native agent must not withhold work from
 		// clankers-as-hive-agents. The offer itself is gated per lane
 		// (agents.<lane>.standby.kick_failover) inside the dashboard.
-		kickFailoverQuotaMsgs = kickFailoverQuotaOffers(messages, quotaWithheld)
+		kickFailoverQuotaMsgs = kickFailoverQuotaOffers(messages, kept, quotaWithheld)
 		messages = kept
 	}
 	// Self-upgrade drain (#11876): a hub-instructed upgrade is waiting for

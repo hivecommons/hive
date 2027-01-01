@@ -28,12 +28,13 @@ const kickFailoverReasonQuota = "provider quota exhausted: withholding agent kic
 
 // kickFailoverQuotaOffers selects the kick messages the per-agent quota hold
 // dropped this cycle: exactly the work a failing native agent must not
-// withhold from clankers of its role. msgs are the pre-gate messages;
-// withheld names the agents whose messages were dropped (an agent appears
-// once per dropped message). A probe kick the hold released is in the kept
-// list, not the withheld one, so a probing agent's released message is never
-// offered — but its further messages, which the hold did drop, are.
-func kickFailoverQuotaOffers(msgs []scheduler.KickMessage, withheld []string) []scheduler.KickMessage {
+// withhold from clankers of its role. msgs are the pre-gate messages, kept
+// are the messages the gate will deliver, and withheld names the agents whose
+// messages were dropped (an agent appears once per dropped message). For a
+// probing held agent, skip that agent's first kept message before selecting
+// its withheld tail; an agent name alone cannot distinguish its probe from
+// the later messages the hold dropped.
+func kickFailoverQuotaOffers(msgs, kept []scheduler.KickMessage, withheld []string) []scheduler.KickMessage {
 	if len(withheld) == 0 || len(msgs) == 0 {
 		return nil
 	}
@@ -41,11 +42,20 @@ func kickFailoverQuotaOffers(msgs []scheduler.KickMessage, withheld []string) []
 	for _, agent := range withheld {
 		held[agent] = true
 	}
+	keptByAgent := make(map[string]int, len(kept))
+	for _, msg := range kept {
+		keptByAgent[msg.Agent]++
+	}
 	var out []scheduler.KickMessage
 	for _, msg := range msgs {
-		if held[msg.Agent] {
-			out = append(out, msg)
+		if !held[msg.Agent] {
+			continue
 		}
+		if keptByAgent[msg.Agent] > 0 {
+			keptByAgent[msg.Agent]--
+			continue
+		}
+		out = append(out, msg)
 	}
 	return out
 }
