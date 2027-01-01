@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.3)
+
+### Fixed
+
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Kick failover no longer hands a healthy-but-occupied lane's kick work to standby clankers ([#29406](https://github.com/hivecommons/hive/issues/29406)): a delivered kick routes nothing to clankers, and neither does one whose lane is merely busy — a shared-pool busy bounce or a benign start race is expected backpressure retried next cycle, not a lane being down: parity, not preference.
+
+### Security
+
+- Updated the contributor relay and fake hub WebSocket dependency to `ws` 8.23.4, resolving seven high-severity denial-of-service and memory-disclosure advisories ([#29467](https://github.com/hivecommons/hive/issues/29467)).
+
 ## 2027-01-01 (v6.537.2)
 
 ### Fixed

@@ -593,10 +593,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
-		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
+		relayPushed := stageTrackerRelayPushed(pr)
+		it.hiveAuthored = !relayPushed && (pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author)))
 		it.workflowOpened = pr.WorkflowOpened
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
-		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
+		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed, relayPushed)
 		it.attrAgent, it.attrBackend, it.attrModel = pr.HiveAgent, pr.HiveBackend, pr.HiveModel
 		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)
 		if it.AuthorKindSource == authorKindSrcLabel {
@@ -607,7 +608,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Tier = strings.ToLower(strings.TrimSpace(verdict.Tier))
 		}
 		it.Lane = laneContributor
-		if it.AuthorKind == authorKindHive || pr.AppAuthored {
+		if it.AuthorKind == authorKindHive || it.hiveAuthored {
 			it.Lane = laneHive
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
