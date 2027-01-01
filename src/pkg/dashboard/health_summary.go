@@ -19,7 +19,9 @@ type check struct {
 // appendExternalVerdictGrantHealth adds the authenticated health-summary warn
 // row for review.external_verdicts grant drift, so healthSummaryFor stays
 // flat. The public /api/health/deep response deliberately omits these grant
-// identities and repository names.
+// identities and repository names; the opt-in public snapshot does not:
+// /api/snapshot (HubView AutoSnapshot) serves the whole status payload,
+// including this row's grant logins and repository names.
 func (s *Server) appendExternalVerdictGrantHealth(checks []check, warns int) ([]check, int) {
 	if s.deps == nil {
 		return checks, warns

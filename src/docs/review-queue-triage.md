@@ -101,8 +101,9 @@ verdict also carries `pending_since` and `redispatch_count` with a reason such
 as `review dispatched 32m ago, no verdict yet (re-dispatched 1x after expiry)`.
 Once the retained dispatch is no longer live under `review.pending_ttl`, the
 exhaustion rules, or because its assigned agent is paused, quota-exhausted or
-login-blocked, `pending_expired` is true and the reason instead says
-`review dispatch pending entry expired; awaiting redispatch`
+login-blocked, `pending_expired` is true; the reason then says
+`review dispatch pending entry expired; awaiting redispatch`, or on heads held
+by the exhaustion rules `review dispatch exhausted: …; waiting on a human`
 ([review-swarm.md](review-swarm.md#pending-review-expiry-reviewpending_ttl-reviewmax_redispatch)).
 
 Where it shows up:
