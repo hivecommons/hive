@@ -14,17 +14,19 @@ import (
 )
 
 // kill sends an owner's kill-switch request as user; owner=false sends it
-// without the verified owner role.
+// as a non-owner (read-write) with valid proxy proof.
 func (c *contributorToolRig) kill(method, path, body, user string, owner bool) *httptest.ResponseRecorder {
 	c.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	if owner {
 		r.Header.Set("X-Hive-Role", "owner")
-		r.Header.Set(ownerRoleVerifiedHeader, "true")
+	} else {
+		r.Header.Set("X-Hive-Role", "read-write")
 	}
 	if user != "" {
 		r.Header.Set("X-Hive-User", user)
 	}
+	r.Header.Set(proxyAuthHeader, c.s.authToken)
 	w := httptest.NewRecorder()
 	c.s.Handler().ServeHTTP(w, r)
 	return w
