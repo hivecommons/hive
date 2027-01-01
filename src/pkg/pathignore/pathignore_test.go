@@ -441,7 +441,9 @@ func TestCharacterClassesNeverMatchSlash(t *testing.T) {
 		{"apps/a[x/]b.yaml", "apps/axb.yaml", true},
 		{"apps/a[.-0]b.yaml", "apps/a.b.yaml", true},
 		{"apps/a[.-0]b.yaml", "apps/a0b.yaml", true},
-		{`apps/a[\]b.yaml`, `apps/a\b.yaml`, true},
+		// A backslash is a path separator in both patterns and paths, so
+		// "[\]" is "[/]" and must not cross the boundary either.
+		{`apps/a[\]b.yaml`, `apps/a\b.yaml`, false},
 	}
 	for _, c := range cases {
 		if got := mustCompile(t, c.pat).Match(c.path); got != c.want {

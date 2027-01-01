@@ -191,9 +191,10 @@ func globToRegexp(glob string) (string, error) {
 
 // classToRegexp translates one closed glob character class ("[...]") to a
 // regex class that never matches "/", like "*" and "?". gitignore spells a
-// negated class "[!a]" and regex "[^a]"; both are accepted. A backslash is
-// literal. The class is parsed so that the separator is removed from every
-// range it falls in ("[x/]", "[.-0]") and added to every negation ("[^0-9]"),
+// negated class "[!a]" and regex "[^a]"; both are accepted. A backslash
+// reaching here is literal (compileOne has already turned it into "/").
+// The class is parsed so that the separator is removed from every range it
+// falls in ("[x/]", "[.-0]") and added to every negation ("[^0-9]"),
 // whichever way the class was written. A class the regex parser rejects (a
 // reversed range) is returned as written, so regexp.Compile reports it.
 func classToRegexp(class string) string {
