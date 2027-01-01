@@ -75,6 +75,18 @@ type StandbyConfig struct {
 	// control and auto_dispatch both honour it; auto dispatch additionally
 	// requires AutoDispatch.
 	FailoverOnDegraded bool `yaml:"failover_on_degraded,omitempty" json:"failover_on_degraded,omitempty"`
+	// Parity lets a healthy opted-in lane share its queued dispatchable work
+	// equally with qualified standby contributors (hivecommons/hive#29386).
+	// Default off: when false, standby dispatch runs only when the lane is
+	// paused by the governor or degraded for failover. When true and both sides
+	// are healthy, auto dispatch assigns the next queued item to whichever side
+	// has fewer in-flight items (native in-flight turns vs standby-held tasks).
+	Parity bool `yaml:"parity,omitempty" json:"parity,omitempty"`
+}
+
+// StandbyParity resolves the lane's parity switch. A nil block is off.
+func (s *StandbyConfig) StandbyParity() bool {
+	return s != nil && s.Parity
 }
 
 // StandbyFailoverOnDegraded resolves the lane's failover-on-degraded

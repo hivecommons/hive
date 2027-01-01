@@ -63,3 +63,20 @@ test('a degraded row with no detail falls back to the lane name, never a blank t
   ] });
   assert.match(out, /reviewer degraded/);
 });
+
+test('a healthy parity lane shows its native/clanker in-flight split without gm-alert', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'quality', state: 'healthy', parity: true, native_in_flight: 2, standby_in_flight: 1,
+      detail: 'parity (2 native, 1 clanker in-flight)' },
+  ] }, 'stat');
+  assert.match(out, /quality parity \(2 native, 1 clanker in-flight\)/);
+  assert.match(out, /id="gov-lane-health-tile"/);
+  assert.doesNotMatch(out, /gm-alert/);
+});
+
+test('a healthy parity row with no detail falls back to its split counts', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'healthy', parity: true, native_in_flight: 1, standby_in_flight: 3 },
+  ] });
+  assert.match(out, /reviewer parity \(1 native, 3 clanker in-flight\)/);
+});

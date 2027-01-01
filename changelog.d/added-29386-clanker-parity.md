@@ -1,0 +1,1 @@
+- Added per-lane `agents.<lane>.standby.parity` combined-pool dispatch, widened `pkg/lanehealth` unavailability detection (crashed, failed, stopped, needs-login, and offline relay-run agents), and per-lane native/clanker in-flight split reporting on the Governor board's lane-health tile ([#29386](https://github.com/hivecommons/hive/issues/29386)).

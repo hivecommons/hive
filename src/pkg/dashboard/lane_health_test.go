@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/lanehealth"
 	"github.com/hivecommons/hive/pkg/rotation"
@@ -479,5 +480,186 @@ func TestStandbyFailoverEndToEndBudgetGuardToStandbyAssignment(t *testing.T) {
 	}
 	if msg.StandbyLane != "quality" || msg.Number != 1 {
 		t.Fatalf("standby assignment = lane %q issue %d, want quality/1", msg.StandbyLane, msg.Number)
+	}
+}
+
+func laneHealthParityConfig(parity bool) *config.Config {
+	cfg := standbyAutoDispatchConfig(true, "T2", 5)
+	quality := cfg.Agents["quality"]
+	quality.Enabled = true
+	quality.Standby.Parity = parity
+	cfg.Agents["quality"] = quality
+	return cfg
+}
+
+func TestStandbyParityGateAndAutoDispatchLoadBalance(t *testing.T) {
+	// With parity off (default), a healthy non-suppressed lane is refused.
+	cfgOff := laneHealthParityConfig(false)
+	sOff, connOff := standbyAutoDispatchHarness(t, cfgOff)
+	stOff := standbyAutoStatus(1, false)
+	stOff.Governor.SuppressedLanes = nil
+	seedLaneHealthStatus(sOff, stOff)
+	if _, err := sOff.contributeHub.DispatchStandby("quality", ""); err == nil || !strings.Contains(err.Error(), taskUnavailableLanePaused) {
+		t.Fatalf("DispatchStandby with parity=false on healthy lane: err = %v, want %s", err, taskUnavailableLanePaused)
+	}
+	sOff.contributeHub.AutoDispatchStandby(sOff.standbyDispatchLanes(stOff))
+	connOff.SetReadDeadline(testReadDeadline())
+	if _, _, err := connOff.ReadMessage(); err == nil {
+		t.Fatal("auto dispatch assigned a healthy lane with parity=false")
+	}
+
+	// With parity on, a healthy lane is eligible and load-balanced by
+	// native in-flight turns vs standby-held tasks (#29386).
+	cfg := laneHealthParityConfig(true)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	kick := time.Now().Add(-time.Minute)
+	rt := &healthStatusRuntime{statuses: map[string]*crux.Process{
+		"quality": {Name: "quality", State: crux.StateRunning},
+	}}
+	s.deps.AgentMgr = rt
+
+	st := standbyAutoStatus(1, false)
+	st.Governor.SuppressedLanes = nil
+	seedLaneHealthStatus(s, st)
+
+	// Case 1: equal counts (0 native, 0 standby) -> standby is eligible.
+	s.contributeHub.AutoDispatchStandby(s.standbyDispatchLanes(st))
+	msg := readMsg(t, conn)
+	if msg.Type != "task_assign" || msg.StandbyLane != "quality" || msg.Number != 1 {
+		t.Fatalf("equal-count parity dispatch = %+v, want task_assign for quality#1", msg)
+	}
+
+	// Case 2: standby holds 1 task, native holds 0 -> standby must skip so
+	// native takes the next item.
+	st2 := standbyAutoStatus(2, false)
+	st2.Governor.SuppressedLanes = nil
+	seedLaneHealthStatus(s, st2)
+	s.contributeHub.AutoDispatchStandby(s.standbyDispatchLanes(st2))
+	conn.SetReadDeadline(testReadDeadline())
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("parity auto dispatch handed a second item to standby while native had 0 in-flight")
+	}
+
+	// Case 3: native now has 1 turn in-flight (equal 1 vs 1) -> standby is
+	// eligible again when another standby relay is free (clear currentTask on
+	// the test connection to simulate a second free relay while keeping native
+	// busy, or check laneInFlightSplit directly + dispatch with native=1, standby=0).
+	s.contributeHub.mu.RLock()
+	for _, c := range s.contributeHub.connections {
+		c.mu.Lock()
+		c.currentTask = nil
+		c.mu.Unlock()
+	}
+	s.contributeHub.mu.RUnlock()
+	rt.statuses["quality"].LastKick = &kick // TurnInFlight() == true (1 native, 0 standby)
+	s.contributeHub.AutoDispatchStandby(s.standbyDispatchLanes(st2))
+	msg2 := readMsg(t, conn)
+	if msg2.Type != "task_assign" || msg2.StandbyLane != "quality" || msg2.Number != 2 {
+		t.Fatalf("native-busy parity dispatch = %+v, want task_assign for quality#2", msg2)
+	}
+}
+
+func TestUpdateStatusIfFreshLatchesAgentLivenessAndRelayOffline(t *testing.T) {
+	cfg := laneHealthFailoverConfig(true)
+	rt := &healthStatusRuntime{statuses: map[string]*crux.Process{
+		"quality": {Name: "quality", State: crux.StateStopped},
+	}}
+	s, _ := standbyAutoDispatchHarness(t, cfg)
+	s.deps.AgentMgr = rt
+
+	publish := func() *StatusPayload {
+		st := standbyAutoStatus(1, false)
+		st.Governor.SuppressedLanes = nil
+		if !s.UpdateStatusIfFresh(st, s.BeginStatusSnapshot()) {
+			t.Fatal("fresh status was not published")
+		}
+		s.statusMu.RLock()
+		defer s.statusMu.RUnlock()
+		return s.status
+	}
+
+	// Stopped native agent latches agent-unavailable on second publish.
+	if row := laneHealthRow(publish(), "quality"); row.State != lanehealth.StateHealthy {
+		t.Fatalf("first stopped cycle already degraded: %+v", row)
+	}
+	if row := laneHealthRow(publish(), "quality"); row.State != lanehealth.StateDegraded || row.Reason != lanehealth.ReasonAgentUnavailable || !row.Failover {
+		t.Fatalf("second stopped cycle = %+v, want degraded/%s with failover", row, lanehealth.ReasonAgentUnavailable)
+	}
+
+	// NeedsLogin updates reason while latched.
+	rt.statuses["quality"] = &crux.Process{Name: "quality", State: crux.StateRunning, NeedsLogin: true}
+	if row := laneHealthRow(publish(), "quality"); row.State != lanehealth.StateDegraded || row.Reason != lanehealth.ReasonAgentNeedsLogin {
+		t.Fatalf("needs-login cycle = %+v, want degraded/%s", row, lanehealth.ReasonAgentNeedsLogin)
+	}
+
+	// Nil AgentMgr (unknown liveness) on a non-relay lane never latches.
+	sUnknown, _ := standbyAutoDispatchHarness(t, cfg)
+	sUnknown.deps.AgentMgr = nil
+	for i := 0; i < 3; i++ {
+		st := standbyAutoStatus(1, false)
+		st.Governor.SuppressedLanes = nil
+		if !sUnknown.UpdateStatusIfFresh(st, sUnknown.BeginStatusSnapshot()) {
+			t.Fatal("fresh status was not published")
+		}
+		sUnknown.statusMu.RLock()
+		row := laneHealthRow(sUnknown.status, "quality")
+		sUnknown.statusMu.RUnlock()
+		if row.State != lanehealth.StateHealthy {
+			t.Fatalf("unknown liveness cycle %d degraded: %+v", i+1, row)
+		}
+	}
+
+	// Relay-run lane (clanker_agent_roles) with no connected relay latches relay-offline.
+	cfgRelay := laneHealthFailoverConfig(true)
+	cfgRelay.Hub.ClankerAgentRoles = []string{"quality"}
+	sRelay, _ := standbyAutoDispatchHarness(t, cfgRelay)
+	sRelay.deps.AgentMgr = nil
+	for i := 0; i < 2; i++ {
+		st := standbyAutoStatus(1, false)
+		st.Governor.SuppressedLanes = nil
+		if !sRelay.UpdateStatusIfFresh(st, sRelay.BeginStatusSnapshot()) {
+			t.Fatal("fresh status was not published")
+		}
+	}
+	sRelay.statusMu.RLock()
+	relayRow := laneHealthRow(sRelay.status, "quality")
+	sRelay.statusMu.RUnlock()
+	if relayRow.State != lanehealth.StateDegraded || relayRow.Reason != lanehealth.ReasonRelayOffline {
+		t.Fatalf("offline relay-run lane = %+v, want degraded/%s", relayRow, lanehealth.ReasonRelayOffline)
+	}
+}
+
+func TestObserveLaneHealthReportsParityInFlightSplit(t *testing.T) {
+	cfg := laneHealthParityConfig(true)
+	s, _ := standbyAutoDispatchHarness(t, cfg)
+	kick := time.Now().Add(-time.Minute)
+	s.deps.AgentMgr = &healthStatusRuntime{statuses: map[string]*crux.Process{
+		"quality": {Name: "quality", State: crux.StateRunning, LastKick: &kick},
+	}}
+	// Seed one standby-held task on the connected relay.
+	s.contributeHub.mu.RLock()
+	for _, c := range s.contributeHub.connections {
+		c.mu.Lock()
+		c.currentTask = &ReadyQueueItem{Repo: "alice/repo", Number: 99, StandbyLane: "quality"}
+		c.mu.Unlock()
+	}
+	s.contributeHub.mu.RUnlock()
+
+	rows := s.observeLaneHealth(&StatusPayload{}, time.Now().UTC())
+	var got *LaneHealthRow
+	for i := range rows {
+		if rows[i].Lane == "quality" {
+			got = &rows[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatal("missing quality row")
+	}
+	if !got.Parity || got.NativeInFlight != 1 || got.StandbyInFlight != 1 {
+		t.Fatalf("parity row = %+v, want Parity=true NativeInFlight=1 StandbyInFlight=1", got)
+	}
+	if !strings.Contains(got.Detail, "parity (1 native, 1 clanker in-flight)") {
+		t.Fatalf("parity detail = %q, want split summary", got.Detail)
 	}
 }

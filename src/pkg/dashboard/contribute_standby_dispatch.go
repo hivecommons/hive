@@ -99,13 +99,13 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 		return nil, fmt.Errorf("%s", standbypkg.ReasonStandbyDisabled)
 	}
 	// A lane's queue is handed to standby contributors while the governor
-	// pauses it (the original trigger) or while the lane-health latch marks
-	// it degraded and its standby block opted into failover_on_degraded
-	// (hivecommons/hive#29294). Everything downstream — qualification,
-	// floors, caps, suspension, hold-gated completion — is the same path
-	// either way.
-	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) {
-		return nil, fmt.Errorf("%s: lane %q is not paused by the governor and not degraded for failover", taskUnavailableLanePaused, lane)
+	// pauses it (the original trigger), while the lane-health latch marks it
+	// degraded and its standby block opted into failover_on_degraded
+	// (hivecommons/hive#29294), or while its standby block opted into parity
+	// (hivecommons/hive#29386). Everything downstream — qualification, floors,
+	// caps, suspension, hold-gated completion — is the same path either way.
+	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !agentCfg.Standby.StandbyParity() {
+		return nil, fmt.Errorf("%s: lane %q is not paused by the governor, not degraded for failover, and not opted into parity", taskUnavailableLanePaused, lane)
 	}
 	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
@@ -191,10 +191,50 @@ func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", filterCIPressure)
 			continue
 		}
+		// Under parity (#29386), when both sides are healthy (lane is neither
+		// governor-paused nor degraded-failover), hand the next item to the
+		// side with fewer in-flight items; equal counts are eligible for either.
+		if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && standby.StandbyParity() {
+			nativeInFlight, standbyInFlight := h.laneInFlightSplit(lane)
+			if standbyInFlight > nativeInFlight {
+				h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", "parity_native_fewer_inflight", "native_in_flight", nativeInFlight, "standby_in_flight", standbyInFlight)
+				continue
+			}
+		}
 		if _, err := h.DispatchStandby(lane, ""); err != nil {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", err.Error())
 		}
 	}
+}
+
+func (h *ContributeWSHub) standbyInFlightCount(lane string) int {
+	lane = strings.TrimSpace(lane)
+	if h == nil || lane == "" {
+		return 0
+	}
+	count := 0
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, conn := range h.connections {
+		if conn == nil {
+			continue
+		}
+		conn.mu.Lock()
+		if conn.currentTask != nil && strings.EqualFold(strings.TrimSpace(conn.currentTask.StandbyLane), lane) {
+			count++
+		}
+		conn.mu.Unlock()
+	}
+	return count
+}
+
+func (h *ContributeWSHub) laneInFlightSplit(lane string) (nativeInFlight, standbyInFlight int) {
+	standbyInFlight = h.standbyInFlightCount(lane)
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.AgentMgr == nil {
+		return 0, standbyInFlight
+	}
+	nativeInFlight = laneNativeInFlightCount(lane, h.server.deps.Config, h.server.deps.AgentMgr.AllStatuses())
+	return nativeInFlight, standbyInFlight
 }
 
 // standbyModeCeilingReason says why a standby hand-out to lane cannot work, or

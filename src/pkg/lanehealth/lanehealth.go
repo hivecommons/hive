@@ -47,6 +47,16 @@ const (
 	// provider the lane's backends spend fell below
 	// autoscale.MinProviderHeadroomPct.
 	ReasonProviderHeadroom = autoscale.GuardProviderHeadroom
+	// ReasonAgentUnavailable is a lane whose native agent processes cannot
+	// take work (crashed, failed to start, stopped, or undeliverable).
+	ReasonAgentUnavailable = "agent-unavailable"
+	// ReasonAgentNeedsLogin is a lane whose native agent processes are
+	// unable to work because they are sitting at a login prompt or lack
+	// interactive credentials.
+	ReasonAgentNeedsLogin = "agent-needs-login"
+	// ReasonRelayOffline is a relay-run lane whose relay connection went
+	// offline and has no healthy native process covering it.
+	ReasonRelayOffline = "relay-offline"
 )
 
 const (
@@ -67,10 +77,12 @@ const (
 	UnknownHeadroomPct = -1.0
 )
 
-// Observation is one lane's provider-guard inputs for one status cycle.
-// Both fields mirror what the autoscale controller's ProviderGuard reads,
-// so a lane-health row and an autoscale decision can never disagree about
-// the same cycle.
+// Observation is one lane's health inputs for one status cycle.
+// Provider-guard fields mirror what the autoscale controller's ProviderGuard
+// reads, so a lane-health row and an autoscale decision can never disagree
+// about the same cycle. Liveness fields capture whether the lane's native or
+// relay-run fleet can take work; when LivenessKnown is false, unknown liveness
+// is never a verdict.
 type Observation struct {
 	Now time.Time
 	// BudgetExceeded is the inference budget latch
@@ -81,6 +93,21 @@ type Observation struct {
 	// backends spend; UnknownHeadroomPct when no provider has a reading,
 	// which never degrades the lane.
 	HeadroomPct float64
+	// LivenessKnown is true when the caller has an agent-runtime or
+	// relay-presence reading for this lane. When false (no agent runtime,
+	// agent not defined in runtime), liveness is unknown and never degrades
+	// the lane.
+	LivenessKnown bool
+	// NativeHealthy is true when at least one agent process for this lane
+	// is alive and able to take work. Ignored when LivenessKnown is false.
+	NativeHealthy bool
+	// NeedsLogin is true when the lane's fleet cannot work because its
+	// agent(s) are sitting at a login prompt or lack credentials. Ignored
+	// when LivenessKnown is false.
+	NeedsLogin bool
+	// RelayOffline is true when this lane is relay-run and its relay
+	// connection is offline. Ignored when LivenessKnown is false.
+	RelayOffline bool
 }
 
 // Degraded reports whether the provider guard fires for these inputs, and
@@ -90,6 +117,25 @@ type Observation struct {
 func Degraded(budgetExceeded bool, headroomPct float64) (bool, string) {
 	reason := autoscale.ProviderGuard(budgetExceeded, headroomPct)
 	return reason != "", reason
+}
+
+// DegradedObservation reports whether any health guard fires for o — provider
+// guards first, then agent-liveness / relay-offline unavailability when
+// LivenessKnown is true. Unknown liveness is never a verdict.
+func DegradedObservation(o Observation) (bool, string) {
+	if degraded, reason := Degraded(o.BudgetExceeded, o.HeadroomPct); degraded {
+		return true, reason
+	}
+	if !o.LivenessKnown || o.NativeHealthy {
+		return false, ""
+	}
+	if o.NeedsLogin {
+		return true, ReasonAgentNeedsLogin
+	}
+	if o.RelayOffline {
+		return true, ReasonRelayOffline
+	}
+	return true, ReasonAgentUnavailable
 }
 
 // Status is one lane's verdict, the durable half of what the status payload
@@ -197,7 +243,7 @@ func (m *Monitor) Commit(p *Pending) {
 // fold is one lane's transition for one observation.
 func fold(lane string, st laneState, o Observation) laneState {
 	now := o.Now
-	degraded, reason := Degraded(o.BudgetExceeded, o.HeadroomPct)
+	degraded, reason := DegradedObservation(o)
 	switch {
 	case degraded && st.status.State == StateDegraded:
 		// Already latched and still firing: the streak matters only for the

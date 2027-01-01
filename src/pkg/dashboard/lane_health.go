@@ -1,11 +1,14 @@
 package dashboard
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/lanehealth"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
@@ -47,6 +50,17 @@ type LaneHealthRow struct {
 	// offered to standby clankers (auto dispatch additionally requires
 	// auto_dispatch, exactly as a paused lane's does).
 	Failover bool `json:"failover,omitempty"`
+	// Parity is true when the lane's standby block opted into parity
+	// (agents.<lane>.standby.parity, hivecommons/hive#29386): healthy
+	// queued work is shared equally with standby clankers by in-flight
+	// load.
+	Parity bool `json:"parity,omitempty"`
+	// NativeInFlight is the number of active native turns on this lane
+	// (crux.Process.TurnInFlight) observed this status cycle.
+	NativeInFlight int `json:"native_in_flight,omitempty"`
+	// StandbyInFlight is the number of tasks currently held by standby
+	// contributors for this lane.
+	StandbyInFlight int `json:"standby_in_flight,omitempty"`
 	// Detail is the one-sentence form the dashboard renders, so the board
 	// says "degraded, failed over to clankers" instead of silently parking
 	// items.
@@ -130,6 +144,16 @@ func (s *Server) laneHealthObservations(now time.Time) map[string]lanehealth.Obs
 	} else if !headroomReporterDisabled(s.deps.HeadroomPublisher) {
 		reporter = s.deps.HeadroomPublisher
 	}
+	var statuses map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		statuses = s.deps.AgentMgr.AllStatuses()
+	}
+	var coverage map[string]governor.ContributorCoverage
+	hasHub := s.contributeHub != nil
+	if hasHub {
+		coverage = s.ContributorRoleCoverage(now)
+	}
+	authFn := getBackendAuthFn()
 	obs := make(map[string]lanehealth.Observation)
 	for lane, ac := range cfg.Agents {
 		if strings.TrimSpace(lane) == "" || !ac.Enabled {
@@ -144,13 +168,72 @@ func (s *Server) laneHealthObservations(now time.Time) map[string]lanehealth.Obs
 				}
 			}
 		}
+		livenessKnown, nativeHealthy, needsLogin, relayOffline := laneLivenessObservation(lane, ac, cfg, statuses, coverage, hasHub, authFn)
 		obs[lane] = lanehealth.Observation{
 			Now:            now,
 			BudgetExceeded: budgetExceeded,
 			HeadroomPct:    headroom,
+			LivenessKnown:  livenessKnown,
+			NativeHealthy:  nativeHealthy,
+			NeedsLogin:     needsLogin,
+			RelayOffline:   relayOffline,
 		}
 	}
 	return obs
+}
+
+// laneLivenessObservation derives whether lane can take work from the agent
+// runtime's AllStatuses snapshot and (for relay-run lanes) contributor role
+// coverage. Unknown liveness (no runtime and no relay-run config, or no
+// process defined for a native lane) returns livenessKnown=false.
+func laneLivenessObservation(
+	lane string,
+	ac config.AgentConfig,
+	cfg *config.Config,
+	statuses map[string]*crux.Process,
+	coverage map[string]governor.ContributorCoverage,
+	hasHub bool,
+	authFn func(backend string) (available, known bool),
+) (livenessKnown, nativeHealthy, needsLogin, relayOffline bool) {
+	for name, proc := range statuses {
+		if proc == nil {
+			continue
+		}
+		replicaOf := proc.Config.ReplicaOf
+		if replicaOf == "" && cfg != nil {
+			replicaOf = cfg.Agents[name].ReplicaOf
+		}
+		if !strings.EqualFold(name, lane) && !strings.EqualFold(replicaOf, lane) {
+			continue
+		}
+		livenessKnown = true
+		if proc.NeedsLogin || proc.StartFailureClass == crux.StartFailureLoginRequired {
+			needsLogin = true
+			continue
+		}
+		switch proc.State {
+		case crux.StateRunning:
+			if agentDeliveryFailure(proc, cfg) == "" {
+				nativeHealthy = true
+			}
+		case crux.StateIdle:
+			nativeHealthy = true
+		default:
+			if agentCLIUnauthenticated(proc, authFn) {
+				needsLogin = true
+			}
+		}
+	}
+	isRelayRun := ac.ContributorFirst || (cfg != nil && cfg.HubView().IsClankerAgentRole(lane))
+	if isRelayRun && hasHub {
+		livenessKnown = true
+		if cov, ok := coverage[strings.ToLower(strings.TrimSpace(lane))]; ok && len(cov.Contributors) > 0 {
+			nativeHealthy = true
+		} else if !nativeHealthy {
+			relayOffline = true
+		}
+	}
+	return livenessKnown, nativeHealthy, needsLogin, relayOffline
 }
 
 // observeLaneHealth evaluates one status cycle's provider signals against
@@ -166,22 +249,56 @@ func (s *Server) observeLaneHealth(status *StatusPayload, now time.Time) []LaneH
 	cfg := s.deps.Config
 	verdicts, pending := s.laneHealthMonitor().Evaluate(s.laneHealthObservations(now))
 	s.laneHealth.stage(status, pending)
-	return laneHealthRowsForConfig(verdicts, func(lane string) *config.StandbyConfig {
+	rows := laneHealthRowsForConfig(verdicts, func(lane string) *config.StandbyConfig {
 		return cfg.Agents[lane].Standby
 	}, now)
+	var statuses map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		statuses = s.deps.AgentMgr.AllStatuses()
+	}
+	for i := range rows {
+		rows[i].NativeInFlight = laneNativeInFlightCount(rows[i].Lane, cfg, statuses)
+		if s.contributeHub != nil {
+			rows[i].StandbyInFlight = s.contributeHub.standbyInFlightCount(rows[i].Lane)
+		}
+		rows[i].Detail = laneHealthDetail(rows[i], now)
+	}
+	return rows
+}
+
+// laneNativeInFlightCount counts active native turns (TurnInFlight) for lane
+// across the lane's process and any replicas/heads belonging to it.
+func laneNativeInFlightCount(lane string, cfg *config.Config, statuses map[string]*crux.Process) int {
+	count := 0
+	for name, proc := range statuses {
+		if proc == nil {
+			continue
+		}
+		replicaOf := proc.Config.ReplicaOf
+		if replicaOf == "" && cfg != nil {
+			replicaOf = cfg.Agents[name].ReplicaOf
+		}
+		if (strings.EqualFold(name, lane) || strings.EqualFold(replicaOf, lane)) && proc.TurnInFlight() {
+			count++
+		}
+	}
+	return count
 }
 
 // laneHealthDetail renders the row's one sentence. A degraded lane without
 // the failover switch says so: "degraded, standby failover not configured"
-// is the honest board state, not a silent park.
+// is the honest board state, not a silent park. A healthy parity lane
+// reports its native/clanker in-flight split.
 func laneHealthDetail(row LaneHealthRow, now time.Time) string {
 	switch {
-	case row.State != lanehealth.StateDegraded:
-		return ""
-	case row.Failover:
+	case row.State == lanehealth.StateDegraded && row.Failover:
 		return "degraded (" + row.Reason + ") since " + formatLaneHealthTime(row.Since, now) + "; its queued work is offered to standby clankers"
-	default:
+	case row.State == lanehealth.StateDegraded:
 		return "degraded (" + row.Reason + ") since " + formatLaneHealthTime(row.Since, now) + "; standby failover is not configured for this lane"
+	case row.Parity:
+		return fmt.Sprintf("parity (%d native, %d clanker in-flight)", row.NativeInFlight, row.StandbyInFlight)
+	default:
+		return ""
 	}
 }
 
@@ -215,7 +332,7 @@ func (s *Server) standbyDispatchLanes(status *StatusPayload) []string {
 	lanes := make([]string, 0, len(status.Governor.SuppressedLanes)+len(status.LaneHealth))
 	lanes = append(lanes, status.Governor.SuppressedLanes...)
 	for _, row := range status.LaneHealth {
-		if !row.Failover {
+		if !row.Failover && !row.Parity {
 			continue
 		}
 		seen := false
@@ -227,6 +344,23 @@ func (s *Server) standbyDispatchLanes(status *StatusPayload) []string {
 		}
 		if !seen {
 			lanes = append(lanes, row.Lane)
+		}
+	}
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		for lane, ac := range s.deps.Config.Agents {
+			if !ac.Enabled || ac.Standby == nil || !ac.Standby.IsStandbyEnabled() || !ac.Standby.StandbyParity() {
+				continue
+			}
+			seen := false
+			for _, existing := range lanes {
+				if strings.EqualFold(existing, lane) {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				lanes = append(lanes, lane)
+			}
 		}
 	}
 	return lanes
@@ -270,6 +404,7 @@ func laneHealthRowsForConfig(verdicts []lanehealth.Status, standbyFor func(lane 
 			standby = standbyFor(v.Lane)
 		}
 		row.Failover = degraded && standby != nil && standby.IsStandbyEnabled() && standby.StandbyFailoverOnDegraded()
+		row.Parity = standby != nil && standby.IsStandbyEnabled() && standby.StandbyParity()
 		row.Detail = laneHealthDetail(row, now)
 		rows = append(rows, row)
 	}

@@ -212,3 +212,84 @@ func TestZeroNowLeavesSinceZero(t *testing.T) {
 		t.Fatalf("zero-time latch = %+v, want degraded with zero since", s)
 	}
 }
+
+// TestDegradedObservation_LivenessAndRelayOffline verifies the widened latch
+// inputs (#29386): crashed/failed/stopped agents, needs-login agents, and
+// offline relay-run agents all degrade with a named reason, while unknown
+// liveness (LivenessKnown=false) is never a verdict.
+func TestDegradedObservation_LivenessAndRelayOffline(t *testing.T) {
+	cases := []struct {
+		name       string
+		obs        Observation
+		want       bool
+		wantReason string
+	}{
+		{
+			name:       "unknown liveness never degrades",
+			obs:        Observation{Now: base, HeadroomPct: UnknownHeadroomPct, LivenessKnown: false, NativeHealthy: false, NeedsLogin: true, RelayOffline: true},
+			want:       false,
+			wantReason: "",
+		},
+		{
+			name:       "healthy native agent stays healthy",
+			obs:        Observation{Now: base, HeadroomPct: 80, LivenessKnown: true, NativeHealthy: true},
+			want:       false,
+			wantReason: "",
+		},
+		{
+			name:       "stopped/crashed/failed native agent degrades",
+			obs:        Observation{Now: base, HeadroomPct: 80, LivenessKnown: true, NativeHealthy: false},
+			want:       true,
+			wantReason: ReasonAgentUnavailable,
+		},
+		{
+			name:       "needs-login native agent degrades with login reason",
+			obs:        Observation{Now: base, HeadroomPct: 80, LivenessKnown: true, NativeHealthy: false, NeedsLogin: true},
+			want:       true,
+			wantReason: ReasonAgentNeedsLogin,
+		},
+		{
+			name:       "offline relay-run agent degrades with relay-offline reason",
+			obs:        Observation{Now: base, HeadroomPct: 80, LivenessKnown: true, NativeHealthy: false, RelayOffline: true},
+			want:       true,
+			wantReason: ReasonRelayOffline,
+		},
+		{
+			name:       "provider guard takes precedence over liveness",
+			obs:        Observation{Now: base, BudgetExceeded: true, HeadroomPct: 80, LivenessKnown: true, NativeHealthy: false, NeedsLogin: true},
+			want:       true,
+			wantReason: ReasonProviderBudget,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, reason := DegradedObservation(tc.obs)
+			if got != tc.want || reason != tc.wantReason {
+				t.Fatalf("DegradedObservation(%+v) = (%v, %q), want (%v, %q)", tc.obs, got, reason, tc.want, tc.wantReason)
+			}
+		})
+	}
+}
+
+// TestLivenessHysteresis verifies two-cycle latch and two-cycle recovery for
+// agent-liveness unavailability, matching the provider-guard hysteresis.
+func TestLivenessHysteresis(t *testing.T) {
+	m := NewMonitor()
+	down := map[string]Observation{"reviewer": {Now: base, HeadroomPct: 80, LivenessKnown: true, NativeHealthy: false, NeedsLogin: true}}
+	if s := m.Observe(down)[0]; s.State != StateHealthy {
+		t.Fatalf("single unavailable cycle latched: %+v", s)
+	}
+	down["reviewer"] = Observation{Now: base.Add(time.Minute), HeadroomPct: 80, LivenessKnown: true, NativeHealthy: false, NeedsLogin: true}
+	got := m.Observe(down)[0]
+	if got.State != StateDegraded || got.Reason != ReasonAgentNeedsLogin {
+		t.Fatalf("second unavailable cycle = %+v, want degraded/%s", got, ReasonAgentNeedsLogin)
+	}
+	up := map[string]Observation{"reviewer": {Now: base.Add(2 * time.Minute), HeadroomPct: 80, LivenessKnown: true, NativeHealthy: true}}
+	if s := m.Observe(up)[0]; s.State != StateDegraded {
+		t.Fatalf("single healthy cycle recovered: %+v", s)
+	}
+	up["reviewer"] = Observation{Now: base.Add(3 * time.Minute), HeadroomPct: 80, LivenessKnown: true, NativeHealthy: true}
+	if s := m.Observe(up)[0]; s.State != StateHealthy || s.Reason != "" {
+		t.Fatalf("second healthy cycle = %+v, want healthy", s)
+	}
+}
