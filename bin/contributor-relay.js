@@ -12947,7 +12947,8 @@ function runHeadlessTask(task, admittedModel) {
       // for an unattended run and must reach Hive as an actionable failure,
       // rather than being flattened to an opaque exit code.
       const diagnostic = outTail.map(line => line.trim()).filter(Boolean).slice(-1)[0];
-      const diagnosticSuffix = diagnostic ? `: ${diagnostic.slice(0, 500)}` : '';
+      const named = headlessErrorLine(outTail) || diagnostic;
+      const diagnosticSuffix = named ? `: ${named.slice(0, 500)}` : '';
       const reason = startupTimedOut
         ? `headless ${BACKEND} child printed no output within ${formatDuration(HEADLESS_STARTUP_DEADLINE_MS)} and was killed; likely a bad credential or an unreachable provider route`
         : wasTimedOut
@@ -17748,6 +17749,24 @@ function restartBackoffMs(attempt) {
 // failure of the work: it will repeat on every task until the CLI is upgraded.
 // How many trailing CLI output lines failCurrentTask prints to the local log.
 const FAILURE_TAIL_LOCAL_LINES = 8;
+// A CLI can print its error first and end on advice ("If other sessions work and
+// this one keeps failing, start a new session."). The last line alone then says
+// nothing about what failed (hivecommons/hive#29157).
+const HEADLESS_ADVICE_RE = /^(?:if|try|please|see|for more|for help|run|check|hint|tip|note)\b/i;
+const HEADLESS_ERROR_RE = /\b(?:error|errors|failed|failure|exception|denied|invalid|refused|unauthorized|forbidden|unsupported|exceeded|unable|cannot|could not|not found|not supported)\b/i;
+
+// headlessErrorLine is the line of a failed CLI's output that names the error:
+// the last one, or, where that is advice, the nearest line above it that names
+// an error, with the advice after it. '' when no line above says more.
+function headlessErrorLine(lines) {
+  const said = (lines || []).map(line => String(line).trim()).filter(Boolean);
+  const last = said[said.length - 1] || '';
+  if (!HEADLESS_ADVICE_RE.test(last)) return last;
+  const above = said.slice(0, -1).filter(line => !HEADLESS_ADVICE_RE.test(line) && !line.startsWith('[relay:'));
+  const error = above.filter(line => HEADLESS_ERROR_RE.test(line)).pop() || above.pop();
+  return error ? `${error.slice(0, 350)} (${last.slice(0, 140)})` : '';
+}
+
 const CLI_USAGE_ERROR_RE = /\b(unrecognized|unknown|invalid) (flag|option|argument)s?\b/i;
 
 // classifyFailureAttribution (#22321, part of hivecommons/hive#22313) resolves
@@ -21100,6 +21119,7 @@ if (CHECK_ADMISSION) {
   checkAdmission().then(allowed => { process.exitCode = allowed ? 0 : 1; });
 } else if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   module.exports = {
+    headlessErrorLine,
     __batch: () => batch,
     __batchConfig: () => BATCH_CONFIG,
     __batchCheck: batchCheck,

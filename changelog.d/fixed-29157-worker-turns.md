@@ -1,0 +1,1 @@
+- In the simple workflow, a worker that failed an issue no longer gets it again while another worker is free to take it, and a hand-out the hive itself refused no longer counts as a worker's turn. The question to the owner counts different workers and gives the reason of the last failure ([#29157](https://github.com/hivecommons/hive/issues/29157)).
