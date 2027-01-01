@@ -69,6 +69,10 @@ func reviewPerspectiveSetForRepo(cfg *config.Config, logger *slog.Logger) func(r
 		}
 		p, err := st.Profile(b.Name, b.Version)
 		if err != nil {
+			if _, dup := warned.LoadOrStore(b.Key()+"|"+full, true); !dup && logger != nil {
+				logger.Warn("workflow binding unusable; falling back to hive review.perspectives",
+					"repo", full, "workflow", b.Key(), "error", err)
+			}
 			return base
 		}
 		return reviewPerspectiveSetForProfile(p, base, cfg, logger, &warned, full)

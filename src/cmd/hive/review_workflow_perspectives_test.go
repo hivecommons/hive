@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +79,22 @@ func TestReviewPerspectiveSetForRepo(t *testing.T) {
 	gotUnbound := resolve("acme/other")
 	if !slices.Equal(gotUnbound.List(), []review.Perspective{"security", "style"}) {
 		t.Fatalf("acme/other perspectives = %v, want [security style]", gotUnbound.List())
+	}
+
+	// Unusable workflow binding falls back to the hive setting and warns once
+	// per workflow, version and repository.
+	var logBuf bytes.Buffer
+	warnLogger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	cfg.Project.WorkflowBindings = append(cfg.Project.WorkflowBindings, config.WorkflowBinding{
+		Repo: "acme/missing", Name: "missing-wf", Version: "1",
+	})
+	resolveWithWarn := reviewPerspectiveSetForRepo(cfg, warnLogger)
+	gotMissing := resolveWithWarn("acme/missing")
+	if !slices.Equal(gotMissing.List(), []review.Perspective{"security", "style"}) {
+		t.Fatalf("acme/missing perspectives = %v, want [security style]", gotMissing.List())
+	}
+	_ = resolveWithWarn("acme/missing")
+	if got := strings.Count(logBuf.String(), "workflow binding unusable"); got != 1 {
+		t.Fatalf("warning count = %d, want 1; logs=%s", got, logBuf.String())
 	}
 }

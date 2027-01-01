@@ -642,6 +642,10 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 	return &report, nil
 }
 
+// AggregateReports combines one repository's perspective reports for a single
+// PR head into an Aggregate. Callers using opts.PerspectivesFor must group
+// reports by repository before calling, because opts.Perspectives is resolved
+// from reports[0].Repo.
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
 	if len(reports) > 0 {
 		opts.Perspectives = opts.perspectivesForRepo(reports[0].Repo)
