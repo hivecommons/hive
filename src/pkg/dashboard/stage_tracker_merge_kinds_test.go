@@ -18,7 +18,9 @@ func readyPRRow(edit func(*StageTrackerItem)) StageTrackerItem {
 		ReviewActivity: &StageTrackerActivity{State: reviewStateApproved},
 		CIActivity:     &StageTrackerActivity{State: "unknown", ChecksTotal: 1, ChecksPassed: 1},
 		Simple:         &StageTrackerSimple{}}
-	edit(&it)
+	if edit != nil {
+		edit(&it)
+	}
 	return it
 }
 

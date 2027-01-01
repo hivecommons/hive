@@ -26,6 +26,8 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerGateIsPR"),
 		jsFunc(t, html, "stageTrackerGateMergeVerb"),
 		jsFunc(t, html, "stageTrackerHumanGateReasons"),
+		jsFunc(t, html, "stageTrackerVerdictGateReasons"),
+		jsFunc(t, html, "stageTrackerVerdictButtonAction"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbs"),
 		jsFunc(t, html, "stageTrackerHumanGateStatusText"),
 		jsFunc(t, html, "stageTrackerHumanGateTip"),
@@ -224,6 +226,25 @@ assert.deepStrictEqual(ids(['review', 'decision', 'sentinel', 'hold']), ['Approv
 // An issue with no PR has no head to approve or send back.
 assert.deepStrictEqual(ids(['decision'], { kind: 'issue', stage: 45 }), ['Let hive decide', 'Decide…']);
 assert.deepStrictEqual(ids(['hold'], { kind: 'issue', stage: 10 }), ['Release hold', 'Let hive decide']);
+
+// hivecommons/hive#28657: a row carrying the one verdict draws the server's
+// buttons, each resolved to the action id the row menu runs — never the bare
+// askpolicy verb, which no click path knows.
+const verdictRow = (kind, buttons, extra) => Object.assign({ kind, stage: 90, modifiers: [] }, extra || {}, { simple: { verdict: { stage: '090-ready', ask: { kind: 'pr-hive-may-not-merge', question: 'Merge?' } }, surface: { buttons, menu: [] } } });
+const verdictVerbs = item => stageTrackerHumanGateVerbs(stageTrackerHumanGateReasons(item), item).map(v => [v.id, v.label]);
+assert.deepStrictEqual(verdictVerbs(verdictRow('pr', [{ verb: 'approve', label: 'Merge' }, { verb: 'send-back', label: 'Request changes' }, { verb: 'delegate', label: 'Let hive decide' }, { verb: 'close', label: 'Close' }, { verb: 'hold', label: 'Hold' }])),
+  [['decide:queue-merge', 'Merge'], ['gate:request-changes', 'Request changes'], ['decide:delegate', 'Let hive decide'], ['decide:close-wontfix', 'Close'], ['hold', 'Hold']]);
+assert.deepStrictEqual(verdictVerbs(verdictRow('issue', [{ verb: 'approve', label: 'Accept triage' }, { verb: 'close', label: 'Close' }, { verb: 'approve', label: 'Approve' }, { verb: 'send-back', label: 'Request changes' }], { stage: 30 })),
+  [['accept-triage', 'Accept triage'], ['decide:close-issue', 'Close'], ['decide:approve', 'Approve'], ['decide:direction', 'Request changes']]);
+assert.deepStrictEqual(verdictVerbs(verdictRow('pr', [{ verb: 'approve', label: 'Allow CI' }, { verb: 'hold', label: 'Hold' }], { hold: { by: 'someone' } })),
+  [['decide:allow-ci', 'Allow CI'], ['release', 'Hold']], 'a held row releases');
+const knownIds = Object.keys(STAGE_TRACKER_GATE_LABELS).concat(['decide:allow-ci', 'accept-triage', 'decide:close-issue', 'decide:close-wontfix', 'decide:direction', 'hold']);
+verdictVerbs(verdictRow('pr', [{ verb: 'approve', label: 'Approve' }, { verb: 'delegate', label: 'Let hive decide' }])).forEach(([id]) => assert.ok(knownIds.indexOf(id) >= 0, 'an action id, not a verb: ' + id));
+// An abstaining verdict (no stage) answered nothing: the legacy pill stays.
+const abstaining = Object.assign({}, verdictRow('pr', [{ verb: 'approve', label: 'Merge' }]), { modifiers: ['hold'], hold: { by: 'someone', reason: 'wait' } });
+abstaining.simple.verdict = { stage: '', abstain_reason: 'no lane observed the PR' };
+assert.deepStrictEqual(stageTrackerHumanGateReasons(abstaining).map(r => r.key), stageTrackerHumanGateReasons(Object.assign({}, abstaining, { simple: undefined })).map(r => r.key));
+assert.ok(stageTrackerHumanGateReasons(abstaining).length > 0, 'the legacy hold pill stays on an abstaining row');
 
 // hivecommons/hive#23670: a decide:approve the server marks disabled draws
 // "Approve as-is" disabled with the server's reason; enabled, it is live.

@@ -39,6 +39,25 @@ const (
 	holdLabel = "hold"
 )
 
+// NeutralChangeRequestNoun is the forge-neutral noun a presentation layer
+// uses where it cannot name the repository's forge: the evaluator's words
+// say "change request", and the page swaps in the forge's own noun
+// (hivecommons/hive#28657).
+const NeutralChangeRequestNoun = "change request"
+
+// ChangeRequestNoun is what this forge calls a change request in its own
+// words, for a page that renders forge-neutral verdict words on a row of
+// this forge's repository.
+func (k Kind) ChangeRequestNoun() string {
+	switch k {
+	case KindGitHub, KindGitea, KindForgejo:
+		return "pull request"
+	case KindGitLab:
+		return "merge request"
+	}
+	return NeutralChangeRequestNoun
+}
+
 var (
 	// ErrHoldActive is returned when a change request carries the hold gate label.
 	ErrHoldActive = errors.New("forge: merge refused: hold label is active")

@@ -191,11 +191,19 @@ func (s Settings) decidePR(f Facts) *Ask {
 		// level and switch. The kind is the one the lane gives where it runs.
 		reason := ReasonPersonMerges
 		if f.PersonMergesACMMLevel > 0 {
-			reason = fmt.Sprintf(reasonPersonMergesACMMCap, f.PersonMergesACMMLevel)
+			reason = ReasonPersonMergesAtLevel(f.PersonMergesACMMLevel)
 		}
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reason, MergeKind: MergeKindAutoMergeOff}
 	}
 	return nil
+}
+
+// ReasonPersonMergesAtLevel is ReasonPersonMerges for a repository the ACMM
+// cap holds below the merge level: the sentence names the level in force
+// there (hivecommons/hive#28678), so a row whose verdict the cap changed
+// says so.
+func ReasonPersonMergesAtLevel(level int) string {
+	return fmt.Sprintf(reasonPersonMergesACMMCap, level)
 }
 
 // OwnerWaitOf reports a plain "Waiting for you" line for an item that asks no

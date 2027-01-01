@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
@@ -31,6 +32,52 @@ func reviewAskedForChanges(review StageTrackerActivity) bool {
 func everyReviewerApproved(review StageTrackerActivity) bool {
 	return review.PerspectivesTotal > 0 && len(review.Perspectives) >= review.PerspectivesTotal &&
 		!slices.ContainsFunc(review.Perspectives, func(p StageTrackerPerspective) bool { return p.Verdict != "approve" })
+}
+
+// simpleReviewFact is what a finished review said: "passed" once it approved,
+// or once a person answered what it asked; "asks a person" until then.
+func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question string) string {
+	by, via := stageTrackerHumanGateAnswerer(it)
+	if question != "" || review.State == reviewStateHumanDecision && !it.reviewAnswered && by == "" && via == "" {
+		return simpleFactAsksPerson
+	}
+	return simpleFactPassed
+}
+
+// simpleStageFor is the column of a stage before any signal outranks it.
+func simpleStageFor(stage int, pr bool) string {
+	switch stageByNumber(stage) {
+	case stagelabels.None, stagelabels.Excluded:
+		if pr {
+			return simpleStagePR
+		}
+		return simpleStageOpen
+	case stagelabels.Claimed:
+		return simpleStageClaimed
+	case stagelabels.PRInProgress, stagelabels.CoveredByPR, stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor, stagelabels.AdoptedByHive:
+		return simpleStagePR
+	case stagelabels.ReviewPending:
+		return simpleStageReview
+	case stagelabels.NeedsDecision:
+		if pr {
+			return simpleStageReview
+		}
+		return simpleStageActionable
+	case stagelabels.Reviewed, stagelabels.AwaitingMergeAdmission, stagelabels.ReadyForHumanMerge, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return simpleStageMerge
+	}
+	if stage >= stageTrackerHumanGateTerminal {
+		return simpleStageMerge
+	}
+	return simpleStageActionable
+}
+
+// simpleCount is "12/14", or "" when nothing was counted.
+func simpleCount(done, total int) string {
+	if total <= 0 {
+		return ""
+	}
+	return strconv.Itoa(done) + "/" + strconv.Itoa(total)
 }
 
 // stageTrackerDrawNestedAsks makes sure the pill and buttons of a pull request

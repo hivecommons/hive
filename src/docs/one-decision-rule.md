@@ -7,16 +7,21 @@ where it lives in the code, its settings, and what changed for the dashboard
 and the comment commands.
 
 The rule is one package, `pkg/askpolicy`. Nothing else in the hive may conclude
-that a person is asked. One exception is on the way and not in service yet:
-the forge-neutral verdict evaluator `stageengine.Evaluate`
+that a person is asked. One exception is wired in behind a setting: the
+forge-neutral verdict evaluator `stageengine.Evaluate`
 ([hivecommons/hive#28656](https://github.com/hivecommons/hive/issues/28656))
-also concludes asks, and while nothing reads it, its disagreements with this
-rule are listed for the owner in
+also concludes asks, and with `decisions.board_verdict: evaluate`
+([hivecommons/hive#28657](https://github.com/hivecommons/hive/issues/28657))
+the board and the decision endpoint read its verdict — the ask, the buttons,
+the hold, readiness and the row's words — instead of the answers this page's
+rule gives the row pipeline. Its disagreements with this rule were listed for
+the owner in
 `src/pkg/stageengine/testdata/evaluate_differences.txt` — the ask halves
 compared over the PR golden corpus, an issue precedence matrix and scripted
-scenarios, each on the same facts Evaluate read; the report's header names
-what each row compares and which facts only a scripted scenario states. The
-step that wires it in settles each one against this page.
+scenarios, each on the same facts Evaluate read — and the owner settled each
+one before the wiring; the row words the verdict gives are pinned by their
+own goldens
+(`src/pkg/workflowmodel/conformance/testdata/rows/row-verdicts.golden`).
 
 ## The five decisions
 
@@ -551,6 +556,24 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 | `limits.shared_ci_failure_min_prs` | `3` | Minimum open pull requests in one repository that must fail the same check with the same error signature for the hive to wait on a shared fix. Unread errors count with the check's largest group. |
 | `limits.blocker_wait` | `336h` | How long an item waits on a blocker before the dependency is re-checked. |
 | `limits.outside_event_wait` | `1440h` | The same for an event outside the tracker. |
+
+## The board and the decision endpoint read the one verdict
+
+`decisions.board_verdict` in `hive.yaml` (not under `one_rule`) picks the
+answer the activity monitor's board and the decision endpoint show
+([#28657](https://github.com/hivecommons/hive/issues/28657)):
+
+| setting | default | meaning |
+|---|---|---|
+| `decisions.board_verdict` | `legacy` | `legacy`: the answers the row pipeline works out today. `evaluate`: the ask, the buttons, the hold, readiness and the row's words come from the one forge-neutral verdict (`stageengine.Evaluate`, [#28656](https://github.com/hivecommons/hive/issues/28656)); the row carries it (`simple.verdict`), the "Let hive decide" dialog and the approval gates read the same answer, and the page renders it and works nothing out: each of the verdict's buttons runs the action the row menu already runs for its verb (Merge the merge, Request changes the direction, Close the close, Hold the hold or its release). A verdict in which the evaluator abstains is no answer: the row, its pill and the approval gate keep the legacy answer. The setting is the roll back: set it to `legacy` and the board is the old answer again. |
+
+With `evaluate` on, a row whose verdict the ACMM cap changed names the level
+in force for the repository ("a person merges it because this repository is
+at L5", [#28678](https://github.com/hivecommons/hive/issues/28678)), and the
+verdict's forge-neutral words ("change request") are shown with the
+repository's forge's own noun. The evaluator's own words never name a forge.
+The old answer's code stays until the new answer has run on the owner's
+hive; the copies in the page follow it out then.
 
 ## The upgrade sweep
 

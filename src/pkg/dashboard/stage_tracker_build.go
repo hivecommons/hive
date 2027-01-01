@@ -943,6 +943,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveMergeBlockers(resp.Items)
 	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
+	// After the one rule settled which rows ask, the one verdict has the
+	// final word while decisions.board_verdict picks the new answer
+	// (hivecommons/hive#28657); the decision endpoint reads the row it leaves.
+	stageTrackerVerdictPass(s, &resp)
 	// After the one rule settled which rows ask: only those carry the
 	// adjudicator's recommendation (hivecommons/hive#28737).
 	s.stageTrackerApplyRecommendations(resp.Items)
