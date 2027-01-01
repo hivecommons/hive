@@ -220,7 +220,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// merge admits: this branch's pkg/sentinel and pkg/standingrules
 	// (hivecommons/hive#28824) beside v6's pkg/lanehealth
 	// (hivecommons/hive#29294).
-	const maxDashboardInternalImports = 118
+	// 120 = 118 plus pkg/kindtuning and pkg/caseexamples, the pure
+	// self-tuning stores behind /api/adjudicator/self-tuning and the
+	// adjudicator's kick sections (hivecommons/hive#28821, #28823).
+	const maxDashboardInternalImports = 120
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

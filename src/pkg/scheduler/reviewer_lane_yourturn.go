@@ -116,6 +116,38 @@ func reviewerLaneYourTurnKickItems() []ReviewerLaneYourTurnItem {
 	return reviewerLaneYourTurnCapped(reviewerLaneYourTurn())
 }
 
+// reviewerLaneSelfTuningFunc is the dashboard's seam for the self-tuning
+// sections the adjudicator's kick carries (hivecommons/hive#28821, #28823):
+// the kind advice from the live postures and the past cases checked before
+// use, rendered to append after the kick's whole contract. Nil — or "" —
+// means the kick carries nothing, which is every hive that has not turned
+// hub.adjudicator_self_tuning on: the contract the guardrails test holds is
+// byte-identical either way, because the section is appended after it, never
+// woven into it.
+var reviewerLaneSelfTuningFunc atomic.Pointer[func() string]
+
+// SetReviewerLaneSelfTuning installs (or, with nil, removes) the provider of
+// the kick's self-tuning sections. The dashboard installs it beside
+// SetReviewerLaneYourTurn, from the stores the owner's self-tuning page
+// reads.
+func SetReviewerLaneSelfTuning(fn func() string) {
+	if fn == nil {
+		reviewerLaneSelfTuningFunc.Store(nil)
+		return
+	}
+	reviewerLaneSelfTuningFunc.Store(&fn)
+}
+
+// reviewerLaneSelfTuningSection is the section the dashboard handed over, or
+// "" when there is none.
+func reviewerLaneSelfTuningSection() string {
+	fn := reviewerLaneSelfTuningFunc.Load()
+	if fn == nil {
+		return ""
+	}
+	return (*fn)()
+}
+
 // reviewerLaneYourTurnNone is what the kick's your-turn list says when nothing
 // asks, so the section's rules never dangle under an empty list.
 const reviewerLaneYourTurnNone = "(none: no item asks a person right now; skip this section and stand down once the escalated list above is worked)"

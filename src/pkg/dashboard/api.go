@@ -847,6 +847,10 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	registerHiveNewsRoutes(s)
 	s.mux.HandleFunc("PUT /api/config/governor/producer-repo-weighting", s.handleProducerRepoWeightingPut)
 	registerStandingRulesRoutes(s)
+	// The self-tuning layers off the adjudicator's own track record
+	// (hivecommons/hive#28821, #28823), registered after the standing
+	// rules so the api-reference citations stay put.
+	registerSelfTuningRoutes(s)
 }
 
 var (

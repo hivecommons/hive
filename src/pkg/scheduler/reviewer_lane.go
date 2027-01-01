@@ -278,9 +278,21 @@ func (s *Scheduler) buildReviewerLaneMessageFor(agentName string, actionable *gi
 	// override that reads as empty — because a reviewer with no contract is far
 	// worse than one with the compiled-in wording.
 	if rendered := s.renderReviewerLaneTemplate(agentName, actionable, level, workList, heldRepoRows, yourTurn); rendered != "" {
-		return rendered, ""
+		return appendReviewerLaneSelfTuning(rendered), ""
 	}
-	return s.buildReviewerMessageHardcoded(agentName, level, workList, heldRepoRows, yourTurn), ""
+	return appendReviewerLaneSelfTuning(s.buildReviewerMessageHardcoded(agentName, level, workList, heldRepoRows, yourTurn)), ""
+}
+
+// appendReviewerLaneSelfTuning appends the self-tuning sections after the
+// whole kick, template or fallback alike. The contract above — the guardrail
+// text — is byte-identical with and without the sections: nothing the
+// dashboard hands over can reach into it, only follow it
+// (hivecommons/hive#28823's byte-for-byte bound).
+func appendReviewerLaneSelfTuning(message string) string {
+	if section := reviewerLaneSelfTuningSection(); section != "" {
+		return message + "\n\n" + section + "\n"
+	}
+	return message
 }
 
 // reviewerLaneHeldRepoRows reports whether the lane's work list carries a pull
