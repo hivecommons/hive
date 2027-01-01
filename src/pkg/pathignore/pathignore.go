@@ -35,8 +35,10 @@ package pathignore
 import (
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -163,6 +165,7 @@ func globToRegexp(glob string) (string, error) {
 					b.WriteString(`(?:[^/]+/)*`)
 					continue
 				}
+				i++ // consume the second '*' too
 				b.WriteString(`.*`)
 				continue
 			}
@@ -176,14 +179,7 @@ func globToRegexp(glob string) (string, error) {
 				i++
 				continue
 			}
-			class := glob[i : i+end+1]
-			// gitignore spells a negated class "[!a]"; regex spells it
-			// "[^a]". A class must not consume "/" either, so a negated
-			// class is rewritten to exclude the separator too.
-			if strings.HasPrefix(class, "[!") {
-				class = "[^/" + class[2:]
-			}
-			b.WriteString(strings.ReplaceAll(class, `\`, `\\`))
+			b.WriteString(classToRegexp(glob[i : i+end+1]))
 			i += end
 		default:
 			b.WriteString(regexp.QuoteMeta(string(c)))
@@ -191,6 +187,69 @@ func globToRegexp(glob string) (string, error) {
 		i++
 	}
 	return b.String(), nil
+}
+
+// classToRegexp translates one closed glob character class ("[...]") to a
+// regex class that never matches "/", like "*" and "?". gitignore spells a
+// negated class "[!a]" and regex "[^a]"; both are accepted. A backslash is
+// literal. The class is parsed so that the separator is removed from every
+// range it falls in ("[x/]", "[.-0]") and added to every negation ("[^0-9]"),
+// whichever way the class was written. A class the regex parser rejects (a
+// reversed range) is returned as written, so regexp.Compile reports it.
+func classToRegexp(class string) string {
+	if strings.HasPrefix(class, "[!") {
+		class = "[^" + class[2:]
+	}
+	class = strings.ReplaceAll(class, `\`, `\\`)
+	re, err := syntax.Parse(class, syntax.Perl)
+	if err != nil {
+		return class
+	}
+	var ranges []rune
+	switch re.Op {
+	case syntax.OpCharClass:
+		ranges = re.Rune
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			ranges = append(ranges, r, r)
+		}
+	case syntax.OpAnyChar:
+		ranges = []rune{0, unicode.MaxRune}
+	case syntax.OpAnyCharNotNL:
+		ranges = []rune{0, '\n' - 1, '\n' + 1, unicode.MaxRune}
+	case syntax.OpNoMatch:
+	default:
+		return class
+	}
+	var b strings.Builder
+	b.WriteByte('[')
+	n := 0
+	writeRange := func(lo, hi rune) {
+		if lo > hi {
+			return
+		}
+		n++
+		if lo == hi {
+			fmt.Fprintf(&b, `\x{%x}`, lo)
+			return
+		}
+		fmt.Fprintf(&b, `\x{%x}-\x{%x}`, lo, hi)
+	}
+	for k := 0; k+1 < len(ranges); k += 2 {
+		lo, hi := ranges[k], ranges[k+1]
+		if lo <= '/' && '/' <= hi {
+			writeRange(lo, '/'-1)
+			writeRange('/'+1, hi)
+			continue
+		}
+		writeRange(lo, hi)
+	}
+	if n == 0 {
+		// Only "/" was in the class: nothing can match.
+		return `[^\x00-\x{10ffff}]`
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 // Empty reports whether the Matcher has no patterns.
