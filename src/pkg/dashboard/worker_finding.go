@@ -327,7 +327,7 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		return map[string]any{"outcome": completionVerdictIdle}
 	}
 	if outcome == completionVerdictBlocked {
-		return s.recordLaneIssueBlockedOutcome(repo, req, login, outcome, reason)
+		return recordLaneIssueBlockedOutcome(s, repo, req.Number, login, reason)
 	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {

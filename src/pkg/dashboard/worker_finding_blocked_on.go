@@ -151,12 +151,7 @@ func isCheckableBlockedReport(reason, taskRepo string, taskNumber int) bool {
 // item key when both were written; if not (""), the caller checks status. A
 // blocker that already waits on this issue, directly or through other recorded
 // blockers, parks nothing: both would wait forever.
-func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) string {
-	blocker, _ := s.parkLaneIssueOnBlockerStatus(repo, number, reason)
-	return blocker
-}
-
-func (s *Server) parkLaneIssueOnBlockerStatus(repo string, number int, reason string) (string, string) {
+func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) (string, string) {
 	m := laneBlockedOnRE.FindStringSubmatch(reason)
 	if m == nil || s.deps == nil || s.deps.GHClient == nil || !s.deps.Config.IsManagedRepo(m[1]) {
 		return "", "not_ref"
@@ -229,33 +224,21 @@ func (s *Server) parkLaneIssueOnBlockerStatus(repo string, number int, reason st
 // self-reference, a closed or missing blocker — so the item stays workable
 // (hivecommons/hive#29179). It returns the booking the caller hands back to
 // the worker.
-func (s *Server) recordLaneIssueBlockedOutcome(repo string, req clankerRoleClaimRequest, login, outcome, reason string) map[string]any {
-	blocker, status := s.parkLaneIssueOnBlockerStatus(repo, req.Number, reason)
-	switch {
-	case blocker != "":
-		s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
-		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
-	case status == "unreadable":
-		s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
-	case status == "refused" && !isPersonBlockedReason(reason):
-		s.laneSnapshots().invalidate()
+func recordLaneIssueBlockedOutcome(s *Server, repo string, number int, login, reason string) map[string]any {
+	blocker, status := s.parkLaneIssueOnBlocker(repo, number, reason)
+	defer s.laneSnapshots().invalidate()
+	if (status == "refused" && !isPersonBlockedReason(reason)) ||
+		(status == "not_ref" && !isCheckableNonRefBlockedReason(reason)) {
 		return map[string]any{
-			"outcome":  outcome,
+			"outcome":  completionVerdictBlocked,
 			"withheld": false,
 			"refused":  true,
 			"reason":   blockedReportRefusedReason,
 		}
-	case status == "not_ref" && !isCheckableNonRefBlockedReason(reason):
-		s.laneSnapshots().invalidate()
-		return map[string]any{
-			"outcome":  outcome,
-			"withheld": false,
-			"refused":  true,
-			"reason":   blockedReportRefusedReason,
-		}
-	default:
-		s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	}
-	s.laneSnapshots().invalidate()
-	return map[string]any{"outcome": outcome, "withheld": true}
+	s.contributeHub.markTaskCompletedVerdict(repo, number, "", completionVerdictBlocked, login, reason)
+	if blocker != "" {
+		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+	}
+	return map[string]any{"outcome": completionVerdictBlocked, "withheld": true}
 }

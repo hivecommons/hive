@@ -153,8 +153,8 @@ func TestARelayBlockerKeyIsCanonicalForTheCycleWalk(t *testing.T) {
 	hub.recordVerdictBlocker(task, reason)
 	items := []StageTrackerItem{it}
 	s.stageTrackerApplyWorkerFindings(items, time.Now().Add(2*workerFindingLabelLag))
-	if items[0].DecisionNeeded == nil {
-		t.Fatal("a case-divergent blocker spelling hid a mutual-block cycle: the row waits on an item that waits on it, and the owner is not asked")
+	if _, ok := hub.noWorkVerdictRecordKey(task.identityKey()); ok || items[0].DecisionNeeded != nil {
+		t.Fatal("a case-divergent blocker spelling hid a mutual-block cycle: the report should be refused")
 	}
 }
 

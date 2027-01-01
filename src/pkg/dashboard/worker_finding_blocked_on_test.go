@@ -331,9 +331,8 @@ func TestAnIssueWaitingTooLongOnItsBlockerAsksTheOwner(t *testing.T) {
 }
 
 // hivecommons/hive#26991: A waiting on B while B waits on A, directly or
-// through other issues, is never parked: both would wait forever. The owner is
-// asked instead.
-func TestALaneReportThatClosesABlockerCycleAsksTheOwner(t *testing.T) {
+// through other issues, is refused: both would wait forever.
+func TestALaneReportThatClosesABlockerCycleIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		chain map[string]string
@@ -349,8 +348,8 @@ func TestALaneReportThatClosesABlockerCycleAsksTheOwner(t *testing.T) {
 			for key, blocker := range tc.chain {
 				bookWaitingOn(s, key, blocker)
 			}
-			s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
-			rec, _ := s.contributeHub.noWorkVerdictRecordKey("myorg/repo1#7")
+			got := s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
+			rec, booked := s.contributeHub.noWorkVerdictRecordKey("myorg/repo1#7")
 			if parked := len(forge.all()) == 2 && rec.WaitsOnBlocker; parked != tc.parks {
 				t.Fatalf("parked = %v (writes %v, record %+v), want %v", parked, forge.all(), rec, tc.parks)
 			}
@@ -360,12 +359,12 @@ func TestALaneReportThatClosesABlockerCycleAsksTheOwner(t *testing.T) {
 			if len(forge.all()) != 0 {
 				t.Fatalf("writes = %v, want none for a report that closes a cycle", forge.all())
 			}
-			if rowAsksOwner(s, it, time.Now().Add(2*verdictSettleTimeout)) == nil {
-				t.Errorf("the row asks nobody about a report that closes a cycle")
+			if booked || got["refused"] != true || got["withheld"] != false {
+				t.Fatalf("cyclic report: answer = %v, booked = %v", got, booked)
 			}
 			s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now().Add(2*verdictSettleTimeout))
-			if writes := forge.all(); len(writes) != 2 || !strings.Contains(writes[0], "needs-human") {
-				t.Errorf("writes = %v, want the owner asked once", writes)
+			if writes := forge.all(); len(writes) != 0 {
+				t.Errorf("writes = %v, want none after refusing a cycle", writes)
 			}
 		})
 	}

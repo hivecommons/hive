@@ -250,12 +250,12 @@ func forgetRefusedVerdictBlocker(repo string, number int) {
 // recordRefusedVerdictBlocker writes the blocker a worker named on an issue
 // the sweep would otherwise ask a person about. The caller has asked the
 // write-back gate. The sweep asks a person when this returns false because
-// the blocker is closed, is the issue's own parent or child, or could not be recorded.
+// the blocker is closed, is missing, is the issue's parent or child, or could not be recorded.
 func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedIssueTarget, blocker VerdictBlocker, logger *slog.Logger) bool {
 	owner, name := client.splitRepo(t.repo)
 	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
 	outcome, err := client.writeVerdictBlocker(ctx, owner, name, t.number, blocker)
-	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerRelatedIssue {
+	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerMissing || outcome == VerdictBlockerRelatedIssue {
 		logger.Info("blocked sweep: the blocker a worker named was not recorded; asking a person", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome), "error", err)
 		return false
 	}

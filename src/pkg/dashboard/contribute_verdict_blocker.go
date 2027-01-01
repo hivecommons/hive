@@ -38,6 +38,7 @@ const verdictBlockerRecordWait = verdictBlockerRecordTimeout + 5*time.Second
 type verdictBlockerRecording struct {
 	done     chan struct{}
 	recorded bool
+	refused  bool
 }
 
 // relayBlockedOnRE matches a reason that opens with the item it waits for,
@@ -95,6 +96,7 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 	}
 	switch outcome {
 	case ghpkg.VerdictBlockerClosed, ghpkg.VerdictBlockerMissing, ghpkg.VerdictBlockerRelatedIssue, ghpkg.VerdictBlockerOwnFix:
+		rec.refused = true
 		if !isPersonBlockedReason(reason) {
 			h.clearRefusedBlockedVerdict(task.identityKey())
 		}
@@ -167,6 +169,9 @@ func (h *ContributeWSHub) noteRecordedBlocker(prior any, task *WSTaskAssign, rea
 		// The first recording outlived its own bound; a later re-delivery
 		// finds the entry settled and notes the flag then.
 		return
+	}
+	if rec.refused && !isPersonBlockedReason(reason) {
+		h.clearRefusedBlockedVerdict(task.identityKey())
 	}
 	if rec.recorded && h.verdictBlockerStillOpen(blocker) {
 		h.noteWaitsOnBlocker(task, reason, blocker)
