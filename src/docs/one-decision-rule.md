@@ -583,6 +583,16 @@ and answers readiness. Only where the pipeline asked and the verdict does not
 (one of the disagreements the owner settled before the wiring) do the
 verdict's answer words replace the ask.
 
+The same line covers a row that speaks for another item: an issue's row
+carrying its pull request's ask and track is that pull request's
+presentation, and stands as built — the verdict for the issue is not the
+verdict for the row it shows. A row the verdict asks keeps the column the
+pipeline's ask grammar settled when the pipeline asked too (triage asks at
+Open, a held CI run at CI), and carries neither a park nor an answer the
+pipeline left on it. And a wait the hive itself chose — a freeze window, a
+shared CI incident — renders as motion with its reason, never as a blocked
+marker: the deriver and the deferral lane word both as waits.
+
 The old answer's code stays until the new answer has run on the owner's
 hive; the copies in the page follow it out then.
 
