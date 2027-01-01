@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.533.0)
+
+### Added
+
+- The repository root is now an allowlist: a file that is not named in `.root-files-allowlist.txt` fails the new `root-files-allowlist` CI check, so local scratch committed by mistake (`ci-watch.log` and `notes-docs.txt`, both removed here) can no longer land on a release branch unnoticed (#29400).
+
+## 2027-01-01 (v6.532.1)
+
+### Fixed
+
+- A worker's `blocked` report that names nothing the hive can check — no issue or pull request, person's action, outside event, date or ask — is refused instead of parking the issue behind an owner-action marker nothing can lift: the relay applies no label (unless a comment on the issue already carries the outside-event marker, #26504, which names the event and keeps today's booking), a lane worker's report is booked idle, the hub lifts the label an older relay applied, and the issue stays workable and is re-offered. A report that stands beside a pull request (a draft the worker left, or a PR opened before the task) still names that PR, so it keeps today's blocked booking ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
 ## 2027-01-01 (v6.532.0)
 
 ### Added
