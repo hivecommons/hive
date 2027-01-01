@@ -343,7 +343,9 @@ kubectl -n hive-clankers logs deployment/clanker-autoscaler --previous
 `promtool` reads plain rule files, not the `PrometheusRule` resource.
 `src/scripts/check-prometheusrule.sh` extracts `spec.groups`, runs
 `promtool check rules` (the script needs `promtool` and `yq` on PATH), and runs the unit tests in `tests/` that force each
-alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
+alert to fire. It also verifies that each `hive_*` series used by an alert is
+exported by `/metrics`. CI runs it through
+`.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
@@ -394,4 +396,5 @@ If your Grafana sidecar only watches its own namespace, set the sidecar's
 `searchNamespace` to include `hive` (or `ALL`).
 
 `src/scripts/check-prometheusrule.sh` also checks that the dashboard is valid
-JSON and that every metric it queries is one `/metrics` exports.
+JSON and that every metric the dashboard or alerts query is one `/metrics`
+exports.
