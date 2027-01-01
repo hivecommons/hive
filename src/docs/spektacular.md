@@ -61,7 +61,11 @@ if `setpriv` is missing or the capability sets cannot be read, the stage is
 not launched. The executor writes its prompt and stage log as fresh files
 (never through a symlink in the reused worktree), and transcript capture only
 reads regular `.spektacular` files that resolve inside the worktree, scrubbing
-their contents like CLI output. Clone credential files
+their contents like CLI output. When seeding a fresh stage worktree from a
+previous generation's `.spektacular` directory, it ignores symlinked
+`.spektacular` roots, opens both source and destination through `os.Root`, and
+copies only regular files and directories (skipping symlinks, FIFOs, and
+devices). Clone credential files
 (`.hive-git-credentials-*` beside the shared clones) older than one hour are
 removed on each sweep, covering a hub that died during clone or fetch.
 
