@@ -6583,6 +6583,12 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		checks = append(checks, check{Name: "repo_target", Status: "warn", Detail: status.RepoTargetIssue, Onboarding: true, GuideStep: GuideStepRepos})
 		warns++
 	}
+	if s.deps != nil {
+		if detail, drifted := externalVerdictGrantCoverageHealth(s.deps.Config); drifted {
+			checks = append(checks, check{Name: "review_verdict_grants", Status: "warn", Detail: detail})
+			warns++
+		}
+	}
 
 	// 3. Agents
 	if s.deps != nil && s.deps.AgentMgr != nil {

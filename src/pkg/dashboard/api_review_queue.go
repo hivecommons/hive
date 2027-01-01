@@ -101,6 +101,7 @@ func (s *Server) reviewQueueOptions(now time.Time, artifact review.Artifact, dis
 		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
 		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
 		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
+		opts.PendingTTL = s.deps.Config.Review.PendingReviewTTL()
 	}
 	return opts
 }

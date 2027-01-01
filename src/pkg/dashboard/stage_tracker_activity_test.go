@@ -8,10 +8,46 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/evidence"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
+
+func TestStageTrackerReviewerLaneWithholdNamesActionableBlocker(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Org = "acme"
+	cfg.Project.Repos = []string{"widgets"}
+	cfg.Review.ExternalVerdicts = config.ExternalVerdictsConfig{
+		Enabled: true,
+		Grants: []config.ExternalVerdictGrant{{
+			Login: "runner", Role: config.ExternalVerdictRoleReviewer, Repos: []string{"acme/other"},
+		}},
+	}
+	entry := github.ReviewQueueEntry{Repo: "acme/widgets", Number: 7, HeadSHA: "h7"}
+	activity := &StageTrackerActivity{Head: "h7", State: "unassigned", Source: "review-dispatch-wait"}
+	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
+	if activity.Blocker != withheldReasonLabel(withheldReasonReviewNotGranted) ||
+		!strings.Contains(activity.Caption, "grant does not cover") ||
+		!strings.Contains(activity.Source, withheldReasonReviewNotGranted) {
+		t.Fatalf("grant blocker not joined onto review activity: %+v", activity)
+	}
+
+	cfg.Review.ExternalVerdicts.Grants[0].Repos = []string{config.ExternalVerdictScopeManagedRepos}
+	entry.PendingSince = time.Now().Add(-time.Minute)
+	activity = &StageTrackerActivity{Head: "h7", State: "assigned", Source: "review-dispatch"}
+	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
+	if activity.Blocker != reviewerLaneDispatchPendingDetail || !strings.Contains(activity.Source, withheldReasonInFlight) {
+		t.Fatalf("in-flight blocker not joined onto review activity: %+v", activity)
+	}
+
+	entry.PendingExpired = true
+	activity = &StageTrackerActivity{Head: "h7", State: "unassigned", Source: "review-dispatch-wait"}
+	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
+	if activity.Blocker != "" {
+		t.Fatalf("expired native dispatch still blocked farm in activity: %+v", activity)
+	}
+}
 
 func TestStageTrackerActivityRequiredCI(t *testing.T) {
 	now := time.Date(2026, 11, 2, 21, 0, 0, 0, time.UTC)

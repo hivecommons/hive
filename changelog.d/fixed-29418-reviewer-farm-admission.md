@@ -1,0 +1,1 @@
+- Reviewer-farm admission now ignores expired native review dispatches and surfaces grant drift or in-flight blockers in the activity monitor and deep health ([#29418](https://github.com/hivecommons/hive/issues/29418)).

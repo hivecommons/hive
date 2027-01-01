@@ -223,13 +223,19 @@ type ReviewQueueEntry struct {
 	// Empty means the head is reviewable (green, pending, or red only on
 	// checks the merge policy ignores).
 	ReviewState string `json:"review_state,omitempty"`
-	// PendingSince is when the review swarm first dispatched a still-pending
-	// review for the PR's CURRENT head, so an unreviewed PR reads as "review
-	// dispatched Xm ago, no verdict" rather than merely not reviewed. Zero
-	// when nothing is pending for this head. RedispatchCount is how many
+	// PendingSince is the first dispatch row still recorded for the PR's
+	// CURRENT head, so an unreviewed PR can explain whether a review was
+	// dispatched even when the planner has not pruned an expired row yet.
+	// PendingExpired distinguishes that stale ledger history from a live
+	// dispatch. Zero means the ledger has no pending row for this head.
+	// RedispatchCount is how many
 	// times that head's pending reviews expired (review.pending_ttl) and
 	// were asked again; at review.max_redispatch the PR is held for a human.
 	PendingSince time.Time `json:"pending_since,omitzero"`
+	// PendingExpired is true when PendingSince remains in the dispatch ledger
+	// but no row for this head is live under review.pending_ttl and exhaustion
+	// rules. Such a head must not be withheld from the reviewer farm.
+	PendingExpired bool `json:"pending_expired,omitempty"`
 	// ChecksRunning is true while the head's checks have not finished
 	// (PullRequest.ReviewCheckWait) and the wait has not run out. Unless
 	// review.spare_ci_pending allows it, such a head is offered to no
@@ -380,6 +386,9 @@ type ReviewQueueOptions struct {
 	// Dispatch is the review swarm's dispatch state; it supplies
 	// PendingSince and RedispatchCount. The zero value means unknown.
 	Dispatch review.DispatchState
+	// PendingTTL is review.pending_ttl. Zero uses the planner default;
+	// negative disables expiry.
+	PendingTTL time.Duration
 	// Held marks PRs (by ReviewQueueKey) that sit on a hold label.
 	Held map[string]bool
 	// StageStore, when set, supplies each entry's Stage (stage-label engine
@@ -673,6 +682,9 @@ func reviewQueueDispatchReason(e *ReviewQueueEntry, pr PullRequest, full string,
 	}
 	e.PendingSince = since
 	e.RedispatchCount = count
+	e.PendingExpired = !since.IsZero() &&
+		!opts.Dispatch.PendingLiveFor(full, pr.Number, pr.HeadSHA, opts.PendingTTL, now) &&
+		(full == pr.Repo || !opts.Dispatch.PendingLiveFor(pr.Repo, pr.Number, pr.HeadSHA, opts.PendingTTL, now))
 	var exhausted string
 	for _, h := range opts.Dispatch.Human {
 		if h.Number == pr.Number && review.SameHeadSHA(h.HeadSHA, pr.HeadSHA) &&
@@ -684,6 +696,12 @@ func reviewQueueDispatchReason(e *ReviewQueueEntry, pr PullRequest, full string,
 	}
 	if exhausted != "" {
 		return "review dispatch exhausted: " + strings.TrimPrefix(exhausted, review.HoldReasonDispatchExhausted+": ") + "; waiting on a human"
+	}
+	if e.PendingExpired {
+		if e.RedispatchCount > 0 {
+			return fmt.Sprintf("review dispatch pending entry expired; awaiting redispatch (re-dispatched %dx after expiry)", e.RedispatchCount)
+		}
+		return "review dispatch pending entry expired; awaiting redispatch"
 	}
 	wait, waiting := opts.Dispatch.WaitFor(full, pr.Number, pr.HeadSHA)
 	if !waiting && full != pr.Repo {

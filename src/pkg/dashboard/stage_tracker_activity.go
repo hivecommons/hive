@@ -1179,7 +1179,12 @@ func trackerAssignedCodeWorker(status *StatusPayload, repo string, number int, h
 	return nil
 }
 
-func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatch review.DispatchState, status *StatusPayload, now time.Time) *StageTrackerActivity {
+func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatch review.DispatchState, status *StatusPayload, now time.Time, pendingTTL ...time.Duration) *StageTrackerActivity {
+	configuredTTL := time.Duration(0)
+	if len(pendingTTL) > 0 {
+		configuredTTL = pendingTTL[0]
+	}
+	ttl := review.EffectivePendingReviewTTL(configuredTTL)
 	out := trackerUnknownActivity(pr.HeadSHA, stageTrackerReviewNoDataCaption(pr.HeadSHA))
 	unverifiedApproval := false
 	defer func() {
@@ -1284,7 +1289,9 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	approvalAt := out.Since
 	for _, pending := range dispatch.Pending {
 		if !trackerHeadMatches(pr.Repo, pr.Number, pr.HeadSHA, qualify(pending.Repo), pending.Number, pending.HeadSHA) ||
-			pending.Dispatched.IsZero() || pending.Dispatched.After(now) || now.Sub(pending.Dispatched) > review.DefaultPendingReviewTTL {
+			pending.Dispatched.IsZero() || pending.Dispatched.After(now) ||
+			(ttl > 0 && now.Sub(pending.Dispatched) >= ttl) ||
+			!dispatch.PendingLiveFor(qualify(pending.Repo), pending.Number, pending.HeadSHA, configuredTTL, now) {
 			continue
 		}
 		if out.State == "human_decision" {
@@ -1345,6 +1352,60 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	// (stage_tracker_review_presence.go).
 	stageTrackerReviewQueueAge(out, now)
 	return out
+}
+
+// stageTrackerApplyReviewerLaneWithhold joins the review queue's farm-facing
+// admission result onto the Review track. The native dispatch wait is useful
+// worker evidence, but it is not the operator's blocker when the external
+// verdict grant cannot admit any reviewer for this repository.
+func stageTrackerApplyReviewerLaneWithhold(out *StageTrackerActivity, cfg *config.Config, stage int, entry github.ReviewQueueEntry, found bool) {
+	if out == nil || !found || stage != trackerNumberReviewPending ||
+		strings.Contains(out.Source, "current-worker") {
+		return
+	}
+	switch out.State {
+	case "approved", "changes_requested", "human_decision", "adjudicating", reviewStateUnverified:
+		return
+	}
+	reason := ""
+	detail := ""
+	switch {
+	case !reviewerGrantsCoverRepo(cfg, entry.Repo):
+		reason = withheldReasonReviewNotGranted
+		detail = withheldReasonLabel(reason)
+	case reviewerLaneDispatchPending(entry):
+		reason = withheldReasonInFlight
+		detail = reviewerLaneDispatchPendingDetail
+	default:
+		return
+	}
+	out.Blocker = detail
+	out.Detail = detail
+	out.Active = false
+	if out.Source != "" {
+		out.Source += "+"
+	}
+	out.Source += "reviewer-lane-" + reason
+	switch reason {
+	case withheldReasonReviewNotGranted:
+		out.State = "unassigned"
+		out.Caption = "Review queued · reviewer-farm grant does not cover this repository"
+	case withheldReasonInFlight:
+		out.Caption = "Review queued · native review dispatch is still in flight"
+	}
+}
+
+func reviewerGrantsCoverRepo(cfg *config.Config, repo string) bool {
+	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
+		return false
+	}
+	managed := cfg.ManagedRepos()
+	for _, grant := range cfg.Review.ExternalVerdicts.Grants {
+		if _, ok := config.ExternalVerdictRepoScope(grant.EffectiveRepos(), repo, managed); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, now time.Time) {

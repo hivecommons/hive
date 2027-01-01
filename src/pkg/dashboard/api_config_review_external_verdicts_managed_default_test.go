@@ -173,6 +173,44 @@ func TestReviewExternalVerdictsGetRendersEmptyGrantCoverage(t *testing.T) {
 	}
 }
 
+func TestReviewExternalVerdictsGrantDriftAppearsInDeepHealth(t *testing.T) {
+	s := covApiServer(t)
+	cfg := s.deps.Config
+	cfg.Project.Org = "acme"
+	cfg.Project.Repos = []string{"widgets", "gadgets"}
+	cfg.Review.ExternalVerdicts = config.ExternalVerdictsConfig{
+		Enabled: true,
+		Grants: []config.ExternalVerdictGrant{{
+			Login: "runner", Role: config.ExternalVerdictRoleReviewer, Repos: []string{"acme/widgets"},
+		}},
+	}
+
+	raw, err := json.Marshal(s.HealthSummary())
+	if err != nil {
+		t.Fatalf("marshal HealthSummary: %v", err)
+	}
+	var summary struct {
+		Checks []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Detail string `json:"detail"`
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(raw, &summary); err != nil {
+		t.Fatalf("decode HealthSummary: %v", err)
+	}
+	for _, check := range summary.Checks {
+		if check.Name != "review_verdict_grants" {
+			continue
+		}
+		if check.Status != "warn" || !strings.Contains(check.Detail, "acme/gadgets") || !strings.Contains(check.Detail, "@managed") {
+			t.Fatalf("grant drift health check = %+v", check)
+		}
+		return
+	}
+	t.Fatal("HealthSummary did not carry review_verdict_grants")
+}
+
 // A GET body sent straight back as a PUT must not be refused for carrying
 // the read-only coverage report.
 func TestReviewExternalVerdictsPutIgnoresGrantCoverage(t *testing.T) {

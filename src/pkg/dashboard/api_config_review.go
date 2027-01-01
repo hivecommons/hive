@@ -126,6 +126,28 @@ func externalVerdictGrantCoverageFor(grants []config.ExternalVerdictGrant, manag
 	return out
 }
 
+func externalVerdictGrantCoverageHealth(cfg *config.Config) (string, bool) {
+	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
+		return "", false
+	}
+	grants := cfg.Review.ExternalVerdicts.Grants
+	if len(grants) == 0 {
+		return "review.external_verdicts is enabled but grants no reviewer; reviewer-farm workers cannot submit verdicts", true
+	}
+	var drift []string
+	for _, coverage := range externalVerdictGrantCoverageFor(grants, cfg.ManagedRepos()) {
+		if len(coverage.UncoveredManagedRepos) == 0 {
+			continue
+		}
+		drift = append(drift, fmt.Sprintf("%s misses %s", coverage.Login, strings.Join(coverage.UncoveredManagedRepos, ", ")))
+	}
+	if len(drift) == 0 {
+		return "", false
+	}
+	return "review.external_verdicts grant drift: " + strings.Join(drift, "; ") +
+		"; add each repository to the grant or use @managed", true
+}
+
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
 const perspectivesSourceStatusUnresolved = "unresolved"
 
