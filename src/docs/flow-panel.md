@@ -268,6 +268,7 @@ governor:
       cadence_min_s: 1800
       cadence_max_s: 28800
       wait_after_change_s: 3600
+      reviewers: false            # may Auto move reviewer capacity (off)
 ```
 
 Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
@@ -280,8 +281,17 @@ Once you set a target, [the auto-balancer](agent-configuration.md#the-determinis
 - **What Auto changes is bounded** (see the keys above): which producers it may move (empty is every one the advice names), the least and most time between turns it leaves in place (the ladder's own 30 minutes to 8 hours), and how long it waits after a change (the advice's own hour). A step that would leave the bounds is not taken; a plan the bounds clip to nothing changes nothing, and is tried again once you widen them. One step at a time is fixed, not a setting.
 - **Every change Auto makes is recorded** in the change log as the *flow controller*, with what, from, to and why, and can be undone there like any other. It is audited (`flow_auto_apply`) and starts the cool-down, so Auto moves one step and then waits.
 - A value you change by hand always wins: Auto never writes over it, and your change starts the cool-down for Auto as it does for the advice.
-- Auto moves cadences only. It never approves, merges, labels, pauses the hub or changes autonomy, and it does not decide how many workers run or move the per-turn issue limit.
-- Reviewer capacity is the one bound the issue names for later, and no setting for it is offered while nothing moves it. The per-turn issue limit is not a bound waiting for a mover: the worker autoscaler already sets it ([#28779](https://github.com/hivecommons/hive/pull/28779)), and Auto does not.
+- Auto moves cadences, and reviewer capacity when you let it (below). It never approves, merges, labels, pauses the hub or changes autonomy, and it does not decide how many workers run or move the per-turn issue limit. The per-turn issue limit is not a bound waiting for a mover: the worker autoscaler already sets it ([#28779](https://github.com/hivecommons/hive/pull/28779)), and Auto does not.
+
+### Reviewer capacity
+
+With `governor.flow_balance.bounds.reviewers: true` (the *Reviewers may change too* box in the bounds; off by default) and the [reviewer autoscaler](review-swarm.md#reviewer-autoscale-reviewreviewersautoscale) on, Auto also moves the most reviewers the lane may run, one reviewer at a time:
+
+- **One more** while review is the limit, changes wait for a reviewer (the autoscaler's backlog: every eligible reviewer busy, or no review slot free) and the lane already runs every reviewer its maximum allows, up to the replica cap of 5.
+- **One fewer** when no change waits, and only one Auto added: it never goes below the maximum you set.
+- It writes `review.reviewers.autoscale.flow_added`, the reviewers Auto added above your `max`, never `max` itself. Setting `max` by hand clears what Auto added, so your value wins.
+- The holds that stop the advice stop it too, but its wait is its own: after a move of reviewer capacity (or an undo of one) it waits the same time as after a change of how often a producer runs, while a producer's change does not hold it, nor it a producer's.
+- Each move is recorded in the change log as the *flow controller* ("the most reviewers from 4 to 5"), audited as `flow_auto_reviewers` and undone there like any other; the undo is refused when the most reviewers changed since.
 
 ## The change log
 

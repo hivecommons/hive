@@ -80,6 +80,13 @@ type ReviewerAutoscaleConfig struct {
 	// the cgroup guard reserves before adding one.
 	CPUPerReviewer   float64 `yaml:"cpu_per_reviewer,omitempty" json:"cpu_per_reviewer,omitempty"`
 	MemPerReviewerMB int     `yaml:"mem_per_reviewer_mb,omitempty" json:"mem_per_reviewer_mb,omitempty"`
+	// FlowAdded is how many reviewers the Flow panel's Auto added above Max
+	// (hivecommons/hive#28692, plan step 3, with
+	// governor.flow_balance.bounds.reviewers on). The hive writes it, one at
+	// a time, and takes them back one at a time when no change waits for a
+	// review; the owner's own Max stays as set, and changing Max by hand
+	// clears it. EffectiveMax counts it, still never above MaxAgentReplicas.
+	FlowAdded int `yaml:"flow_added,omitempty" json:"flow_added,omitempty"`
 }
 
 // EffectiveMin returns Min or its default, never above MaxAgentReplicas:
@@ -96,11 +103,15 @@ func (a ReviewerAutoscaleConfig) EffectiveMin() int {
 	return min
 }
 
-// EffectiveMax returns Max or its default, never above MaxAgentReplicas.
+// EffectiveMax returns Max or its default, with the reviewers the Flow
+// panel's Auto added (FlowAdded), never above MaxAgentReplicas.
 func (a ReviewerAutoscaleConfig) EffectiveMax() int {
 	max := a.Max
 	if max <= 0 {
 		max = DefaultReviewerAutoscaleMax
+	}
+	if a.FlowAdded > 0 {
+		max += a.FlowAdded
 	}
 	if max > MaxAgentReplicas {
 		max = MaxAgentReplicas
@@ -207,6 +218,9 @@ func (a ReviewerAutoscaleConfig) Validate() error {
 	}
 	if a.Min > 0 && a.Max > 0 && a.Min > a.Max {
 		return fmt.Errorf("review.reviewers.autoscale: min %d is greater than max %d", a.Min, a.Max)
+	}
+	if a.FlowAdded < 0 {
+		return fmt.Errorf("review.reviewers.autoscale: flow_added must not be negative")
 	}
 	if a.TargetBacklogPerReviewer < 0 || a.ScaleUpCycles < 0 || a.ScaleDownCycles < 0 || a.MemPerReviewerMB < 0 || a.CPUPerReviewer < 0 {
 		return fmt.Errorf("review.reviewers.autoscale: thresholds must not be negative")

@@ -221,7 +221,7 @@ function fakeCard() {
   for (const n of ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max']) form.elements[n] = mk();
   const autoForm = card.querySelector('form.flow-auto-form');
   autoForm.elements = {};
-  for (const n of ['producers', 'cadence_min_s', 'cadence_max_s', 'wait_after_change_s']) autoForm.elements[n] = mk();
+  for (const n of ['producers', 'cadence_min_s', 'cadence_max_s', 'wait_after_change_s', 'reviewers']) autoForm.elements[n] = mk();
   return card;
 }
 
@@ -995,7 +995,7 @@ test('the switch is off, advise and auto, and Auto holds no button of its own', 
   const auto = panel.view(answer({ mode: 'auto', auto_bounds: { producers: ['quality'], cadence_min_s: 3600, cadence_max_s: 28800, wait_after_change_s: 3600 } }));
   assert.equal(auto.mode, 'auto');
   assert.equal(auto.autoHeld, '');
-  assert.deepEqual(auto.bounds, { producers: 'quality', words: 'Auto may move quality.', cadence_min_s: 60, cadence_max_s: 480, wait_after_change_s: 60 });
+  assert.deepEqual(auto.bounds, { producers: 'quality', words: 'Auto may move quality.', cadence_min_s: 60, cadence_max_s: 480, wait_after_change_s: 60, reviewers: false });
   assert.ok(auto.details.some(l => l === 'Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.'), 'Details says Auto is on');
   assert.ok(auto.details.some(l => l === 'Auto may move quality.'), 'Details names the producers');
 
@@ -1020,9 +1020,9 @@ test('the switch is off, advise and auto, and Auto holds no button of its own', 
 
 test('the bounds the form sends: minutes in, seconds out, and a refusal in words', () => {
   const got = panel.boundsOf({ producers: ' quality, scanner ', cadence_min_s: '30', cadence_max_s: '480', wait_after_change_s: '60' });
-  assert.deepEqual(got, { bounds: { producers: ['quality', 'scanner'], cadence_min_s: 1800, cadence_max_s: 28800, wait_after_change_s: 3600 } });
+  assert.deepEqual(got, { bounds: { producers: ['quality', 'scanner'], cadence_min_s: 1800, cadence_max_s: 28800, wait_after_change_s: 3600, reviewers: false } });
   // Empty boxes are the defaults' business: 0 means not set.
-  assert.deepEqual(panel.boundsOf({}), { bounds: { producers: [], cadence_min_s: 0, cadence_max_s: 0, wait_after_change_s: 0 } });
+  assert.deepEqual(panel.boundsOf({}), { bounds: { producers: [], cadence_min_s: 0, cadence_max_s: 0, wait_after_change_s: 0, reviewers: false } });
   assert.equal(panel.boundsOf({ cadence_min_s: 'x' }).error, 'At least every must be a number of minutes from 1 to 1440.');
   assert.equal(panel.boundsOf({ wait_after_change_s: '0' }).error, 'Wait after a change must be a number of minutes from 1 to 1440.');
 });
@@ -1050,4 +1050,27 @@ test('the switch sends its position, and Auto hides the apply button and shows t
   assert.equal(card.querySelector('form.flow-auto-form').hidden, true, 'the bounds hide in Advise');
   assert.equal(card.querySelector('[data-flow-apply]').hidden, false, 'the owner applies in Advise');
   assert.equal(card.querySelector('[data-flow-fix]').textContent, '', 'no note in Advise');
+});
+
+// Reviewer capacity under Auto (hivecommons/hive#28692, plan step 3): its own
+// box in the bounds, off by default, its words in Details, and a move of it
+// in the change log and the note.
+test('reviewer capacity: the bound is its own box, and a move of it reads as the most reviewers', () => {
+  assert.equal(panel.boundsOf({ reviewers: true }).bounds.reviewers, true, 'the box sends the bound');
+  const on = panel.boundsView({ reviewers: true });
+  assert.equal(on.reviewers, true);
+  assert.equal(on.words, 'Auto may move every producer the advice names. It may also add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits.');
+  assert.equal(panel.boundsView({}).reviewers, false, 'off by default');
+  assert.equal(panel.boundsView({}).words, 'Auto may move every producer the advice names.');
+
+  const entry = { id: 'reviewers.1', at: '2026-12-31T10:00:00Z', who: 'flow controller', changes: [{ agent: 'reviewer', mode: 'reviewers', from: '4', to: '5' }] };
+  assert.match(panel.changeView(entry).words, /^flow controller changed the most reviewers from 4 to 5, /);
+  assert.match(panel.view(answer({ mode: 'auto', changes: [entry] })).autoNote, /^flow controller changed the most reviewers from 4 to 5, [^.]+\. Undo it in Details\.$/);
+
+  // The box follows the hive in Auto.
+  const { panel: p, window } = loadPanel(() => okJson({ ok: true }));
+  const card = fakeCard();
+  window._hiveRole = 'owner';
+  p.update(card, answer({ mode: 'auto', auto_bounds: { reviewers: true } }));
+  assert.equal(card.querySelector('form.flow-auto-form').elements.reviewers.checked, true, 'the box shows the bound in force');
 });

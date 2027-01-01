@@ -484,6 +484,12 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		// again, and the cool-down its change starts holds the advice.
 		if autoOn {
 			s.flowAutoConsider(out.Advice, now)
+			// Reviewer capacity, with its own bound on
+			// (governor.flow_balance.bounds.reviewers): one reviewer at a
+			// time, on its own cool-down (flow_auto_reviewers.go).
+			if gov.FlowAutoBounds().Reviewers {
+				s.flowAutoReviewers(r, want, now)
+			}
 		}
 	}
 	// The change log rides the same answer: the panel's Details shows it, and
@@ -650,7 +656,9 @@ func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance
 // governor.flow_balance.bounds.producers[],
 // governor.flow_balance.bounds.cadence_min_s,
 // governor.flow_balance.bounds.cadence_max_s and
-// governor.flow_balance.bounds.wait_after_change_s (what Auto may change),
+// governor.flow_balance.bounds.wait_after_change_s and
+// governor.flow_balance.bounds.reviewers (what Auto may change; the last
+// lets it move review.reviewers.autoscale.flow_added, flow_auto_reviewers.go),
 // governor.flow_balance.average_since and
 // governor.flow_balance.targets.merges_per_hour_min,
 // governor.flow_balance.targets.merges_per_hour_max,

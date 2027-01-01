@@ -522,6 +522,11 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 			autoscaleCfg.Min = *a.Min
 		}
 		if a.Max != nil {
+			// A maximum set by hand wins over the reviewers the Flow panel's
+			// Auto added above the old one (flow_added, hivecommons/hive#28692).
+			if *a.Max != autoscaleCfg.Max {
+				autoscaleCfg.FlowAdded = 0
+			}
 			autoscaleCfg.Max = *a.Max
 		}
 		if a.TargetBacklogPerReviewer != nil {
