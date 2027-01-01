@@ -241,3 +241,31 @@ func TestBoardVerdictModeIsTheSetting(t *testing.T) {
 		}
 	}
 }
+
+// TestApproveRefusalAbstainingVerdictFallsBack: a verdict in which the
+// evaluator answered nothing is no answer — the approval is judged by the
+// legacy row exactly as if the row carried no verdict, the way
+// delegatedDecideRefusal already falls through.
+func TestApproveRefusalAbstainingVerdictFallsBack(t *testing.T) {
+	if !(&StageTrackerVerdict{AbstainReason: "no lane observed the PR"}).abstained() || (&StageTrackerVerdict{Stage: "090-ready"}).abstained() {
+		t.Fatalf("abstained() does not read the blanked stage")
+	}
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	items := []StageTrackerItem{readyPRRow(nil)}
+	stageTrackerVerdictPass(s, &StageTrackerResponse{Items: items})
+	answer := func(v *StageTrackerVerdict) (string, bool) {
+		row := items[0]
+		simple := *row.Simple
+		simple.Verdict = v
+		row.Simple = &simple
+		s.stageTrackerCacheMu.Lock()
+		s.stageTrackerCache.items = []StageTrackerItem{row}
+		s.stageTrackerCacheMu.Unlock()
+		return s.approveRefusal("acme/repo", row.Number, "pr")
+	}
+	wantWhy, wantRefused := answer(nil)
+	if why, refused := answer(&StageTrackerVerdict{AbstainReason: "no lane observed the PR"}); why != wantWhy || refused != wantRefused {
+		t.Fatalf("abstaining verdict = (%q, %v), want the legacy answer (%q, %v)", why, refused, wantWhy, wantRefused)
+	}
+}

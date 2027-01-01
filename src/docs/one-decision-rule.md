@@ -565,7 +565,7 @@ answer the activity monitor's board and the decision endpoint show
 
 | setting | default | meaning |
 |---|---|---|
-| `decisions.board_verdict` | `legacy` | `legacy`: the answers the row pipeline works out today. `evaluate`: the ask, the buttons, the hold, readiness and the row's words come from the one forge-neutral verdict (`stageengine.Evaluate`, [#28656](https://github.com/hivecommons/hive/issues/28656)); the row carries it (`simple.verdict`), the "Let hive decide" dialog and the approval gates read the same answer, and the page renders it and works nothing out. The setting is the roll back: set it to `legacy` and the board is the old answer again. |
+| `decisions.board_verdict` | `legacy` | `legacy`: the answers the row pipeline works out today. `evaluate`: the ask, the buttons, the hold, readiness and the row's words come from the one forge-neutral verdict (`stageengine.Evaluate`, [#28656](https://github.com/hivecommons/hive/issues/28656)); the row carries it (`simple.verdict`), the "Let hive decide" dialog and the approval gates read the same answer, and the page renders it and works nothing out: each of the verdict's buttons runs the action the row menu already runs for its verb (Merge the merge, Request changes the direction, Close the close, Hold the hold or its release). A verdict in which the evaluator abstains is no answer: the row, its pill and the approval gate keep the legacy answer. The setting is the roll back: set it to `legacy` and the board is the old answer again. |
 
 With `evaluate` on, a row whose verdict the ACMM cap changed names the level
 in force for the repository ("a person merges it because this repository is

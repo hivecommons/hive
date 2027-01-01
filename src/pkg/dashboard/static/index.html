@@ -44793,8 +44793,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // nothing out: the ask is the verdict's ask, the hold its hold, and a
       // row it does not ask about draws no gate at all. Without a verdict
       // the row's own fields are read as before.
+      // An abstaining verdict (no stage) answered nothing: the server left
+      // the row as the legacy answer built it, and so does the pill.
       const verdict = item.simple && item.simple.verdict;
-      if (verdict) return stageTrackerVerdictGateReasons(verdict);
+      if (verdict && verdict.stage) return stageTrackerVerdictGateReasons(verdict);
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       if (mods.indexOf('merged') >= 0 || mods.indexOf('draft') >= 0) return [];
       const out = [];
@@ -44907,16 +44909,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         default: return [{ key: 'decision', tip: tip }];
       }
     }
+    // Pure: the row action id a verdict button runs (hivecommons/hive#28657).
+    // The server states each button as an askpolicy verb (approve, delegate,
+    // send-back, close, hold) with the verdict's own word as its label; every
+    // click path (runRowAction → stageTrackerActionRequest) resolves action
+    // ids only, so the verb and word pick the id the row menu already runs.
+    // '' for a verb the page has no action for (the button is not drawn).
+    function stageTrackerVerdictButtonAction(button, item) {
+      const verb = String((button && button.verb) || '');
+      const word = String((button && button.label) || '').trim().toLowerCase();
+      const pr = item == null || stageTrackerGateIsPR(item);
+      switch (verb) {
+        case 'approve':
+          if (word === 'merge') return pr ? stageTrackerGateMergeVerb(item).id : '';
+          if (word === 'allow ci') return pr ? 'decide:allow-ci' : '';
+          if (word === 'accept triage') return item && item.kind === 'pr' ? '' : 'accept-triage';
+          return 'decide:approve';
+        case 'delegate': return 'decide:delegate';
+        case 'send-back': return pr ? 'gate:request-changes' : 'decide:direction';
+        case 'close': return item && item.kind === 'issue' ? 'decide:close-issue' : 'decide:close-wontfix';
+        case 'hold': {
+          const mods = item && Array.isArray(item.modifiers) ? item.modifiers : [];
+          return item && (item.hold || mods.indexOf('hold') >= 0) ? 'release' : 'hold';
+        }
+      }
+      return '';
+    }
     function stageTrackerHumanGateVerbs(reasons, item, modelVerbs) {
       // While the row carries the one verdict, its buttons are the pill's
       // verbs (hivecommons/hive#28657): the server mapped the verdict's word
       // buttons onto the same action ids the row menu runs, so the page
       // renders them and works nothing out.
       const vd = item && item.simple && item.simple.verdict;
-      if (vd && vd.ask && item.simple.surface && Array.isArray(item.simple.surface.buttons) && item.simple.surface.buttons.length) {
+      if (vd && vd.stage && vd.ask && item.simple.surface && Array.isArray(item.simple.surface.buttons) && item.simple.surface.buttons.length) {
+        const seen = [];
         return item.simple.surface.buttons.map(function (b) {
-          return { id: String(b && b.verb), label: String((b && b.label) || (b && b.verb) || ''), posts: '' };
-        });
+          const id = stageTrackerVerdictButtonAction(b, item);
+          if (!id || seen.indexOf(id) >= 0) return null;
+          seen.push(id);
+          return { id, label: String((b && b.label) || STAGE_TRACKER_GATE_LABELS[id] || id), posts: STAGE_TRACKER_GATE_POSTS[id] || '' };
+        }).filter(Boolean);
       }
       const ids = [];
       // A row with no PR has no head to approve or send back; those verbs

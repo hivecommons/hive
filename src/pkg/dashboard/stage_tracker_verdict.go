@@ -45,6 +45,11 @@ type StageTrackerVerdict struct {
 	Row           StageTrackerVerdictRow   `json:"row"`
 }
 
+// abstained reports a verdict in which the evaluator answered nothing for the
+// item (stageTrackerVerdictWire blanks its stage): the row keeps the legacy
+// answer, and so do the page and the decision endpoint.
+func (v *StageTrackerVerdict) abstained() bool { return v == nil || v.Stage == "" }
+
 // StageTrackerVerdictAsk is the person the verdict asks, and its buttons.
 type StageTrackerVerdictAsk struct {
 	Kind        string   `json:"kind"`

@@ -70,7 +70,7 @@ func trackerRowVerdict(s *Server, repoFull string, number int, kind string) *Sta
 // row carries none.
 func delegatedPlanFromVerdict(s *Server, repoFull string, number int, itemType string) *delegatedDecisionPlan {
 	v := trackerRowVerdict(s, repoFull, number, itemType)
-	if v == nil || v.Ask != nil || v.Stage == "" && v.AbstainReason != "" {
+	if v == nil || v.Ask != nil || v.abstained() {
 		return nil
 	}
 	switch stageengine.ActionKind(v.Next.Kind) {
@@ -159,11 +159,12 @@ func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType st
 // step the hive is on. A blocked, stuck or waiting item is not refused: there a
 // person's approval is how it moves again.
 func (s *Server) approveRefusal(repoFull string, number int, itemType string) (string, bool) {
-	if v := trackerRowVerdict(s, repoFull, number, itemType); v != nil {
+	if v := trackerRowVerdict(s, repoFull, number, itemType); v != nil && !v.abstained() {
 		// The one verdict has the answer: an item it does not ask about is
 		// not approved while the hive moves it by itself. A blocked, stuck
 		// or waiting item is not refused: there a person's approval is how
-		// it moves again.
+		// it moves again. An abstaining verdict answered nothing, so the
+		// legacy row decides below, as delegatedDecideRefusal falls through.
 		if v.Ask != nil || v.Next.Kind == string(stageengine.ActionStuck) || v.Next.Kind == string(stageengine.ActionWait) {
 			return "", false
 		}
