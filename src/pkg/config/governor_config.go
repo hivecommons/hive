@@ -776,7 +776,7 @@ type StageAdoptionConfig struct {
 	// before the hive adopts, counted from when it was asked
 	// (hivecommons/hive#27407). Unset or invalid reads as the wait the author
 	// got (after_offline, after_unregistered or contributor_grace_*); "0" sets
-	// no deadline, so the hive waits for an answer.
+	// no deadline while the author's relay is connected (offline: after_offline, #29304).
 	AskWait string `yaml:"ask_wait,omitempty"`
 	// CloseSuperseded says when a supersede adoption closes a clanker- or
 	// hive-authored original once the hive's copy carries its commits
@@ -898,7 +898,7 @@ func (c StageAdoptionConfig) EffectiveAfterUnregistered() time.Duration {
 const AdoptionAskWaitForever time.Duration = -1
 
 // EffectiveAskWait parses AskWait: 0 means the author's own waits,
-// AdoptionAskWaitForever means the question has no deadline.
+// AdoptionAskWaitForever means no deadline while the relay is connected.
 func (c StageAdoptionConfig) EffectiveAskWait() time.Duration {
 	d, err := time.ParseDuration(strings.TrimSpace(c.AskWait))
 	switch {
