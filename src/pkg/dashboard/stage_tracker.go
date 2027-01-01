@@ -918,11 +918,6 @@ type StageTrackerItem struct {
 	// each other (stage_tracker_quiet_wait.go).
 	blockedOpenRefs int
 	blockedCycle    bool
-	// blockedReasonUnread: the row wears `blocked`, nothing at hand says what
-	// it waits for, and the blocked sweep has not read its comments since the
-	// hive started. It waits for that read instead of asking
-	// (stage_tracker_blocked_reason.go).
-	blockedReasonUnread bool
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;

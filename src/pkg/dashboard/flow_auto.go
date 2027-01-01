@@ -88,7 +88,7 @@ func (st *flowBalanceState) autoEnd(key string) {
 
 // flowAutoBoundsText is Auto's bounds in one audit value.
 func flowAutoBoundsText(b config.FlowAutoBoundsConfig) string {
-	return fmt.Sprintf("producers %s; cadence %d to %d seconds; wait %d seconds", strings.Join(b.Producers, ","), b.CadenceMinS, b.CadenceMaxS, b.WaitAfterChangeS)
+	return fmt.Sprintf("producers %s; cadence %d to %d seconds; wait %d seconds; reviewers %t", strings.Join(b.Producers, ","), b.CadenceMinS, b.CadenceMaxS, b.WaitAfterChangeS, b.Reviewers)
 }
 
 // flowAutoConsider applies the advice when Auto is on. It runs on every

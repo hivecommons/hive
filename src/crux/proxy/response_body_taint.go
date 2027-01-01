@@ -22,8 +22,13 @@ import (
 // The class is the GET routes whose JSON body carries third-party authored
 // text: issue, pull and comment reads (#24004), plus pull-request file (patch
 // text), pull-request commit, commit list and single-commit, and check-run and
-// check-run annotation reads (#28973). Sub-routes that carry no body text (for
-// example labels or reactions) stay out of the class.
+// check-run annotation reads (#28973), and the single-review read (#29307).
+// Sub-routes that carry no body text (for example labels or reactions) stay
+// out of the class.
+//
+// The same text also reaches agents over GraphQL: gh reads `issue view` and
+// `pr view` through POST /graphql. A successful GraphQL query (not a mutation)
+// is therefore in the class too (#29307); see isUntrustedBodyGraphQLRead.
 
 // responseBodyTaintLimit bounds how much of a read body the observer is handed.
 // It comfortably exceeds GitHub's 65536-character issue/comment maximum plus
@@ -56,6 +61,7 @@ var (
 	pullReadRESTPathRE        = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+$`)
 	pullCommentsReadRESTPath  = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/comments$`)
 	pullReviewsReadRESTPath   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews$`)
+	pullReviewReadRESTPath    = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+$`)
 	pullReviewCommentPathRE   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+/comments$`)
 	// Pull-request patch text, commit messages and check-run output: authored
 	// by an outside contributor or a CI job they control (#28973).
@@ -86,6 +92,7 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 		pullReadRESTPathRE.MatchString(path) ||
 		pullCommentsReadRESTPath.MatchString(path) ||
 		pullReviewsReadRESTPath.MatchString(path) ||
+		pullReviewReadRESTPath.MatchString(path) ||
 		pullReviewCommentPathRE.MatchString(path) ||
 		pullFilesReadRESTPath.MatchString(path) ||
 		pullCommitsReadRESTPath.MatchString(path) ||
@@ -94,6 +101,19 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 		commitCheckRunsReadRESTPath.MatchString(path) ||
 		checkRunReadRESTPath.MatchString(path) ||
 		checkRunAnnotationsReadRESTPath.MatchString(path)
+}
+
+// isUntrustedBodyGraphQLRead reports whether a (method, path) is a GraphQL
+// read whose response may carry third-party authored text: a POST to /graphql
+// whose parsed document is not a mutation (#29307). The class is the transport,
+// not a list of queries: any issue, pull, comment, review or commit text an
+// agent reads over GraphQL arrives through this route. Mutation responses stay
+// out of the class, as REST writes do; the write side is gated separately.
+func isUntrustedBodyGraphQLRead(method, path string, mutation bool) bool {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	return method == "POST" && IsGraphQLPath(path) && !mutation
 }
 
 // responseBodyTaintRead wraps rc so the first responseBodyTaintLimit bytes the

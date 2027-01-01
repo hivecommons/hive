@@ -6,6 +6,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
 
 // TriState represents a boolean fact that a forge may not report.
@@ -136,6 +137,12 @@ type EvalFacts struct {
 	// Additional observations use the workflow vocabulary. An absent key
 	// is unknown, including for a negative predicate.
 	RuleFacts map[string]string
+
+	// Clock is what the bundle's time conditions and freeze windows read:
+	// when the facts were observed, and from the hive's own stage record
+	// when the item entered its state and its head last changed. A zero
+	// time is unknown, and unknown is "not yet".
+	Clock workflowmodel.Clock
 
 	HeldByPerson     bool
 	HoldReason       string

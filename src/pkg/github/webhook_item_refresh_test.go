@@ -219,7 +219,18 @@ func TestFetchWebhookItemSnapshotBlockedRowFacts(t *testing.T) {
 	clock := &webhookTestClock{now: time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)}
 	resetRESTAccountingForTest(t, clock.now)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/org/repo/issues/5" {
+		switch r.URL.Path {
+		case "/repos/org/repo/issues/5":
+		case "/repos/org/repo/issues/5/comments":
+			_, _ = w.Write([]byte(`[]`))
+			return
+		case "/repos/org/repo/issues/5/dependencies/blocked_by":
+			_, _ = w.Write([]byte(`[{"number":6,"state":"open","repository_url":"https://api.github.com/repos/org/repo"}]`))
+			return
+		case "/repos/org/repo/issues/6":
+			_, _ = w.Write([]byte(`{"number":6,"state":"open"}`))
+			return
+		default:
 			t.Errorf("unexpected GitHub call %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -239,7 +250,7 @@ func TestFetchWebhookItemSnapshotBlockedRowFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := snap.Patch.WorkIssue
-	if row == nil || !row.ReviewBacklog || row.OpenBlockedBy != 1 {
-		t.Fatalf("blocked row = %+v, want ReviewBacklog and OpenBlockedBy=1", row)
+	if row == nil || !row.ReviewBacklog || row.OpenBlockedBy != 1 || row.Reason != "blocked on issue org/repo#6" {
+		t.Fatalf("blocked row = %+v, want ReviewBacklog, OpenBlockedBy=1 and the open blocker named", row)
 	}
 }

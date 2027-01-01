@@ -172,7 +172,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	// issue payload lacks the PR fields, and the PR-side delivery for it
 	// carries its own re-read.
 	if snap.Open() && !snap.IsPR && !c.RepoIsPaused(repo) {
-		snap.Patch = c.classifyWebhookIssue(repo, issue, blockedBy, labels, now).withIssueChildren(children, nil)
+		snap.Patch = c.classifyWebhookIssue(ctx, repo, issue, blockedBy, labels, now).withIssueChildren(children, nil)
 		// The issue payload only counts open blockers, so an actionable row
 		// reads the list behind the count, as the enumeration does
 		// (hivecommons/hive#24527). Without it the row replacing the

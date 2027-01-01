@@ -49,8 +49,8 @@ hub read that store and nothing else (`stageStoreOrShared`,
 **What is not central — three gaps.**
 
 1. *Two derivation engines.* Issues are staged by `IssueStageFor` /
-   `SyncIssueStageLabels` (`src/pkg/github/issue_stage_labels.go:672`,
-   `src/pkg/github/issue_stage_labels.go:337`) from the enumeration bucket. PRs
+   `SyncIssueStageLabels` (`src/pkg/github/issue_stage_labels.go:599`,
+   `src/pkg/github/issue_stage_labels.go:423`) from the enumeration bucket. PRs
    are staged by the automerge engine: each lane calls `recordStage`
    (`src/pkg/github/automerge/automerge_stage_labels.go:555`), observations are
    sorted by `stageLanePrecedence` (self 3 > trusted 2 > contributor 1,

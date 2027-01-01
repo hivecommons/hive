@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.525.3)
+
+### Changed
+
+- An issue is blocked only while an item it names is open, read from GitHub at every listing and claim instead of remembered, at the blocked sweep's own per-pass comment budget: it can be worked as soon as that item closes, a restart or a transient GitHub failure no longer makes rows say "nobody recorded why" (a pass that cannot read — the comments, a named blocker's state, the native links — keeps the reason the stage record held and does not name a blocker it did not read), the listing reads GitHub's native "blocked by" links live rather than trusting the listing snapshot's count, and an item that does not exist, the issue's own parent or child, or a bare `blocked` label no longer blocks anything ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
+## 2027-01-01 (v6.525.2)
+
+### Security
+
+- The proxy's response-body taint observation now also covers GitHub GraphQL queries and the single pull-request review read, so issue, pull, comment and review text an agent reads through `gh issue view`, `gh pr view` or any other GraphQL query taints the session the same way the REST read of that text does. Mutation responses, internal callers and non-200 responses stay unobserved, and the relay stays byte-identical and observe-only ([#29307](https://github.com/hivecommons/hive/issues/29307)).
+
+## 2027-01-01 (v6.525.1)
+
+### Changed
+
+- Binding a repository to a workflow now turns that workflow on and `workflow.enabled: false` is the hive-wide emergency stop; a hive that already had bindings with the switch unset is pinned to the stop on upgrade, so nothing turns on by itself. Label clean-up now follows the workflow that created each label, and `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal` and `handoff_retry` for one workflow ([#28680](https://github.com/hivecommons/hive/issues/28680)).
+
 ## 2027-01-01 (v6.525.0)
 
 ### Added

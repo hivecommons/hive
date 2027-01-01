@@ -55,3 +55,56 @@ func reviewerAutoscaleAgentError(cfg *config.Config, staged config.ReviewerAutos
 	}
 	return next.ValidateReviewerAutoscaleAgent()
 }
+
+type reviewerAutoscalePutBody struct {
+	Enabled                  *bool    `json:"enabled"`
+	Agent                    *string  `json:"agent"`
+	Min                      *int     `json:"min"`
+	Max                      *int     `json:"max"`
+	TargetBacklogPerReviewer *int     `json:"target_backlog_per_reviewer"`
+	ScaleUpCycles            *int     `json:"scale_up_cycles"`
+	ScaleDownCycles          *int     `json:"scale_down_cycles"`
+	Cooldown                 *string  `json:"cooldown"`
+	CPUPerReviewer           *float64 `json:"cpu_per_reviewer"`
+	MemPerReviewerMB         *int     `json:"mem_per_reviewer_mb"`
+}
+
+func stageReviewerAutoscale(cfg *config.Config, autoscaleCfg *config.ReviewerAutoscaleConfig, a *reviewerAutoscalePutBody, reviewerAgents *[]string) error {
+	if a == nil {
+		return nil
+	}
+	if a.Enabled != nil {
+		autoscaleCfg.Enabled = *a.Enabled
+	}
+	if a.Agent != nil {
+		autoscaleCfg.Agent = sanitizeString(*a.Agent)
+	}
+	if a.Min != nil {
+		autoscaleCfg.Min = *a.Min
+	}
+	if a.Max != nil {
+		autoscaleCfg.SetMaxByHand(*a.Max)
+	}
+	if a.TargetBacklogPerReviewer != nil {
+		autoscaleCfg.TargetBacklogPerReviewer = *a.TargetBacklogPerReviewer
+	}
+	if a.ScaleUpCycles != nil {
+		autoscaleCfg.ScaleUpCycles = *a.ScaleUpCycles
+	}
+	if a.ScaleDownCycles != nil {
+		autoscaleCfg.ScaleDownCycles = *a.ScaleDownCycles
+	}
+	if a.Cooldown != nil {
+		autoscaleCfg.Cooldown = sanitizeString(*a.Cooldown)
+	}
+	if a.CPUPerReviewer != nil {
+		autoscaleCfg.CPUPerReviewer = *a.CPUPerReviewer
+	}
+	if a.MemPerReviewerMB != nil {
+		autoscaleCfg.MemPerReviewerMB = *a.MemPerReviewerMB
+	}
+	if err := autoscaleCfg.Validate(); err != nil {
+		return err
+	}
+	return reviewerAutoscaleAgentError(cfg, *autoscaleCfg, reviewerAgents)
+}

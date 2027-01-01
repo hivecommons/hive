@@ -1483,7 +1483,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `boundsOf`, `boundsView`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`, `applyView`, `applyAdvice`, `changeView`, `drawChanges`, `undoChange`) and `SayFlow`, `AdviseFlow`, `BoundFlowChanges`, `FlowChangeLog` (Go, `pkg/autobalance`) and the apply and undo routes' refusals (`flow_apply.go`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `boundsOf`, `boundsView`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`, `applyView`, `applyAdvice`, `changeView`, `drawChanges`, `undoChange`) and `SayFlow`, `AdviseFlow`, `BoundFlowChanges`, `AdviseFlowReviewers`, `FlowChangeLog` (Go, `pkg/autobalance`) and the apply and undo routes' refusals (`flow_apply.go`, `flow_auto_reviewers.go`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1646,6 +1646,13 @@ Details also has, while the switch is on Auto, the bounds form and Auto's own li
 - *Save Auto’s bounds* (its button)
 - *At least every must be a number of minutes from 1 to 1440.* (a validation message, its label leading it)
 - *flow controller changed quality in busy from 3h to 4h, Dec 31, 10:00. Undo it in Details.* (the note where the advice's button was, from the change log's newest entry by the flow controller)
+- *Reviewers may change too* (the reviewer-capacity box in the bounds, off by default)
+- *Add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits. Off by default* (its hover)
+- *It may also add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits.* (Details, after the producers line, with the box on)
+- *flow controller changed the most reviewers from 4 to 5, Dec 31, 10:00. Undo it in Details.* (the note, and the change log's words, for a move of reviewer capacity)
+- *Review is the limit: 3 changes wait for a reviewer and all 4 reviewers are running.* (the change log's why for one more reviewer, `AdviseFlowReviewers`)
+- *No change waits for a reviewer, so one reviewer the hive added goes back.* (the change log's why for one fewer)
+- *the most reviewers is 3 now, not 4, so somebody changed it since* (an undo refused, framed by the Not undone prefix)
 
 The *Start a fix* button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
 

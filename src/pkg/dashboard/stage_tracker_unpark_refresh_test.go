@@ -46,6 +46,15 @@ func TestRefreshSelfEditedIssueDecisionDropsStalePark(t *testing.T) {
 			}
 
 			ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// What a blocked issue waits for is read with it: #9, open.
+				if preserved == modBlocked && r.URL.Path == "/repos/acme/console/issues/8/comments" {
+					_, _ = w.Write([]byte(`[{"id":1,"body":"<!-- hive:blocked-on issue=acme/console#9 -->"}]`))
+					return
+				}
+				if preserved == modBlocked && r.URL.Path == "/repos/acme/console/issues/9" {
+					_, _ = w.Write([]byte(`{"number":9,"state":"open"}`))
+					return
+				}
 				if r.URL.Path != "/repos/acme/console/issues/8" {
 					t.Errorf("unexpected GitHub read: %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
