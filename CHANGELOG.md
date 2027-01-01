@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.2)
+
+### Changed
+
+- Every package of the Go module with more than 50 root files, or a type with more than 50 methods (pkg/hub's `HubServer`, pkg/config's `Config`, and 22 more), is now pinned by one repo-wide shape admission ratchet: growing a root-file, method or field count fails CI unless the PR adds a reviewed entry under that package's `testdata/shape_admission.d/`, so no package stays an unbounded everything-package until someone files a finding on it ([#29366](https://github.com/hivecommons/hive/issues/29366)).
+
+### Security
+
+- Owners can now stop and resume enrolled external agents on the contributor MCP per agent, per repository, per agent in a repository, or for the whole endpoint (`POST /api/contributors/mcp/kill/{stop,resume}`); stops are audited under the acting owner, saved beside the audit log so a restart keeps them, and a stopped agent can still read and hand its claims back ([#29363](https://github.com/hivecommons/hive/issues/29363)).
+
 ## 2027-01-01 (v6.530.1)
 
 ### Changed
