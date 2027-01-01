@@ -339,6 +339,15 @@ in the package root — so a new GitHub-facing subsystem must land in a
 arrive as a visible entry in review: one file per pull request under
 `pkg/github/testdata/shape_admission.d/`, added to the baselines by the test,
 so two growing pull requests never edit the same lines.
+`internal/testutil/package_shape_ratchet_test.go` generalises those two
+tests to the whole root module, so a package no longer gets a ratchet only
+after a finding: every package with more than 50 non-test root files, or a
+type with more than 50 methods, is gated on its root-file count and on the
+methods and fields of each such type (`pkg/hub`'s `HubServer`, `pkg/config`'s
+`Config`, …). The admitted shape is the sum of the package's own entries under
+`testdata/shape_admission.d/`, starting from the `29366-baseline.txt` each
+gated package received when the ratchet landed; a package that newly crosses
+the floor fails until its shape is admitted by such an entry.
 
 ---
 
