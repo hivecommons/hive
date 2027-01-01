@@ -1,0 +1,55 @@
+workflow bluefin-release@1
+definition 96d4048de598dafaa266305351ba8b8fce8285a98dc726d637abecac13301cbe
+level L6
+# issue
+opened                     010-actionable: actionable | state actionable | labels stage/010-actionable
+waits for triage           015-triage-needed: triage needed: carries needs-triage | state triage-needed | labels needs-triage, stage/015-triage-needed
+accepted                   010-actionable: actionable | state actionable | labels needs-triage, stage/010-actionable, triage/accepted
+claimed                    020-claimed: live issue claim | state claimed | labels needs-triage, stage/020-claimed, triage/accepted
+parked for a person        045-needs-decision: held for a person:  | state needs-decision-issue | labels needs-triage, stage/045-needs-decision, triage/accepted
+answered                   020-claimed: live issue claim | state claimed | labels needs-triage, stage/020-claimed, triage/accepted
+covered by a pull request  040-covered-by-pr: open PR covers it | state covered-by-pr | labels needs-triage, stage/040-covered-by-pr, triage/accepted
+closed                     none: closed | labels needs-triage, triage/accepted
+
+# pull request, author role role/trusted
+draft opened               none: draft | labels Docs analysis, author/human, role/trusted
+verified                   none: draft | labels Docs analysis, author/human, role/trusted, verified
+ready, checks running      050-review-pending: check-pending | state review-pending | labels Docs analysis, author/human, role/trusted, stage/050-review-pending, verified
+checks green, no review    050-review-pending: contributor-lane:no-verdict | state review-pending | labels Docs analysis, author/human, role/trusted, stage/050-review-pending, verified
+changes requested          071-needs-author: changes-requested | state needs-author | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+fixed and approved         none:  | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+a check goes red           071-needs-author: check-failing:ci | state needs-author | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+conflicts with its base    071-needs-author: conflicting | state needs-author | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+conflict solved            none:  | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+parked for a person        085-needs-decision: label:needs-human | state needs-decision-pr | labels Docs analysis, author/human, role/trusted, stage/085-needs-decision, verified
+answered                   none:  | labels Docs analysis, author/human, role/trusted, stage/085-needs-decision, verified
+past every merge gate      100-merge-queue: merge-queue-required | state merge-queue | labels Docs analysis, author/human, role/trusted, stage/100-merge-queue, verified
+merged                     none:  | labels Docs analysis, author/human, role/trusted, verified
+
+# pull request, author role role/newcomer
+draft opened               none: draft | labels Docs analysis, author/human, role/newcomer
+verified                   none: draft | labels Docs analysis, author/human, role/newcomer, verified
+ready, checks running      050-review-pending: check-pending | state review-pending | labels Docs analysis, author/human, role/newcomer, stage/050-review-pending, verified
+checks green, no review    050-review-pending: contributor-lane:no-verdict | state review-pending | labels Docs analysis, author/human, role/newcomer, stage/050-review-pending, verified
+changes requested          071-needs-author: changes-requested | state needs-author | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+fixed and approved         090-ready-for-human-merge: untrusted-author-role | state ready-for-human-merge | labels Docs analysis, author/human, role/newcomer, stage/090-ready-for-human-merge, verified
+a check goes red           071-needs-author: check-failing:ci | state needs-author | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+conflicts with its base    071-needs-author: conflicting | state needs-author | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+conflict solved            090-ready-for-human-merge: untrusted-author-role | state ready-for-human-merge | labels Docs analysis, author/human, role/newcomer, stage/090-ready-for-human-merge, verified
+parked for a person        085-needs-decision: label:needs-human | state needs-decision-pr | labels Docs analysis, author/human, role/newcomer, stage/085-needs-decision, verified
+answered                   090-ready-for-human-merge: untrusted-author-role | state ready-for-human-merge | labels Docs analysis, author/human, role/newcomer, stage/090-ready-for-human-merge, verified
+past every merge gate      100-merge-queue: merge-queue-required | state merge-queue | labels Docs analysis, author/human, role/newcomer, stage/100-merge-queue, verified
+merged                     none:  | labels Docs analysis, author/human, role/newcomer, verified
+
+# release candidate
+digest one built with three pull requests  @sha256:1111 candidate-testing: this digest's tests have not passed yet
+digest one's tests pass                    @sha256:1111 awaiting-promotion: this digest's own tests passed
+a maintainer promotes digest one           @sha256:1111 candidate-promoted: a person moved the stable tag to this digest
+digest two built                           @sha256:2222 candidate-testing: this digest's tests have not passed yet
+digest three replaces digest two while it is still being tested @sha256:2222 candidate-replaced: a newer digest replaced this one | ended
+digest three replaces digest two while it is still being tested @sha256:3333 candidate-testing: this digest's tests have not passed yet
+digest three's tests pass                  @sha256:3333 awaiting-promotion: this digest's own tests passed
+digest four replaces digest three, whose results never count for it @sha256:3333 candidate-replaced: a newer digest replaced this one | ended
+digest four replaces digest three, whose results never count for it @sha256:4444 candidate-testing: this digest's tests have not passed yet
+which candidate holds pull request 2       pull request 2: @sha256:1111 candidate-promoted
+a pull request that is in no candidate     pull request 9: none

@@ -239,18 +239,29 @@ const (
 	IssueItem Item = iota
 	// PRItem: a pull request. Only PR:true stages (050–100) may land on it.
 	PRItem
+	// CandidateItem: a release candidate, one record per image digest or
+	// tag (hivecommons/hive#28730). A candidate is not a forge item — no
+	// stage label can be written to a digest — so no numbered stage ever
+	// lands on it; its state is the workflow model's own. Appended after
+	// the forge kinds for the same persisted-record reason as the appended
+	// stages.
+	CandidateItem
 )
 
-// String is "issue" or "pr".
+// String is "issue", "pr" or "candidate".
 func (k Item) String() string {
-	if k == PRItem {
+	switch k {
+	case PRItem:
 		return "pr"
+	case CandidateItem:
+		return "candidate"
 	}
 	return "issue"
 }
 
 // Applies reports whether the stage may be written to an item of kind k.
-// None applies everywhere (it clears the stage).
+// None applies everywhere (it clears the stage); no numbered stage applies
+// to a candidate, which carries no forge label.
 func (s Stage) Applies(k Item) bool {
 	if s == None {
 		return true
@@ -262,6 +273,9 @@ func (s Stage) Applies(k Item) bool {
 	if k == PRItem {
 		return d.PR
 	}
+	if k == CandidateItem {
+		return false
+	}
 	return d.Issue
 }
 
@@ -271,12 +285,13 @@ func (s Stage) Applies(k Item) bool {
 // issue's own stage); any other PR-only stage asked of an issue clamps to
 // 040-covered-by-pr (the PR exists, that is all the issue says). An
 // issue-only stage asked of a PR has no PR meaning and yields None.
+// A stage asked of a candidate has no label to land on and yields None.
 // Unknown stages yield None.
 func (s Stage) For(k Item) Stage {
 	if s.Applies(k) {
 		return s
 	}
-	if k == PRItem || !s.Known() {
+	if k == PRItem || k == CandidateItem || !s.Known() {
 		return None
 	}
 	if s == NeedsDecision {
