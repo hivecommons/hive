@@ -58,3 +58,20 @@ func (h *ContributeWSHub) markDraftFirstReadyOnCompletion(task *WSTaskAssign, pr
 			"repo", task.Repo, "pr_url", prURL)
 	}
 }
+
+// taskPromptReadyHint is the prompt's instruction on draft versus ready. Off
+// draft-first it is the long-standing "open it ready" rule; on a draft_first
+// repo (hivecommons/hive#22937) the PR opens as a draft and the hub marks it
+// ready when the task completes, so the repository's full PR suite runs once
+// on the finished head.
+func taskPromptReadyHint(draftFirst bool) string {
+	if draftFirst {
+		return "This repository uses draft-first PRs: open the PR as a draft ('gh pr create --draft') " +
+			"and do not mark it ready yourself. Push all of your finished work before you report done; " +
+			"hive marks the PR ready for review when you report the task complete, which starts the " +
+			"repository's full CI once on the finished head. "
+	}
+	return "Open it ready for review, not as a draft (do not pass --draft): a draft " +
+		"is auto-labelled do-not-merge/work-in-progress and cannot merge. If a PR " +
+		"is already open as a draft, mark it ready for review. "
+}
