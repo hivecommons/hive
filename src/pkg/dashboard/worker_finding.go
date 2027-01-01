@@ -236,6 +236,8 @@ func ownerAnswered(asked bool, parkedAt time.Time, labelled bool, now time.Time)
 // same ledger, the same already-done check and the same close. A "nothing left"
 // that reports the worker's own failure is booked as an idle turn instead. nil
 // when the release is not one of the two or the item is no actionable issue.
+// The blocked booking itself is recordLaneIssueBlockedOutcome
+// (worker_finding_blocked_on.go).
 func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	if (outcome != completionVerdictNoWorkNeeded && outcome != completionVerdictBlocked) || s.contributeHub == nil || !s.laneItemIsActionableIssue(repo, req.Number) {
@@ -252,6 +254,9 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		s.laneSnapshots().invalidate()
 		return map[string]any{"outcome": completionVerdictIdle}
 	}
+	if outcome == completionVerdictBlocked {
+		return s.recordLaneIssueBlockedOutcome(repo, req.Number, login, reason)
+	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
 		// reporterProven=true: the release endpoint resolved this login with
@@ -262,11 +267,6 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		// (verifiedCloseReporterTrusted). Off the request: it reads the forge
 		// several times.
 		go s.contributeHub.settleThenCloseVerified(repo, req.Number, reason, "", nil, time.Now(), login, true)
-	}
-	if outcome == completionVerdictBlocked {
-		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {
-			s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
-		}
 	}
 	s.laneSnapshots().invalidate()
 	return map[string]any{"outcome": outcome, "withheld": true}
