@@ -174,28 +174,37 @@ func TestALaneReportWithoutABlockerStillAsksTheOwner(t *testing.T) {
 	}
 }
 
-// A lane blocked report that names nothing the hive can check (including a
-// self-reference, a closed blocker, or a missing blocker) is refused: no
-// no-work verdict is booked and nothing is written, so the item stays
-// workable — but an idle turn is, exactly as the lane books a worker's own
-// failure to finish (#27695), so a worker that keeps the phrasing is not
-// handed the row straight back (hivecommons/hive#2492, #2557).
+// A lane blocked report whose blocker cannot be waited on — a self-reference,
+// a closed, missing or gone blocker, or the issue's own fix pull request — is
+// refused: no no-work verdict is booked and nothing is written, so the item
+// stays workable — but an idle turn is, exactly as the lane books a worker's
+// own failure to finish (#27695), so a worker that keeps the phrasing is not
+// handed the row straight back (hivecommons/hive#2492, #2557). Those grounds
+// answer withheld=false refused=true naming what to report instead (#29179).
+// A reasonless report takes the nothing-checkable refusal the base already
+// carries (#29390): the same idle booking and no verdict, answered as an idle
+// turn with the refusal in its note. A reason whose vocabulary names an ask
+// ("tests fail…") is checkable under the base's merged classifier and booked,
+// not refused, so it is not a case here.
 func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		reason string
 		set    func(*blockedOnForge)
+		// idle marks the base's reasonless ground (#29390), whose refusal
+		// answers an idle turn with the refusal in its note rather than the
+		// unwaitable-blocker answer withheld=false refused=true.
+		idle bool
 	}{
-		{"self reference", "myorg/repo1#7 cannot be done", nil},
-		{"no checkable target", "tests fail and I cannot fix them", nil},
-		{"empty reason", "", nil},
-		{"missing blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusNotFound }},
-		{"gone blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusGone }},
-		{"closed blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerState = "closed" }},
+		{"self reference", "myorg/repo1#7 cannot be done", nil, false},
+		{"empty reason", "", nil, true},
+		{"missing blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusNotFound }, false},
+		{"gone blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerStatus = http.StatusGone }, false},
+		{"closed blocker", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) { f.blockerState = "closed" }, false},
 		{"issue's own fix", "myorg/repo1#8 carries the change and is waiting for review", func(f *blockedOnForge) {
 			f.blockerPullRequest = true
 			f.blockerBody = "Fixes #7"
-		}},
+		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, forge, it := blockedOnServer(t)
@@ -203,7 +212,11 @@ func TestALaneReportWithNothingCheckableIsRefused(t *testing.T) {
 				tc.set(forge)
 			}
 			got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: tc.reason}, "bob#1")
-			if got["withheld"] != false || got["refused"] != true {
+			if tc.idle {
+				if got["outcome"] != completionVerdictIdle || got["withheld"] != nil {
+					t.Fatalf("answer = %v, want a refused idle turn", got)
+				}
+			} else if got["withheld"] != false || got["refused"] != true {
 				t.Fatalf("answer = %v, want withheld=false refused=true", got)
 			}
 			key := worksource.Ref{Repo: it.Repo, Number: it.Number}.Key()

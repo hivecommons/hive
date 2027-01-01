@@ -266,11 +266,12 @@ func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, r
 		}
 		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
 		s.laneSnapshots().invalidate()
+		// The answer keeps the base's nothing-checkable shape (#29390): an
+		// idle turn with the refusal in its note, no withheld/refused keys —
+		// those name the unwaitable-blocker refusal below.
 		return map[string]any{
-			"outcome":  completionVerdictIdle,
-			"withheld": false,
-			"refused":  true,
-			"note":     "blocked report refused: it named nothing the hive can check (no issue or pull request, person's action, outside event or date); the issue stays workable",
+			"outcome": completionVerdictIdle,
+			"note":    "blocked report refused: it named nothing the hive can check (no issue or pull request, person's action, outside event or date); the issue stays workable",
 		}
 	}
 	blocker, status := s.parkLaneIssueOnBlocker(repo, number, reason)
