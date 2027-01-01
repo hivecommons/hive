@@ -2314,6 +2314,61 @@ test('#7790 headless mode sweeps the checkout after killing the one-shot child',
   } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+test('#29402 headless revoke kills the agent\'s whole process tree, not just the direct child', () => {
+  // SIGKILL on the child PID alone orphaned every descendant: they were
+  // reparented to PID 1 and kept running into the relay's next task. The
+  // revoke must freeze the root (so it cannot spawn more while the tree is
+  // walked), then kill the snapshot leaves-first.
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { defer: true } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 0, (pid, sig) => signals.push([pid, sig]),
+    pid => (pid === 5555 ? [6666] : []));
+  try {
+    const task = { task_id: 't-29402-revoke', task_gen: 1, kind: 'issue', repo: 'x/y', number: 5, title: 'revoke' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.pid = 5555; // an agent root with one background subprocess
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: task.task_id, reason: 'operator stop' }));
+    assert.strictEqual(child.killed, true, 'revoke did not kill the child');
+    assert.ok(signals.some(([pid, sig]) => pid === 5555 && sig === 'SIGSTOP'),
+      `expected the root to be frozen before the tree walk; got ${JSON.stringify(signals)}`);
+    const killed = signals.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid);
+    assert.deepStrictEqual(killed, [6666, 5555],
+      `expected the whole tree to be killed leaves-first; got ${JSON.stringify(signals)}`);
+  } finally { teardown(relay); }
+});
+
+test('#29402 a cline tree kill keeps SIGTERM, then force-kills the survivors after the grace period', async () => {
+  const relay = loadRelay({ backend: 'cline', mode: 'headless', model: 'openrouter/test', execFileResult: { defer: true },
+    env: { HIVE_CHILD_TERM_GRACE_MS: '40' } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 0, (pid, sig) => signals.push([pid, sig]),
+    pid => (pid === 5555 ? [6666] : []));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    const task = { task_id: 't-29402-cline', task_gen: 1, kind: 'issue', repo: 'x/y', number: 6, title: 'revoke' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.pid = 5555;
+    let killSignal = '';
+    child.kill = sig => { child.killed = true; killSignal = sig; };
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: task.task_id, reason: 'operator stop' }));
+    assert.strictEqual(killSignal, 'SIGTERM', 'cline keeps its graceful shutdown signal');
+    // The whole tree is offered the graceful shutdown — and continued, since a
+    // stopped process holds a pending SIGTERM until it runs again.
+    assert.ok(signals.some(([pid, sig]) => pid === 5555 && sig === 'SIGSTOP'), `expected the root frozen first; got ${JSON.stringify(signals)}`);
+    assert.ok(signals.some(([pid, sig]) => pid === 6666 && sig === 'SIGTERM'), `expected the descendant offered SIGTERM; got ${JSON.stringify(signals)}`);
+    assert.ok(signals.some(([pid, sig]) => pid === 6666 && sig === 'SIGCONT'), `expected the tree continued; got ${JSON.stringify(signals)}`);
+    assert.ok(!signals.some(([, sig]) => sig === 'SIGKILL'), 'no force kill before the grace period expires');
+    await sleep(150);
+    const killed = signals.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid);
+    assert.deepStrictEqual(killed, [6666, 5555],
+      `expected the survivors force-killed leaves-first after the grace; got ${JSON.stringify(signals)}`);
+  } finally { teardown(relay); }
+});
+
 test('#7790 the sweep never touches a directory it cannot prove is the task checkout', () => {
   // Three ways the relay could end up pointing git at somebody else's tree,
   // each of which must produce NO git command at all:
@@ -8832,12 +8887,13 @@ test('a currentTask with no recorded hub still reaches the hub (regression: synt
 
 // N20 (CWE-20): the /tmp cleanup's second `find` must parenthesize its -o group.
 //
-// `-type f -user dev -name '*.out' -o -name '*.html' -mmin +60 -exec rm -f`
-// parses as (-type f AND -user dev AND -name '*.out') OR (-name '*.html' AND
+// `-type f -uid N -name '*.out' -o -name '*.html' -mmin +60 -exec rm -f`
+// parses as (-type f AND -uid N AND -name '*.out') OR (-name '*.html' AND
 // -mmin +60 AND -exec rm), because -o binds looser than the implicit -a. The
-// right branch drops BOTH -type f and -user dev, so ANY owner's /tmp/*.html
-// older than 60 minutes was deleted — root's included, directories included.
-// The left branch carries no -exec, so the *.out cleanup never ran at all.
+// right branch therefore drops BOTH -type f and the UID scope, so ANY owner's
+// /tmp/*.html older than 60 minutes was deleted — root's included, directories
+// included. The left branch carries no -exec, so the *.out cleanup never ran
+// at all.
 //
 // This asserts on the SOURCE rather than a live run: the command is built as a
 // template literal, and the bug is in shell-operator precedence, so what matters
@@ -8855,16 +8911,84 @@ test('the /tmp cleanup find scopes its -o group (N20: no cross-owner *.html dele
   // paren) so the template literal yields \( / \) for the shell. Match that
   // literally via indexOf rather than fighting a third layer of regex escaping.
   assert.ok(
-    line.includes("-type f -user dev \\\\( -name '*.out' -o -name '*.html' \\\\) -mmin +60"),
+    line.includes(`-type f -uid \${process.getuid()} \\\\( -name '*.out' -o -name '*.html' \\\\) -mmin +60`),
     'the -o group is not parenthesized — any owner\'s /tmp/*.html would be deleted:\n' + line
   );
 
   // Guard the specific broken form, so a future edit cannot silently reintroduce
   // it by dropping the escapes.
   assert.ok(
-    !line.includes("-user dev -name '*.out' -o -name"),
+    !line.includes("-name '*.out' -o -name '*.html' -mmin +60 -exec"),
     'the unparenthesized (vulnerable) form is back:\n' + line
   );
+
+  // #29403: ownership must be scoped to the relay's own numeric UID, not the
+  // hardcoded user name `dev` — isolated contributor containers run the relay
+  // under other UIDs/usernames, and `-user dev` matched nothing there, so the
+  // sweep silently skipped every entry it should have owned.
+  assert.ok(
+    line.includes('-type d -uid ${process.getuid()}') && line.includes('-type f -uid ${process.getuid()}'),
+    'the sweep must match the relay\'s own UID, not a hardcoded user name:\n' + line
+  );
+  assert.ok(
+    !line.includes('-user dev'),
+    'the hardcoded `-user dev` scope is back:\n' + line
+  );
+
+  // #29413 (review): find applies its predicates to the /tmp start point at
+  // depth 0 too, and reports its basename as `tmp`, never `.` — so the old
+  // `-not -name '.'` guard never matched it, and under -uid a relay running
+  // as the UID that owns /tmp would rm -rf /tmp itself once it went an hour
+  // without a write. -mindepth 1 is the guard that actually holds.
+  assert.ok(
+    line.includes('find /tmp -mindepth 1 -maxdepth 1 -type d'),
+    'the directory arm must skip the /tmp start point itself (-mindepth 1):\n' + line
+  );
+  assert.ok(
+    !line.includes("-not -name '.'"),
+    'the dead `-not -name \'.\'` guard is back — it never matched the start point:\n' + line
+  );
+
+  // #29413 (review): the relay's claim-ask directory (PR_ASK_DIR) matches no
+  // other exclusion, its relay.json marker is written once at startup and
+  // never recreated, and the gh wrapper fails open without it — letting the
+  // sweep delete it would silently disable the claim-ask gate until restart.
+  assert.ok(
+    line.includes("-not -name 'hive-contributor-pr-ask-*'"),
+    'the sweep must exclude the relay\'s claim-ask directory:\n' + line
+  );
+});
+
+// #29403: the /tmp sweep used to exist only inside tmuxSendKeys(), so headless
+// mode — which never types a prompt — never swept between tasks, and task
+// temporary files accumulated unbounded on the contributor container's
+// overlayfs (12 GB observed after five days of headless operation).
+// runHeadlessTask() must run the same sweep at the same task boundary, and the
+// extraction must not drop it from the interactive prompt path either.
+test('#29403 both dispatch modes sweep /tmp at the task boundary', () => {
+  const isSweep = c => c.includes('find /tmp -maxdepth 1') && c.includes(`-uid ${process.getuid()}`) && c.includes('-mmin +60');
+
+  const headless = loadRelay({ backend: 'copilot', mode: 'headless' });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 't-29403', task_gen: 1, kind: 'issue', repo: 'x/y', number: 3, title: 'sweep' };
+    headless.setCurrentTask(task);
+    const before = headless.__commands.length;
+    headless.runHeadlessTask(task);
+    const after = headless.__commands.slice(before);
+    assert.ok(after.some(isSweep),
+      `headless dispatch must sweep /tmp between tasks; got ${JSON.stringify(after.slice(0, 12))}`);
+  } finally { console.log = log; teardown(headless); }
+
+  const interactive = loadRelay({ backend: 'copilot' });
+  try {
+    interactive.setCliReady(true);
+    const before = interactive.__commands.length;
+    interactive.tmuxSendKeys('task prompt');
+    const after = interactive.__commands.slice(before);
+    assert.ok(after.some(isSweep),
+      `the interactive prompt path must still sweep /tmp; got ${JSON.stringify(after.slice(0, 12))}`);
+  } finally { teardown(interactive); }
 });
 
 // ---------------------------------------------------------------------------

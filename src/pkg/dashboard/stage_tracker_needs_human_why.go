@@ -104,14 +104,84 @@ func stageTrackerIssueWaitingOnCoveringPR(it StageTrackerItem) bool {
 	return true
 }
 
+func labelSetHasAny(labels map[string]bool, candidates []string) bool {
+	for _, c := range candidates {
+		if t := strings.ToLower(strings.TrimSpace(c)); t != "" && labels[t] {
+			return true
+		}
+	}
+	return false
+}
+
 // hasOwnHumanGate reports a human-gate label or pill the item itself wears,
 // as opposed to one it inherits from the PR that covers it.
 func hasOwnHumanGate(it StageTrackerItem) bool {
 	labels := labelSet(it.Labels)
-	if labels["needs-human"] || labelsNeedDecision(labels) {
+	if labelSetHasAny(labels, it.hardSuppressLabels.EffectiveNeedsHuman()) ||
+		labelSetHasAny(labels, it.hardSuppressLabels.EffectiveNeedsDecision()) ||
+		labelSetHasAny(labels, it.hardSuppressLabels.EffectiveNeedsDirection()) ||
+		labelsNeedDecision(labels) {
 		return true
 	}
-	return slices.Contains(it.Modifiers, modNeedsHuman) || slices.Contains(it.Modifiers, modUnauthorized)
+	return slices.Contains(it.Modifiers, modNeedsHuman) || slices.Contains(it.Modifiers, modNeedsDecision) || slices.Contains(it.Modifiers, modUnauthorized)
+}
+
+// stageTrackerNeedsHuman is the stage/modifier fallback for "Needs human" —
+// the payload's per-item flag and count read it only for rows without an
+// ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
+// (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
+// only thing that advances the item. A hold wins: a held item is paused, not
+// waiting on a person (hivecommons/hive#15008). An author-stage row whose only
+// named blocker is CI is work for the fix lane rather than a decision
+// (stageTrackerAuthorWorkOnly). The SPA fallback
+// (static-src/js/tracker-filter.js stageTrackerItemNeedsHuman) is
+// intentionally not mirrored here: a row with an ownership decision reads
+// your_turn instead, so only ownership-less rows can diverge.
+func stageTrackerNeedsHuman(it StageTrackerItem) bool {
+	// An advisory waits on nobody: reading and closing it is a courtesy,
+	// not a decision the pipeline is parked on (hivecommons/hive#15381).
+	if stageTrackerOnHold(it) || it.Advisory != nil {
+		return false
+	}
+	// An issue whose only blocker is the PR covering it is waiting on that
+	// PR, not on a person: the PR row is the one human gate
+	// (stageTrackerIssueWaitingOnCoveringPR), reported in waiting_on_pr.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
+		return false
+	}
+	// A review question a person already answered on this head is not a
+	// decision still owed (stageTrackerReviewDecisionAnsweredHere).
+	if stageTrackerReviewDecisionAnsweredHere(it) {
+		return false
+	}
+	// A mirrored issue wearing a human-gate label of its own is genuinely
+	// parked on a person even while its covering PR carries the stage: the
+	// mirror defers the needs-human pill to the PR's gate band
+	// (stageTrackerPillsDeferred), so the gate is read from the labels, the
+	// same predicate stageTrackerIssueWaitingOnCoveringPR used to keep the
+	// row out of waiting_on_pr (hivecommons/hive#29241).
+	if it.Kind == "issue" && it.Mirrored && hasOwnHumanGate(it) {
+		return true
+	}
+	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
+		return true
+	}
+	if slices.ContainsFunc(it.Modifiers, func(m string) bool { return slices.Contains(stageTrackerNeedsHumanMods, m) }) {
+		return true
+	}
+	if slices.Contains(stageTrackerNeedsHumanStages, it.Stage) {
+		return true
+	}
+	humanOwner := it.AuthorKind == authorKindHuman || (it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedAuthorPerson)
+	if !slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) || !humanOwner || stageTrackerPushPending(it) {
+		return false
+	}
+	// A row whose only named blocker is the head's own CI is work, not a
+	// decision: the fix lane, or the author's own push, moves it
+	// (stageTrackerAuthorWorkOnly). A fork the hive can supersede is the
+	// ownership pass's call (ownership_fork_takeover.go): a human-authored row
+	// never carries the fork-rehome refusal here.
+	return !stageTrackerAuthorWorkOnly(it)
 }
 
 // stageTrackerNeedsHumanWhyFor derives the row's Needs human state from

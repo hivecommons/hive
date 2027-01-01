@@ -1,0 +1,1 @@
+- Fixed the stage tracker classifying `needs-human` and `needs-decision` modifiers, stale decision records, and own human-gate checks from hardcoded label spellings instead of the owner-configured `project.issue_filter.hard_suppress_labels` buckets, so an issue wearing one of those labels now counts as needing a person even while a covering PR carries its stage (#29241).

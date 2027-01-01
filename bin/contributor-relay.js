@@ -3229,7 +3229,8 @@ function readRelayControlDirective() {
 // headless child's) process and every descendant, leaves first, leaving out
 // the pane's login shell so the pane itself stays usable. Empty when the
 // agent cannot be found.
-function childPids(pid) {
+// A `let` binding so tests can seam the tree walk (setAgentProcessSeams).
+let childPids = function childPids(pid) {
   const out = [];
   try {
     for (const tid of fs.readdirSync(`/proc/${pid}/task`)) {
@@ -3244,7 +3245,7 @@ function childPids(pid) {
     for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
   } catch (_) {}
   return out;
-}
+};
 
 function processComm(pid) {
   try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (_) {}
@@ -3304,6 +3305,49 @@ function signalAgentProcesses(pids, signal) {
     try { signalAgentProcess(pid, signal); delivered++; } catch (_) {}
   }
   return delivered;
+}
+
+// agentKillSignal is the signal that ends a backend session: cline shuts down
+// gracefully on SIGTERM, every other backend is killed outright.
+function agentKillSignal() {
+  return BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL';
+}
+
+// #29402: killing only the direct child PID orphaned every descendant —
+// SIGKILL gives the agent no chance to stop its own subprocesses, and the
+// survivors were reparented to PID 1 (podman-init) and kept running, still
+// eating the container's memory and disk, while the relay sat idle waiting
+// for its next task. killChildTree terminates a spawned agent child together
+// with its whole process tree: the root is frozen first so it cannot spawn
+// further descendants while the tree is walked, the tree is snapshotted while
+// the PPID links are still intact (leaves first, so parents die after their
+// children), and every PID in it is signalled. A SIGTERM tree (cline) is
+// continued so the signal can be delivered, and whatever is still alive once
+// the grace period expires is force-killed.
+const CHILD_TREE_TERM_GRACE_MS = Number(process.env.HIVE_CHILD_TERM_GRACE_MS || 1500);
+
+function killChildTree(child, signal) {
+  if (!child || child.killed) return;
+  const root = child.pid;
+  if (!root || root === process.pid) {
+    // No tree to walk (the spawn failed before a pid existed): the direct
+    // kill is all there is.
+    try { child.kill(signal); } catch (_) { /* already gone */ }
+    return;
+  }
+  try { signalAgentProcess(root, 'SIGSTOP'); } catch (_) { /* already gone */ }
+  const pids = processTreeOf(root);
+  signalAgentProcesses(pids, signal);
+  try { child.kill(signal); } catch (_) { /* already gone */ }
+  if (signal !== 'SIGTERM') return; // SIGKILL reaches a stopped process too.
+  // A stopped process holds a pending SIGTERM until it is continued.
+  signalAgentProcesses(pids, 'SIGCONT');
+  const force = setTimeout(() => {
+    for (const pid of pids) {
+      try { signalAgentProcess(pid, 'SIGKILL'); } catch (_) { /* already gone */ }
+    }
+  }, CHILD_TREE_TERM_GRACE_MS);
+  if (force.unref) force.unref();
 }
 
 function hubAdvertises(hub, capability) {
@@ -3523,7 +3567,7 @@ function handBackParallelFix(entry) {
   parallelFixes.delete(entry.task.task_id);
   writeRelayStatus();
   sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen, reason: 'contributor_hand_back' });
-  if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  killChildTree(entry.child, agentKillSignal());
   console.log(`Handed ${taskKey(entry.task)} (parallel session) back to the hive.`);
   if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
   return 'sent';
@@ -3673,9 +3717,7 @@ function dropParkedTask(taskID, why) {
   const pids = new Set([...record.held.pids, ...(record.child && record.child.pid ? processTreeOf(record.child.pid) : [])]);
   signalAgentProcesses([...pids].reverse(), 'SIGCONT');
   for (const timer of record.timers) timer.clear();
-  if (record.child && !record.child.killed) {
-    try { record.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
-  }
+  killChildTree(record.child, agentKillSignal());
   preserveTaskLeftovers(record.task, `parked task dropped: ${why}`, record.workspace);
   console.log(`Dropped parked ${taskKey(record.task)}: ${why}.`);
   writeRelayStatus();
@@ -10723,7 +10765,7 @@ function installRepoToolchain(task, then) {
   child.stderr.on('data', (d) => { output += d.toString(); });
   const timer = setTimeout(() => {
     console.error(`repo-toolchain did not finish within ${REPO_TOOLCHAIN_TIMEOUT_MS} ms — continuing without the declared tools`);
-    try { child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) { /* already gone */ }
+    killChildTree(child, agentKillSignal());
     finish();
   }, REPO_TOOLCHAIN_TIMEOUT_MS);
   child.on('error', (e) => {
@@ -10982,7 +11024,7 @@ function stopLentFixBesidePrimary(assignment, notice) {
     parallel.timer?.clear();
     parallelFixes.delete(task.task_id);
     writeRelayStatus();
-    parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(parallel.child, agentKillSignal());
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
     return true;
   }
@@ -11185,7 +11227,7 @@ function spawnParallelFix(msg, hub) {
   };
   // pausable, so a per-task pause leaves the frozen session's budget alone (#24846 H13).
   timeout = pausableTimer(() => {
-    if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(entry.child, agentKillSignal());
     finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`, { kind: 'environment', failureReason: 'idle_timeout' });
   }, FIX_PR_CHILD_TIMEOUT_MS);
   entry.timer = timeout;
@@ -11892,7 +11934,7 @@ function runEvalTask(task, hub) {
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
-    if (evalChild && !evalChild.killed) evalChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(evalChild, agentKillSignal());
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
   evalChild = spawn(bin, args, {
@@ -12191,7 +12233,7 @@ async function runClankerReviewTask(task, hub) {
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
-    if (clankerReviewChild && !clankerReviewChild.killed) clankerReviewChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(clankerReviewChild, agentKillSignal());
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
   // Start outside the checkout: CLIs load project settings and hooks from
@@ -12868,7 +12910,7 @@ function runHeadlessTask(task, admittedModel) {
     // must not be failed because this assignment-based clock ran out first.
     if (REMOTE_TASKS) return;
     timedOut = true;
-    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(headlessChild, agentKillSignal());
   }, HEADLESS_TASK_TIMEOUT_MS);
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
@@ -12880,7 +12922,7 @@ function runHeadlessTask(task, admittedModel) {
     // the same guard).
     if (REMOTE_TASKS) return;
     startupTimedOut = true;
-    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    killChildTree(headlessChild, agentKillSignal());
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
   const clearStartupTimer = () => { if (startupTimer) startupTimer.clear(); };
   headlessTaskTimers = startupTimer ? [timeout, startupTimer] : [timeout];
@@ -13051,6 +13093,13 @@ function runHeadlessTask(task, admittedModel) {
       }
     });
   };
+
+  // #29403: the interactive path sweeps /tmp inside tmuxSendKeys() at every
+  // task prompt; headless mode never goes through that function, so nothing
+  // swept between tasks and temporary files accumulated without end. Run the
+  // same sweep here, at the same boundary — before the one-shot child (local
+  // or remote) starts.
+  sweepTmp();
 
   if (REMOTE_TASKS) {
     // The trusted half of the split (#26330): hand the one-shot CLI to a task
@@ -14672,6 +14721,45 @@ function checkContextUsage() {
   }
 }
 
+// sweepTmp is the /tmp cleanup every task boundary runs (hivecommons/hive#29403).
+// It used to live inline in tmuxSendKeys() only, so headless mode — which never
+// types a prompt — never swept: task temporary files accumulated unbounded on
+// the contributor container's overlayfs (12 GB observed after five days of
+// headless operation). runHeadlessTask() now runs it at the same boundary. The
+// sweep only touches entries the relay's own UID owns (see the -uid note below)
+// and only entries idle for over an hour, so a task in flight younger than that
+// is never disturbed. Best-effort by design: a failed find is swallowed, the
+// next task boundary retries it.
+function sweepTmp() {
+  try {
+    // SECURITY (N20, CWE-20): the second find MUST parenthesize the -o group.
+    // `-type f -uid N -name '*.out' -o -name '*.html' -mmin +60 -exec rm`
+    // parses as (-type f AND -uid N AND -name '*.out') OR (-name '*.html'
+    // AND -mmin +60 AND -exec rm) because -o binds looser than the implicit
+    // -a. The right branch therefore drops BOTH -type f and the UID scope, so
+    // ANY owner's /tmp/*.html older than 60min was deleted — including root's,
+    // and including directories. The left branch had no -exec, so the *.out
+    // cleanup this line exists to perform never actually ran.
+    //
+    // #29403: ownership is matched by the relay's own numeric UID, not the
+    // hardcoded user name `dev` — isolated contributor containers can run the
+    // relay under other UIDs/usernames, and `-user dev` matched nothing there,
+    // silently disabling the sweep for every entry it should have owned.
+    //
+    // #29413 (review): -mindepth 1 keeps the /tmp start point itself out of
+    // the directory arm — find applies its predicates at depth 0 too and
+    // reports the start point's basename as `tmp`, never `.`, so the
+    // `-not -name '.'` this replaces never matched anything; under -uid a
+    // relay running as the UID that owns /tmp would rm -rf /tmp itself once
+    // it went an hour without a write. The pr-ask exclusion keeps the relay's
+    // claim-ask directory (PR_ASK_DIR) safe: its relay.json marker is written
+    // once at startup and never recreated, and the gh wrapper fails open
+    // without it, so sweeping it would silently disable the claim-ask gate
+    // until the relay restarts.
+    execSync(`find /tmp -mindepth 1 -maxdepth 1 -type d -uid ${process.getuid()} -not -name 'tmux-*' -not -name 'claude-*' -not -name 'node-*' -not -name 'hive-contributor-pr-ask-*' -mmin +60 -exec rm -rf {} + 2>/dev/null; find /tmp -maxdepth 1 -type f -uid ${process.getuid()} \\( -name '*.out' -o -name '*.html' \\) -mmin +60 -exec rm -f {} + 2>/dev/null`, { timeout: 15000 });
+  } catch (_) {}
+}
+
 function tmuxSendKeys(text) {
   // Cleared up front and set again only by a send that actually happened: every
   // early return below leaves the agent WITHOUT this prompt, and progressTick()
@@ -14715,17 +14803,7 @@ function tmuxSendKeys(text) {
     return;
   }
   try {
-    try {
-      // SECURITY (N20, CWE-20): the second find MUST parenthesize the -o group.
-      // `-type f -user dev -name '*.out' -o -name '*.html' -mmin +60 -exec rm`
-      // parses as (-type f AND -user dev AND -name '*.out') OR (-name '*.html'
-      // AND -mmin +60 AND -exec rm) because -o binds looser than the implicit
-      // -a. The right branch therefore drops BOTH -type f and -user dev, so ANY
-      // owner's /tmp/*.html older than 60min was deleted — including root's, and
-      // including directories. The left branch had no -exec, so the *.out
-      // cleanup this line exists to perform never actually ran.
-      execSync(`find /tmp -maxdepth 1 -type d -user dev -not -name 'tmux-*' -not -name 'claude-*' -not -name 'node-*' -not -name '.' -mmin +60 -exec rm -rf {} + 2>/dev/null; find /tmp -maxdepth 1 -type f -user dev \\( -name '*.out' -o -name '*.html' \\) -mmin +60 -exec rm -f {} + 2>/dev/null`, { timeout: 15000 });
-    } catch (_) {}
+    sweepTmp();
     const ctxPct = checkContextUsage();
     const RESET_EVERY_N = 3;
     const needsClaudeClear = BACKEND === 'claude' && ctxPct >= CLEAR_CONTEXT_THRESHOLD_PCT;
@@ -16809,7 +16887,7 @@ function stopAgentForTaskExitInner(opts) {
   }
   if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
     if (headlessChild) {
-      try { headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
+      killChildTree(headlessChild, agentKillSignal());
       headlessChild = null;
       writeHeadlessStatus(HEADLESS_STATE_WAITING);
     }
@@ -21413,7 +21491,7 @@ if (CHECK_ADMISSION) {
     RELAY_TASK_CONTROL_SCHEMA,
     relayTaskTable,
     getRelayHandBack: () => relayHandBack,
-    setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
+    setAgentProcessSeams: (root, signal, children) => { agentRootPid = root; signalAgentProcess = signal; if (children) childPids = children; },
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,
