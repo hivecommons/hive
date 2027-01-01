@@ -87,7 +87,7 @@ func (s *Server) reviewerLaneEntriesFor(reviewerLane bool, verdictArtifact *revi
 // both buildStageTracker call sites share one path. pr carries the row's
 // qualified repo and head; the fallback inputs read only draft/state fields,
 // which a qualified copy preserves.
-func stageTrackerRowReviewActivity(it *StageTrackerItem, pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatchState review.DispatchState, status *StatusPayload, cfg *config.Config, reviewerLane bool, reviewLaneEntries map[string]github.ReviewQueueEntry, expectedPerspectives int, now time.Time) {
+func stageTrackerRowReviewActivity(it *StageTrackerItem, pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatchState review.DispatchState, status *StatusPayload, cfg *config.Config, reviewerLane bool, reviewLaneEntries map[string]github.ReviewQueueEntry, expectedPerspectives []review.Perspective, now time.Time) {
 	pendingTTL := config.DefaultPendingReviewTTL
 	if cfg != nil {
 		pendingTTL = cfg.Review.PendingReviewTTL()
