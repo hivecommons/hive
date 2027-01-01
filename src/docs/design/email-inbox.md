@@ -6,8 +6,9 @@ hive." This page records what the Inbox already is, where a per-hive address
 would be minted, how mail would reach a spoke, and the guard set it must ship
 with. Read [`inbox-voice-sources.md`](../inbox-voice-sources.md) first for the
 shipped Inbox; read [`escalation-surfaces.md`](escalation-surfaces.md) section
-"Inbound reply-to-act" for the earlier decision that inbound email is the
-weakest-authenticity surface Hive will have and must default off.
+"Inbound reply-to-act" for the security analysis and the owner decision that
+descoped that act path. This proposal is a separate Inbox capture path, not a
+reopening of reply-to-act.
 
 ## 1. Goals and non-goals
 
@@ -24,8 +25,9 @@ Goals:
 Non-goals (this round):
 
 - Sending mail from the hive beyond an optional one-line acknowledgement.
-- Reply-to-act verbs (`approve`, `kick ...`), which stay with the escalation
-  design. An email never kicks an agent directly; it only becomes an Inbox item.
+- Reply-to-act verbs (`approve`, `kick ...`), which remain descoped from the
+  escalation design. An email never kicks an agent directly; it only becomes an
+  Inbox item.
 - Reading an existing mailbox (IMAP/Gmail) as the primary path; see section 3b.
 - Mail as an agent conversation channel.
 

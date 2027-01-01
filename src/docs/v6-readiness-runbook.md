@@ -221,7 +221,8 @@ Evidence checklist:
 
 Prerequisites:
 
-- Use the v6 Slack Socket Mode backend, not the unbuilt Events API accelerator.
+- Use the v6 Slack Socket Mode backend. The Events API accelerator is on
+  demand, not scheduled, and is not a readiness exercise.
   The Slack design says Socket Mode is the shipped, pull-only-friendly transport
   (`src/docs/design/slack-integration.md:3-12`,
   `src/docs/design/slack-integration.md:54-69`).
@@ -510,9 +511,10 @@ now runs as Inception (spek) sessions in the dashboard; see
 Prerequisites:
 
 - Use the v6 outbound email sink. The escalation design records SMTP email as
-  shipped on v6 and explicitly says inbound reply-to-act is not built yet
-  (`src/docs/design/escalation-surfaces.md:3-10`). Record that deferral in the
-  evidence unless a later PR adds the inbound path.
+  shipped on v6 and records that inbound reply-to-act is descoped by
+  [owner decision #26030](https://github.com/hivecommons/hive/issues/26030)
+  (`src/docs/design/escalation-surfaces.md:3-10`). Record that disposition in
+  the evidence; email remains notify-only.
 - Configure (from **Settings → Channels → Escalation & on-call**, which
   hot-reloads the dispatcher on save) `escalation.email.enabled`, `smtp.host`, optional `smtp.port`,
   `smtp.username`, `smtp.password`, `from`, and at least one `to` recipient;
@@ -534,19 +536,17 @@ Run:
    once SMTP accepts the message. The sink scrubs and sends through SMTP in
    `send`, so logs should never include secrets
    (`src/pkg/escalate/email.go:292-356`).
-4. For the inbound half, record one of these explicitly:
-   - **Current v6:** reply-to-act deferred; no IMAP poller/signed reply parser is
-     shipped (`src/docs/design/escalation-surfaces.md:3-10`).
-   - **If a later v6 PR has shipped inbound:** send one allowlisted reply that
-     acts, then paste the action/audit log and update this runbook in the same
-     PR that ships the inbound path.
+4. Confirm the message links to the authenticated GitHub or dashboard place
+   where the operator acts. Record that inbound reply-to-act is descoped; no
+   IMAP poller or signed reply parser is part of v6.
 
 Evidence checklist:
 
 - [ ] Redacted HUMAN DECISION NEEDED email screenshot or Message-ID.
 - [ ] Hive log/audit around the escalation producer and email sink.
-- [ ] Explicit inbound reply-to-act deferral (current v6) or allowlisted reply
-      action evidence (future v6).
+- [ ] Explicit record that inbound reply-to-act is descoped under
+      [#26030](https://github.com/hivecommons/hive/issues/26030), and the
+      notification's authenticated action link is present.
 - [ ] Paste the template as a comment on #28064, tick the Email row in the
       [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
       PR, and link the evidence comment from the row.

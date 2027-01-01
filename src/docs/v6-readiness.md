@@ -21,7 +21,7 @@ runs via chat, and the serialized merge lane. These section 3 round-trips
 were **waived by the operator** — *"Not exercised live, closing anyway per
 operator"*, in the words of the
 [epic's closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831):
-Slack, Discord reconnect, Teams / Matrix / Telegram, Email reply-to-act, and
+Slack, Discord reconnect, Teams / Matrix / Telegram, Email escalation, and
 Push / on-call. The same decision closed the epic's own section 4
 scope-discipline checkbox, which this page keeps as the standing rules in
 [section 4](#4-scope-discipline). The GitHub Actions OIDC dispatch row was not
@@ -65,7 +65,7 @@ holds the **promotable** channel: every green merge retags `candidate`, and
       **Waived, not met — operator decision 2026-11-14**
       ([#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)):
       the conformance rows are all checked, but the Slack, Discord reconnect,
-      Teams / Matrix / Telegram, Email reply-to-act and Push / on-call
+      Teams / Matrix / Telegram, Email escalation and Push / on-call
       live-exercise rows were closed un-exercised ("Not exercised live,
       closing anyway per operator"). The waived round-trips are scheduled in
       [#28064](https://github.com/hivecommons/hive/issues/28064).
@@ -95,7 +95,7 @@ suite) that fails if that surface bypasses any of the five mechanisms:
 | Telegram | #7616 | ✅ [`src/pkg/telegram/conformance_v6_test.go`](../pkg/telegram/conformance_v6_test.go) ([#8046](https://github.com/hivecommons/hive/issues/8046)) |
 | Dashboard chat | #8304 | ✅ [`src/pkg/dashchat/conformance_v6_test.go`](../pkg/dashchat/conformance_v6_test.go) (adapter), [`src/pkg/dashboard/chat_conformance_v6_test.go`](../pkg/dashboard/chat_conformance_v6_test.go) (surface: local intents, started-bot allowlist gate) ([dashboard chat](dashboard-chat.md), [#7563](https://github.com/hivecommons/hive/issues/7563), [#9136](https://github.com/hivecommons/hive/issues/9136)) |
 | Operator admin MCP (endpoint + stdio) | #8697 phases 1–6 | ✅ [`src/pkg/dashboard/admin_mcp_test.go`](../pkg/dashboard/admin_mcp_test.go), [`src/pkg/adminmcp/adminmcp_test.go`](../pkg/adminmcp/adminmcp_test.go), [`src/cmd/hive-admin-mcp/main_test.go`](../cmd/hive-admin-mcp/main_test.go) ([design](design/admin-mcp.md), [#8697](https://github.com/hivecommons/hive/issues/8697)) |
-| Email escalation (outbound + reply-to-act) | #7613 / #7618 | ✅ [`src/pkg/escalate/conformance_v6_email_test.go`](../pkg/escalate/conformance_v6_email_test.go) ([#8047](https://github.com/hivecommons/hive/issues/8047)) |
+| Email escalation (outbound only; reply-to-act descoped) | #7613 / #7618 / #26030 | ✅ [`src/pkg/escalate/conformance_v6_email_test.go`](../pkg/escalate/conformance_v6_email_test.go) ([#8047](https://github.com/hivecommons/hive/issues/8047)) |
 | Push / on-call (ntfy / Pushover / PagerDuty) | #7613 / #7618 | ✅ [`src/pkg/escalate/conformance_v6_test.go`](../pkg/escalate/conformance_v6_test.go) ([#8048](https://github.com/hivecommons/hive/issues/8048)) |
 
 **Egress-only surfaces.** A surface with no inbound path conforms to the four
@@ -109,16 +109,17 @@ providers, and parses the surface package to fail if an inbound entry point
 a state-reaching dependency appears. When one does, the guards have to be
 wired and asserted for real before the row can go back to green.
 
-Email is the same shape with a shorter fuse: outbound mail is shipped, and
-inbound reply-to-act is designed but deliberately unshipped
-([escalation-surfaces.md](design/escalation-surfaces.md), "Inbound
-reply-to-act (phase 2, explicitly later)"), which makes its egress-only status
-a *plan* rather than a property. Its test therefore pins the pieces an inbound
-path arrives in — a mail-reading dependency, a poller or reply entry point,
-inbound fields on `EmailConfig`, or a sender allowlist invented at the surface
-instead of derived from the role floor — and fails on any of them appearing
-without `ioscan`. The row goes back to ⬜ until the reply path asserts the
-four inbound mechanisms positively.
+Email is intentionally the same shape: outbound mail is shipped, while inbound
+reply-to-act is descoped by the owner decision on
+[#26030](https://github.com/hivecommons/hive/issues/26030)
+([escalation-surfaces.md](design/escalation-surfaces.md)). Its egress-only
+status is a property of the v6 product, not a pending phase. Its test therefore
+pins the pieces an inbound path arrives in — a mail-reading dependency, a
+poller or reply entry point, inbound fields on `EmailConfig`, or a sender
+allowlist invented at the surface instead of derived from the role floor — and
+fails on any of them appearing without `ioscan`. Reopening reply-to-act requires
+a concrete authenticated design and positive tests for all four inbound
+mechanisms.
 
 ## 3. Live exercise (per surface)
 
@@ -170,7 +171,7 @@ not a unit test:
 | Operator admin MCP | One endpoint client performs `tools/list`, one read, one write preview and one confirmed low-risk write against a live hive; one stdio client selects the same hive from a roster and performs one read; the linked evidence shows the confirmation text, result scrubbing, and dashboard audit/API outcome. | ✅ Live exercise passed on a self-hosted v6 edge hive at `708a59d`: endpoint `tools/list`, `settings_read` with scrub markers, `agent.pause` / `agent.resume` preview and confirm with dashboard audit entries, and stdio `select_hive` plus one read; evidence on [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6236709046) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). Follow-ups: [#12796](https://github.com/hivecommons/hive/issues/12796) (audit attribution docs), [#12797](https://github.com/hivecommons/hive/issues/12797) (`agent.resume` preview omits the pause-ownership claim). |
 | Inception via chat | Retired. The `!inception` chat command is a stub that points to the dashboard Sessions section; the `/api/inception/*` routes it drove answer 410 Gone (#18419, #18565). | ➖ Retired, no live exercise required. See [Inception](inception.md#retired-the-inception-api-watcher-and-brainstorm-inception-mode). |
 | Runs via chat | One live run reaches a human gate and is approved from the chat spine; the next runs snapshot shows it advancing. | ✅ Live exercise passed with `just runs-e2e-v6` against `clubanderson/hive-runs-e2e#11`; evidence on [#8466](https://github.com/hivecommons/hive/issues/8466#issuecomment-5805851875) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). |
-| Email | One HUMAN DECISION NEEDED escalation delivered; one allowlisted inbound reply acted on (or reply-to-act explicitly deferred here). | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" (the operator's list names the Email reply-to-act round-trip; [#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. [Runbook §Email escalation](v6-readiness-runbook.md#email-escalation) remains the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
+| Email | One HUMAN DECISION NEEDED escalation delivered; confirm the notification links to the authenticated place to act. | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" ([#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. Inbound reply-to-act was subsequently descoped on [#26030](https://github.com/hivecommons/hive/issues/26030), so no inbound reply exercise is part of this row. [Runbook §Email escalation](v6-readiness-runbook.md#email-escalation) remains the procedure for the outbound exercise; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
 | Push / on-call | One `requires_human` verdict pages a real device via at least one provider. | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" ([#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. [Runbook §Push / on-call](v6-readiness-runbook.md#push--on-call) remains the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
 | Serialized merge lane (`merge_strategy: hive-serialized`, [#10884](https://github.com/hivecommons/hive/issues/10884)) | On a personal-account repo with no GitHub merge queue, following the [runbook](v6-readiness-runbook.md#evidence-template) evidence template: (1) strategy switch and ACMM Eval credit ("satisfied by Hive serialized merge lane"); (2) a single merge; (3) two PRs at once (ordering, and the behind PR is updated); (4) a hold refused at the front; (5) a failed required check at the front; (6) the front timeout; (7) a fork PR. | ✅ Live exercise passed on a self-hosted v6 edge hive at `ba77df2`, all seven steps on one build ([evidence](https://github.com/hivecommons/hive/issues/7563#issuecomment-6547007887); tracker row in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563)): (1) ACMM credit; (2) single merge; (3) two at once, with the behind PR updated by a merge of the tip; (4) a `hold` on the front PR left the front 1s later with "a hold label is present" and the next PR was promoted in the same second (failed at `dd406b3` as [#14934](https://github.com/hivecommons/hive/issues/14934)); (5) red at the front left on the first round after the check failed, and the next PR was promoted in the same second; (6) front timeout after 60m with the next PR promoted in the same transaction (natural timeouts; timeout code unchanged since `dd406b3`); (7) up-to-date fork merges, and a behind fork with `base_sync` off leaves the front at once with one comment, then rejoins and merges after the author merges the tip. **Not exercised:** `front-extend` at a short `merge_front_timeout`; the `base_sync`-on fork leg. **Found on the way:** a closed front PR holds the front until its timeout ([#16056](https://github.com/hivecommons/hive/pull/16056)); a front whose writes are contained holds it for the full timeout ([#16059](https://github.com/hivecommons/hive/pull/16059)). The `dd406b3` run ([evidence](https://github.com/hivecommons/hive/issues/7563#issuecomment-6470375751)) produced [#14934](https://github.com/hivecommons/hive/issues/14934)–[#14938](https://github.com/hivecommons/hive/issues/14938), all fixed in `ba77df2`; an earlier partial run at `f55b5fe66` produced [#10984](https://github.com/hivecommons/hive/issues/10984) (fixed by [#10985](https://github.com/hivecommons/hive/pull/10985)) and [#11023](https://github.com/hivecommons/hive/issues/11023) (fixed by [#11031](https://github.com/hivecommons/hive/pull/11031)). |
 

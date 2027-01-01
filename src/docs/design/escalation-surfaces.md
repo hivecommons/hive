@@ -6,11 +6,15 @@ landed in [#7618](https://github.com/hivecommons/hive/pull/7618)
 (tracker [#7613](https://github.com/hivecommons/hive/issues/7613)):
 `src/pkg/escalate` carries a severity-routed dispatcher, an SMTP email sink
 with the daily digest, and ntfy / Pushover / PagerDuty push sinks. The
-**inbound reply-to-act path is not built** — no IMAP poller, no signed reply
-parsing, no sender allowlist — as this design intended, inbound last and off
-by default. Nothing here changes v4 or v5 behaviour: `pkg/escalate` exists on
-the `v6` branch only. Builds on the chat spine (`pkg/chat`, merged on v6) and
-the HUMAN DECISION NEEDED routing work (#7515/#7536).
+**inbound reply-to-act path was descoped by owner decision**
+([#26030](https://github.com/hivecommons/hive/issues/26030)): no IMAP poller,
+signed reply parser, or sender allowlist is planned. Email and push are
+notify-only; their links open the authenticated GitHub, dashboard, or chat
+surface where a person acts. Reopen reply-to-act only with a concrete
+authenticated design. Nothing here changes v4 or v5 behaviour:
+`pkg/escalate` exists on the `v6` branch only. Builds on the chat spine
+(`pkg/chat`, merged on v6) and the HUMAN DECISION NEEDED routing work
+(#7515/#7536).
 
 Code references were checked against `v4` at `15d99a45` (and `v6` for
 `pkg/chat`). Line numbers drift; the named symbols are the stable handles.
@@ -113,14 +117,19 @@ email:
   dispatched to a stopped dispatcher, are audited as
   `escalation_dropped_on_stop`.
 
-### Inbound reply-to-act (phase 2, explicitly later)
+### Inbound reply-to-act (descoped design record)
 
-Mirrors the Linear inbound model (`pkg/linearagent`: guards → ack → kick,
-decoupled): an IMAP poller (outbound-only, fits push-reported clusters) watches a
-dedicated mailbox; a reply to an escalation mail can carry exactly the verbs
-the mail offered (`approve`, `deny`, `kick <agent>: <prompt>`).
+This section preserves the proposed security requirements, not a scheduled
+implementation phase. The owner decision on
+[#26030](https://github.com/hivecommons/hive/issues/26030) descoped inbound
+email because this was the weakest-authenticity surface. The former design
+mirrored the Linear inbound model (`pkg/linearagent`: guards → ack → kick,
+decoupled): an IMAP poller (outbound-only, fits push-reported clusters) would
+watch a dedicated mailbox, and a reply could carry exactly the verbs the mail
+offered (`approve`, `deny`, `kick <agent>: <prompt>`).
 
-The guard set is the mention-trigger set (#7483) transplanted, fail closed:
+Any future authenticated proposal would need to transplant the
+mention-trigger set (#7483), fail closed:
 
 - **sender allowlist** — exact addresses, empty = inbound disabled entirely;
 - **authenticity** — require DKIM-aligned `From` at minimum; the config
@@ -134,8 +143,9 @@ The guard set is the mention-trigger set (#7483) transplanted, fail closed:
 - **no oracle** — unauthorized mail is dropped and audited, never answered;
 - **rate caps** — per-sender and global, same shape as mention triggers.
 
-Inbound email is the weakest-authenticity surface Hive will have; it ships
-last, defaults off, and its docs say why.
+Inbound email remains the weakest-authenticity surface considered here. It
+is not part of the shipped v6 escalation surface and should not be reopened
+without a concrete design that satisfies this entire guard set.
 
 ## Surface 2: push / on-call
 
@@ -183,11 +193,12 @@ Per the epic, no surface grows its own authz:
 
 - **Outbound** carries only text the producer already scrubbed; sinks add
   nothing and cannot widen what is said.
-- **Inbound** (email phase 2 only) routes through the same machinery as every
-  other trigger: allowlist fail-closed, `ioscan.EnforceInput`, kicks via the
-  same `SendKickWithSource` path (`source=email`) the mention trigger uses,
-  audited symmetrically (`agent_email_kicked` / `agent_email_declined`).
-  A mail can never reach an agent or capability the mode ladder would deny.
+- **Inbound email is absent** from the shipped surface. If a future proposal
+  reopens it, it must route through the same machinery as every other trigger:
+  allowlist fail-closed, `ioscan.EnforceInput`, kicks via the same
+  `SendKickWithSource` path (`source=email`) the mention trigger uses, and
+  symmetric audit events. A mail can never reach an agent or capability the
+  mode ladder would deny.
 - Secrets (SMTP password, provider tokens) come from env expansion, never
   committed — same rule as `slack.app_token`.
 
@@ -199,16 +210,17 @@ Per the epic, no surface grows its own authz:
    when the status diff would have coalesced them.
 2. **PR B — email outbound**: SMTP sink + daily digest assembler.
 3. **PR C — push**: ntfy, Pushover, PagerDuty sinks.
-4. **PR D (later, separate review) — email inbound**: IMAP poller + guard
-   set. Ships only with the full mention-trigger guard parity.
 
-Each PR meets the 90% per-package coverage floor (aim 92%+); SMTP/IMAP/HTTPS
-sinks are tested against local fakes (`net/smtp` test server, httptest).
+Each shipped PR meets the 90% per-package coverage floor (aim 92%+); SMTP and
+HTTPS sinks are tested against local fakes (`net/smtp` test server, httptest).
 
 ## What this deliberately does not do
 
 - No webhook *receiver* for provider callbacks (PagerDuty ack-back etc.) —
   outbound-only keeps the push-reported story intact.
+- No inbound email reply-to-act. Email and push stay notify-only by
+  [owner decision #26030](https://github.com/hivecommons/hive/issues/26030);
+  a signed-in person acts at the linked authenticated surface.
 - No templating language for mail bodies; producers compose, full stop.
 - No SMS provider (Twilio) — Pushover/ntfy cover the phone story without
   per-message billing; revisit only on demand.
