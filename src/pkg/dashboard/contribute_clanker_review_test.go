@@ -282,6 +282,7 @@ func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
 	if offer == nil || offer.Type != clankerReviewAssignType {
 		t.Fatalf("no offer: %+v", offer)
 	}
+	conn.model = "claude-sonnet-5-5"
 	sess := &wsSession{h: hub, contributor: conn}
 	sess.handleClankerReviewResult(WSMessage{
 		Type: clankerReviewResultType, TaskID: offer.TaskID, Repo: offer.Repo, Number: offer.Number,
@@ -292,7 +293,7 @@ func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
 	}
 	got := calls[0]
 	if got.Login != "alice" || got.Repo != clankerReviewTestRepo || got.Number != 11 || got.HeadSHA != "aaa111" ||
-		got.Report != `{"verdict":"approve"}` || got.Body != "looks right" {
+		got.Report != `{"verdict":"approve"}` || got.Body != "looks right" || got.ReviewModel != "claude-sonnet-5-5" {
 		t.Fatalf("submitted %+v", got)
 	}
 	if _, ok := s.clankerLaneClaims().liveClaim(clankerReviewRole, clankerReviewTestRepo, 11); ok {
