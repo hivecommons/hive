@@ -374,8 +374,10 @@ What the observe-only recorder does today, and what it deliberately does not.
   placeholder `invalid`.
 - **Where labels come from.** S2 (partial, #24004, extended #28973, #29307, #29347): the GitHub
   proxy relays an issue, pull, comment, review, PR-file (patch text), PR-commit, commit,
-  check-run, release, collection (issues, pulls, comments, releases) or search
-  read body, or the body of a GitHub GraphQL query (not a
+  commit-comment (`/commits/<sha>/comments`), check-run, release, discussion
+  (and discussion comment), collection (issues, pulls, releases and repo-wide
+  issue, pull and commit comments) or search (issues, commits, code, repositories,
+  users) read body, or the body of a GitHub GraphQL query (not a
   mutation), unchanged and hands a bounded prefix to the host once
   the body has been read; a body carrying a critical injection shape
   sets `unknown`, one carrying a credential-shaped value sets `secret`, both

@@ -23,8 +23,12 @@ import (
 // text: issue, pull and comment reads (#24004), plus pull-request file (patch
 // text), pull-request commit, commit list and single-commit, and check-run and
 // check-run annotation reads (#28973), single-review reads (#29307), and
-// collection, search and release reads (#29347). Sub-routes that carry no body
-// text (for example labels, reactions or release assets) stay out of the class.
+// collection, search and release reads (#29347): issue, pull, release and
+// repo-wide issue/pull/commit comment collections, commit comments
+// (/commits/<sha>/comments), discussions and their comments, and issue,
+// commit, code, repository and user search results (repository descriptions
+// and user bios are third-party text too). Sub-routes that carry no body text
+// (for example labels, reactions or release assets) stay out of the class.
 //
 // The same text also reaches agents over GraphQL: gh reads `issue view` and
 // `pr view` through POST /graphql. A successful GraphQL query (not a mutation)
@@ -58,7 +62,7 @@ var (
 	// (enforceIssueShapeFor); this class is the read side.
 	repoPrefixRESTPathRE  = regexp.MustCompile(`^/(?:repos/[^/]+/[^/]+|repositories/\d+)/(.+)$`)
 	crossRepoIssuesPathRE = regexp.MustCompile(`^/(?:issues|user/issues|orgs/[^/]+/issues)$`)
-	searchUntrustedPathRE = regexp.MustCompile(`^/search/(?:issues|commits|code)$`)
+	searchUntrustedPathRE = regexp.MustCompile(`^/search/(?:issues|commits|code|repositories|users)$`)
 )
 
 func isDigits(s string) bool {
@@ -75,8 +79,9 @@ func isDigits(s string) bool {
 
 // isUntrustedBodyRESTRead reports whether a (method, path) is a GET of a
 // route whose JSON body carries third-party authored text an agent will
-// read: issue, pull, comment, review, PR-file, commit, check-run, release,
-// collection or search text. It classifies by resource shape rather than
+// read: issue, pull, comment, review, PR-file, commit, commit-comment,
+// check-run, release, discussion, collection or search (issues, commits, code,
+// repositories, users) text. It classifies by resource shape rather than
 // enumerating individual endpoints, while keeping sub-routes that carry no
 // body text (for example labels, reactions or release assets) unobserved.
 func isUntrustedBodyRESTRead(method, path string) bool {
@@ -159,7 +164,7 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 			return true
 		case 2:
 			return isDigits(parts[1]) || parts[1] == "latest"
-		default:
+		case 3:
 			return parts[1] == "tags" && parts[2] != ""
 		}
 	case "discussions":

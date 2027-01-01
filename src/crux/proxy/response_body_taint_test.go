@@ -49,6 +49,17 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		"/repos/o/r/releases/tags/v1.0.0",
 		"/repositories/42/issues?state=closed",
 		"/api/v3/repos/o/r/issues?state=closed",
+		// Discussions, repo-wide and commit comments, and the remaining
+		// search families the shape classifier observes (#29347).
+		"/repos/o/r/discussions",
+		"/repos/o/r/discussions/7",
+		"/repos/o/r/discussions/7/comments",
+		"/repos/o/r/comments",
+		"/repos/o/r/comments/42",
+		"/repos/o/r/commits/0123456789abcdef0123456789abcdef01234567/comments",
+		"/search/code?q=x",
+		"/search/repositories?q=x",
+		"/search/users?q=alice",
 	}
 	for _, p := range yes {
 		if !isUntrustedBodyRESTRead("GET", p) {
@@ -65,7 +76,9 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		{"GET", "/repos/o/r/pulls/7/reviews/9/reactions"},
 		{"GET", "/repos/o/r/releases/123/reactions"},
 		{"GET", "/repos/o/r/releases/123/assets"},
-		{"GET", "/search/users?q=alice"},
+		{"GET", "/repos/o/r/releases/tags/v1.0.0/assets"},
+		{"GET", "/repos/o/r/discussions/7/reactions"},
+		{"GET", "/search/labels?q=bug"},
 		// GraphQL has its own class (isUntrustedBodyGraphQLRead); the REST
 		// class stays REST GET only.
 		{"POST", "/graphql"},
