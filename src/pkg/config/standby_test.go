@@ -182,6 +182,49 @@ func TestStandby_EnabledWithApprovedListLoads(t *testing.T) {
 	}
 }
 
+func TestStandby_EnabledWithClankerAgentGrantLoadsWithoutStandbyContributors(t *testing.T) {
+	cfg := mustLoadStandby(t, `    standby:
+      enabled: true
+      daily_cap_per_contributor: 2
+`, `  clanker_agent_roles: [quality]
+  clanker_agent_grants:
+    - { login: Alice, role: quality }
+`)
+	if !cfg.Agents["quality"].Standby.IsStandbyEnabled() {
+		t.Error("IsStandbyEnabled() = false, want true")
+	}
+	if !cfg.Hub.IsStandbyContributorApproved("alice") {
+		t.Error("IsStandbyContributorApproved(alice) = false, want true from hub.clanker_agent_grants")
+	}
+	if !cfg.Hub.IsStandbyContributorApproved("@ALICE") {
+		t.Error("IsStandbyContributorApproved(@ALICE) = false, want true")
+	}
+	if cfg.Hub.IsStandbyContributorApproved("mallory") {
+		t.Error("IsStandbyContributorApproved(mallory) = true, want false")
+	}
+}
+
+func TestStandby_StandbyContributorSetMergesExplicitAndClankerGrants(t *testing.T) {
+	hub := HubConfig{
+		StandbyContributors: []string{"alice"},
+		ClankerAgentGrants: []ClankerAgentGrant{
+			{Login: "Bob", Role: "scanner"},
+			{Login: "eve", Role: ClankerRoleSupervisor},
+			{Login: "", Role: "scanner"},
+		},
+	}
+	set := hub.StandbyContributorSet()
+	if !set["alice"] || !set["bob"] {
+		t.Fatalf("StandbyContributorSet() = %v, want both alice and bob", set)
+	}
+	if set["eve"] {
+		t.Errorf("StandbyContributorSet() included supervisor grant for eve: %v", set)
+	}
+	if len(set) != 2 {
+		t.Errorf("len(StandbyContributorSet()) = %d, want 2", len(set))
+	}
+}
+
 // A lane that is OFF needs no approved list: the block is inert, so refusing
 // the load would block an operator from writing the floor they intend to use
 // before they have anyone to approve.

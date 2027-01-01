@@ -138,21 +138,31 @@ func IsStandbyTier(tier string) bool {
 // StandbyContributorSet resolves the approved standby logins as a lookup set,
 // case-folded the way GitHub compares logins.
 //
-// Approval is DURABLE and lives here; volunteering (a relay declaring standby)
-// grants nothing. A login in this list grants nothing else either: not a trust
-// tier, not a role, not a credential.
+// Approval is DURABLE and comes from either hub.standby_contributors or an
+// owner-authored registration in hub.clanker_agent_grants (#29386);
+// volunteering (a relay declaring standby) grants nothing. A login in this set
+// grants nothing else either: not a trust tier, not a role, not a credential.
 func (h HubConfig) StandbyContributorSet() map[string]bool {
-	out := make(map[string]bool, len(h.StandbyContributors))
+	out := make(map[string]bool, len(h.StandbyContributors)+len(h.ClankerAgentGrants))
 	for _, login := range h.StandbyContributors {
 		if login = normalizeGitHubLogin(login); login != "" {
+			out[login] = true
+		}
+	}
+	for _, grant := range h.ClankerAgentGrants {
+		if ClankerRoleNeverRunnable(grant.Role) {
+			continue
+		}
+		if login := normalizeGitHubLogin(grant.Login); login != "" {
 			out[login] = true
 		}
 	}
 	return out
 }
 
-// IsStandbyContributorApproved reports whether login is on the hive's approved
-// standby list. It makes no tier, cap, suspension or repository decision.
+// IsStandbyContributorApproved reports whether login is approved for standby
+// (via hub.standby_contributors or hub.clanker_agent_grants). It makes no
+// tier, cap, suspension or repository decision.
 func (h HubConfig) IsStandbyContributorApproved(login string) bool {
 	login = normalizeGitHubLogin(login)
 	return login != "" && h.StandbyContributorSet()[login]
@@ -281,7 +291,7 @@ func (c *Config) validateStandby() error {
 		return err
 	}
 
-	approved := len(c.Hub.StandbyContributors)
+	approved := len(c.Hub.StandbyContributorSet())
 	for _, name := range sortedAgentNames(c.Agents) {
 		agent := c.Agents[name]
 		if agent.Standby == nil {
@@ -299,7 +309,7 @@ func (c *Config) validateStandby() error {
 		// anyone. Failing the load is the point: the alternative is a setting
 		// that looks active on the tile and is inert forever.
 		if agent.Standby.Enabled && approved == 0 {
-			return fmt.Errorf("agent %s: standby.enabled is true but hub.standby_contributors is empty — approve at least one contributor (volunteering is not approval)", label)
+			return fmt.Errorf("agent %s: standby.enabled is true but neither hub.standby_contributors nor hub.clanker_agent_grants approves any contributor — approve at least one contributor (volunteering is not approval)", label)
 		}
 	}
 	return nil
