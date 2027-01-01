@@ -1121,7 +1121,7 @@
       const left = g.until - now;
       const word = left > 0 ? ((typeof stageTrackerShortLeft === 'function' ? stageTrackerShortLeft(left) : '') || 'under 1m') : 'due';
       const tip = stageTrackerOwnerGraceTip(item, g, now);
-      const clock = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('wait', 'ham-ico ham-grace-ico', tip) : '';
+      const clock = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('wait', 'ham-ico', tip) : '';
       return `<span class="ham-owner-grace" role="timer" title="${esc(tip)}" aria-label="${esc(tip)}">${clock}${esc(word)}</span>`;
     }
     // Why a PR whose review is complete is not in the merge queue
