@@ -23420,6 +23420,12 @@ test('#29179 markIssueBlocked refuses a nothing-checkable report: no label, no m
     assert.strictEqual(cmds.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
       'a refused report writes no label and no marker');
     assert.ok(logged.some(l => /names nothing the hive can check/.test(l) && /report refused/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);
+    // The same report standing beside a pull request is not refused: the PR
+    // is itself checkable (#27874/#27909), so the label goes on as before.
+    const beside = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, NOTHING_CHECKABLE_REASON, true);
+    assert.ok(relay.__commands.slice(beside).some(c => /gh issue edit .*--add-label 'blocked'/.test(c)),
+      `a report beside a pull request keeps the label: ${JSON.stringify(relay.__commands.slice(beside))}`);
   } finally { console.log = log; teardown(relay); }
 });
 
@@ -23440,6 +23446,38 @@ test('#29179 end to end: a nothing-checkable blocked verdict applies no label an
     assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create|issue comment)/.test(c)).length, 0,
       `no label and no marker for a refused report: ${JSON.stringify(relay.__commands)}`);
     assert.ok(logged.some(l => /names nothing the hive can check/.test(l)), `expected the refusal to be logged, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#29179 a blocked report that stands beside a pull request is not refused', () => {
+  // hivecommons/hive#27874/#27909: the worker left a draft pull request and
+  // reported blocked. The report carries that pull request beside it, so it
+  // names something the hive can check: the refusal (#29179) does not fire,
+  // the verdict reaches the hub with its blocked marker, and the label goes
+  // on exactly as before — the hub's beside-PR booking decides the report.
+  // Mirror of reclassifyToolingBlockedVerdict's reportedPR guard on the hub.
+  const DRAFT = 'https://github.com/foo/bar/pull/77';
+  const PANE = `opened ${DRAFT} as a draft\nHIVE_VERDICT: blocked — ${NOTHING_CHECKABLE_REASON}\n${IDLE_PANE}`;
+  const relay = loadRelay({
+    backend: 'claude',
+    paneText: PANE,
+    env: { HIVE_CONTRIBUTOR_USERNAME: 'me' },
+    prMeta: { url: DRAFT, author: { login: 'me' }, createdAt: new Date().toISOString(), mergedAt: null, state: 'OPEN', isDraft: true },
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'newcomer', permissions: ['issues:write'] }));
+    dispatchTask(relay, 'ct-29179-beside', 100);
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].pr_url, DRAFT, 'the draft is still reported beside the verdict');
+    assert.strictEqual(completed[0].verdict, 'no_work_needed', 'the verdict goes out as the blocked marker');
+    assert.strictEqual(completed[0].verdict_blocked, true, 'a report standing beside a pull request is not refused');
+    assert.strictEqual(completed[0].verdict_reason, NOTHING_CHECKABLE_REASON);
+    assert.doesNotMatch(completed[0].summary || '', /refused/i, 'the summary does not claim a refusal');
+    assert.ok(relay.__commands.some(c => /gh issue edit .*--add-label 'blocked'/.test(c)),
+      `the label goes on as before #29179: ${JSON.stringify(relay.__commands)}`);
   } finally { console.log = log; teardown(relay); }
 });
 

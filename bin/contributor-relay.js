@@ -12999,6 +12999,10 @@ function runHeadlessTask(task, admittedModel) {
       // the claim with "shipped" anyway). #6662: only a PR THIS TASK OPENED
       // does; see resolveTaskPR.
       const noWork = prFinding.suppressesVerdict ? null : detectNoWorkVerdict(outTail);
+      // A blocked report that stands beside a pull request is not refused
+      // (#29179; see finishCurrentTask for the reasoning): the PR is itself
+      // checkable, and the hub's beside-PR booking decides the report.
+      if (noWork && noWork.nothingCheckable && prURL) noWork.nothingCheckable = false;
       if (noWork) console.log(`Detected ${noWork.verdict} verdict for ${task.task_id}: ${noWork.reason || '(no reason)'}`);
       // #14940: exit 0 only means the CLI exited cleanly. A verdict about
       // its broken runtime must be failed just as it is in finishCurrentTask.
@@ -13022,7 +13026,7 @@ function runHeadlessTask(task, admittedModel) {
       writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL, head_sha: headSha, release_reason: releaseReason });
       // #7924: the label goes on with the task credential, so it must be
       // applied BEFORE stopAgentForTaskExit drops it below.
-      if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(task, noWork.reason);
+      if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(task, noWork.reason, !!prURL);
       if (noWork && noWork.needsDecision) markIssueNeedsDecision(task, noWork.reason);
       if (isAlreadyDoneNoWork(noWork)) markIssueAlreadyDone(task, noWork.reason);
       // #5353: the one-shot child has already exited (this callback is its
@@ -18032,7 +18036,7 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
   console.log(`Applied the '${label}' label to ${task.repo}#${task.number}: ${reason || '(no reason given)'} — a human lifts it when the condition clears`);
 }
 
-function markIssueBlocked(task, reason) {
+function markIssueBlocked(task, reason, prBesideReport) {
   if (isToolingFailureBlockedReason(reason) || isEnvironmentFailureReason(reason)) {
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict describes this contributor's own tooling (${String(reason).trim().slice(0, 160)}) — not applying the '${BLOCKED_WORKFLOW_LABEL}' label; the hub re-offers the issue on the short cooldown (hivecommons/hive#11775)`);
     return;
@@ -18049,12 +18053,15 @@ function markIssueBlocked(task, reason) {
   // hivecommons/hive#29179, rule 3: a blocked report that names nothing the
   // hive can check is refused. No label, no marker: the issue stays workable
   // and the hub re-offers it on the short cooldown, exactly as for a
-  // tooling failure. One exception: the agent may have marked the wait
+  // tooling failure. Two exceptions: the agent may have marked the wait
   // itself (#26504) with an outside-event marker on its own comment — that
   // marker names the event, so the report stands and the label goes on as
-  // before. The read is best-effort; a failed read cannot verify a marker,
-  // and a reason that names nothing gives nothing to keep, so it is refused.
-  if (isNothingCheckableBlockedReason(reason)) {
+  // before — and the report may stand beside a pull request
+  // (prBesideReport, hivecommons/hive#27874/#27909): that pull request is
+  // itself something the hive can check, so the report stands. The comment
+  // read is best-effort; a failed read cannot verify a marker, and a reason
+  // that names nothing gives nothing to keep, so it is refused.
+  if (!prBesideReport && isNothingCheckableBlockedReason(reason)) {
     const labelable = task && task.kind === 'issue' && task.repo && task.number > 0 && !task.external_id &&
       task.forge !== 'forgejo' && hubGrantsIssuesWrite(task._hub || hubs[activeHubIndex]);
     if (!labelable || !commentsCarryOutsideEventMarker(task, taskCredentialEnv())) {
@@ -18286,6 +18293,13 @@ function markIssueAlreadyDone(task, reason) {
 
 function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork, verdict = null, unaddressedNotes = [], headSha = '', releaseReason = '' }) {
   if (!currentTask) return;
+  // hivecommons/hive#29179, rule 3: a blocked report that names nothing the
+  // hive can check is refused — but never one that stands beside a pull
+  // request (hivecommons/hive#27874, #27909): that pull request is itself
+  // something the hive can check, and the hub's beside-PR booking decides
+  // what the report becomes. Mirror of the reportedPR guard in
+  // reclassifyToolingBlockedVerdict (src/pkg/dashboard/contribute_blocked_tooling.go).
+  if (noWork && noWork.nothingCheckable && prURL) noWork.nothingCheckable = false;
   // hivecommons/hive#14832: the agent ended the task because its own runtime
   // cannot run commands. That is not a completion: hand it back as an
   // `environment` failure so the hub books outcome=failed and keeps this
@@ -18300,7 +18314,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   if (prURL && unaddressedNotes.length) postUnaddressedNotesComment(prURL, unaddressedNotes);
   // #7924: same ordering for the blocked label — it is applied with the task
   // credential, which is about to be dropped.
-  if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(currentTask, noWork.reason);
+  if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(currentTask, noWork.reason, !!prURL);
   if (noWork && noWork.needsDecision) markIssueNeedsDecision(currentTask, noWork.reason);
   if (isAlreadyDoneNoWork(noWork)) markIssueAlreadyDone(currentTask, noWork.reason);
   // Cause B (#5353). "Idle" here is a verdict read off the pane's rendering
@@ -19436,6 +19450,10 @@ function progressTick() {
     const noWork = prFinding.suppressesVerdict || !completionVerdict || !isNoWorkVerdict(completionVerdict)
       ? null
       : completionVerdict;
+    // A blocked report that stands beside a pull request is not refused
+    // (#29179; see finishCurrentTask for the reasoning): the PR is itself
+    // checkable, and the hub's beside-PR booking decides the report.
+    if (noWork && noWork.nothingCheckable && prURL) noWork.nothingCheckable = false;
     if (noWork) console.log(`Detected ${noWork.verdict} verdict for ${currentTask.task_id}: ${noWork.reason || '(no reason)'}`);
     // Cause B (#5353). "Idle" here is a verdict read off the pane's rendering
     // chrome, and it is wrong often enough to have produced thirteen separate

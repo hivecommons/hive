@@ -173,13 +173,23 @@ func isBlockedVerdictNothingCheckable(reason string) bool {
 // reclassifyToolingBlockedVerdict demotes to idle a blocked verdict whose
 // reason is a contributor-side tooling failure, that gives no reason at all,
 // or that names nothing the hive can check (hivecommons/hive#29179: the
-// report is refused and the issue stays workable). The second return reports
-// whether it did so; every other verdict passes through unchanged.
-func reclassifyToolingBlockedVerdict(verdict, reason string) (string, bool) {
-	if verdict != completionVerdictBlocked || (!isBlockedVerdictToolingFailure(reason) && !isBlockedVerdictReasonless(reason) && !isBlockedVerdictNothingCheckable(reason)) {
+// report is refused and the issue stays workable). reportedPR is the pull
+// request URL the report carries beside it, if any: a report that stands
+// beside a pull request names that pull request (hivecommons/hive#27874,
+// #27909 — a draft left beside the report, or a pull request opened before
+// the task), so the nothing-checkable ground does not refuse it and the
+// hub's beside-PR booking decides what the report becomes. The tooling and
+// reasonless grounds still apply beside a pull request. The second return
+// reports whether it did so; every other verdict passes through unchanged.
+func reclassifyToolingBlockedVerdict(verdict, reason, reportedPR string) (string, bool) {
+	if verdict != completionVerdictBlocked {
 		return verdict, false
 	}
-	return completionVerdictIdle, true
+	if isBlockedVerdictToolingFailure(reason) || isBlockedVerdictReasonless(reason) ||
+		(isBlockedVerdictNothingCheckable(reason) && strings.TrimSpace(reportedPR) == "") {
+		return completionVerdictIdle, true
+	}
+	return verdict, false
 }
 
 // blockedReleaseMarker is the release comment's marker for reason.

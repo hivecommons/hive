@@ -7021,11 +7021,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// issue is re-offered, and lift the `blocked` label the relay
 			// applied so the fleet's workflow gate does not park it until a
 			// human notices (hivecommons/hive#11775, #11776). So is one whose
-			// reason names nothing the hive can check (#29179, rule 3): the
-			// report is refused and the issue stays workable.
+			// reason names nothing the hive can check (#29179, rule 3) — a
+			// ground that never fires beside a pull request (see the function).
 			blockedWithoutReason := false
 			blockedNothingCheckable := false
-			if downgraded, ok := reclassifyToolingBlockedVerdict(verdict, verdictReason); ok {
+			if downgraded, ok := reclassifyToolingBlockedVerdict(verdict, verdictReason, msg.PRURL); ok {
 				h.logger.Warn("[contribute-ws] blocked verdict reclassified: reason is the contributor's own tooling, says nothing, or names nothing the hive can check — not an external dependency",
 					"username", s.contributor.profile.GitHubUsername,
 					"task", msg.TaskID,
@@ -7035,7 +7035,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// tooling failure is the contributor's to fix; a reasonless
 				// or nothing-checkable report is refused, not blamed.
 				blockedWithoutReason = isBlockedVerdictReasonless(verdictReason)
-				blockedNothingCheckable = isBlockedVerdictNothingCheckable(verdictReason)
+				blockedNothingCheckable = strings.TrimSpace(msg.PRURL) == "" && isBlockedVerdictNothingCheckable(verdictReason)
 				verdict = downgraded
 				if completedTask != nil {
 					go h.releaseToolingBlockedIssue(completedTask, s.contributor.profile.GitHubUsername, verdictReason)
