@@ -1,0 +1,10 @@
+HubServer.fields +1
+HubServer.methods +5
+root-files +1
+The auth-check token cache (hivecommons/hive#28839): the memoized
+per-hive dashboard token with its single-flight refresh lives on
+HubServer (spokeProxyAuthCache/Loads/Mu plus the read family in the new
+spoke_auth_token.go) so every hub-proxied dashboard request stops
+waiting on the hub's kubectl token refresh. The token cache is hub-wide
+state read from the request path, not a new behaviour surface, so it
+stays on the server type rather than behind another indirection.
