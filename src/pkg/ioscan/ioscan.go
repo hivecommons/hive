@@ -1000,6 +1000,12 @@ var secretRules = []rule{
 		severity: SeverityHigh,
 		re:       regexp.MustCompile(`\bsk-[A-Za-z0-9]{20,}\b`),
 	},
+	{
+		name:     "secret.gitlab_token",
+		kind:     KindSecret,
+		severity: SeverityCritical,
+		re:       regexp.MustCompile(logscrub.GitLabTokenPattern),
+	},
 }
 
 const (

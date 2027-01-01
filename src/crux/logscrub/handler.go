@@ -10,7 +10,11 @@ import (
 )
 
 const (
-	githubTokenPattern       = `(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}`
+	githubTokenPattern = `(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}`
+	// GitLabTokenPattern matches GitLab personal access tokens (glpat- plus at
+	// least 20 token characters). Exported so other packages (e.g. pkg/ioscan)
+	// can reuse the exact shape without duplicating it.
+	GitLabTokenPattern       = `glpat-[A-Za-z0-9_-]{20,}`
 	jwtPattern               = `eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}`
 	apiKeyPattern            = `(^|[^A-Za-z0-9._-])(sk-[A-Za-z0-9._\-]{6,})`
 	slackWebhookURLPattern   = `https://hooks\.slack\.com/services/[A-Za-z0-9][A-Za-z0-9/_-]+`
@@ -48,6 +52,7 @@ type secretPattern struct {
 var secretPatterns = []secretPattern{
 	{category: "hive-canary", regexp: regexp.MustCompile(`HIVE-CANARY-[A-Fa-f0-9]{48}`)},
 	{category: "github-token", regexp: regexp.MustCompile(githubTokenPattern)},
+	{category: "gitlab-token", regexp: regexp.MustCompile(GitLabTokenPattern)},
 	{category: "hive-mcp-lease", regexp: leaseTokenRedactor},
 	{category: "jwt", regexp: regexp.MustCompile(jwtPattern)},
 	{category: "api-key", regexp: regexp.MustCompile(apiKeyPattern), heuristic: true},

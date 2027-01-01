@@ -14854,6 +14854,7 @@ const RELAY_SECRET_PATTERNS = [
   // a prefix of a longer future token and leak its tail (#4267). The 10-char
   // floor and underscore support match pkg/logscrub.
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
+  { category: 'gitlab-token', pattern: /glpat-[A-Za-z0-9_-]{20,}/g },
   // A task MCP launch token (taskmcp.LeaseTokenPrefix); same shape as the
   // leaseTokenRedactor in pkg/logscrub, signature capped at 43 chars.
   { category: 'hive-mcp-lease', pattern: /hive_mcp_v1\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]{0,43})?/g },

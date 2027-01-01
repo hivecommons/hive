@@ -1,0 +1,1 @@
+- Scrub and block `glpat-` GitLab personal access tokens (`gitlab-token`) across `logscrub`, `contributor-relay.js`, and `ioscan`, and pin `taskworkflow` credential-shape parity against `logscrub` ([#29369](https://github.com/hivecommons/hive/issues/29369)).
