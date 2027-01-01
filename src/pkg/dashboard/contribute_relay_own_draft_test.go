@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +117,30 @@ func TestDetailedModeRelayIsHandedTheHivesOwnStaleDraft(t *testing.T) {
 	turn, ok := s.ownDraftTurns().last(s.canonicalLaneRepo(oneFixerRepo), relayDraftPR, "ddd")
 	if !ok || turn.Count != 1 {
 		t.Fatalf("turn = %+v %v, want one booked", turn, ok)
+	}
+}
+
+// A REST lane claim of the hive's own stale draft in detailed mode also books
+// an own-draft turn, restarting its idle clock so releasing without pushing
+// does not immediately re-offer the same head (hivecommons/hive#29304).
+func TestDetailedModeRESTClaimBooksOwnDraftTurn(t *testing.T) {
+	s, _ := relayDraftServer(t, relayDraftLive(true))
+	simpleMode(s, false)
+	if code, body := oneFixerLaneClaim(t, s, oneFixerWorker, relayDraftPR); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("detailed mode REST claim = %d %v, want claimed", code, body)
+	}
+	turn, ok := s.ownDraftTurns().last(s.canonicalLaneRepo(oneFixerRepo), relayDraftPR, "ddd")
+	if !ok || turn.Count != 1 || turn.At.IsZero() {
+		t.Fatalf("turn = %+v %v, want one booked with timestamp", turn, ok)
+	}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/release", oneFixerFarm, map[string]any{
+		"role": "scanner", "repo": oneFixerRepo, "number": relayDraftPR, "instance": oneFixerWorker,
+		"outcome": "completed", "reason": clankerLaneReleaseNoHead,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	s.laneSnapshots().invalidate()
+	if code, body := oneFixerLaneClaim(t, s, oneFixerWorker, relayDraftPR); code == http.StatusOK {
+		t.Fatalf("re-offered immediately after REST claim release: %d %v", code, body)
 	}
 }
