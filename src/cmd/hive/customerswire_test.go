@@ -17,6 +17,9 @@ import (
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
+// wireTestCustomers opens a customers service in a temp dir for one test.
+//
+// setup-only: it fails only when the temp store cannot be opened (#29365).
 func wireTestCustomers(t *testing.T) *customersDashboard {
 	t.Helper()
 	dir := t.TempDir()
