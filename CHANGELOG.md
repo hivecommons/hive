@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.523.0)
+
+### Added
+
+- Hive News can start an RFC from one story or several: the hive drafts it with links to every item, and a person reads it, picks the repository and publishes. Private stories are left out where others could read them. Uses the `dashboard.sessions.publish` setting ([#28900](https://github.com/hivecommons/hive/issues/28900)).
+
+## 2027-01-01 (v6.522.1)
+
+### Fixed
+
+- Fleet review-stall reports now count green PRs as held by disabled review dispatch only in repositories eligible for auto-merge. This prevents false reports from hives below ACMM level 6 ([#29254](https://github.com/hivecommons/hive/issues/29254)).
+
 ## 2026-12-31 (v6.522.0)
 
 ### Added
