@@ -78,7 +78,8 @@ type ClaimsConfig struct {
 	// off the same assigned task, so the caption a worker sees and the
 	// release the hive makes can never disagree. 0 (or negative) follows the
 	// effective no_evidence_release_s: nothing changes until the operator
-	// sets it.
+	// sets it. The plain rule off turns the whole rule off, this window
+	// included — it has no "off" of its own.
 	NoEvidenceReleaseLargeS int `yaml:"no_evidence_release_large_s,omitempty" json:"no_evidence_release_large_s,omitempty"`
 	// IdleDraftReleaseS is how long, in seconds, a person's own draft pull
 	// request keeps their claim on its issue with no push to it and no comment
@@ -202,12 +203,18 @@ func (c ClaimsConfig) EffectiveNoEvidenceRelease() time.Duration {
 
 // EffectiveNoEvidenceReleaseLarge returns no_evidence_release_large_s with
 // its fallback applied: unset (or negative) follows the effective
-// no_evidence_release_s, and 0 means the rule is off. It is the no-evidence
-// window for an item whose assigned task wears a large size label (size/l,
-// size/xl, size/xxl).
+// no_evidence_release_s, and the plain rule off turns the whole rule off —
+// the large window has no "off" of its own, so an override set while
+// no_evidence_release_s is off releases nothing and promises nothing on the
+// row. It is the no-evidence window for an item whose assigned task wears a
+// large size label (size/l, size/xl, size/xxl).
 func (c ClaimsConfig) EffectiveNoEvidenceReleaseLarge() time.Duration {
+	plain := c.EffectiveNoEvidenceRelease()
+	if plain <= 0 {
+		return 0
+	}
 	if c.NoEvidenceReleaseLargeS <= 0 {
-		return c.EffectiveNoEvidenceRelease()
+		return plain
 	}
 	return time.Duration(c.NoEvidenceReleaseLargeS) * time.Second
 }

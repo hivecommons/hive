@@ -180,6 +180,44 @@ func TestClaimProgressCaptionReadsTheLargeWindow(t *testing.T) {
 	}
 }
 
+// The plain rule off turns the whole rule off, the large window included: a
+// size/xl item with no_evidence_release_large_s set is promised nothing on
+// the row while no_evidence_release_s is off, because the release never
+// comes — the caption and the release cannot disagree
+// (hivecommons/hive#29473).
+func TestClaimProgressCaptionPromisesNothingWhenTheRuleIsOff(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(2 * time.Hour)
+	hub, s, l, conn := evidenceHub(t, 28664, t0, now)
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = -1
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = 3600
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 28664, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	c := it.Work.Claim
+	if c == nil {
+		t.Fatalf("work.claim is nil; caption = %q", it.Caption)
+	}
+	if c.ReleaseAt != nil {
+		t.Errorf("release_at = %v with the rule off, want none promised", c.ReleaseAt)
+	}
+	if strings.Contains(it.Caption, "takes the claim back") {
+		t.Errorf("caption = %q with the rule off, want no take-back promised", it.Caption)
+	}
+	// The release agrees: past the plain window and past the large one, the
+	// claim stands.
+	if n := hub.releaseEvidencelessClaims(now); n != 0 {
+		t.Fatalf("no-evidence release released %d claims with the rule off, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 28664); !ok {
+		t.Fatal("the claim was released with the rule off")
+	}
+}
+
 // A read that fails is not a sign of work: the row keeps "nothing yet".
 func TestClaimProgressFailedReadShowsNoSign(t *testing.T) {
 	t0 := time.Now()

@@ -95,6 +95,7 @@ func TestEffectiveNoEvidenceReleaseLarge(t *testing.T) {
 		"unset follows the plain default":          {ClaimsConfig{}, DefaultClaimNoEvidenceRelease},
 		"unset follows a configured window":        {ClaimsConfig{NoEvidenceReleaseS: 2700}, 45 * time.Minute},
 		"unset follows the rule off":               {ClaimsConfig{NoEvidenceReleaseS: -1}, 0},
+		"explicit is off with the rule off":        {ClaimsConfig{NoEvidenceReleaseS: -1, NoEvidenceReleaseLargeS: 3600}, 0},
 		"negative follows the plain window":        {ClaimsConfig{NoEvidenceReleaseS: 2700, NoEvidenceReleaseLargeS: -1}, 45 * time.Minute},
 		"explicit":                                 {ClaimsConfig{NoEvidenceReleaseLargeS: 3600}, time.Hour},
 		"explicit outlives a shorter plain window": {ClaimsConfig{NoEvidenceReleaseS: 1800, NoEvidenceReleaseLargeS: 3600}, time.Hour},

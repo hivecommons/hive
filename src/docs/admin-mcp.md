@@ -1822,7 +1822,9 @@ refuses any other role.
   `off` of its own). It is the no-evidence window for an issue whose assigned
   task wears a large size label (`size/l`, `size/xl`, `size/xxl`), whose work
   legitimately runs longer before its first visible output; the tracker row
-  reads the same labels, so its caption and the release agree. A saved change
+  reads the same labels, so its caption and the release agree. It reaches only
+  a relay contributor's claim held through an assigned task — a hive agent's
+  and a person's claims keep `claimsNoEvidenceRelease`'s window. A saved change
   applies at once, also to claims already held.
 - `governor.feature_settings` also takes `claimsIdleDraftRelease`
   (`governor.claims.idle_draft_release_s`): how long a person's own draft pull

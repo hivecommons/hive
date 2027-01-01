@@ -112,7 +112,9 @@ func claimLabelsReadLarge(labels []string) bool {
 
 // claimNoEvidenceLargeWindow is governor.claims.no_evidence_release_large_s,
 // which follows no_evidence_release_s while unset, read per tick the same
-// way. Zero means the rule is off.
+// way. Zero means the rule is off — the plain window's off gates this one
+// too, so a large override set while no_evidence_release_s is off promises
+// nothing on the row.
 func (h *ContributeWSHub) claimNoEvidenceLargeWindow() time.Duration {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return config.DefaultClaimNoEvidenceRelease
@@ -137,12 +139,16 @@ func (h *ContributeWSHub) claimNoEvidenceWindowFor(labels []string) time.Duratio
 }
 
 // claimTaskLabels is what the holder's assigned task knew about the item:
-// its labels as of dispatch.
+// its labels as of dispatch. Every target is the same holder working the
+// same item (connectionsWorkingClaimItem keeps only connections whose
+// current task is this claim's item), so the first target's task speaks for
+// the item — its labels are a dispatch-time snapshot of the same issue's
+// labels whichever target is read.
 func claimTaskLabels(targets []evidencelessTarget) []string {
-	for _, tgt := range targets {
-		return tgt.task.Labels
+	if len(targets) == 0 {
+		return nil
 	}
-	return nil
+	return targets[0].task.Labels
 }
 
 // claimQuietAfterFor is how long a worker's claim may show nothing before its

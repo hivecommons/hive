@@ -604,7 +604,7 @@ An issue a worker parked again with a new question after the approval asks again
 A claimed issue with no pull request carries `work.claim`, whether a worker's session or a person holds it ([a person's claim follows the same limit](../simple-workflow.md#claimed-is-a-short-state), and its row never asks to be released): `state` (`starting`: nothing seen yet;
 `working`: the holder commented, committed or opened a pull request inside the no-evidence window;
 `quiet`: the window is over with nothing seen), `started` (true once any of those was seen), `last_sign_at` and `last_sign` (the holder's newest sign of work the hive saw and what it was: `comment`, `commit`, `pull_request` or `push`), `last_report_at` (when the holder's relay last reported;
-a relay reports on a timer, so this only says the session is connected), `release_at` (when the hive takes the claim back without a newer sign, `governor.claims.no_evidence_release_s`) and `text`.
+a relay reports on a timer, so this only says the session is connected), `release_at` (when the hive takes the claim back without a newer sign — the item's no-evidence window, `governor.claims.no_evidence_release_s` or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label) and `text`.
 The caption carries the same sentence in place of "work is about to start", for example *Claimed;
 the holder is working: its last comment or commit the hive saw was 4m ago*.
 The hive reads a held issue for this every 5 minutes while the holder's session is on it, and for a person's claim as long as the claim stands.
