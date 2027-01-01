@@ -248,6 +248,11 @@
       // no author and should render "—", not a stale personal value.
       window._aiAuthor = cfg.ai_author_effective || '';
       renderPRAuthorInMenu();
+      // The resolved fleet replica cap (max_agent_replicas, default 5) from
+      // the same payload: the agent Replicas clamp and the autoscale Max
+      // hints read it through maxAgentReplicas(), which falls back to the
+      // default until this lands.
+      window._maxAgentReplicas = cfg.max_agent_replicas || 0;
       // Hub My Hives page for the user-menu shortcut (#9696). Empty on a
       // standalone hive, which keeps the entry hidden. The paused breaker
       // chip links there too (#19778), so repaint it now the URL is known.

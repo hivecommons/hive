@@ -43,8 +43,13 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		// app_bot_login is the GitHub App bot login ("<slug>[bot]") or "" when the
 		// hive has no usable App; `hivectl ok-to-test-template` reads it so the
 		// rendered workflow trusts this hive's own identity.
-		"app_bot_login":         cfg.GitHub.BotLogin(),
-		"agents":                len(cfg.EnabledAgents()),
+		"app_bot_login": cfg.GitHub.BotLogin(),
+		"agents":        len(cfg.EnabledAgents()),
+		// max_agent_replicas is the resolved fleet replica cap (the top-level
+		// max_agent_replicas knob, default 5), not the raw setting: the
+		// dashboard's agent Replicas clamp and the autoscale Max hints render
+		// the ceiling the server actually enforces.
+		"max_agent_replicas":    cfg.MaxAgentReplicasCap(),
 		"eval_interval_s":       cfg.Governor.EvalIntervalS,
 		"primaryRepo":           primaryRepo,
 		"hub_url":               cfg.HubView().URL,

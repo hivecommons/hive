@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-copilot-sdk-v2",
+  "private": true,
+  "dependencies": {
+    "@microsoft/copilot-sdk": "2.0.6"
+  }
+}

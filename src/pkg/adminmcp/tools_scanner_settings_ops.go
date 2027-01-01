@@ -234,6 +234,10 @@ func scannerSettingsDisclosure(rows []reviewSettingsRow, current map[string]any)
 			}
 		}
 	}
+	// Compared against the default fleet replica cap: this preview has no
+	// live config, and the endpoint re-clamps to the configured
+	// max_agent_replicas before saving, so a raised cap still widens through
+	// the save even when this estimate understates it.
 	beforeEffectiveMax := (config.ScannerAutoscaleConfig{Min: int(beforeMin), Max: int(beforeMax)}).EffectiveMax()
 	afterEffectiveMax := (config.ScannerAutoscaleConfig{Min: int(afterMin), Max: int(afterMax)}).EffectiveMax()
 	if afterEffectiveMax > beforeEffectiveMax {

@@ -99553,6 +99553,11 @@ function burnAreaChart() {
       // no author and should render "—", not a stale personal value.
       window._aiAuthor = cfg.ai_author_effective || '';
       renderPRAuthorInMenu();
+      // The resolved fleet replica cap (max_agent_replicas, default 5) from
+      // the same payload: the agent Replicas clamp and the autoscale Max
+      // hints read it through maxAgentReplicas(), which falls back to the
+      // default until this lands.
+      window._maxAgentReplicas = cfg.max_agent_replicas || 0;
       // Hub My Hives page for the user-menu shortcut (#9696). Empty on a
       // standalone hive, which keeps the entry hidden. The paused breaker
       // chip links there too (#19778), so repaint it now the URL is known.
@@ -100073,7 +100078,17 @@ function burnAreaChart() {
       { value: 'brief', label: 'brief — one line per tool call' },
       { value: 'full', label: 'full — brief + end-of-turn rationale' },
     ];
-    const MAX_AGENT_REPLICAS = 5;
+    // The fleet-wide replica cap (top-level max_agent_replicas, default 5).
+    // The boot /api/config fetch stores the server-resolved cap on
+    // window._maxAgentReplicas; until it answers (or if it fails) the
+    // historical default keeps every clamp and hint true for an unconfigured
+    // hive. A function, not a const, so a cap changed on the server is what
+    // the next render shows without a reload.
+    const MAX_AGENT_REPLICAS_DEFAULT = 5;
+    function maxAgentReplicas() {
+      const n = typeof window !== 'undefined' ? Number(window._maxAgentReplicas) : 0;
+      return n > 0 ? n : MAX_AGENT_REPLICAS_DEFAULT;
+    }
 
     // Hand-written index hints for groups of controls. `tab` is a hint only —
     // the result list and "Open tab" land on wherever `key` actually renders
@@ -107335,8 +107350,8 @@ function burnAreaChart() {
             <input type="number" id="cfg-agent-sort" value="${g.sortOrder || 50}" data-change-action="gh33">
           </div>
           <div class="config-field">
-            <label>Replicas ${settingHelpMark('agent-configuration', 'replicated-agents', 'Replicas', `Run multiple isolated copies of this agent. Replica 1 keeps this name; extra replicas appear as name-2, name-3, etc. Cap ${MAX_AGENT_REPLICAS}.`)}</label>
-            <input type="number" id="cfg-agent-replicas" min="1" max="${MAX_AGENT_REPLICAS}" value="${g.replicas || 1}" data-change-action="gh34">
+            <label>Replicas ${settingHelpMark('agent-configuration', 'replicated-agents', 'Replicas', `Run multiple isolated copies of this agent. Replica 1 keeps this name; extra replicas appear as name-2, name-3, etc. Cap ${maxAgentReplicas()} (max_agent_replicas).`)}</label>
+            <input type="number" id="cfg-agent-replicas" min="1" max="${maxAgentReplicas()}" value="${g.replicas || 1}" data-change-action="gh34">
           </div>
           <div class="config-field">
             <label>Bead Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Bead Role', `A bead is a record in Hive's work ledger. Worker agents do the tasks. Supervisor agents watch the other agents.`)}</label>
@@ -125334,7 +125349,7 @@ function burnAreaChart() {
       const fields = a.enabled ? `
             <div class="config-field-row mt-3">
               ${num('min', 'review.reviewers.autoscale.min', 'Min reviewers', 'The floor of active reviewer replicas. The base reviewer agent is never retired.')}
-              ${num('max', 'review.reviewers.autoscale.max', 'Max reviewers', 'The ceiling of active reviewer replicas; capped at the fleet replica limit (5). Each replica is an ordinary reviewer-N agent with its own pane, token and cadence.')}
+              ${num('max', 'review.reviewers.autoscale.max', 'Max reviewers', `The ceiling of active reviewer replicas; capped at the fleet replica limit (${maxAgentReplicas()}, max_agent_replicas). Each replica is an ordinary reviewer-N agent with its own pane, token and cadence.`)}
               ${num('target_backlog_per_reviewer', 'review.reviewers.autoscale.target_backlog_per_reviewer', 'Target backlog per reviewer', 'How many PRs may wait for a reviewer, per active reviewer, before the lane is behind. A PR counts as waiting when it has perspectives to review and every eligible reviewer is busy.')}
             </div>
             <div class="config-field-row mt-3">
@@ -125406,7 +125421,7 @@ function burnAreaChart() {
       const fields = a.enabled ? `
             <div class="config-field-row mt-3">
               ${num('min', 'scanner.autoscale.min', 'Min scanners', 'The floor of active scanner replicas. The base scanner agent is never retired.')}
-              ${num('max', 'scanner.autoscale.max', 'Max scanners', 'The ceiling of active scanner replicas; capped at the fleet replica limit (5). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.')}
+              ${num('max', 'scanner.autoscale.max', 'Max scanners', `The ceiling of active scanner replicas; capped at the fleet replica limit (${maxAgentReplicas()}, max_agent_replicas). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.`)}
               ${num('target_backlog_per_scanner', 'scanner.autoscale.target_backlog_per_scanner', 'Target backlog per scanner', 'How many unclaimed stage/010-actionable issues may wait per active scanner before the lane is behind.')}
             </div>
             <div class="config-field-row mt-3">
@@ -132190,7 +132205,7 @@ function burnAreaChart() {
       gh31: function (event, A) { markDirty('hub','contribute_cooldown_hours',parseInt(this.value,10)||168); },
       gh32: function (event, A) { updateConfigAgentName(this.value);markDirty('general','displayName',this.value); },
       gh33: function (event, A) { markDirty('general','sortOrder',parseInt(this.value,10)); },
-      gh34: function (event, A) { markDirty('general','replicas',Math.max(1,Math.min(MAX_AGENT_REPLICAS,parseInt(this.value,10)||1)));this.value=Math.max(1,Math.min(MAX_AGENT_REPLICAS,parseInt(this.value,10)||1)); },
+      gh34: function (event, A) { markDirty('general','replicas',Math.max(1,Math.min(maxAgentReplicas(),parseInt(this.value,10)||1)));this.value=Math.max(1,Math.min(maxAgentReplicas(),parseInt(this.value,10)||1)); },
       gh35: function (event, A) { markDirty('general','staleTimeout',cadenceFromHuman(this.value));this.value=cadenceToHuman(cadenceFromHuman(this.value)); },
       // GitHub API hourly cap (agents.<key>.github_api_hourly_cap): blank saves null, which inherits the fleet default; 0 = no cap.
       githubApiCapChanged: function (event, A) { const raw=this.value.trim(); if(raw===''){markDirty('general','githubApiHourlyCap',null);return;} const n=Number(raw); if(!Number.isInteger(n)||n<0){showToast('GitHub API hourly cap must be a whole number of at least 0, or blank to inherit','error');return;} markDirty('general','githubApiHourlyCap',n); },

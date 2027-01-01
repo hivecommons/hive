@@ -64,7 +64,17 @@
       { value: 'brief', label: 'brief — one line per tool call' },
       { value: 'full', label: 'full — brief + end-of-turn rationale' },
     ];
-    const MAX_AGENT_REPLICAS = 5;
+    // The fleet-wide replica cap (top-level max_agent_replicas, default 5).
+    // The boot /api/config fetch stores the server-resolved cap on
+    // window._maxAgentReplicas; until it answers (or if it fails) the
+    // historical default keeps every clamp and hint true for an unconfigured
+    // hive. A function, not a const, so a cap changed on the server is what
+    // the next render shows without a reload.
+    const MAX_AGENT_REPLICAS_DEFAULT = 5;
+    function maxAgentReplicas() {
+      const n = typeof window !== 'undefined' ? Number(window._maxAgentReplicas) : 0;
+      return n > 0 ? n : MAX_AGENT_REPLICAS_DEFAULT;
+    }
 
     // Hand-written index hints for groups of controls. `tab` is a hint only —
     // the result list and "Open tab" land on wherever `key` actually renders
