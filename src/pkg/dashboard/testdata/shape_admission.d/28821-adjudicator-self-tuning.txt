@@ -1,7 +1,15 @@
 methods +3
+root-files +1
 your_turn_lane.go (#28821): the self-tuning pass tuneAdjudicator, run at the
 end of a board build, with its mode reader adjudicatorTuningMode and the
 stance lookup adjudicatorStance, reads Server state (the live lane config and
 the track record kept beside the lane claims) like every other helper in
 your_turn_lane.go, following that file's Server-method pattern rather than a
 subpackage move.
+flow_your_turn.go (#28821): the Flow panel's "Your turn" helpers
+(flowYourTurn, flowYourTurnRow, flowRecommendation, flowBulkApproval) moved
+verbatim out of clanker_adjudication_recommendation.go when this branch's
+tuning additions pushed that file over the .go-file-size-ratchet.txt limit,
+so it stays a package-root split beside its own flow_your_turn_test.go — the
+same split-for-the-ratchet root pattern as hold_labels.go
+(hivecommons/hive#29248) rather than a subpackage move.
