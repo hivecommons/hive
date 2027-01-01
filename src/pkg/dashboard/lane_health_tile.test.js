@@ -7,7 +7,9 @@ const path = require('node:path');
 // "degraded, failed over to standby clankers" (or the honest
 // not-configured sentence) instead of silently parking its items. The tile
 // reads window._lastStatus.laneHealth, the status payload's lane-health
-// rows, and renders nothing when no lane is degraded.
+// rows, and renders the server's own detail sentence (LaneHealthRow.detail)
+// plus the lane name — one sentence source, so the board cannot drift from
+// the documented API contract. Renders nothing when no lane is degraded.
 const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
 const m = html.match(/    function laneHealthFactsHtml\(variant\) \{[\s\S]*?\n    \}\n/);
 assert.ok(m, 'laneHealthFactsHtml not found in the shipped index.html');
@@ -30,24 +32,34 @@ test('a healthy hive renders no lane-health tile', () => {
 test('a degraded lane without the failover switch says so honestly', () => {
   const out = renderTile({ laneHealth: [
     { lane: 'reviewer', state: 'healthy' },
-    { lane: 'adjudicator', state: 'degraded', reason: 'provider-headroom', since: '2026-12-31T22:02:00Z', failover: false },
+    { lane: 'adjudicator', state: 'degraded', reason: 'provider-headroom', since: '2026-12-31T22:02:00Z', failover: false,
+      detail: 'degraded (provider-headroom) since 22:02 UTC; standby failover is not configured for this lane' },
   ] });
-  assert.match(out, /adjudicator degraded \(provider-headroom\) since 22:02, standby failover not configured/);
+  assert.match(out, /adjudicator degraded \(provider-headroom\) since 22:02 UTC; standby failover is not configured for this lane/);
   assert.doesNotMatch(out, /reviewer/);
 });
 
 test('a degraded lane opted into failover says it failed over to clankers', () => {
   const out = renderTile({ laneHealth: [
-    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', since: '2026-12-31T22:02:00Z', failover: true },
+    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', since: '2026-12-31T22:02:00Z', failover: true,
+      detail: 'degraded (provider-budget) since 22:02 UTC; its queued work is offered to standby clankers' },
   ] }, 'stat');
-  assert.match(out, /reviewer degraded \(provider-budget\) since 22:02, failed over to standby clankers/);
+  assert.match(out, /reviewer degraded \(provider-budget\) since 22:02 UTC; its queued work is offered to standby clankers/);
   assert.match(out, /id="gov-lane-health-tile"/);
 });
 
 test('the strip variant renders the gm-alert metric, not the stat', () => {
   const out = renderTile({ laneHealth: [
-    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', failover: true },
+    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', failover: true,
+      detail: 'degraded (provider-budget) since 22:02 UTC; its queued work is offered to standby clankers' },
   ] });
   assert.match(out, /<div class="gov-metric gm-alert"/);
   assert.doesNotMatch(out, /gov-stat/);
+});
+
+test('a degraded row with no detail falls back to the lane name, never a blank tile', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', failover: true },
+  ] });
+  assert.match(out, /reviewer degraded/);
 });
