@@ -275,6 +275,10 @@ func appendLine(path, what string, line []byte) error {
 	return nil
 }
 
+// atomicWrite is atomicfile.WriteFile, replaceable by tests to inject a
+// write failure.
+var atomicWrite = atomicfile.WriteFile
+
 func writeAtomic(path string, data []byte) error {
-	return atomicfile.WriteFile(path, data, fileMode)
+	return atomicWrite(path, data, fileMode)
 }

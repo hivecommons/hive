@@ -1,7 +1,6 @@
 package nousstore
 
 import (
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
