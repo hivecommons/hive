@@ -1,0 +1,14 @@
+root-files +1
+Config.methods +15
+The worker-lane bundle resolvers (hivecommons/hive#28663) have to live on
+Config: SimpleWorkflowFor, the clock resolvers (PRWaitOwnDraftIdleAfterFor,
+EffectivePRWaitOfferLimitFor, EffectivePRWaitRecheckFor,
+EffectivePRTakeoverLimitFor, PRCopyAfterWaitFor, PRStuckAfterWaitFor,
+EffectivePRRetryPauseMaxFor, DraftTakeoverEnabledFor,
+SimpleParkedFixEnabledFor, EffectiveWorkerModeFor), the cadence resolvers
+(CadenceFor, CadenceAcrossRepos) and RolePolicyFor each read the hive's own
+setting (HubView, Governor.Modes, the agents' modes and the repository's
+effective ACMM level) to fall back to it and to cap the bundle by it, which
+no type outside Config can reach. They live together in the new
+workflow_bundle_settings.go so the bundle's settings own one file, and the
+worker lanes read them through these resolvers alone (#28659).

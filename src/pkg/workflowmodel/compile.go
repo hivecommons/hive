@@ -65,6 +65,18 @@ const (
 	// CodeBadTime is a spec.time declaration or time predicate the engine
 	// cannot read.
 	CodeBadTime = "bad-time"
+	// CodeBadWorker refuses a spec.worker declaration the engine cannot
+	// read: an unknown mode or a clock that is neither a positive
+	// duration nor "off" (#28663).
+	CodeBadWorker = "bad-worker"
+	// CodeBadCadence refuses a spec.cadences declaration the engine cannot
+	// read: an unknown governor mode or a cadence value that is neither a
+	// positive interval, a pause keyword, nor a readable times or cron
+	// form (#28663).
+	CodeBadCadence = "bad-cadence"
+	// CodeBadRolePolicy refuses an invalid role policy name in
+	// spec.rolePolicies (#28663).
+	CodeBadRolePolicy = "bad-role-policy"
 )
 
 // CurrentEngineContract changes when a shipped workflow needs a new
@@ -139,6 +151,19 @@ type Profile struct {
 	replyEffects map[string]map[string]ReplyEffect
 	// Time is the compiled spec.time; nil when the workflow declares none.
 	Time *Timing `json:"-"`
+	// Worker is the compiled spec.worker (#28663); nil when the workflow
+	// declares none, and each field the workflow leaves out means the
+	// hive's own setting applies.
+	Worker *Worker `json:"-"`
+	// Cadences is the compiled spec.cadences (#28663); nil when the
+	// workflow declares none, and each agent the workflow leaves out
+	// means the hive's own governor.modes setting applies.
+	Cadences map[string]map[string]CadenceValue `json:"-"`
+	// RolePolicies is the compiled spec.rolePolicies (#28663); nil when
+	// the workflow declares none, and each agent the workflow leaves out
+	// means the hive's own choice of policy applies. The names are
+	// resolved against the hive's own lookup when the workflow is bound.
+	RolePolicies map[string]string `json:"-"`
 	// stopped is Stopped; set by StoppedProfile only.
 	stopped string
 }
@@ -251,6 +276,9 @@ func (c *compiler) run() {
 	c.roles()
 	c.events()
 	c.timing()
+	c.worker()
+	c.cadences()
+	c.rolePolicies()
 	c.derivation()
 	c.dispatch()
 	c.review()
@@ -581,6 +609,37 @@ func (c *compiler) timing() {
 		c.errorf(CodeBadTime, "spec.time", "%s", e)
 	}
 	c.p.Time = t
+}
+
+// worker compiles spec.worker.
+func (c *compiler) worker() {
+	w, errs := CompileWorker(c.m.Spec.Worker)
+	for _, e := range errs {
+		c.errorf(CodeBadWorker, "spec.worker", "%s", e)
+	}
+	c.p.Worker = w
+}
+
+// cadences compiles spec.cadences.
+func (c *compiler) cadences() {
+	cs, errs := CompileCadences(c.m.Spec.Cadences)
+	for _, e := range errs {
+		c.errorf(CodeBadCadence, "spec.cadences", "%s", e)
+	}
+	c.p.Cadences = cs
+}
+
+// rolePolicies compiles spec.rolePolicies. Whether the hive has each named
+// policy is checked where the workflow is bound, not here: the compiler
+// knows the document, not the hive (CheckRolePolicies).
+func (c *compiler) rolePolicies() {
+	errs := CompileRolePolicies(c.m.Spec.RolePolicies)
+	for _, e := range errs {
+		c.errorf(CodeBadRolePolicy, "spec.rolePolicies", "%s", e)
+	}
+	if c.m.Spec.RolePolicies != nil {
+		c.p.RolePolicies = c.m.Spec.RolePolicies.Policies
+	}
 }
 
 // timePredicate checks a time predicate's value: a positive age, or a

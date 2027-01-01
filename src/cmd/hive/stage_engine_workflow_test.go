@@ -65,3 +65,60 @@ func TestStageEngineWorkflowFor(t *testing.T) {
 		t.Fatal("unbinding must take effect live")
 	}
 }
+
+// A workflow that names a role policy the hive does not have must not run
+// (hivecommons/hive#28663): the repository is stopped, like any other
+// unusable binding, not silently run on the hive's own policies.
+func TestStageEngineWorkflowForRefusesMissingRolePolicy(t *testing.T) {
+	st := wfstore.Open(t.TempDir())
+	b, err := os.ReadFile("../../pkg/workflowmodel/testdata/models/techdocs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m workflowmodel.Model
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Spec.RolePolicies = workflowmodel.RolePolicySpec{Policies: map[string]string{
+		"scanner": "scanner-advisory.md",
+	}}
+	m.Metadata.Name = "has-policies"
+	if _, err := st.Save(&m, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.Spec.RolePolicies = workflowmodel.RolePolicySpec{Policies: map[string]string{
+		"scanner": "no-such-policy-28663.md",
+	}}
+	m.Metadata.Name = "missing-policy"
+	if _, err := st.Save(&m, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "cncf"}}
+	if _, err := cfg.SetWorkflowBinding("techdocs", "has-policies", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.SetWorkflowBinding("ghost", "missing-policy", "1"); err != nil {
+		t.Fatal(err)
+	}
+	lookup := stageEngineWorkflowFor(cfg, st, discardLogger())
+
+	// A named policy the hive has runs.
+	if p := lookup("cncf", "techdocs"); p == nil || p.Stopped() != "" {
+		t.Fatalf("a workflow naming a policy the hive has must run: %+v", p)
+	}
+	// A named policy the hive does not have stops the repository, twice
+	// for the warn-once path.
+	for i := 0; i < 2; i++ {
+		if p := lookup("cncf", "ghost"); p == nil || p.Stopped() == "" {
+			t.Fatalf("a workflow naming a missing policy must stop its repository: %+v", p)
+		}
+	}
+	// Taking the names out runs again.
+	m.Spec.RolePolicies = nil
+	if _, err := st.Save(&m, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p := lookup("cncf", "ghost"); p == nil || p.Stopped() != "" {
+		t.Fatalf("a workflow that names no policy must run: %+v", p)
+	}
+}

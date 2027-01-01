@@ -170,6 +170,73 @@ list means the hive's own `review.perspectives` setting applies; `hive-default` 
 built-ins for display, and resolution ignores them, since the built-in workflow always reviews with
 the hive-wide setting. Operator-facing behaviour: [Review swarm](../review-swarm.md#perspectives).
 
+### Worker mode, clocks, cadences and role policies (hivecommons/hive#28663)
+
+A workflow may declare the settings its repositories' worker lane, agents and prompts run with.
+Each field mirrors one hub or governor setting; a workflow that declares none of them keeps the
+hive's settings, so its hash does not change and `hive-default`'s golden file and transcript do
+not move.
+
+```json
+"worker": {
+  "mode": "simple",
+  "simpleParkedFix": true,
+  "prWaitOwnDraftIdle": "45m",
+  "prWaitOfferLimit": "20m",
+  "prWaitRecheck": "2h",
+  "prCopyAfter": "15m",
+  "prStuckAfter": "45m",
+  "prRetryPauseMax": "12h",
+  "prTakeoverLimit": 2
+},
+"cadences": {
+  "modes": {
+    "idle": {"scanner": "30m", "guide": "pause"},
+    "busy": {"scanner": {"times": ["09:00"], "days": ["mon"], "tz": "UTC"}}
+  }
+},
+"rolePolicies": {
+  "policies": {"scanner": "scanner-holdgated.md", "quality": "quality-measured.md"}
+}
+```
+
+- **`spec.worker`** is the worker lane: `mode` is `simple` or `detailed` (`hub.workflow_mode`),
+  `simpleParkedFix` mirrors `hub.simple_parked_fix`, and the `pr*` fields mirror the hold and
+  takeover clocks of the same names — a Go duration, or `off` where the hub setting accepts it
+  (`prWaitOwnDraftIdle`, `prCopyAfter`, `prStuckAfter`). An unreadable mode or clock fails with
+  `bad-worker`. The clocks keep the hub settings' coupling: a copy clock that is off, or a
+  takeover limit below zero, switches the clocks after it off.
+- **`spec.cadences`** mirrors `governor.modes`: per governor mode (`surge`, `busy`, `quiet`,
+  `idle`), the cadence each agent runs on, in the same lexical forms the governor setting takes —
+  an interval (`"15m"`), a pause (`"pause"`, `"off"`), `"continuous"`, or an object with `times`,
+  `days`, `tz` or `cron`. An unknown governor mode or an unreadable cadence fails with
+  `bad-cadence`; a cadence the hive's governor refuses falls back to the hive's own for that
+  agent.
+- **`spec.rolePolicies`** names the policy template each agent runs with, resolved by the hive's
+  own lookup (the writable override directory, the cloned policy repository, a local directory,
+  then the embedded defaults). A name that is empty or not a `.md` template fails with
+  `bad-role-policy`, and a workflow that names a policy the hive does not have does not run for
+  its repositories — the engine stops them, as it does for any unusable binding, rather than let
+  an agent run without its rules.
+
+Two caps hold over every bundle (the owner's decision of 2026-12-30): a cadence or a role policy
+from a bundle never gives an agent more than its mode at the repository's ACMM level — a cadence
+may only change when an agent wakes, and never summons an agent the hive's own cadence table does
+not run; a role policy that names a rung of the mode ladder above the agent's mode in force does
+not apply — and the hive's budget limits stay above any bundle: the governor's budget gate vetoes
+a due kick whatever declared its cadence. For one kick of an agent that serves repositories on
+two workflows, the least frequent cadence among them applies, and a workflow that pauses the
+agent pauses the shared kick; a repository's own kick (governor `cadence_scope: per_repo`) uses
+its own workflow's cadence alone.
+
+The worker lanes themselves — the listing, the claim check and the fix queue — still read the
+hive-wide settings until they read the workflow's own answers
+([#28659](https://github.com/hivecommons/hive/issues/28659)); the resolvers above
+(`config.Config.SimpleWorkflowFor`, `PRWaitOwnDraftIdleAfterFor` and the other clock resolvers,
+`CadenceFor`, `RolePolicyFor`) are the seam that change reads. The conformance suite runs the
+worker-lane scenarios for every shipped workflow at every ACMM level and for the scenario
+table's openers (`pkg/workflowmodel/conformance/worker_lane_test.go`).
+
 Built-in stage numbers in a model come from `stagelabels.Table`, so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item
 kind is not covered. Models are whole (no inheritance) through phase 4.
