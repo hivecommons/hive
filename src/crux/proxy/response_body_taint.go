@@ -78,6 +78,18 @@ func isDigits(s string) bool {
 	return true
 }
 
+func isPathRef(parts []string) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // isUntrustedBodyRESTRead reports whether a (method, path) is a GET of a
 // route whose JSON body carries third-party authored text an agent will
 // read: issue, pull, comment, review, PR-file, commit, commit-comment,
@@ -138,16 +150,12 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 			return isDigits(parts[1]) && parts[2] == "reviews" && isDigits(parts[3]) && parts[4] == "comments"
 		}
 	case "commits":
-		switch len(parts) {
-		case 1:
+		if len(parts) == 1 {
 			return true
-		case 2:
-			return parts[1] != ""
-		case 3:
-			return parts[1] != "" && (parts[2] == "check-runs" || parts[2] == "comments" || parts[2] == "status")
 		}
+		return isPathRef(parts[1:]) && parts[len(parts)-1] != "summary"
 	case "statuses":
-		return len(parts) == 2 && parts[1] != ""
+		return isPathRef(parts[1:]) && parts[len(parts)-1] != "summary"
 	case "comments":
 		switch len(parts) {
 		case 1:
