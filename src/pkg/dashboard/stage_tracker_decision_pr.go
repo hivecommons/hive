@@ -431,8 +431,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	}
 	if rebaseFailedTwice {
 		// The two answers to a rebase nobody could finish lead, as they do
-		// for merge-now (rebaseMergeFailureOptions).
-		d.Options = slices.Insert(d.Options, 0, decisionOption(decisionActionAdopt, rebasemerge.OptionAdoptFreshLabel, true, ""))
+		// for merge-now (rebaseMergeFailureOptions). The adopt answers lead
+		// only where adoption can take the head: on one known to edit a
+		// fenced file it stays in the list but disabled with the reason,
+		// like every other adopt offer (hivecommons/hive#28704).
+		d.Options = slices.Insert(d.Options, 0, decisionOption(decisionActionAdopt, rebasemerge.OptionAdoptFreshLabel, !it.AdoptFenced, takeoverAdoptNowDisabledWorkflowPath))
 	}
 	if fixerExhaustedContributor {
 		d.Options = decisionLeadFixerExhaustedContributor(d.Options)
@@ -628,7 +631,9 @@ func decisionLeadFixerExhausted(opts []StageTrackerDecisionOption, it StageTrack
 	out := make([]StageTrackerDecisionOption, 0, len(opts)+2)
 	out = append(out, lead)
 	if it.AuthorKind != authorKindHive && it.AuthorKind != authorKindHuman {
-		adopt := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, true, "")
+		// Disabled with the reason on a head known to edit a fenced file
+		// (hivecommons/hive#28704): the endpoint would refuse the decision.
+		adopt := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, !it.AdoptFenced, takeoverAdoptNowDisabledWorkflowPath)
 		adopt.Consequence = "The hive opens a fresh PR for the same issue from the current base and closes this one as superseded."
 		out = append(out, adopt)
 	}

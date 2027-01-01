@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -152,5 +153,54 @@ func TestDecisionParkWorkflowFencedKeepsReleaseDisablesAdopt(t *testing.T) {
 	it.AdoptFenced = false
 	if adopt := decisionOptionByAction(t, decisionForPR(it, nil, "sentinel", false), decisionActionAdoptNow); !adopt.Enabled {
 		t.Fatalf("an unfenced adoptable head must keep an enabled Adopt now: %+v", adopt)
+	}
+}
+
+// hivecommons/hive#28704: the rebase-failed-twice lead offers adopt into a
+// fresh branch, but on a head known to edit a fenced file that adoption is
+// one the endpoint refuses. The lead stays in the list, disabled with the
+// reason, instead of re-offering the refused decision.
+func TestDecisionParkRebaseFailedTwiceFencedDisablesAdopt(t *testing.T) {
+	it := StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 14947,
+		Stage: stagelabels.NeedsDecision.Number(), StageSlug: stagelabels.NeedsDecision.Slug(), Head: "bc3a6ea",
+		Reason: stagelabels.LaneReasonRebaseFailedTwice, Adoptable: true, AdoptFenced: true}
+	d := decisionForPR(it, nil, "", false)
+	if d == nil {
+		t.Fatal("no decision")
+	}
+	adopt := decisionOptionByAction(t, d, decisionActionAdopt)
+	if adopt.Label != rebasemerge.OptionAdoptFreshLabel {
+		t.Fatalf("rebase-failed-twice lead = %+v, want the adopt-into-fresh-branch lead", adopt)
+	}
+	if adopt.Enabled || adopt.ReasonIfDisabled != takeoverAdoptNowDisabledWorkflowPath {
+		t.Fatalf("fenced head's adopt lead = %+v, want disabled with the workflow-path reason", adopt)
+	}
+	it.AdoptFenced = false
+	if adopt := decisionOptionByAction(t, decisionForPR(it, nil, "", false), decisionActionAdopt); !adopt.Enabled {
+		t.Fatalf("an unfenced rebase-failed-twice head must keep an enabled adopt lead: %+v", adopt)
+	}
+}
+
+// hivecommons/hive#28704: the fixer-exhausted lead's adopt answer gets the
+// same fence: offered disabled with the reason on a head known to edit a
+// fenced file, enabled on a clean one.
+func TestDecisionParkFixerExhaustedFencedDisablesAdopt(t *testing.T) {
+	it := StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 95,
+		Stage: stagelabels.NeedsDecision.Number(), StageSlug: stagelabels.NeedsDecision.Slug(), Head: "deadbee",
+		Reason: "fixer-exhausted:6", Adoptable: true, AdoptFenced: true}
+	d := decisionForPR(it, nil, "", false)
+	if d == nil {
+		t.Fatal("no decision")
+	}
+	adopt := decisionOptionByAction(t, d, decisionActionAdopt)
+	if adopt.Label != decisionLabelAdoptNow {
+		t.Fatalf("fixer-exhausted adopt = %+v, want the Adopt now label", adopt)
+	}
+	if adopt.Enabled || adopt.ReasonIfDisabled != takeoverAdoptNowDisabledWorkflowPath {
+		t.Fatalf("fenced head's fixer-exhausted adopt = %+v, want disabled with the workflow-path reason", adopt)
+	}
+	it.AdoptFenced = false
+	if adopt := decisionOptionByAction(t, decisionForPR(it, nil, "", false), decisionActionAdopt); !adopt.Enabled {
+		t.Fatalf("an unfenced fixer-exhausted head must keep an enabled adopt: %+v", adopt)
 	}
 }
