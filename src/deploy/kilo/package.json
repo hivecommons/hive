@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-kilo",
+  "private": true,
+  "dependencies": {
+    "@kilocode/cli": "7.5.6"
+  }
+}

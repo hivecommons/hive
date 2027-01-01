@@ -591,6 +591,10 @@ func (c *Config) ExpandAgentReplicas() error {
 	if c == nil || c.Agents == nil {
 		return nil
 	}
+	// The band clamps below read the stamped cap; a hand-built Config (tests,
+	// staged edits) resolves the configured max_agent_replicas here too.
+	c.StampReplicaCaps()
+	replicaCap := c.MaxAgentReplicasCap()
 	baseAgents := make(map[string]AgentConfig, len(c.Agents))
 	for name, agent := range c.Agents {
 		if agent.ReplicaOf != "" {
@@ -624,8 +628,8 @@ func (c *Config) ExpandAgentReplicas() error {
 	derivedNames := map[string]string{}
 	for name, agent := range baseAgents {
 		replicas := normalizeReplicaCount(agent.Replicas)
-		if replicas < 1 || replicas > MaxAgentReplicas {
-			return fmt.Errorf("agent %s: replicas must be between 1 and %d", name, MaxAgentReplicas)
+		if replicas < 1 || replicas > replicaCap {
+			return fmt.Errorf("agent %s: replicas must be between 1 and %d", name, replicaCap)
 		}
 		replicas = effectiveReplicas(name, agent)
 		for i := 2; i <= replicas; i++ {
@@ -636,7 +640,7 @@ func (c *Config) ExpandAgentReplicas() error {
 			derivedNames[derived] = name
 		}
 	}
-	heads, err := reviewHeadAgentNames(baseAgents)
+	heads, err := reviewHeadAgentNames(baseAgents, replicaCap)
 	if err != nil {
 		return err
 	}
@@ -697,8 +701,9 @@ func (c *Config) ExpandAgentReplicas() error {
 // re-derived from the base agent below. Every drop is logged at ERROR naming
 // the file so the operator can delete it.
 func (c *Config) dropStrayReplicaOverlays(baseAgents map[string]AgentConfig, effectiveReplicas func(string, AgentConfig) int) {
+	replicaCap := c.MaxAgentReplicasCap()
 	for name, agent := range baseAgents {
-		if n := normalizeReplicaCount(agent.Replicas); n < 1 || n > MaxAgentReplicas {
+		if n := normalizeReplicaCount(agent.Replicas); n < 1 || n > replicaCap {
 			continue // reported by the caller's range check
 		}
 		replicas := effectiveReplicas(name, agent)

@@ -319,9 +319,9 @@ func TestContributorDockerfileOrdersLayersForDeltaPull(t *testing.T) {
 func TestContributorDockerfileRemovesDeadWeightInTheSameLayer(t *testing.T) {
 	dockerfile := readContributorDockerfile(t)
 	for marker, wants := range map[string][]string{
-		"@github/copilot@":    {"install-copilot-exec-shim.sh \"$(npm root -g)\"", "rm -rf /root/.cache"},
-		"@kilocode/cli@":      {`rm -rf "$kilo_pkgs/cli-linux-x64"`, "kilo --version"},
-		"/opt/hive/cline; do": {"npm cache clean --force"},
+		"--prefix /opt/hive/npm/copilot": {"install-copilot-exec-shim.sh \"$(npm root -g)\"", "rm -rf /root/.cache"},
+		"--prefix /opt/hive/npm/kilo":    {`rm -rf "$kilo_pkgs/cli-linux-x64"`, "kilo --version"},
+		"/opt/hive/cline; do":            {"npm cache clean --force"},
 	} {
 		run := dockerfileRun(t, dockerfile, marker)
 		for _, want := range wants {

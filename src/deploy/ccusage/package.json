@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-ccusage",
+  "private": true,
+  "dependencies": {
+    "ccusage": "20.0.20"
+  }
+}

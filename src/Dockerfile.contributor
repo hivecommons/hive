@@ -262,8 +262,11 @@ RUN mkdir -p /etc/apt/keyrings \
 # the `dev` user never reads.
 COPY bin/install-copilot-exec-shim.sh /usr/local/bin/install-copilot-exec-shim.sh
 ARG COPILOT_VERSION=1.0.129
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    @github/copilot@${COPILOT_VERSION} \
+COPY src/deploy/image-npm-tool.cjs /usr/local/share/hive/image-npm-tool.cjs
+COPY src/deploy/copilot/package.json src/deploy/copilot/package-lock.json /opt/hive/npm/copilot/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/copilot COPILOT_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/copilot \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/copilot "$(npm root -g)" \
   && npm cache clean --force \
   && chmod +x /usr/local/bin/install-copilot-exec-shim.sh \
   && /usr/local/bin/install-copilot-exec-shim.sh "$(npm root -g)" \
@@ -277,8 +280,10 @@ ENV COPILOT_AUTO_UPDATE=false
 # of the same program. The launcher falls back to whichever exists, so only the
 # baseline build (which runs on every x86_64 CPU) is kept.
 ARG KILO_CLI_VERSION=7.5.6
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    @kilocode/cli@${KILO_CLI_VERSION} \
+COPY src/deploy/kilo/package.json src/deploy/kilo/package-lock.json /opt/hive/npm/kilo/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/kilo KILO_CLI_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/kilo \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/kilo "$(npm root -g)" \
   && npm cache clean --force \
   && kilo_pkgs="$(npm root -g)/@kilocode/cli/node_modules/@kilocode" \
   && if [ -d "$kilo_pkgs/cli-linux-x64-baseline" ]; then \
@@ -350,6 +355,9 @@ ARG BOBSHELL_BASE_URL=https://s3.us-south.cloud-object-storage.appdomain.cloud/b
 ARG TARGETARCH
 ARG BOBSHELL_SHA256_AMD64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8d06199f566
 ARG BOBSHELL_SHA256_ARM64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8d06199f566
+# The verified tarball still declares registry dependencies. Lock those too.
+COPY src/deploy/bobshell/package.json src/deploy/bobshell/package-lock.json /opt/hive/npm/bobshell/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/bobshell BOBSHELL_VERSION
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64) BOBSHELL_SHA256="$BOBSHELL_SHA256_AMD64" ;; \
@@ -358,12 +366,13 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
      esac \
   && if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
        --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 180 \
-       -o /tmp/bobshell.tgz "${BOBSHELL_BASE_URL}/bobshell-${BOBSHELL_VERSION}.tgz"; then \
-       echo "${BOBSHELL_SHA256}  /tmp/bobshell.tgz" | sha256sum -c - \
-    && npm install -g /tmp/bobshell.tgz \
+       -o /opt/hive/npm/bobshell/bobshell.tgz "${BOBSHELL_BASE_URL}/bobshell-${BOBSHELL_VERSION}.tgz"; then \
+       echo "${BOBSHELL_SHA256}  /opt/hive/npm/bobshell/bobshell.tgz" | sha256sum -c - \
+    && npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/bobshell \
+    && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/bobshell "$(npm root -g)" \
     && npm cache clean --force \
     && which bob \
-    && rm -f /tmp/bobshell.tgz; \
+    && rm -f /opt/hive/npm/bobshell/bobshell.tgz; \
      else \
        echo "WARN: Bob CLI download failed — skipping (backend: bob will be unavailable)"; \
      fi
@@ -598,7 +607,10 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # Install ws for contributor-relay — version pinned to prevent supply-chain drift.
 # ws 8.18.0 is the stable LTS release of the WebSocket client library.
 # Bump deliberately after reviewing release notes.
-RUN mkdir -p /opt/hive/node_modules && cd /opt/hive && npm install ws@8.18.0
+ARG WS_VERSION=8.18.0
+COPY src/deploy/ws/package.json src/deploy/ws/package-lock.json /opt/hive/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive WS_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive
 
 # Cline installs from the committed lockfile (src/deploy/cline), not from a
 # fresh `npm install cline@X` resolution: #24912 — a publish of a cline
@@ -630,8 +642,10 @@ RUN attempt=1; \
 # can assert the two pins agree — this line was previously an inline hardcode
 # that could (and did) drift from the main image's CODEX_VERSION unnoticed.
 ARG CODEX_VERSION=0.180.0
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    @openai/codex@${CODEX_VERSION} \
+COPY src/deploy/codex/package.json src/deploy/codex/package-lock.json /opt/hive/npm/codex/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/codex CODEX_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/codex \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/codex "$(npm root -g)" \
   && npm cache clean --force
 
 # Install OMP (Oh My Pi, backend: omp). Until this layer existed the image did
@@ -799,8 +813,10 @@ RUN attempt=1; \
 # `claude --version` makes the build itself fail loudly if the link is missing,
 # instead of every contributor task failing at runtime.
 ARG CLAUDE_CODE_VERSION=2.1.358
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+COPY src/deploy/claude-code/package.json src/deploy/claude-code/package-lock.json /opt/hive/npm/claude-code/
+RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/npm/claude-code CLAUDE_CODE_VERSION
+RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/claude-code \
+  && node /usr/local/share/hive/image-npm-tool.cjs link /opt/hive/npm/claude-code "$(npm root -g)" \
   && npm cache clean --force \
   && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
   && claude --version

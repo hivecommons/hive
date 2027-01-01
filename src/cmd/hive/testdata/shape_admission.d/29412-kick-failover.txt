@@ -1,0 +1,5 @@
+root-files +1
+eval_cycle_kick_failover.go isolates the governor's quota-message selection
+and dashboard offer wiring from main_eval_cycle.go, keeping the new
+kick-failover trigger reviewable at the command package boundary
+(hivecommons/hive#29406).

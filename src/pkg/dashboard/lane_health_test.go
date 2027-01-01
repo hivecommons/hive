@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/lanehealth"
 	"github.com/hivecommons/hive/pkg/rotation"
@@ -112,7 +114,7 @@ func TestLaneHealthRowsForConfig(t *testing.T) {
 	}
 	rows := laneHealthRowsForConfig(verdicts, func(lane string) *config.StandbyConfig {
 		return standby[lane]
-	}, now)
+	}, nil, now)
 	if len(rows) != len(verdicts) {
 		t.Fatalf("rows = %d, want %d", len(rows), len(verdicts))
 	}
@@ -472,6 +474,456 @@ func TestStandbyFailoverEndToEndBudgetGuardToStandbyAssignment(t *testing.T) {
 	row := laneHealthRow(st, "quality")
 	if row.State != lanehealth.StateDegraded || row.Reason != lanehealth.ReasonProviderBudget || !row.Failover {
 		t.Fatalf("second budget-latched cycle = %+v, want degraded/provider-budget with the failover marker", row)
+	}
+	msg := readMsg(t, conn)
+	if msg.Type != "task_assign" {
+		t.Fatalf("auto dispatch msg = %s: %s", msg.Type, msg.Reason)
+	}
+	if msg.StandbyLane != "quality" || msg.Number != 1 {
+		t.Fatalf("standby assignment = lane %q issue %d, want quality/1", msg.StandbyLane, msg.Number)
+	}
+}
+
+// TestLaneHealthRowsParityMarkerAndSplit pins the parity row shaping
+// (hivecommons/hive#29386): the marker belongs to the HEALTHY lane whose
+// standby block is enabled and opted in, the row carries the lane's
+// native/clanker in-flight split from the inFlight callback, and the detail
+// sentence renders it. A degraded parity lane without failover_on_degraded
+// keeps the honest not-configured sentence — parity is the healthy lane's
+// route, failover the degraded one's, and the markers must not blur them.
+func TestLaneHealthRowsParityMarkerAndSplit(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	verdicts := []lanehealth.Status{
+		{Lane: "reviewer", State: lanehealth.StateHealthy, Since: now},
+		{Lane: "scanner", State: lanehealth.StateHealthy, Since: now},
+		{Lane: "fixer", State: lanehealth.StateHealthy, Since: now},
+		{Lane: "adjudicator", State: lanehealth.StateDegraded, Reason: lanehealth.ReasonAgentsDown, Since: now},
+		{Lane: "architect", State: lanehealth.StateHealthy, Since: now},
+	}
+	standby := map[string]*config.StandbyConfig{
+		// reviewer: opted in — the parity marker and the split sentence.
+		"reviewer": {Enabled: true, Parity: true},
+		// scanner: switch on but standby disabled — no parity.
+		"scanner": {Parity: true},
+		// fixer: standby on, parity off — no marker.
+		"fixer": {Enabled: true},
+		// adjudicator: parity on but degraded without failover — the
+		// not-configured sentence, not a parity marker its state cannot use.
+		"adjudicator": {Enabled: true, Parity: true},
+	}
+	split := map[string][2]int{"reviewer": {2, 1}}
+	rows := laneHealthRowsForConfig(verdicts, func(lane string) *config.StandbyConfig {
+		return standby[lane]
+	}, func(lane string) (int, int) {
+		if s, ok := split[lane]; ok {
+			return s[0], s[1]
+		}
+		return 0, 0
+	}, now)
+	byLane := map[string]LaneHealthRow{}
+	for _, r := range rows {
+		byLane[r.Lane] = r
+	}
+	r := byLane["reviewer"]
+	if !r.Parity {
+		t.Fatalf("reviewer parity = false, want true (opted in)")
+	}
+	if r.NativeInFlight != 2 || r.StandbyInFlight != 1 {
+		t.Fatalf("reviewer split = %d/%d, want 2/1", r.NativeInFlight, r.StandbyInFlight)
+	}
+	if !strings.Contains(r.Detail, "shared with standby clankers (parity): 2 native / 1 clanker in flight") {
+		t.Fatalf("reviewer detail = %q, want the parity split sentence", r.Detail)
+	}
+	if r := byLane["scanner"]; r.Parity {
+		t.Fatalf("scanner parity = true, want false (standby disabled)")
+	}
+	if r := byLane["fixer"]; r.Parity || r.Detail != "" {
+		t.Fatalf("fixer row carries parity state: %+v", r)
+	}
+	if r := byLane["adjudicator"]; r.Parity {
+		t.Fatalf("degraded parity lane carries the parity marker: %+v", r)
+	} else if !strings.Contains(r.Detail, "standby failover is not configured") {
+		t.Fatalf("adjudicator detail = %q, want the not-configured sentence", r.Detail)
+	}
+	if r := byLane["architect"]; r.Parity || r.Detail != "" {
+		t.Fatalf("plain healthy row carries parity state: %+v", r)
+	}
+}
+
+// laneHealthParityConfig is the standby auto-dispatch config with the
+// parity switch set per parity: the quality lane, one approved contributor,
+// a T2 mapping so the relay qualifies (#29386).
+func laneHealthParityConfig(parity bool) *config.Config {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	quality := cfg.Agents["quality"]
+	quality.Enabled = true
+	quality.Standby.Parity = parity
+	cfg.Agents["quality"] = quality
+	return cfg
+}
+
+// laneHealthParityStatus is a published status whose quality lane is
+// healthy with the parity marker on: neither paused nor degraded, so
+// parity is the only route into the dispatch lane set (#29386).
+func laneHealthParityStatus(parity bool) *StatusPayload {
+	st := standbyAutoStatus(1, false)
+	st.Governor.SuppressedLanes = nil
+	st.LaneHealth = []LaneHealthRow{{
+		Lane:   "quality",
+		State:  lanehealth.StateHealthy,
+		Parity: parity,
+	}}
+	return st
+}
+
+// TestStandbyDispatchLanesAddHealthyParityLanes: the dispatch lane set
+// widens to healthy parity lanes, deduped against the suppressed list,
+// while a healthy lane without the marker still does not widen it
+// (hivecommons/hive#29386).
+func TestStandbyDispatchLanesAddHealthyParityLanes(t *testing.T) {
+	st := laneHealthParityStatus(true)
+	st.Governor.SuppressedLanes = []string{"quality"} // duplicated on purpose
+	st.LaneHealth = append(st.LaneHealth,
+		LaneHealthRow{Lane: "reviewer", State: lanehealth.StateHealthy, Parity: true},
+		LaneHealthRow{Lane: "scanner", State: lanehealth.StateHealthy},
+		LaneHealthRow{Lane: "fixer", State: lanehealth.StateDegraded, Reason: lanehealth.ReasonProviderBudget, Failover: false},
+	)
+	got := (&Server{}).standbyDispatchLanes(st)
+	want := []string{"quality", "reviewer"}
+	if len(got) != len(want) {
+		t.Fatalf("standbyDispatchLanes = %v, want %v", got, want)
+	}
+	for i, lane := range want {
+		if got[i] != lane {
+			t.Fatalf("standbyDispatchLanes[%d] = %s, want %s", i, got[i], lane)
+		}
+	}
+	// No parity lane: the set is the suppressed list only, byte for byte
+	// the pre-#29386 behaviour.
+	st = laneHealthParityStatus(false)
+	st.Governor.SuppressedLanes = []string{"fixer"}
+	got = (&Server{}).standbyDispatchLanes(st)
+	if len(got) != 1 || got[0] != "fixer" {
+		t.Fatalf("standbyDispatchLanes without parity = %v, want the suppressed list only", got)
+	}
+}
+
+// TestStandbyParityGateAcceptsHealthyLane: with the parity switch on, the
+// manual dispatch gate accepts a healthy lane's queue — clankers eligible
+// as equals, not only as failover (#29386). With it off, the same lane is
+// refused with the not-paused wire value.
+func TestStandbyParityGateAcceptsHealthyLane(t *testing.T) {
+	cfg := laneHealthParityConfig(true)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	seedLaneHealthStatus(s, laneHealthParityStatus(true))
+
+	msg, err := s.contributeHub.DispatchStandby("quality", "")
+	if err != nil {
+		t.Fatalf("DispatchStandby on a healthy parity lane: %v", err)
+	}
+	if msg.StandbyLane != "quality" {
+		t.Fatalf("standby lane = %q, want quality", msg.StandbyLane)
+	}
+	// The relay received the assignment.
+	if got := readMsg(t, conn); got.Type != "task_assign" {
+		t.Fatalf("relay msg = %s: %s", got.Type, got.Reason)
+	}
+}
+
+// TestStandbyParityGateRefusesHealthyLaneWithoutSwitch pins the default:
+// a healthy lane with parity off is refused exactly as before, with the
+// not-paused wire value, and no assignment reaches the relay (#29386).
+func TestStandbyParityGateRefusesHealthyLaneWithoutSwitch(t *testing.T) {
+	cfg := laneHealthParityConfig(false)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	st := laneHealthParityStatus(false)
+	seedLaneHealthStatus(s, st)
+
+	if _, err := s.contributeHub.DispatchStandby("quality", ""); err == nil ||
+		!strings.Contains(err.Error(), taskUnavailableLanePaused) {
+		t.Fatalf("DispatchStandby on a healthy lane without parity: err = %v, want the not-paused refusal", err)
+	}
+	conn.SetReadDeadline(testReadDeadline())
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("dispatch reached the relay without the parity switch")
+	}
+}
+
+// TestStandbyAutoDispatchParityBalancesByInFlight is the parity policy's
+// one rule, end to end through the auto path (#29386): a healthy parity
+// lane whose standby side holds at most as many tasks as the native side
+// has turns in flight hands its next queued item to the relay, and one
+// whose standby side is already the busier does not. The native count is
+// faked through the agent runtime (a running agent mid-turn counts via
+// TurnInFlight); the standby count through the connected relay's held
+// assignment.
+func TestStandbyAutoDispatchParityBalancesByInFlight(t *testing.T) {
+	cfg := laneHealthParityConfig(true)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	seedLaneHealthStatus(s, laneHealthParityStatus(true))
+
+	rec := cruxtest.NewRecorder()
+	p := rec.Add("quality", "quality-1", crux.StateRunning)
+	now := time.Now().UTC()
+	p.LastKick = &now // mid-turn: TurnInFlight
+	s.deps.AgentMgr = rec
+
+	// Native 1 / standby 0: the balance dispatches.
+	s.contributeHub.AutoDispatchStandby((&Server{}).standbyDispatchLanes(laneHealthParityStatus(true)))
+	msg := readMsg(t, conn)
+	if msg.Type != "task_assign" || msg.StandbyLane != "quality" {
+		t.Fatalf("auto dispatch msg = %s (lane %q), want a quality task_assign", msg.Type, msg.StandbyLane)
+	}
+	// The relay now holds the task: standby 1 / native 1 still balances, so
+	// a second item would also go — but there is only one queued item, and
+	// the daily cap is 1, so assert the held state directly instead.
+	if n := s.contributeHub.laneStandbyInFlight("quality"); n != 1 {
+		t.Fatalf("standby in flight = %d, want 1 (the relay holds the assignment)", n)
+	}
+	if n := s.laneNativeInFlight("quality"); n != 1 {
+		t.Fatalf("native in flight = %d, want 1 (the fake runtime's agent is mid-turn)", n)
+	}
+}
+
+// TestStandbyAutoDispatchParityHoldsWhenStandbyBusier: the other half of
+// the rule — a healthy parity lane whose standby side already holds more
+// than the native side has in flight parks the queue rather than piling
+// more work onto clankers (#29386). The standby side is loaded by hand:
+// one dispatched task held by the relay, and no agent runtime at all, so
+// the native side reads zero.
+func TestStandbyAutoDispatchParityHoldsWhenStandbyBusier(t *testing.T) {
+	cfg := laneHealthParityConfig(true)
+	// A cap of 2 so the balance check, not the daily cap, is what holds
+	// the second dispatch back.
+	quality := cfg.Agents["quality"]
+	quality.Standby.DailyCapPerContributor = 2
+	cfg.Agents["quality"] = quality
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	seedLaneHealthStatus(s, laneHealthParityStatus(true))
+
+	// First dispatch: native 0 / standby 0 — equal, so it goes.
+	s.contributeHub.AutoDispatchStandby((&Server{}).standbyDispatchLanes(laneHealthParityStatus(true)))
+	if msg := readMsg(t, conn); msg.Type != "task_assign" {
+		t.Fatalf("first auto dispatch msg = %s: %s", msg.Type, msg.Reason)
+	}
+	// Standby 1 / native 0: the standby side is the busier one, so the
+	// balance must hold even though another item is queued (seeded below)
+	// and the cap allows it. (The manual gate's acceptance of a healthy
+	// parity lane is pinned by TestStandbyParityGateAcceptsHealthyLane; the
+	// relay here already holds a task, so it is not a candidate either way.)
+	seedSecondStandbyItem(s)
+	s.contributeHub.AutoDispatchStandby((&Server{}).standbyDispatchLanes(laneHealthParityStatus(true)))
+	conn.SetReadDeadline(testReadDeadline())
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("parity dispatched a second item while the standby side was the busier one")
+	}
+}
+
+// seedSecondStandbyItem queues a second dispatchable item in the quality
+// lane alongside the seeded one, so a dispatch that should not fire has
+// work it could have fired on.
+func seedSecondStandbyItem(s *Server) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	st := *s.status
+	st.Repos = append(append([]FrontendRepo(nil), st.Repos...), FrontendRepo{
+		Name: "repo",
+		Full: "alice/repo",
+		ActionableIssues: []any{map[string]any{
+			"repo":   "alice/repo",
+			"number": float64(2),
+			"title":  "second standby item",
+			"lane":   "quality",
+			"labels": []any{"standby-e2e-t3"},
+		}},
+	})
+	s.status = &st
+}
+
+// TestLaneAgentsDown is the agent-liveness guard's pure predicate
+// (hivecommons/hive#29386): a fleet is down when at least one agent is
+// known and incapable (stopped, failed, needs-login) and none is runnable
+// or starting; unknown (no runtime entry), paused, and starting fleets are
+// never down, and replicas join the lane's fleet.
+func TestLaneAgentsDown(t *testing.T) {
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
+		"reviewer":    {Enabled: true},
+		"reviewer-2":  {Enabled: true, ReplicaOf: "reviewer"},
+		"adjudicator": {Enabled: true},
+	}}}
+	proc := func(state crux.ProcessState, mutate func(*crux.Process)) *crux.Process {
+		p := &crux.Process{State: state}
+		if mutate != nil {
+			mutate(p)
+		}
+		return p
+	}
+	cases := []struct {
+		name     string
+		lane     string
+		statuses map[string]*crux.Process
+		want     bool
+	}{
+		{"stopped fleet", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StateStopped, nil),
+		}, true},
+		{"failed fleet", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StateFailed, nil),
+		}, true},
+		{"needs-login fleet", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StateRunning, func(p *crux.Process) { p.NeedsLogin = true }),
+		}, true},
+		{"replica down holds the lane", "reviewer", map[string]*crux.Process{
+			"reviewer-2": proc(crux.StateFailed, nil),
+		}, true},
+		{"one runnable replica saves the lane", "reviewer", map[string]*crux.Process{
+			"reviewer":   proc(crux.StateStopped, nil),
+			"reviewer-2": proc(crux.StateIdle, nil),
+		}, false},
+		{"running fleet", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StateRunning, nil),
+		}, false},
+		{"idle fleet", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StateIdle, nil),
+		}, false},
+		{"starting fleet is coming, not gone", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StateStopped, func(p *crux.Process) { p.Starting = true }),
+		}, false},
+		{"a starting replica shields a stopped sibling", "reviewer", map[string]*crux.Process{
+			"reviewer":   proc(crux.StateStopped, nil),
+			"reviewer-2": proc(crux.StateStopped, func(p *crux.Process) { p.Starting = true }),
+		}, false},
+		{"paused fleet is the governor's, not down", "reviewer", map[string]*crux.Process{
+			"reviewer": proc(crux.StatePaused, nil),
+		}, false},
+		{"unknown fleet is not a verdict", "reviewer", map[string]*crux.Process{}, false},
+		{"nil statuses is not a verdict", "reviewer", nil, false},
+		{"no runtime entry for another lane", "adjudicator", map[string]*crux.Process{
+			"reviewer": proc(crux.StateRunning, nil),
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := laneAgentsDown(tc.statuses, cfg, tc.lane); got != tc.want {
+				t.Fatalf("laneAgentsDown(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLaneNativeInFlightFor counts mid-turn agents across the lane's
+// fleet, the number the parity balance and the row split read
+// (hivecommons/hive#29386).
+func TestLaneNativeInFlightFor(t *testing.T) {
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
+		"reviewer":   {Enabled: true},
+		"reviewer-2": {Enabled: true, ReplicaOf: "reviewer"},
+	}}}
+	now := time.Now().UTC()
+	midTurn := func() *crux.Process {
+		return &crux.Process{State: crux.StateRunning, LastKick: &now}
+	}
+	idle := &crux.Process{State: crux.StateRunning} // never kicked: idle, not working
+	statuses := map[string]*crux.Process{
+		"reviewer":   midTurn(),
+		"reviewer-2": idle,
+	}
+	if n := laneNativeInFlightFor(statuses, cfg, "reviewer"); n != 1 {
+		t.Fatalf("native in flight = %d, want 1 (one mid-turn, one never-kicked)", n)
+	}
+	if n := laneNativeInFlightFor(statuses, cfg, "adjudicator"); n != 0 {
+		t.Fatalf("unknown lane in flight = %d, want 0", n)
+	}
+}
+
+// TestUpdateStatusIfFreshLatchesDegradedLaneOnAgentsDown is the
+// agent-liveness half of the latch wiring: with an agent runtime whose
+// quality agent is stopped, two published cycles latch the lane degraded
+// under the agents-down guard — no provider needs to fire (#29386).
+func TestUpdateStatusIfFreshLatchesDegradedLaneOnAgentsDown(t *testing.T) {
+	inferenceBudgetMu.RLock()
+	prev := inferenceBudgetFn
+	inferenceBudgetMu.RUnlock()
+	t.Cleanup(func() { SetInferenceBudgetProvider(prev) })
+	SetInferenceBudgetProvider(nil) // no provider guard: only the fleet is down
+
+	cfg := laneHealthFailoverConfig(false)
+	s, _ := standbyAutoDispatchHarnessNoRelay(t, cfg)
+	rec := cruxtest.NewRecorder()
+	rec.Add("quality", "quality-1", crux.StateStopped)
+	s.deps.AgentMgr = rec
+
+	publish := func() *StatusPayload {
+		st := standbyAutoStatus(1, false)
+		st.Governor.SuppressedLanes = nil
+		if !s.UpdateStatusIfFresh(st, s.BeginStatusSnapshot()) {
+			t.Fatal("fresh status was not published")
+		}
+		s.statusMu.RLock()
+		defer s.statusMu.RUnlock()
+		return s.status
+	}
+
+	// First cycle: the guard fires but one observation is a blip.
+	if row := laneHealthRow(publish(), "quality"); row.State != lanehealth.StateHealthy {
+		t.Fatalf("first agents-down cycle already degraded: %+v", row)
+	}
+	// Second cycle: latched under the agents-down guard, with the split
+	// stamped from the runtime (zero native in flight).
+	row := laneHealthRow(publish(), "quality")
+	if row.State != lanehealth.StateDegraded || row.Reason != lanehealth.ReasonAgentsDown {
+		t.Fatalf("second agents-down cycle = %+v, want degraded/agents-down", row)
+	}
+	if row.NativeInFlight != 0 {
+		t.Fatalf("native in flight = %d, want 0 (the fleet is stopped)", row.NativeInFlight)
+	}
+	// The fleet comes back: two clean cycles recover the lane.
+	rec.Add("quality", "quality-1", crux.StateRunning)
+	if row := laneHealthRow(publish(), "quality"); row.State != lanehealth.StateDegraded {
+		t.Fatal("single fleet-back cycle unlatched the lane")
+	}
+	if row := laneHealthRow(publish(), "quality"); row.State != lanehealth.StateHealthy || row.Reason != "" {
+		t.Fatalf("second fleet-back cycle = %+v, want healthy with no reason", row)
+	}
+}
+
+// TestStandbyParityEndToEndHealthyLaneToStandbyAssignment joins the whole
+// parity chain through the production trigger point (#29386): a healthy
+// parity lane's status publish itself — not a test-side
+// AutoDispatchStandby call — hands the lane's queued item to the connected
+// standby relay (UpdateStatusIfFresh -> standbyDispatchLanes ->
+// AutoDispatchStandby -> parity balance -> DispatchStandby).
+func TestStandbyParityEndToEndHealthyLaneToStandbyAssignment(t *testing.T) {
+	inferenceBudgetMu.RLock()
+	prev := inferenceBudgetFn
+	inferenceBudgetMu.RUnlock()
+	t.Cleanup(func() { SetInferenceBudgetProvider(prev) })
+	SetInferenceBudgetProvider(nil)
+
+	cfg := laneHealthParityConfig(true)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+
+	publish := func() *StatusPayload {
+		st := standbyAutoStatus(1, false)
+		st.Governor.SuppressedLanes = nil // healthy parity, not a pause, is the trigger
+		if !s.UpdateStatusIfFresh(st, s.BeginStatusSnapshot()) {
+			t.Fatal("fresh status was not published")
+		}
+		s.statusMu.RLock()
+		defer s.statusMu.RUnlock()
+		return s.status
+	}
+
+	// Cycle 1: the row is healthy with the parity marker and the split,
+	// and the publish itself dispatches through the parity balance
+	// (native 0 / standby 0 — equal counts are eligible).
+	st := publish()
+	row := laneHealthRow(st, "quality")
+	if row.State != lanehealth.StateHealthy || !row.Parity {
+		t.Fatalf("healthy parity row = %+v, want healthy with the parity marker", row)
+	}
+	if !strings.Contains(row.Detail, "shared with standby clankers (parity)") {
+		t.Fatalf("row detail = %q, want the parity sentence", row.Detail)
 	}
 	msg := readMsg(t, conn)
 	if msg.Type != "task_assign" {

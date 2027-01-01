@@ -11,6 +11,43 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.534.2)
+
+### Security
+
+- ioscan now withholds four more kinds of malicious change requests from agents, covering credential persistence, checksum bypass, remote startup scripts, and unrestricted passwordless sudo ([#28936](https://github.com/hivecommons/hive/issues/28936)).
+
+## 2027-01-01 (v6.534.1)
+
+### Fixed
+
+- Fixed the stage tracker classifying `needs-human` and `needs-decision` modifiers, stale decision records, and own human-gate checks from hardcoded label spellings instead of the owner-configured `project.issue_filter.hard_suppress_labels` buckets, so an issue wearing one of those labels now counts as needing a person even while a covering PR carries its stage (#29241).
+- The activity monitor preserves the Open · blocked and Actionable · blocked chevrons and their wait reasons when the board uses the evaluated verdict ([#29419](https://github.com/hivecommons/hive/issues/29419)).
+
+## 2027-01-01 (v6.534.0)
+
+### Added
+
+- Clanker parity ([#29386](https://github.com/hivecommons/hive/issues/29386)): a new per-lane `agents.<lane>.standby.parity` switch (default off) lets a **healthy** lane share its queued work with standby clankers, not only hand it over on pause or degradation — automatic dispatch load-balances across the combined pool, the side with fewer in-flight items (native agents mid-turn vs standby tasks held) taking the lane's next queued item, so neither class is the default. The lane-health latch that drives `failover_on_degraded` also fires on more than provider throttles now: a lane whose native fleet cannot take work (crashed, failed, stopped, or parked at a login prompt) latches degraded under a new `agents-down` reason, so the failover covers "any limitation that comes up". The status payload's `laneHealth[]` rows carry a `parity` marker plus the lane's native/clanker in-flight split (`nativeInFlight` / `standbyInFlight`), and the Governor board's lane-health tile renders the parity sentence with the split, so "clankers used as equals" is observable rather than asserted. Every standby guard (floors, caps, suspension, hold-gated completion) applies to parity-shared work unchanged, and the intended model split is untouched.
+- Standby approval is derived from registration ([#29386](https://github.com/hivecommons/hive/issues/29386)): a login holding a `hub.clanker_agent_grants` entry — an owner-authored, per-login, per-role registration of a Clanker-run hive agent through the contributor section — is now standby-approved without a `hub.standby_contributors` entry, and `standby.enabled: true` loads when either source can approve someone, failing only when both are empty. This removes the config trap where a hive with registered Clankers could not enable standby at all ("standby_contributors is empty — volunteering is not approval"). Volunteering still grants nothing, and every other standby rule applies unchanged.
+
+### Fixed
+
+- Persist Nous durable state through the shared atomic writer so concurrent writes and crash recovery cannot leave truncated files. Spoke backups exclude the writer’s temporary files ([#29401](https://github.com/hivecommons/hive/issues/29401)).
+- A headless contributor relay (`CONTRIBUTOR_MODE=headless`, the default of the isolated contributor compose example) now sweeps `/tmp` between tasks: the cleanup previously ran only inside the interactive tmux prompt path, so unattended headless containers accumulated task temporary files without end (12 GB after five days, ~10.5 GB of it one revoked task); the sweep now runs at every headless task boundary too, and it matches the relay's own numeric UID instead of the hardcoded user `dev`, so isolated containers running the relay under another UID/user name are swept as well — entries younger than an hour, the `/tmp` start point itself, and the relay's own status, task, token-cache and claim-ask files, are never touched ([#29403](https://github.com/hivecommons/hive/issues/29403)).
+
+## 2027-01-01 (v6.533.1)
+
+### Fixed
+
+- Ending a headless contributor task — revoke, timeout, startup deadline, hand-back or drop — now terminates the agent's whole process tree instead of only the direct child PID, so background subprocesses the agent spawned no longer survive the exit reparented to PID 1, still holding the container's memory and disk while the relay waits for its next task. The tree is frozen and snapshotted before the root is killed; cline keeps its graceful `SIGTERM`, with a `HIVE_CHILD_TERM_GRACE_MS` (default 1.5 s) pause before the `SIGKILL` that catches whatever ignored it ([#29402](https://github.com/hivecommons/hive/issues/29402)).
+
+## 2027-01-01 (v6.533.0)
+
+### Added
+
+- The repository root is now an allowlist: a file that is not named in `.root-files-allowlist.txt` fails the new `root-files-allowlist` CI check, so local scratch committed by mistake (`ci-watch.log` and `notes-docs.txt`, both removed here) can no longer land on a release branch unnoticed (#29400).
+
 ## 2027-01-01 (v6.532.1)
 
 ### Fixed

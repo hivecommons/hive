@@ -545,6 +545,41 @@ relock_pi() {
   [ "$locked" = "$v" ] || die "$PI_LOCK_DIR/package-lock.json pins pi '$locked' after the rebuild, expected '$v'"
 }
 
+relock_image_tool() {
+  local cli="$1" v="$2" dir package tmp
+  case "$cli" in
+    claude) dir=claude-code; package=@anthropic-ai/claude-code ;;
+    codex) dir=codex; package=@openai/codex ;;
+    copilot) dir=copilot; package=@github/copilot ;;
+    pluk) dir=pluk; package=@hivecommons/pluk ;;
+    bob) dir=bobshell; package=bobshell ;;
+    *) return 0 ;;
+  esac
+  dir="$ROOT/src/deploy/$dir"
+  [ -f "$dir/package.json" ] || return 0
+  tmp="$(mktemp -d "$WORK/npm-lock.XXXXXXXX")"
+  if [ "$cli" = bob ]; then
+    # resolve_bob already downloaded and verified this exact tarball.
+    cp "$WORK/bobshell-${v}.tgz" "$tmp/bobshell.tgz"
+    cp "$dir/package.json" "$tmp/package.json"
+  else
+    jq --arg pkg "$package" --arg v "$v" '.dependencies[$pkg] = $v' \
+      "$dir/package.json" > "$tmp/package.json"
+  fi
+  cp "$dir/package-lock.json" "$tmp/package-lock.json"
+  # A local tarball keeps the same spec across releases. Force npm to read
+  # its new manifest rather than reusing the old lock entry.
+  if [ "$cli" = bob ]; then
+    rm "$tmp/package-lock.json"
+  fi
+  (cd "$tmp" && "${HIVE_PIN_NPM:-npm}" install --package-lock-only --install-strategy=nested --ignore-scripts --no-audit --no-fund >&2) \
+    || die "npm could not rebuild $dir/package-lock.json for $package $v"
+  jq -e --arg key "node_modules/$package" --arg v "$v" '.packages[$key].version == $v' \
+    "$tmp/package-lock.json" >/dev/null || die "$dir/package-lock.json rebuild did not pin $package $v"
+  cp "$tmp/package.json" "$tmp/package-lock.json" "$dir/"
+  rm -r "$tmp"
+}
+
 cmd_apply() {
   local cli="$1" kv="$2"
   [ -f "$kv" ] || die "no such KEY=VALUE file: $kv"
@@ -575,6 +610,7 @@ cmd_bump() {
     log "$cli: $old_report -> $new_report is a patch release; pins move on major/minor only"
     return 0
   fi
+  relock_image_tool "$cli" "$new"
   apply_cli "$cli" "$kv"
   if [ "$cli" = "pi" ]; then relock_pi; fi
   printf 'OLD=%s\nNEW=%s\nMAJOR=%s\nCHANGED=true\n' "$old_report" "$new_report" "$(is_major_bump "$old_report" "$new_report")" > "$out"

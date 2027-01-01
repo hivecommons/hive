@@ -18,11 +18,12 @@ import (
 
 const (
 	taskUnavailableModeCeiling = "mode_ceiling"
-	// taskUnavailableLanePaused refuses a lane that is neither paused by
-	// the governor nor degraded with failover_on_degraded on
-	// (hivecommons/hive#29294). The wire value predates the degraded
-	// trigger and is kept so existing clients keep matching it; the error
-	// text names both conditions.
+	// taskUnavailableLanePaused refuses a lane that is none of: paused by
+	// the governor, degraded with failover_on_degraded on
+	// (hivecommons/hive#29294), healthy with parity on
+	// (hivecommons/hive#29386). The wire value predates both triggers and
+	// is kept so existing clients keep matching it; the error text names
+	// all three conditions.
 	taskUnavailableLanePaused  = "standby_lane_not_paused"
 	taskUnavailablePrivateRepo = "private_repo"
 )
@@ -99,14 +100,27 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 		return nil, fmt.Errorf("%s", standbypkg.ReasonStandbyDisabled)
 	}
 	// A lane's queue is handed to standby contributors while the governor
-	// pauses it (the original trigger) or while the lane-health latch marks
+	// pauses it (the original trigger), while the lane-health latch marks
 	// it degraded and its standby block opted into failover_on_degraded
-	// (hivecommons/hive#29294). Everything downstream — qualification,
-	// floors, caps, suspension, hold-gated completion — is the same path
-	// either way.
-	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) {
-		return nil, fmt.Errorf("%s: lane %q is not paused by the governor and not degraded for failover", taskUnavailableLanePaused, lane)
+	// (hivecommons/hive#29294), or while it is healthy and its standby
+	// block opted into parity — clankers used as equals of native agents,
+	// not only as failover (hivecommons/hive#29386). Everything downstream
+	// — qualification, floors, caps, suspension, hold-gated completion —
+	// is the same path either way.
+	if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.standbyLaneParityEligible(lane) {
+		return nil, fmt.Errorf("%s: lane %q is not paused by the governor, not degraded for failover, and not opted into parity", taskUnavailableLanePaused, lane)
 	}
+	return h.dispatchStandbyItem(cfg, lane, item)
+}
+
+// dispatchStandbyItem is the dispatch tail DispatchStandby and kick failover
+// (hivecommons/hive#29406) share: the mode ceiling, the repo-visibility gate,
+// the item tiers, candidate qualification and the assignment itself. The two
+// callers differ only in WHICH item they bring (a lane's queued row vs the
+// work behind a withheld kick) and in the lane gate that admitted them —
+// everything a contributor is handed is decided here, once, so a kick-failover
+// task can never be less guarded than a paused lane's queue row.
+func (h *ContributeWSHub) dispatchStandbyItem(cfg *config.Config, lane string, item ReadyQueueItem) (*WSMessage, error) {
 	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
 	}
@@ -169,10 +183,17 @@ func (h *ContributeWSHub) requireStandbyRepoVisibility(cfg *config.Config, repoF
 // AutoDispatchStandby runs S8's opt-in automatic path for lanes currently
 // paused by the governor, plus lanes the lane-health latch marked degraded
 // whose standby block opted into failover_on_degraded
-// (hivecommons/hive#29294) — the caller passes Server.standbyDispatchLanes'
+// (hivecommons/hive#29294), plus healthy lanes opted into parity
+// (hivecommons/hive#29386) — the caller passes Server.standbyDispatchLanes'
 // answer, which is exactly that set. It deliberately reuses DispatchStandby,
 // so the manual path remains the single implementation of qualification,
 // caps, floors, suspension checks, task packaging and hold-gated completion.
+//
+// A parity lane — healthy, neither paused nor degraded — additionally
+// passes the parity balance (standbyParityBalanced): the side with fewer
+// in-flight items takes the lane's next queued item, so clankers are used
+// as equals of native agents rather than as overflow only. Paused and
+// degraded lanes dispatch unconditionally, exactly as before.
 func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return
@@ -189,6 +210,10 @@ func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 		}
 		if h.ciPressureStandbyAutoPaused(lane) {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", filterCIPressure)
+			continue
+		}
+		if !h.standbyLaneCurrentlyPaused(lane) && !h.standbyLaneFailoverEligible(lane) && !h.standbyParityBalanced(lane) {
+			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", "parity_balance")
 			continue
 		}
 		if _, err := h.DispatchStandby(lane, ""); err != nil {

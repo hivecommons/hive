@@ -123,12 +123,18 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	adoptionClock := s.stageTrackerAdoptionClock()
 	rerouteCandidates := s.stageTrackerRerouteCandidates()
 	pushStaleAfter := s.stageTrackerWaitingPushStale()
+	issueFilter := s.issueFilterConfig()
+	var hardSuppress config.HardSuppressLabelsConfig
+	if issueFilter != nil {
+		hardSuppress = issueFilter.HardSuppressLabels
+	}
 	finish := func(it *StageTrackerItem, labels []string, stage stagelabels.Stage, rec stagelabels.Record, hasRec bool, draft bool) {
+		it.hardSuppressLabels = hardSuppress
 		// "Needs human decision" is read from the item's current labels, not
 		// a store record that outlived them: once the park label is gone
 		// (a `/hive decision` the engine has not re-derived yet) the row
 		// must stop asking (hivecommons/docs#419).
-		if hasRec && stageTrackerStaleDecisionRecord(rec, labels) {
+		if hasRec && stageTrackerStaleDecisionRecordWith(rec, labels, hardSuppress) {
 			rec, hasRec = stagelabels.Record{}, false
 		}
 		// Likewise a 015 record on an issue whose labels already say
@@ -197,7 +203,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// An issue wearing a PR stage (050+) is riding its covering PR; its
 		// own parking bay 045 is not a mirror.
 		it.Mirrored = it.Kind == "issue" && stage != stagelabels.None && !stage.Applies(stagelabels.IssueItem)
-		it.Modifiers, it.DeferredModifiers = stageTrackerModifiers(labels, status.HiveID, rec, hasRec, overrides, now, draft, it.Reason, it.Kind, stage, it.Mirrored)
+		it.Modifiers, it.DeferredModifiers = stageTrackerModifiersWith(labels, status.HiveID, rec, hasRec, overrides, now, draft, it.Reason, it.Kind, stage, it.Mirrored, hardSuppress)
 		// 045/085 have their own chevron word ("Needs human decision"); the
 		// chip only adds information when needs-decision modifies another
 		// stage — or when the 085 row's chevron is its real stage (CI /
@@ -393,7 +399,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	prOpen := func(repo string, number int) bool { return prState(repo, number) == blockedOnPRStateOpen }
 	supersedes := stageTrackerSupersedesIndex(store, status.GitHubBaseURL)
 	lineage := stageTrackerLineageIndex(store, status.GitHubBaseURL)
-	issueFilter := s.issueFilterConfig()
 	addIssue := func(repoName string, decisions map[string]Ownership, issue github.Issue, bucket, bucketReason string, progress *github.IssueChildren, advisoryHint *github.IssueAdvisory) {
 		// A closed issue has no stage; a stage label it closed wearing is
 		// the closed-issue sweep's to remove, not a row to render
@@ -999,55 +1004,6 @@ var stageTrackerNeedsHumanAuthorStages = []int{stagelabels.NeedsAuthor.Number(),
 // absent (On hold is its own chip); stalled, regressed, blocked,
 // needs-rebase and draft are the hive's or nobody's to move.
 var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUnauthorized}
-
-// stageTrackerNeedsHuman is the stage/modifier fallback for "Needs human" —
-// the payload's per-item flag and count read it only for rows without an
-// ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
-// (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
-// only thing that advances the item. A hold wins: a held item is paused, not
-// waiting on a person (hivecommons/hive#15008). An author-stage row whose only
-// named blocker is CI is work for the fix lane rather than a decision
-// (stageTrackerAuthorWorkOnly). The SPA fallback
-// (static-src/js/tracker-filter.js stageTrackerItemNeedsHuman) is
-// intentionally not mirrored here: a row with an ownership decision reads
-// your_turn instead, so only ownership-less rows can diverge.
-func stageTrackerNeedsHuman(it StageTrackerItem) bool {
-	// An advisory waits on nobody: reading and closing it is a courtesy,
-	// not a decision the pipeline is parked on (hivecommons/hive#15381).
-	if stageTrackerOnHold(it) || it.Advisory != nil {
-		return false
-	}
-	// An issue whose only blocker is the PR covering it is waiting on that
-	// PR, not on a person: the PR row is the one human gate
-	// (stageTrackerIssueWaitingOnCoveringPR), reported in waiting_on_pr.
-	if stageTrackerIssueWaitingOnCoveringPR(it) {
-		return false
-	}
-	// A review question a person already answered on this head is not a
-	// decision still owed (stageTrackerReviewDecisionAnsweredHere).
-	if stageTrackerReviewDecisionAnsweredHere(it) {
-		return false
-	}
-	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
-		return true
-	}
-	if slices.ContainsFunc(it.Modifiers, func(m string) bool { return slices.Contains(stageTrackerNeedsHumanMods, m) }) {
-		return true
-	}
-	if slices.Contains(stageTrackerNeedsHumanStages, it.Stage) {
-		return true
-	}
-	humanOwner := it.AuthorKind == authorKindHuman || (it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedAuthorPerson)
-	if !slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) || !humanOwner || stageTrackerPushPending(it) {
-		return false
-	}
-	// A row whose only named blocker is the head's own CI is work, not a
-	// decision: the fix lane, or the author's own push, moves it
-	// (stageTrackerAuthorWorkOnly). A fork the hive can supersede is the
-	// ownership pass's call (ownership_fork_takeover.go): a human-authored row
-	// never carries the fork-rehome refusal here.
-	return !stageTrackerAuthorWorkOnly(it)
-}
 
 // stageTrackerReasonOnOtherHead reports that a store record's reason was
 // observed on a different head than the row's: the stage pass notes the head

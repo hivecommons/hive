@@ -296,3 +296,27 @@ func standbyRepoVisibilityClient(t *testing.T, private bool, fail bool) *ghpkg.C
 func testNow() time.Time { return time.Now() }
 
 func testReadDeadline() time.Time { return time.Now().Add(100 * time.Millisecond) }
+
+// TestStandbyAutoDispatchApprovesViaClankerRegistration joins the approval
+// derivation (hivecommons/hive#29386) to the dispatch path: with
+// hub.standby_contributors EMPTY and alice registered only through the
+// contributor section (a hub.clanker_agent_grants entry), the connected
+// relay still qualifies and receives the lane's donated task — registered
+// IS approved. The pre-derivation behaviour would have refused the load
+// outright (standby.enabled with an empty approved list).
+func TestStandbyAutoDispatchApprovesViaClankerRegistration(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	cfg.Hub.StandbyContributors = nil
+	cfg.Hub.ClankerAgentRoles = []string{"quality"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "quality"}}
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+
+	s.contributeHub.AutoDispatchStandby([]string{"quality"})
+	msg := readMsg(t, conn)
+	if msg.Type != "task_assign" {
+		t.Fatalf("auto dispatch msg = %s: %s", msg.Type, msg.Reason)
+	}
+	if msg.StandbyLane != "quality" {
+		t.Fatalf("standby lane = %q, want quality", msg.StandbyLane)
+	}
+}

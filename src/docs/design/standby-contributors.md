@@ -265,6 +265,9 @@ agents:
   quality:
     standby:
       enabled: false                 # default
+      auto_dispatch: false           # default; automatic attempts while paused
+      failover_on_degraded: false    # default; also hand over a degraded lane
+      kick_failover: false           # default; offer a dead kick's same-lane work
       min_model_capability: T1       # default T1
       daily_cap_per_contributor: 0   # default 0 — nothing dispatches
 
@@ -278,11 +281,12 @@ hub:
     - { label: kind/security, tier: T1 }
 ```
 
-`standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:104`); the
+`standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:112`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
-`AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
+`AgentConfig.Standby` (`src/crux/config/agent_config.go:382`) and
 `HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:824`) with its two
-neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
+neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch`,
+`failover_on_degraded` and `kick_failover` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
 validation pass are `src/pkg/config/standby.go`.
 
@@ -296,9 +300,15 @@ Each is a unit test in `pkg/config`:
    **`unknown` is rejected at parse**, with the error naming the field — it is
    not a floor, it is the absence of one, and accepting it would create a lane
    that anything clears.
-3. `enabled: true` with an empty `hub.standby_contributors` is a **load error**,
-   not a warning. A lane that is on with nobody approved is a misconfiguration
-   the operator should see at boot, not a silently inert setting.
+3. `enabled: true` approves nobody through either source is a **load error**,
+   not a warning. A lane that is on with nobody approvable is a misconfiguration
+   the operator should see at boot, not a silently inert setting. Since
+   [#29386](https://github.com/hivecommons/hive/issues/29386) approval has two
+   owner-authored sources: `hub.standby_contributors`, or a Clanker-run agent
+   registration (`hub.clanker_agent_grants`) — registered IS approved, so a
+   hive whose Clankers are registered through the contributor section can
+   enable standby without a second manual list, and the load error fires only
+   when both are empty.
 4. `daily_cap_per_contributor` absent → `0`, and `0` means *nothing is
    dispatched*. This is what makes S2's configuration safe to adopt before S5
    exists: a hive can enable standby, see counts, and dispatch nothing. Negative
@@ -353,7 +363,7 @@ ceiling rule below.
 
 | From | To | Trigger | Owner |
 | --- | --- | --- | --- |
-| `unapproved` | `approved` | Login added to `hub.standby_contributors` | **Owner**, config edit |
+| `unapproved` | `approved` | Login added to `hub.standby_contributors`, or registered as a Clanker-run agent in `hub.clanker_agent_grants` ([#29386](https://github.com/hivecommons/hive/issues/29386): registered IS approved) | **Owner**, config edit |
 | `approved` | `standing_by` | `standby_declare` on a live connection | **Relay** declares, **hub** records |
 | `standing_by` | `qualified` | Tier clears the lane floor, cap remaining, not suspended | **Hub**, pure matching |
 | `qualified` | `dispatched` | A donated task is assigned; the daily cap decrements **at dispatch** | **Hub** |
@@ -710,7 +720,16 @@ standby offers paused budget work, not an alternate path around normal cadence.
 Since [#29294](https://github.com/hivecommons/hive/issues/29294) the same
 control also serves a lane the lane-health latch marked degraded whose standby
 block set `failover_on_degraded` — the trigger widened, the path and its
-guards did not.
+guards did not. Since [#29386](https://github.com/hivecommons/hive/issues/29386)
+a healthy lane whose standby block set `parity` is a third trigger of the same
+control, and the degraded trigger's inputs widened beyond provider guards to
+agent liveness, so a lane whose native fleet cannot run fails over too.
+Since [#29406](https://github.com/hivecommons/hive/issues/29406), a fourth
+trigger is the governor observing that a kick could not reach its native
+agent. The `kick_failover` switch permits the work list of that kick to be
+matched against same-lane admission-queue rows and dispatched through the
+same tail. A delivered kick is not a trigger, and the released probe from the
+quota hold is never offered.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -765,10 +784,24 @@ budget, Hive attempts automatic dispatch only for lanes with both `enabled` and
 a lane the lane-health latch marked degraded is a second trigger of the same
 path, for lanes whose standby block also set `failover_on_degraded`; with no
 lane opted in the trigger set is exactly the paused lanes, the previous
-behaviour. The automatic path calls the manual standby dispatcher with
+behaviour. Since [#29386](https://github.com/hivecommons/hive/issues/29386) a
+healthy lane whose standby block set `parity` is a third trigger, and the one
+with a policy attached: a parity lane's automatic dispatch passes a load
+balance first — the standby side hands the lane's next queued item over only
+while it holds at most as many tasks as the native side has agents mid-turn,
+so clankers are used as equals of native agents rather than as overflow only.
+The automatic path calls the manual standby dispatcher with
 no contributor key, so zero qualified contributors, exhausted caps, below-floor
 configurations, suspended contributors, ACMM mode ceilings and hold-gated PR
 completion all behave exactly as the manual path does.
+
+Kick-shaped work has a distinct opt-in trigger rather than pretending the
+lane was paused or degraded. With `kick_failover` enabled, the governor offers
+work only from messages the quota hold actually withheld, plus kicks whose
+delivery to the native agent failed. Matching is constrained to the target
+lane's admission rows; each offer takes at most one row. The shared dispatch
+tail preserves the same qualification and safety controls, while
+`auto_dispatch` remains independent and may stay off.
 
 ## Test plan
 

@@ -16,8 +16,9 @@ func ReviewHeadAgentName(base string, h ReviewHead, index int) string {
 }
 
 // reviewHeadAgentNames validates every base's review_heads and returns the
-// derived agent names they produce, mapped to their base.
-func reviewHeadAgentNames(baseAgents map[string]AgentConfig) (map[string]string, error) {
+// derived agent names they produce, mapped to their base. replicaCap is the
+// resolved fleet replica cap (max_agent_replicas) head replicas are bound by.
+func reviewHeadAgentNames(baseAgents map[string]AgentConfig, replicaCap int) (map[string]string, error) {
 	out := map[string]string{}
 	bases := make([]string, 0, len(baseAgents))
 	for name := range baseAgents {
@@ -40,8 +41,8 @@ func reviewHeadAgentNames(baseAgents map[string]AgentConfig) (map[string]string,
 			}
 			seen[alias] = true
 			replicas := normalizeReplicaCount(h.Replicas)
-			if replicas < 1 || replicas > MaxAgentReplicas {
-				return nil, fmt.Errorf("agent %s: review_heads[%d]: replicas must be between 1 and %d", base, i, MaxAgentReplicas)
+			if replicas < 1 || replicas > replicaCap {
+				return nil, fmt.Errorf("agent %s: review_heads[%d]: replicas must be between 1 and %d", base, i, replicaCap)
 			}
 			for n := 1; n <= replicas; n++ {
 				name := ReviewHeadAgentName(base, h, n)
