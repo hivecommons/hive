@@ -66,6 +66,14 @@ type FlowAutoBoundsConfig struct {
 	// (default DefaultFlowAutoWaitS, the advice's own cool-down of an hour:
 	// autobalance.FlowCooldown).
 	WaitAfterChangeS int `yaml:"wait_after_change_s,omitempty" json:"wait_after_change_s,omitempty"`
+	// Reviewers lets Auto move reviewer capacity (hivecommons/hive#28692,
+	// plan step 3), its own switch and off by default: one more reviewer
+	// above the reviewer autoscaler's maximum while review is the limit and
+	// every reviewer the lane may run is running with changes still waiting,
+	// and one of those back when none wait. It writes
+	// review.reviewers.autoscale.flow_added, never the maximum the owner set,
+	// and does nothing while the reviewer autoscaler is off.
+	Reviewers bool `yaml:"reviewers,omitempty" json:"reviewers,omitempty"`
 }
 
 // The Auto bounds' defaults: the cadence ladder's own ends
@@ -115,7 +123,7 @@ func (b FlowAutoBoundsConfig) sanitised() FlowAutoBoundsConfig {
 		}
 		return v
 	}
-	out := FlowAutoBoundsConfig{Producers: b.Producers, CadenceMinS: ok(b.CadenceMinS), CadenceMaxS: ok(b.CadenceMaxS)}
+	out := FlowAutoBoundsConfig{Producers: b.Producers, CadenceMinS: ok(b.CadenceMinS), CadenceMaxS: ok(b.CadenceMaxS), Reviewers: b.Reviewers}
 	if b.WaitAfterChangeS >= 60 && b.WaitAfterChangeS <= 24*60*60 {
 		out.WaitAfterChangeS = b.WaitAfterChangeS
 	}

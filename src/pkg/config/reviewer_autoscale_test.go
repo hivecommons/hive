@@ -428,3 +428,27 @@ func TestSecondReviewerDoesNotRelocateAutoscaledLane(t *testing.T) {
 		t.Fatalf("explicit lane = %q, want gatekeeper", got)
 	}
 }
+
+func TestReviewerAutoscaleFlowAdded(t *testing.T) {
+	a := ReviewerAutoscaleConfig{Enabled: true}
+	if a.EffectiveMax() != DefaultReviewerAutoscaleMax {
+		t.Fatalf("effective max = %d", a.EffectiveMax())
+	}
+	// Added on the default maximum too, and never above the replica cap.
+	a.FlowAdded = 1
+	if a.EffectiveMax() != DefaultReviewerAutoscaleMax+1 {
+		t.Errorf("effective max with one added = %d", a.EffectiveMax())
+	}
+	a.FlowAdded = MaxAgentReplicas
+	if a.EffectiveMax() != MaxAgentReplicas {
+		t.Errorf("effective max = %d, want the cap %d", a.EffectiveMax(), MaxAgentReplicas)
+	}
+	// A negative count is refused, and reads as nothing added.
+	a.FlowAdded = -2
+	if a.Validate() == nil {
+		t.Error("a negative flow_added was accepted")
+	}
+	if a.EffectiveMax() != DefaultReviewerAutoscaleMax {
+		t.Errorf("effective max with a negative count = %d", a.EffectiveMax())
+	}
+}

@@ -1,0 +1,8 @@
+root-files +1
+api_flow_balance.go is the Flow panel's two HTTP routes moved out of
+flow_balance.go (hivecommons/hive#29302, repairing #28692): the outstanding
+suggestion's reader and the settings PUT with its targets-helpers. Code moves
+only, no behaviour change and no new methods, following api_flow_base_red.go
+beside flow_base_red.go; flow_balance.go's controller had reached the
+800-line limit for unlisted files. The rules stay in pkg/autobalance and the
+keys in pkg/config, so this file is wiring only.

@@ -150,7 +150,8 @@ set but held to Advise, because the lowest ACMM level in force on the
 watched repositories is below 5: one sentence saying so), `auto_bounds`
 (Auto's bounds in force, `governor.flow_balance.bounds` with the defaults
 filled in: `producers`, `cadence_min_s`, `cadence_max_s` and
-`wait_after_change_s`),
+`wait_after_change_s`, and `reviewers`, whether Auto may move reviewer
+capacity),
 `say` (the sentence, with the record it is from; about a red base it is
 two, naming the probable cause after the problem), `base_red` (what the
 panel knows about the primary repository's red base branch beyond the

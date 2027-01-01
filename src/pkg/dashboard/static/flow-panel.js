@@ -172,7 +172,9 @@
   // hive recorded rides along whole.
   function changeView(e) {
     e = e || {};
-    var what = (e.changes || []).map(function (x) { return x.agent + ' in ' + x.mode + ' from ' + x.from + ' to ' + x.to; }).join(', ');
+    // A move of reviewer capacity (mode "reviewers", plan step 3) names the
+    // most reviewers, not a governor mode.
+    var what = (e.changes || []).map(function (x) { return x.mode === 'reviewers' ? 'the most reviewers from ' + x.from + ' to ' + x.to : x.agent + ' in ' + x.mode + ' from ' + x.from + ' to ' + x.to; }).join(', ');
     return {
       id: e.id || '',
       words: (e.who || 'someone') + ' changed ' + (what || 'nothing') + (e.at ? ', ' + when(e.at) : '') + '.',
@@ -930,6 +932,7 @@
     }
     var names = String(values.producers || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
     out.producers = names;
+    out.reviewers = !!values.reviewers;
     return { bounds: out };
   }
   // Pure: the bounds in force, as the form's minutes and the producers line.
@@ -938,8 +941,10 @@
     var mins = function (s) { var n = Math.round(Number(s) / 60); return isFinite(n) && n > 0 ? n : ''; };
     return {
       producers: (b.producers || []).join(', '),
-      words: (b.producers || []).length ? 'Auto may move ' + (b.producers || []).join(', ') + '.' : 'Auto may move every producer the advice names.',
+      words: ((b.producers || []).length ? 'Auto may move ' + (b.producers || []).join(', ') + '.' : 'Auto may move every producer the advice names.')
+        + (b.reviewers ? ' It may also add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits.' : ''),
       cadence_min_s: mins(b.cadence_min_s), cadence_max_s: mins(b.cadence_max_s), wait_after_change_s: mins(b.wait_after_change_s),
+      reviewers: !!b.reviewers,
     };
   }
   function filterBox(name, label, tip) { return '<label title="' + tip + '" data-flow-filter-box="' + name + '" hidden>' + label + ' <select data-flow-filter="' + name + '"></select></label>'; }
@@ -995,6 +1000,7 @@
       + '<form class="flow-form flow-auto-form" novalidate hidden>'
       + '<label title="The producers Auto may move, by name. Empty is every one the advice names">Producers Auto may move <input type="text" name="producers" placeholder="all"></label>'
       + BOUNDS.map(boundField).join('')
+      + '<label title="Add a reviewer above the most the reviewers may run while review is the limit, and take it back when nothing waits. Off by default"><input type="checkbox" name="reviewers"> Reviewers may change too</label>'
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save Auto\u2019s bounds</button>'
       + '</form><p class="flow-note" role="status" data-flow-note></p>'
       // The change log (plan step 2): what the panel's Apply moved, who asked
@@ -1543,7 +1549,7 @@
     autoForm.addEventListener('input', function () { card._flow.autoDirty = true; });
     autoForm.addEventListener('submit', function (e) {
       e.preventDefault();
-      var values = { producers: autoForm.elements.producers.value };
+      var values = { producers: autoForm.elements.producers.value, reviewers: autoForm.elements.reviewers.checked };
       BOUNDS.forEach(function (b) { values[b.name] = autoForm.elements[b.name].validity && autoForm.elements[b.name].validity.badInput ? 'x' : autoForm.elements[b.name].value; });
       var got = boundsOf(values);
       if (got.error) { say(card, got.error); return; }
@@ -1807,7 +1813,7 @@
     // before a save still has the old targets, so the saved ones stand until
     // an answer agrees.
     var active = document.activeElement, same = function (a, b) { return TARGETS.every(function (n) { return (a[n] || 0) === (b[n] || 0); }); };
-    var sameBounds = function (a, b) { return BOUNDS.every(function (x) { return (a[x.name] || 0) === (b[x.name] || 0); }) && (a.producers || '') === (b.producers || ''); };
+    var sameBounds = function (a, b) { return BOUNDS.every(function (x) { return (a[x.name] || 0) === (b[x.name] || 0); }) && (a.producers || '') === (b.producers || '') && !!a.reviewers === !!b.reviewers; };
     if (st.saved && same(st.saved.targets, v.targets)) st.saved = null;
     if (st.mode === v.mode) st.mode = undefined;
     if (d && st.ok && !st.saved && !st.autoSaved && st.mode === undefined) { st.ok = false; st.said = ''; }
@@ -1836,6 +1842,8 @@
       });
       var p = autoForm.elements.producers, words = shownBounds.producers || '';
       if (p.value !== words) p.value = words;
+      var rv = autoForm.elements.reviewers;
+      if (rv.checked !== !!shownBounds.reviewers) rv.checked = !!shownBounds.reviewers;
     }
     if (st.autoSaved && sameBounds(st.autoSaved, v.bounds)) st.autoSaved = null;
     // In Auto the button becomes a note of what was done, with Undo in

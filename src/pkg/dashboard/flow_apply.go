@@ -206,7 +206,16 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gov := &s.deps.Config.Governor
+	reviewers := &s.deps.Config.Review.Reviewers.Autoscale
 	for _, c := range entry.Changes {
+		if c.Mode == autobalance.FlowReviewersMode {
+			// Reviewer capacity Auto moved (flow_auto_reviewers.go).
+			if why := flowUndoReviewersRefused(*reviewers, c); why != "" {
+				jsonStatusResponse(w, http.StatusConflict, map[string]any{"ok": false, "error": why})
+				return
+			}
+			continue
+		}
 		mode, ok := gov.Modes[c.Mode]
 		if !ok {
 			jsonStatusResponse(w, http.StatusConflict, map[string]any{"ok": false, "error": undoRefused(c, "")})
@@ -219,8 +228,14 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prevCadences := deepCopyCadences(gov)
+	prevAdded := reviewers.FlowAdded
 	undone := 0
 	for _, c := range entry.Changes {
+		if c.Mode == autobalance.FlowReviewersMode {
+			flowUndoReviewers(reviewers, c)
+			undone++
+			continue
+		}
 		mode := gov.Modes[c.Mode]
 		mode.Cadences[c.Agent] = config.Cadence(c.From)
 		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
@@ -229,6 +244,7 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.saveConfigStrict(); err != nil {
 		restoreCadences(gov, prevCadences)
+		reviewers.FlowAdded = prevAdded
 		s.logger.Error("failed to persist config after flow-balance undo", "error", err)
 		jsonError(w, "flow-balance undo not applied: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -241,7 +257,11 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 		if c.To == c.From {
 			continue
 		}
-		s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: c.To, To: c.From, By: autobalance.FlowChangeByOwner}, now)
+		what := c.Agent
+		if c.Mode == autobalance.FlowReviewersMode {
+			what = flowReviewersWhat
+		}
+		s.flowHistory().NoteChange(autobalance.FlowChange{What: what, From: c.To, To: c.From, By: autobalance.FlowChangeByOwner}, now)
 	}
 	s.flow.changes.MarkUndone(id, requestUser(r), now)
 	s.auditFromRequest(r, "flow_balance_undo", auditDetail(

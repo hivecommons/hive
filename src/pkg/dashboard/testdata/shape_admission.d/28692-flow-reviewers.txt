@@ -1,0 +1,10 @@
+methods +2
+root-files +1
+flow_auto_reviewers.go is reviewer capacity under the Flow panel's Auto
+(hivecommons/hive#28692, plan step 3, governor.flow_balance.bounds.reviewers):
+the apply that moves review.reviewers.autoscale.flow_added one reviewer at a
+time, and the reader of its own last move from the change log. Both read
+Server state — the config under agentConfigMu, the change log, the audit
+log and the reviewer autoscaler's status — exactly like Auto's cadence apply
+beside it (flow_auto.go); the rule that decides stays in pkg/autobalance
+(AdviseFlowReviewers) and the keys in pkg/config, so this file is wiring only.
