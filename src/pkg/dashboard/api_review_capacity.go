@@ -63,6 +63,10 @@ type reviewCapacityInput struct {
 	BudgetExceeded      bool
 	MaxParallelReviews  int
 	Pending             []review.PendingReview
+	Dispatch            review.DispatchState
+	PendingTTL          time.Duration
+	Now                 time.Time
+	AgentBlocked        func(string) bool
 	PerspectivesPerHead int
 	Autoscale           *autoscale.Status
 }
@@ -73,7 +77,18 @@ func buildReviewCapacity(in reviewCapacityInput) reviewCapacity {
 		total = review.DefaultMaxParallelReviews
 	}
 	heads := map[string]bool{}
-	for _, p := range in.Pending {
+	dispatch := in.Dispatch
+	if dispatch.Pending == nil {
+		dispatch.Pending = in.Pending
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	for _, p := range dispatch.Pending {
+		if !dispatch.PendingLiveFor(p.Repo, p.Number, p.HeadSHA, in.PendingTTL, now, in.AgentBlocked) {
+			continue
+		}
 		heads[p.Repo+"#"+strconv.Itoa(p.Number)+"@"+p.HeadSHA] = true
 	}
 	perspectives := in.PerspectivesPerHead
@@ -112,7 +127,7 @@ func buildReviewCapacity(in reviewCapacityInput) reviewCapacity {
 
 // reviewCapacityNow reads the live inputs. It never calls GitHub or a provider.
 func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity {
-	in := reviewCapacityInput{Pending: dispatch.Pending}
+	in := reviewCapacityInput{Dispatch: dispatch, Pending: dispatch.Pending, Now: time.Now()}
 	cause, _, _, _ := InferenceBudgetExceeded()
 	in.BudgetExceeded = cause != ""
 	if s != nil && s.deps != nil {
@@ -131,9 +146,11 @@ func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity
 			// agent's model too (hivecommons/hive#26668).
 			in.Headroom = in.Headroom.ForModel(cfg.Agents[cfg.ReviewerAutoscaleAgent()].Model)
 			in.MaxParallelReviews = cfg.Review.EffectiveMaxParallelReviews()
+			in.PendingTTL = cfg.Review.PendingReviewTTL()
 			names, _ := cfg.Review.EffectivePerspectives()
 			in.PerspectivesPerHead = len(names)
 		}
+		in.AgentBlocked = reviewQueueAgentBlocked(s.deps.AgentMgr)
 		if s.deps.ReviewerAutoscaleStatus != nil {
 			st := s.deps.ReviewerAutoscaleStatus()
 			in.Autoscale = &st

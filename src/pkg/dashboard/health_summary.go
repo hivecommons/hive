@@ -16,8 +16,10 @@ type check struct {
 	GuideStep  string `json:"guideStep,omitempty"`
 }
 
-// appendExternalVerdictGrantHealth adds the deep-health warn row for
-// review.external_verdicts grant drift, so healthSummaryFor stays flat.
+// appendExternalVerdictGrantHealth adds the authenticated health-summary warn
+// row for review.external_verdicts grant drift, so healthSummaryFor stays
+// flat. The public /api/health/deep response deliberately omits these grant
+// identities and repository names.
 func (s *Server) appendExternalVerdictGrantHealth(checks []check, warns int) ([]check, int) {
 	if s.deps == nil {
 		return checks, warns

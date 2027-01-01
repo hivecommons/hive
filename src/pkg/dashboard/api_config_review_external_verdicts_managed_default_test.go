@@ -173,7 +173,7 @@ func TestReviewExternalVerdictsGetRendersEmptyGrantCoverage(t *testing.T) {
 	}
 }
 
-func TestReviewExternalVerdictsGrantDriftAppearsInDeepHealth(t *testing.T) {
+func TestReviewExternalVerdictsGrantDriftAppearsInHealthSummary(t *testing.T) {
 	s := covApiServer(t)
 	cfg := s.deps.Config
 	cfg.Project.Org = "acme"
@@ -209,6 +209,37 @@ func TestReviewExternalVerdictsGrantDriftAppearsInDeepHealth(t *testing.T) {
 		return
 	}
 	t.Fatal("HealthSummary did not carry review_verdict_grants")
+}
+
+func TestReviewExternalVerdictsEmptyGrantHealthNamesManagedReposAndFix(t *testing.T) {
+	s := covApiServer(t)
+	s.deps.Config.Project.Org = "acme"
+	s.deps.Config.Project.Repos = []string{"widgets", "gadgets"}
+	s.deps.Config.Review.ExternalVerdicts.Enabled = true
+
+	health, ok := externalVerdictGrantCoverageHealth(s.deps.Config)
+	if !ok ||
+		!strings.Contains(health, "acme/widgets") ||
+		!strings.Contains(health, "acme/gadgets") ||
+		!strings.Contains(health, "@managed") {
+		t.Fatalf("empty-grant health = %q, %v", health, ok)
+	}
+}
+
+func TestReviewExternalVerdictsHealthIgnoresNonReviewerRoles(t *testing.T) {
+	s := covApiServer(t)
+	s.deps.Config.Project.Org = "acme"
+	s.deps.Config.Project.Repos = []string{"widgets"}
+	s.deps.Config.Review.ExternalVerdicts = config.ExternalVerdictsConfig{
+		Enabled: true,
+		Grants: []config.ExternalVerdictGrant{{
+			Login: "runner", Role: "scanner", Repos: []string{config.ExternalVerdictScopeManagedRepos},
+		}},
+	}
+	health, ok := externalVerdictGrantCoverageHealth(s.deps.Config)
+	if !ok || !strings.Contains(health, "role=reviewer") || !strings.Contains(health, "acme/widgets") {
+		t.Fatalf("non-reviewer grant health = %q, %v", health, ok)
+	}
 }
 
 // A GET body sent straight back as a PUT must not be refused for carrying

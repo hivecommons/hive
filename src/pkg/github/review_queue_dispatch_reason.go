@@ -26,8 +26,8 @@ func reviewQueueDispatchReason(e *ReviewQueueEntry, pr PullRequest, full string,
 	e.PendingSince = since
 	e.RedispatchCount = count
 	e.PendingExpired = !since.IsZero() &&
-		!opts.Dispatch.PendingLiveFor(full, pr.Number, pr.HeadSHA, opts.PendingTTL, now) &&
-		(full == pr.Repo || !opts.Dispatch.PendingLiveFor(pr.Repo, pr.Number, pr.HeadSHA, opts.PendingTTL, now))
+		!opts.Dispatch.PendingLiveFor(full, pr.Number, pr.HeadSHA, opts.PendingTTL, now, opts.AgentBlocked) &&
+		(full == pr.Repo || !opts.Dispatch.PendingLiveFor(pr.Repo, pr.Number, pr.HeadSHA, opts.PendingTTL, now, opts.AgentBlocked))
 	var exhausted string
 	for _, h := range opts.Dispatch.Human {
 		if h.Number == pr.Number && review.SameHeadSHA(h.HeadSHA, pr.HeadSHA) &&

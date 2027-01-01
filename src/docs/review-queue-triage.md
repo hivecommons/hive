@@ -99,8 +99,9 @@ rank (`contributor PR (not opened by a hive agent)`, `on hold`, `has merge
 conflicts`). An unreviewed entry whose review is dispatched but has posted no
 verdict also carries `pending_since` and `redispatch_count` with a reason such
 as `review dispatched 32m ago, no verdict yet (re-dispatched 1x after expiry)`.
-Once the retained dispatch is no longer live under `review.pending_ttl` or the
-exhaustion rules, `pending_expired` is true and the reason instead says
+Once the retained dispatch is no longer live under `review.pending_ttl`, the
+exhaustion rules, or because its assigned agent is paused, quota-exhausted or
+login-blocked, `pending_expired` is true and the reason instead says
 `review dispatch pending entry expired; awaiting redispatch`
 ([review-swarm.md](review-swarm.md#pending-review-expiry-reviewpending_ttl-reviewmax_redispatch)).
 

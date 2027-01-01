@@ -1333,8 +1333,8 @@
           </div>
           <div class="config-subgroup">Reviewers</div>
           <div class="config-field" id="rv-reviewer-agents">
-            <label>Reviewer agents ${yamlHint('review.reviewer_agents')} ${settingHelpMark('review-swarm', 'reviewer-selection', 'Reviewer agents', `The agents that review each PR. Empty means any enabled agent whose name, role, aliases or keywords contain &quot;review&quot;. Ticking one or more agents makes this an explicit allow-list and the keyword scan is skipped. Disabled, paused and on-demand agents never review even when ticked. Each agent shows its engine and model: pick agents on different engines for multi-model review.`)}</label>
-            <p class="config-help rv-reviewer-help-above">Empty = any enabled agent whose name, role or keywords contain &quot;review&quot;. Pick agents on different engines for multi-model review.</p>
+            <label>Reviewer agents ${yamlHint('review.reviewer_agents')} ${settingHelpMark('review-swarm', 'reviewer-selection', 'Reviewer agents', `The agents that review each PR. Empty means an enabled agent whose effective role contains &quot;review&quot;. For the legacy role-less shape only, the agent name, aliases or keywords may supply that match. Ticking one or more agents makes this an explicit allow-list. Disabled, paused and on-demand agents never review even when ticked. Each agent shows its engine and model: pick agents on different engines for multi-model review.`)}</label>
+            <p class="config-help rv-reviewer-help-above">Empty = any enabled agent whose effective role contains &quot;review&quot;. Pick agents on different engines for multi-model review.</p>
             <div class="rv-reviewer-list">
               ${rvCandidates.length || rvUnknownAgents.length ? rvCandidates.map(rvCandidateRow).join('') + rvUnknownAgents.map(rvUnknownRow).join('') : '<span class="rv-reviewer-empty">No agents are configured on this hive yet.</span>'}
             </div>

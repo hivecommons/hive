@@ -134,14 +134,28 @@ func externalVerdictGrantCoverageHealth(cfg *config.Config) (string, bool) {
 	}
 	grants := cfg.Review.ExternalVerdicts.Grants
 	if len(grants) == 0 {
-		return "review.external_verdicts is enabled but grants no reviewer; reviewer-farm workers cannot submit verdicts", true
+		managed := cfg.ManagedRepos()
+		repos := strings.Join(managed, ", ")
+		if repos == "" {
+			repos = "none configured"
+		}
+		return fmt.Sprintf("review.external_verdicts is enabled but grants no reviewer for managed repositories (%s); add a role=reviewer grant with repositories, or use repos: [@managed]", repos), true
 	}
 	var drift []string
-	for _, coverage := range externalVerdictGrantCoverageFor(grants, cfg.ManagedRepos()) {
-		if len(coverage.UncoveredManagedRepos) == 0 {
+	reviewerGrants := 0
+	for _, grant := range grants {
+		if !strings.EqualFold(strings.TrimSpace(grant.Role), config.ExternalVerdictRoleReviewer) {
 			continue
 		}
-		drift = append(drift, fmt.Sprintf("%s misses %s", coverage.Login, strings.Join(coverage.UncoveredManagedRepos, ", ")))
+		reviewerGrants++
+		uncovered := grant.UncoveredManagedRepos(cfg.ManagedRepos())
+		if len(uncovered) == 0 {
+			continue
+		}
+		drift = append(drift, fmt.Sprintf("%s misses %s", grant.Login, strings.Join(uncovered, ", ")))
+	}
+	if reviewerGrants == 0 {
+		return fmt.Sprintf("review.external_verdicts is enabled but grants no role=reviewer admission for managed repositories (%s); add a role=reviewer grant or use repos: [@managed]", strings.Join(cfg.ManagedRepos(), ", ")), true
 	}
 	if len(drift) == 0 {
 		return "", false

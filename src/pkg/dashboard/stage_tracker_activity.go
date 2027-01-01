@@ -1184,7 +1184,6 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	if len(pendingTTL) > 0 {
 		configuredTTL = pendingTTL[0]
 	}
-	ttl := review.EffectivePendingReviewTTL(configuredTTL)
 	out := trackerUnknownActivity(pr.HeadSHA, stageTrackerReviewNoDataCaption(pr.HeadSHA))
 	unverifiedApproval := false
 	defer func() {
@@ -1290,8 +1289,8 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	for _, pending := range dispatch.Pending {
 		if !trackerHeadMatches(pr.Repo, pr.Number, pr.HeadSHA, qualify(pending.Repo), pending.Number, pending.HeadSHA) ||
 			pending.Dispatched.IsZero() || pending.Dispatched.After(now) ||
-			(ttl > 0 && now.Sub(pending.Dispatched) >= ttl) ||
-			!dispatch.PendingLiveFor(qualify(pending.Repo), pending.Number, pending.HeadSHA, configuredTTL, now) {
+			!dispatch.PendingLiveFor(pending.Repo, pending.Number, pending.HeadSHA, configuredTTL, now,
+				func(agent string) bool { return trackerReviewAgentBlocked(status, agent) }) {
 			continue
 		}
 		if out.State == "human_decision" {
@@ -1354,8 +1353,20 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	return out
 }
 
-// stageTrackerApplyReviewerLaneWithhold and reviewerGrantsCoverRepo live in
-// stage_tracker_reviewer_lane.go with the rest of the reviewer-lane join.
+func trackerReviewAgentBlocked(status *StatusPayload, agent string) bool {
+	if status == nil || strings.TrimSpace(agent) == "" {
+		return false
+	}
+	for _, row := range status.Agents {
+		if !strings.EqualFold(strings.TrimSpace(row.Name), strings.TrimSpace(agent)) {
+			continue
+		}
+		return row.Paused || row.NeedsLogin || row.QuotaExhausted ||
+			strings.EqualFold(row.State, string(crux.StatePaused)) ||
+			strings.EqualFold(row.StructuredStatus, "BLOCKED")
+	}
+	return false
+}
 
 func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, now time.Time) {
 	activityCaption := it.CodeActivity != nil && it.CodeActivity.Caption != "" &&

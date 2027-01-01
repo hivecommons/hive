@@ -389,6 +389,10 @@ type ReviewQueueOptions struct {
 	// PendingTTL is review.pending_ttl. Zero uses the planner default;
 	// negative disables expiry.
 	PendingTTL time.Duration
+	// AgentBlocked marks dispatched reviewers whose runtime state cannot
+	// complete the pending work. Nil leaves only TTL and exhaustion to define
+	// whether a retained row is live.
+	AgentBlocked func(agent string) bool
 	// Held marks PRs (by ReviewQueueKey) that sit on a hold label.
 	Held map[string]bool
 	// StageStore, when set, supplies each entry's Stage (stage-label engine

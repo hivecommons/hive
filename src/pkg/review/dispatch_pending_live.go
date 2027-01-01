@@ -7,9 +7,13 @@ import "time"
 // rules. PendingSince is deliberately a lifetime record and can outlive the
 // work it describes; consumers deciding whether to withhold a head must use
 // this live predicate instead.
-func (s DispatchState) PendingLiveFor(repo string, number int, headSHA string, pendingTTL time.Duration, now time.Time) bool {
+func (s DispatchState) PendingLiveFor(repo string, number int, headSHA string, pendingTTL time.Duration, now time.Time, agentBlocked ...func(string) bool) bool {
 	plan := DispatchPlan{State: s}
-	for _, pending := range plan.LiveReviews(pendingTTL, now) {
+	opts := DispatchOptions{PendingTTL: pendingTTL}
+	if len(agentBlocked) > 0 {
+		opts.AgentBlocked = agentBlocked[0]
+	}
+	for _, pending := range plan.inFlight(opts, now) {
 		if samePRHead(pending.Repo, pending.Number, pending.HeadSHA, repo, number, headSHA) {
 			return true
 		}

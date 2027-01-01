@@ -186,13 +186,13 @@ Deep health probe; the `webhooks` check (`status`, `detail`, `mode`, `mode_reaso
 signature mismatch, undecodable payload, or a hub-relayed delivery rejected for `relay_signature_invalid`, `relay_timestamp_stale`, `relay_delivery_replayed` or `relay_delivery_missing` — and never changes the overall verdict;
 `verification` (`github-signed`, `relay (hub-signed)`, `none`) says how deliveries are authenticated; the `required_check_drift` check (`status` warn, or unknown when nothing could be evaluated,
 `detail`) reports only the aggregate of the required-check drift sweep — how many managed repos require a check context no workflow publishes and how many could not be evaluated — because the endpoint is public,
-while the per-repo `required_check_drift:<repo>` rows with the exact required/published pairs and recommendations ride the authenticated status payload's health summary instead;
-the `review_verdict_grants` check warns only while `review.external_verdicts` is enabled and its grants are empty or a grant does not cover every managed repository, naming the missing repositories and the `@managed` fix.
+while the per-repo `required_check_drift:<repo>` rows with the exact required/published pairs and recommendations ride the authenticated status payload's health summary instead.
 
 
 ### GET /api/status
 
 Dashboard aggregate status; `labelPresets[]` (`{key,label,description,labels[],states[]}`) lists the built-in label-filter presets for the Projects cards, led by `needs-human` whose `labels[]` are the effective hard-suppress labels plus `needs-signal`, the hold labels, `stage/071-needs-author` and the reporter-trust awaiting label (#12172);
+`deepHealth.checks` includes `review_verdict_grants` only while `review.external_verdicts` is enabled and its grants are empty or no reviewer-role grant covers every managed repository; the detail names uncovered or all-managed repositories and the `@managed` fix;
 accepts `?fields=a,b` for top-level selection and `?omit=repos` to drop heavy sections, and honors `Accept-Encoding: gzip`; `agents[]` includes busy-pane visibility fields (`kicksUndeliverable`, `busySince`, `lastTranscriptActivity`, `condition`, `conditionMessage`) when a Working pane cannot accept kicks;
 a working agent also carries `agents[].run` — the live per-run line (#14576): `{since, elapsedS, costUSD, tokens, priced, tests, filesChanged}`, the estimated spend/tokens since the kick was delivered (`lastKickAt`, falling back to `busySince`) (delta of the token collector's per-agent cumulative figure;
 `priced:false` when the agent has none yet), the last visible test-runner result (`pass`/`fail`/empty) and the last `N files changed` git summary (`-1` when none) parsed from the captured pane;

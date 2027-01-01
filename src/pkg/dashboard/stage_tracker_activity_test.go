@@ -33,6 +33,16 @@ func TestStageTrackerReviewerLaneWithholdNamesActionableBlocker(t *testing.T) {
 		t.Fatalf("grant blocker not joined onto review activity: %+v", activity)
 	}
 
+	cfg.Review.ExternalVerdicts.Grants[0].Role = "scanner"
+	cfg.Review.ExternalVerdicts.Grants[0].Repos = []string{config.ExternalVerdictScopeManagedRepos}
+	activity = &StageTrackerActivity{Head: "h7", State: "unassigned", Source: "review-dispatch-wait"}
+	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
+	if activity.Blocker != withheldReasonLabel(withheldReasonReviewNotGranted) {
+		t.Fatalf("non-reviewer grant admitted farm work: %+v", activity)
+	}
+	cfg.Review.ExternalVerdicts.Grants[0].Role = config.ExternalVerdictRoleReviewer
+	cfg.Review.ExternalVerdicts.Grants[0].Repos = []string{"acme/other"}
+
 	entry.PendingSince = time.Now().Add(-time.Minute)
 	activity = &StageTrackerActivity{Head: "h7", State: "assigned", Source: "review-dispatch"}
 	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
@@ -62,6 +72,25 @@ func TestStageTrackerReviewerLaneWithholdNamesActionableBlocker(t *testing.T) {
 	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
 	if activity.Blocker != "" {
 		t.Fatalf("expired native dispatch still blocked farm in activity: %+v", activity)
+	}
+}
+
+func TestStageTrackerReviewActivityDoesNotMarkBlockedAgentDispatchAssigned(t *testing.T) {
+	now := time.Now()
+	pr := github.PullRequest{Repo: "acme/widgets", Number: 7, HeadSHA: "h7"}
+	dispatch := review.DispatchState{
+		GeneratedAt: now,
+		Pending: []review.PendingReview{{
+			Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA,
+			Agent: "reviewer", Dispatched: now.Add(-time.Minute),
+		}},
+	}
+	status := &StatusPayload{Agents: []FrontendAgent{{
+		Name: "reviewer", QuotaExhausted: true,
+	}}}
+	activity := stageTrackerReviewActivity(pr, nil, nil, dispatch, status, now, time.Hour)
+	if activity.Source == "review-dispatch" || activity.Actor == "reviewer" {
+		t.Fatalf("quota-exhausted dispatch still rendered assigned: %+v", activity)
 	}
 }
 

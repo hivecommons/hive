@@ -360,6 +360,18 @@ func reviewFixerAvailability(cfg *config.Config, mgr crux.Runtime) func(string) 
 	return agentAvailability(cfg, mgr)
 }
 
+func reviewDispatchAgentBlocked(mgr crux.Runtime) func(string) bool {
+	if mgr == nil {
+		return nil
+	}
+	return func(name string) bool {
+		proc, err := mgr.GetStatusFast(name)
+		return err == nil && proc != nil &&
+			(proc.Paused || proc.State == crux.StatePaused ||
+				proc.QuotaExhausted || proc.NeedsLogin)
+	}
+}
+
 // cadenceReachable reports whether ANY governor mode gives the agent a cadence
 // that is not paused/off. An agent with no cadence entry at all is treated as
 // reachable: "nothing schedules it" is a fleet-configuration signal of its own
@@ -3769,6 +3781,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		ReviseRepos:           cfg.Review.ReviseRepos,
 		ReviseVerdictsBefore:  parseReviseCutoff(cfg.Review.ReviseVerdictsBefore, logger),
 		PendingTTL:            cfg.Review.PendingReviewTTL(),
+		AgentBlocked:          reviewDispatchAgentBlocked(agentMgr),
 		PendingFixTTL:         cfg.Review.PendingReviewFixTTL(),
 		MaxRedispatch:         cfg.Review.EffectiveMaxRedispatch(),
 		// review.fix_exhausted_reroute_attempts: the bounded extra fix

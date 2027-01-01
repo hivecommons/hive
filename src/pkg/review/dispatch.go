@@ -240,6 +240,11 @@ type DispatchOptions struct {
 	// no verdict for its head before it expires and is re-dispatched. Zero
 	// means DefaultPendingReviewTTL; negative disables expiry.
 	PendingTTL time.Duration
+	// AgentBlocked reports a reviewer whose current runtime state cannot
+	// complete the dispatched work, such as a quota-exhausted or
+	// crash-loop-paused agent. Nil keeps the durable dispatch state
+	// authoritative.
+	AgentBlocked func(agent string) bool
 	// MaxRedispatch caps how many times one head's pending reviews may expire
 	// before the PR is held for a human instead of re-kicked. Zero means
 	// DefaultMaxRedispatch.
@@ -1742,6 +1747,9 @@ func (p *DispatchPlan) inFlight(opts DispatchOptions, now time.Time) []PendingRe
 			continue
 		}
 		if p.headExhausted(e.Repo, e.Number, e.HeadSHA) {
+			continue
+		}
+		if opts.AgentBlocked != nil && e.Agent != "" && opts.AgentBlocked(e.Agent) {
 			continue
 		}
 		out = append(out, e)

@@ -51,14 +51,17 @@ func stageTrackerApplyReviewerLaneWithhold(out *StageTrackerActivity, cfg *confi
 	}
 }
 
-// reviewerGrantsCoverRepo reports whether at least one enabled
-// external-verdict grant admits a reviewer for repo.
+// reviewerGrantsCoverRepo reports whether at least one enabled reviewer-role
+// external-verdict grant admits a verdict for repo.
 func reviewerGrantsCoverRepo(cfg *config.Config, repo string) bool {
 	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
 		return false
 	}
 	managed := cfg.ManagedRepos()
 	for _, grant := range cfg.Review.ExternalVerdicts.Grants {
+		if !strings.EqualFold(strings.TrimSpace(grant.Role), config.ExternalVerdictRoleReviewer) {
+			continue
+		}
 		if _, ok := config.ExternalVerdictRepoScope(grant.EffectiveRepos(), repo, managed); ok {
 			return true
 		}
