@@ -79,7 +79,18 @@ type Repo struct {
 	// Parent is the "owner/name" slug of the repo this one is a fork of;
 	// empty when it is not a fork or the forge did not say.
 	Parent string `json:"parent,omitempty"`
+	// Visibility says who can read the repo (VisibilityPublic, ...); empty
+	// when the forge did not say, which a caller must not read as private.
+	Visibility string `json:"visibility,omitempty"`
 }
+
+// Repo visibilities. Internal is readable by every signed-in user of the
+// instance or enterprise, so it is not private.
+const (
+	VisibilityPublic   = "public"
+	VisibilityInternal = "internal"
+	VisibilityPrivate  = "private"
+)
 
 // Issue is a forge-neutral issue. It maps GitHub issues and GitLab issues onto
 // one shape. Fields absent on a given forge are left at their zero value.
@@ -240,9 +251,9 @@ type IssueRef struct {
 
 // IssueCreator is the OPTIONAL forge-neutral issue-create seam the audit
 // campaign's authorized publisher (#8353) files through. It is kept off the
-// core Forge interface because the GitHub, Gitea and Forgejo adapters
-// implement it and GitLab does not; a caller that needs it type-asserts and
-// refuses cleanly when absent.
+// core Forge interface so a read-only adapter stays small; every adapter
+// implements it today, and a caller that needs it type-asserts and refuses
+// cleanly when absent.
 type IssueCreator interface {
 	// CreateIssue files a new issue in repo and returns its reference. The
 	// publisher's mutation journal and marker lookup are its idempotency

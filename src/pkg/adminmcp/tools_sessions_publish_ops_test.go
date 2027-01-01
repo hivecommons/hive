@@ -51,6 +51,11 @@ func TestSessionsPublishEnablePreviewAndConfirm(t *testing.T) {
 		!strings.Contains(preview.WideningDisclosure, "hive's GitHub credential") {
 		t.Fatalf("disclosure = %s", preview.WideningDisclosure)
 	}
+	// The switch also gates Hive News RFC filing (#28900); the widening text
+	// shown to an operator before the write must say so.
+	if !strings.Contains(preview.WideningDisclosure, "Hive News") {
+		t.Fatalf("disclosure omits the Hive News RFC widening: %s", preview.WideningDisclosure)
+	}
 	if preview.Details["effective_after"] != true {
 		t.Fatalf("details = %v", preview.Details)
 	}
@@ -74,6 +79,12 @@ func TestSessionsPublishDisableIsNotWidening(t *testing.T) {
 	preview, _ := sessionsPublishPreview(t, reviewSettingsHandler(p), map[string]any{"enabled": false})
 	if !strings.HasPrefix(preview.WideningDisclosure, "No widening:") {
 		t.Fatalf("disclosure = %s", preview.WideningDisclosure)
+	}
+	// Turning the switch off also removes starting an RFC from Hive News
+	// (#28900); the off-disclosure must not claim the Publish spec… action
+	// is the only thing removed.
+	if !strings.Contains(preview.WideningDisclosure, "Hive News") {
+		t.Fatalf("disclosure omits that Hive News RFC starting goes too: %s", preview.WideningDisclosure)
 	}
 	if got := compactJSON(preview.Request.Body); got != `{"sessions":{"publish":false}}` {
 		t.Fatalf("body = %s", got)

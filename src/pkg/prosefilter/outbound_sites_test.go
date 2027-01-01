@@ -116,7 +116,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
 	"hub.patchHubGitHubJSON":             template("pkg/fleetreport", reasonFleetReport),
 	"forge.(*queueREST).do":              template("pkg/forge", "merge queue ref, scratch PR and comment writes; comment text is a hive template"),
-	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
+	"forge.(*gitLabForge).doWriteJSON":   template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).Merge":          template("pkg/forge", "merge request on a non-GitHub forge"),
