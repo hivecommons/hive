@@ -55,13 +55,14 @@ const (
 	CodeGateNotEnforced = "gate-not-enforced"
 	// Stream codes (#28729): a stream with no branches, a blank or
 	// catch-all branch pattern, a merge method outside the neutral
-	// vocabulary, a gate the model does not declare, a duplicate stream
-	// id, or one branch claimed by two streams refuse the compile; the
-	// not-enforced warning says the evaluator does not read streams yet.
+	// vocabulary, a gate the model does not declare, an empty or duplicate
+	// stream id, or one branch claimed by two streams refuse the compile;
+	// the not-enforced warning says the evaluator does not read streams yet.
 	CodeStreamNoBranches    = "stream-no-branches"
 	CodeStreamBadBranch     = "stream-bad-branch"
 	CodeStreamBadMethod     = "stream-bad-merge-method"
 	CodeStreamUnknownGate   = "stream-unknown-gate"
+	CodeStreamEmptyID       = "stream-empty-id"
 	CodeStreamDuplicate     = "duplicate-stream"
 	CodeStreamBranchOverlap = "stream-branch-overlap"
 	CodeStreamNotEnforced   = "stream-not-enforced"
@@ -710,7 +711,7 @@ func (c *compiler) streams() {
 	branchOwner := map[string]string{}
 	for _, s := range m.Spec.Streams {
 		if s.ID == "" {
-			c.errorf(CodeStreamDuplicate, "", "a stream has an empty id")
+			c.errorf(CodeStreamEmptyID, "", "a stream has an empty id")
 			continue
 		}
 		if ids[s.ID] {

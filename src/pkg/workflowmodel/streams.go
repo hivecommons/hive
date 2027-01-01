@@ -1,5 +1,7 @@
 package workflowmodel
 
+import "strings"
+
 // This file holds the branch and release streams of a workflow model
 // (hivecommons/hive#28729): which base branches belong to one stream, and
 // the merge method and gates an item on those branches follows. A workflow
@@ -96,21 +98,10 @@ func MatchStreamBranch(pattern, branch string) bool {
 	if pattern == "" || pattern == "*" {
 		return false
 	}
-	if suffix, ok := trimTrailingStar(pattern); ok {
-		return len(branch) >= len(suffix) && branch[:len(suffix)] == suffix
+	if suffix, ok := strings.CutSuffix(pattern, "*"); ok {
+		return strings.HasPrefix(branch, suffix)
 	}
 	return pattern == branch
-}
-
-func trimTrailingStar(pattern string) (string, bool) {
-	if !hasTrailingStar(pattern) {
-		return "", false
-	}
-	return pattern[:len(pattern)-1], true
-}
-
-func hasTrailingStar(pattern string) bool {
-	return len(pattern) > 0 && pattern[len(pattern)-1] == '*'
 }
 
 // DeclaresStreams reports whether the model declares any stream. A model
@@ -169,7 +160,7 @@ func (p *Profile) StreamFor(base string) StreamResolution {
 		return StreamResolution{
 			Gates:     strictestGates(p.Streams),
 			Strictest: true,
-			Reason:    "base branch " + base + " matches streams " + joinIDs(ids) + "; the strictest rules in the workflow apply",
+			Reason:    "base branch " + base + " matches streams " + strings.Join(ids, ", ") + "; the strictest rules in the workflow apply",
 		}
 	}
 }
@@ -213,17 +204,6 @@ func dedupStreamGates(gates []string) []string {
 		}
 		seen[g] = true
 		out = append(out, g)
-	}
-	return out
-}
-
-func joinIDs(ids []string) string {
-	out := ""
-	for i, id := range ids {
-		if i > 0 {
-			out += ", "
-		}
-		out += id
 	}
 	return out
 }

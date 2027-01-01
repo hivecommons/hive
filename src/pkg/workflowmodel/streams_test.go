@@ -173,7 +173,7 @@ func TestCompileStreamRefusals(t *testing.T) {
 	}{
 		{"empty id", func(m *Model) {
 			m.Spec.Streams = []Stream{{Branches: []string{"main"}}}
-		}, CodeStreamDuplicate, ""},
+		}, CodeStreamEmptyID, ""},
 		{"duplicate id", func(m *Model) {
 			m.Spec.Streams = []Stream{{ID: "a", Branches: []string{"main"}}, {ID: "a", Branches: []string{"next"}}}
 		}, CodeStreamDuplicate, "a"},

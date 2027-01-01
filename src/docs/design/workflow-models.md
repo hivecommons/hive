@@ -212,6 +212,9 @@ with its own merge method and gates. Bluefin-shaped processes (`testing`, `next`
 - **Branches** are names or patterns (`release/*` matches any suffix, the same shape label
   patterns use; names match exactly). A bare `*` is refused: a branch that matches no stream
   follows the strictest rules in the workflow, and a catch-all would make that unreachable.
+- **Label** (`label`, optional) is the stream's human name, carried for the surfaces that name a
+  stream to a person; the `id` is the stable key, and diagnostics and resolution reasons cite the
+  `id` today.
 - **Merge method** is the forge-neutral vocabulary of `pkg/forge`'s merge strategies — `merge`,
   `squash`, `rebase`; empty leaves the merge to a person. A method the target forge's adapter does
   not offer is warned about at bind or import time (`stream-merge-method-unavailable`, the #28760
@@ -234,9 +237,9 @@ of the item's base branch; reading it from the item's text in the enumeration is
 stricter than the level, never looser, and a stream cannot name or raise a level — the field does
 not exist and a strict reader refuses it.
 
-`Compile` refuses: `duplicate-stream`, `stream-no-branches`, `stream-bad-branch` (blank entry or
-catch-all), `stream-bad-merge-method`, `stream-unknown-gate`, `stream-branch-overlap` (the same
-branch or pattern spelled in two streams). Two patterns that can meet only show up at resolution,
+`Compile` refuses: `duplicate-stream`, `stream-empty-id`, `stream-no-branches`, `stream-bad-branch`
+(blank entry or catch-all), `stream-bad-merge-method`, `stream-unknown-gate`,
+`stream-branch-overlap` (the same branch or pattern spelled in two streams). Two patterns that can meet only show up at resolution,
 failing closed. A stream that declares a merge method or gates compiles with a `stream-not-enforced`
 warning in the `gate-not-enforced` style (#28682): the resolution is computed and reported, but
 merging still follows the hive-wide `auto_merge` and `review` settings until #28660's evaluator
@@ -400,7 +403,7 @@ written; any logged-in role may simulate.
 `facts` is a lowerCamel JSON mirror of `stageengine.Facts` (`SimulateFacts` in
 `pkg/dashboard/api_workflows_simulate.go`): `labels`, `open`, `merged`, `draft`, `origin`,
 `author{login,kind,selfAuthored,role}`, `park{holds,needsHuman,…}`, `issue{bucket,…}` and
-`pr{checks,review,dco,conflicting,changesRequested,humanApprover,lane,…}`. Enumerations use the
+`pr{checks,review,dco,conflicting,changesRequested,humanApprover,lane,backportOf,…}`. Enumerations use the
 engine's name helpers so a response can be pasted back as a request: `author.kind`
 hive|clanker|human|unknown, `pr.checks` green|red|pending|unknown, `pr.review`
 approved|changes_requested|pending|unavailable|requires_human, `pr.dco` yes|no|unknown
@@ -421,7 +424,9 @@ calls `stageengine.Explain(profile, kind, facts)`, which returns the same `Decis
              { "id": "accepted", "state": "accepted", "evaluated": true, "matched": true, "predicates": [ … ] },
              { "id": "pr-review", "state": "review", "kind": "pr", "evaluated": false, "matched": false, "skipped": "kind pr" },
              { "id": "later", "state": "done", "evaluated": false, "matched": false } ],
-  "facts": { …normalized echo… }, "filled": [], "unknown": [], "notes": []
+  "facts": { …normalized echo… }, "filled": [], "unknown": [], "notes": [],
+  "stream": { "stream": { "id": "lts" }, "gates": ["maintainer-decision"], "mergeMethod": "rebase",
+              "strictest": false, "reason": "base branch release/6.1 follows stream lts" }
 }
 ```
 
@@ -1480,7 +1485,9 @@ Routes (`pkg/dashboard/api_workflows_marketplace.go`):
 - `POST /api/workflows/import` (owner) — body is a bundle; `Verify` → recompile → `store.Save`
   pinned to the bundle's version when free, else the next free version; `201 {entry,
   verified:true, assumptions[]}` where `assumptions` carries one warning per lineage assumption
-  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760));
+  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760))
+  and one `stream-merge-method-unavailable` warning per stream whose merge method that forge
+  does not offer ([#28729](https://github.com/hivecommons/hive/issues/28729));
   `422` when verification fails. Audit `workflow_import`.
 - `GET /api/marketplace/workflows` — proxy to the hub with `If-None-Match`; response
   `{index, stale, etag, fetchedAt, error?}`. Hub unreachable → `502` with the cached index
