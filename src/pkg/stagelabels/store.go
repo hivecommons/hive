@@ -2897,18 +2897,6 @@ func (s *Store) NoteAdoptionOrphaned(key string, by int, now time.Time) {
 	s.dirty = true
 }
 
-// AdoptionOrphanedWithin reports whether an orphan was recorded less than
-// window before now: a second closed copy inside it is a loop.
-func (r Record) AdoptionOrphanedWithin(now time.Time, window time.Duration) bool {
-	return r.AdoptOrphanCount > 0 && !r.AdoptOrphanedAt.IsZero() && now.Sub(r.AdoptOrphanedAt) < window
-}
-
-// AdoptionChildClosedTwice reports the loop-guard park: the adoption stands
-// on record, escalated at its head for LaneReasonAdoptionChildClosedTwice.
-func (r Record) AdoptionChildClosedTwice() bool {
-	return r.AdoptEscalatedReason == LaneReasonAdoptionChildClosedTwice && r.AdoptEscalatedHead != "" && r.AdoptEscalatedHead == r.AdoptedHead
-}
-
 // MarkAdoptMarkerScanned records that the PR's comments were read for an
 // adoption marker at head.
 func (s *Store) MarkAdoptMarkerScanned(key, head string) {
