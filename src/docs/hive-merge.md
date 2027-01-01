@@ -4547,7 +4547,9 @@ stays a person's, and no sentinel alert, hold (a `hold`-class label, a
 configured hold or a `hive-pause/<id>` pause; a gate label
 `ready-for-review`/`decision-needed` counts only when a person applied
 it — the hive's own gate does not hold its takeover, which only opens a
-copy PR that still goes through review,
+copy PR that still goes through review, and one whose events cannot be
+read keeps counting (the takeover is re-read every pass, so a failed
+read fails closed),
 [#29441](https://github.com/hivecommons/hive/issues/29441)) or reviewer
 hand-off to a person (or a red check only the fork guard explains)
 stands. **Trade-off (owner decision, 2026-12-19,

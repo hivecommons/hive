@@ -858,12 +858,14 @@ type forkUpdateBlock struct {
 	// carry it into the fork, which GitHub refuses from the App whatever
 	// the App is granted on the base repository (projectbluefin/utah#1001).
 	WorkflowFile string
-	// TakeoverGuard names the guard that, besides the fork's own limits,
-	// stopped the hive's takeover onto hive/adopt-<n> (a hold or pause, a
-	// sentinel alert, a reviewer hand-off, a fork-guarded check, or the head's
-	// own workflow-file change), or "". When set the note names it beside
-	// the fork's own limits (hivecommons/hive#29441) instead of letting
-	// them mask it with the categorical secrets rule.
+	// TakeoverGuard names the guard that stopped the hive's takeover onto
+	// hive/adopt-<n> (a hold or pause, a sentinel alert, a reviewer
+	// hand-off, a fork-guarded check, the head's own workflow-file change,
+	// or the fork allowing no maintainer edits), or "". The note names it
+	// beside the base-side workflow change (hivecommons/hive#29441), whose
+	// categorical secrets rule used to mask it; the no-maintainer-edits
+	// case keeps the fork's own ask, so a guard read beside it is not
+	// named there.
 	TakeoverGuard string
 }
 
@@ -903,10 +905,13 @@ func forkRehomeBlockerText(obs stageObservation) string {
 // hive read: a base-side workflow change the App cannot carry into the fork
 // (the one action is a person's branch update), or a fork that allows no
 // maintainer edits (the author's). A takeover guard names itself beside
-// them (hivecommons/hive#29441): the workflow-file case used to mask it, so
-// the note read as a categorical "the hive does not move a fork's commits
-// into this repository" while the takeover was held by one liftable guard
-// an owner request answers at once. With neither, the general ask stands.
+// the workflow-file case (hivecommons/hive#29441): that case used to mask
+// it, so the note read as a categorical "the hive does not move a fork's
+// commits into this repository" while the takeover was held by one
+// liftable guard an owner request answers at once. The no-maintainer-edits
+// case keeps the fork's own ask (a locked fork stops the takeover itself,
+// an owner request included), so a guard read beside it is not named
+// there. With neither, the general ask stands.
 func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) string {
 	fork := nonEmpty(obs.HeadRepo, "unknown")
 	base := nonEmpty(obs.BaseRef, "the base branch")
