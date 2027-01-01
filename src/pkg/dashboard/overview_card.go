@@ -1238,10 +1238,11 @@ const (
 // App-authored or author/hive), a contributor's agent, a non-hive bot, or a
 // person.
 func cardPRAuthorKind(pr github.PullRequest) string {
-	if prAgentRole(pr) != "" {
+	relayPushed := stageTrackerRelayPushed(pr)
+	if !relayPushed && prAgentRole(pr) != "" {
 		return cardAuthorHive
 	}
-	kind, _ := stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
+	kind, _ := stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed, relayPushed)
 	switch kind {
 	case authorKindHive:
 		return cardAuthorHive

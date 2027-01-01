@@ -1,0 +1,1 @@
+- Relay-pushed task PRs opened with the hive App token now retain clanker attribution in stage labels and the activity monitor, so contributor work is not shown as a native hive-agent PR ([#29474](https://github.com/hivecommons/hive/issues/29474)).

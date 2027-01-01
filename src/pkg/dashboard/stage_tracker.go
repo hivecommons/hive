@@ -1700,6 +1700,9 @@ const (
 	authorKindLabelPfx = "author/"
 	authorKindSrcLabel = "label"
 	authorKindSrcInfer = "inferred"
+	// authorKindSrcRelay is trusted relay evidence from the audit trail. It
+	// outranks a stale author/hive label and the App login on task-token PRs.
+	authorKindSrcRelay = "relay"
 	// authorKindSrcRegistry: the author has a contributor-hub profile on
 	// this hive, so its connected clanker pushed the item (authorkind rule
 	// "registry", the same one the stage engine applies).
@@ -1819,9 +1822,12 @@ func stageTrackerFallsTo(d stagelabels.Definition) []int {
 
 var trackerPRNumberRE = regexp.MustCompile(`#(\d+)`)
 
-// stageTrackerAuthorKind classifies the author from an explicit
-// author/<kind> label first, else from the hive markers the snapshot kept.
-func stageTrackerAuthorKind(labels []string, author string, appAuthored, hiveAttributed bool) (kind, source string) {
+// stageTrackerAuthorKind classifies relay evidence first, then an explicit
+// author/<kind> label, else from the hive markers the snapshot kept.
+func stageTrackerAuthorKind(labels []string, author string, appAuthored, hiveAttributed, relayPushed bool) (kind, source string) {
+	if relayPushed {
+		return authorKindClanker, authorKindSrcRelay
+	}
 	for _, l := range labels {
 		switch strings.ToLower(strings.TrimSpace(l)) {
 		case authorKindLabelPfx + authorKindHive:
@@ -1857,6 +1863,10 @@ func stageTrackerAuthorKind(labels []string, author string, appAuthored, hiveAtt
 		return "", ""
 	}
 	return authorKindHuman, authorKindSrcInfer
+}
+
+func stageTrackerRelayPushed(pr github.PullRequest) bool {
+	return pr.AppAuthored && github.OpenPRAuthorLookup("").Author(pr.Repo, pr.Number, pr.CreatedAt).RelayPushed()
 }
 
 // stageTrackerTier is the author/<tier> admission label without its prefix.
