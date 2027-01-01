@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,29 +14,46 @@ import (
 
 // TestRunCopilotDiagnostic_AuthError drives the diagnostic loop: a bare copilot
 // launch whose pane shows "Bad credentials" -> matchesAuthError -> clear tokens
-// (best-effort) -> kill + Restart. Uses a fast ctx to bound the loop.
+// (best-effort) -> kill + Restart. The relaunch clears LastError again, so the
+// auth match is pinned by its log line and the restart by RestartCount and
+// LastRestartReason (the timeout branch restarts under a different reason).
 func TestRunCopilotDiagnostic_AuthError(t *testing.T) {
 	if !tmuxAvailable() {
 		t.Skip("tmux not available")
 	}
 	overrideStub(t, "copilot", "Bad credentials")
 	t.Setenv("HIVE_WORK_DIR", t.TempDir())
+	logs := &syncBuffer{}
 	m := NewManager(map[string]config.AgentConfig{
 		"cxa": {Backend: "copilot"},
-	}, discardLogger(), ProjectContext{})
+	}, slog.New(slog.NewTextHandler(logs, nil)), ProjectContext{})
 
 	m.mu.RLock()
 	agent := m.agents["cxa"]
 	m.mu.RUnlock()
 	agent.tmuxSession = "hive-a"
+	agent.State = StateRunning
+	before := agent.RestartCount
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	m.runCopilotDiagnostic(ctx, agent)
 	defer cleanupAgent(t, m, "cxa")
-	// The diagnostic sets LastError on auth-error detection.
-	if agent.LastError == "" {
-		t.Log("diagnostic did not record an error (timing-sensitive)")
+
+	m.mu.RLock()
+	state, count, reason, lastErr := agent.State, agent.RestartCount, agent.LastRestartReason, agent.LastError
+	m.mu.RUnlock()
+	if !strings.Contains(logs.String(), "diagnostic: auth error detected") {
+		t.Fatalf("diagnostic did not match the Bad credentials pane as an auth error; log:\n%s", logs.String())
+	}
+	if state == StateFailed {
+		t.Fatalf("auth-error diagnostic parked agent in StateFailed (LastError=%q); expected relaunch", lastErr)
+	}
+	if count != before+1 {
+		t.Fatalf("RestartCount = %d, want %d (relaunch after the auth error)", count, before+1)
+	}
+	if reason != "copilot diagnostic recovered" {
+		t.Fatalf("LastRestartReason = %q, want %q", reason, "copilot diagnostic recovered")
 	}
 }
 
@@ -46,23 +65,47 @@ func TestRunCopilotDiagnostic_CLIReady(t *testing.T) {
 	}
 	overrideStub(t, "copilot", "Copilot v1.0")
 	t.Setenv("HIVE_WORK_DIR", t.TempDir())
+	logs := &syncBuffer{}
 	m := NewManager(map[string]config.AgentConfig{
 		"cxa": {Backend: "copilot"},
-	}, discardLogger(), ProjectContext{})
+	}, slog.New(slog.NewTextHandler(logs, nil)), ProjectContext{})
 	m.mu.RLock()
 	agent := m.agents["cxa"]
 	m.mu.RUnlock()
 	agent.tmuxSession = "hive-a"
+	agent.State = StateRunning
 	agent.LastError = "stale error"
+	before := agent.RestartCount
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	m.runCopilotDiagnostic(ctx, agent)
 	defer cleanupAgent(t, m, "cxa")
+
+	m.mu.RLock()
+	state, count, reason, lastErr := agent.State, agent.RestartCount, agent.LastRestartReason, agent.LastError
+	m.mu.RUnlock()
+	if !strings.Contains(logs.String(), "diagnostic: copilot started successfully in bare mode") {
+		t.Fatalf("diagnostic did not take the CLI-ready branch; log:\n%s", logs.String())
+	}
+	if lastErr == "stale error" {
+		t.Fatal("CLI-ready diagnostic left the stale LastError in place")
+	}
+	if state == StateFailed {
+		t.Fatalf("CLI-ready diagnostic parked agent in StateFailed (LastError=%q); expected relaunch", lastErr)
+	}
+	if count != before+1 {
+		t.Fatalf("RestartCount = %d, want %d (relaunch after a ready CLI)", count, before+1)
+	}
+	if reason != "copilot diagnostic recovered" {
+		t.Fatalf("LastRestartReason = %q, want %q", reason, "copilot diagnostic recovered")
+	}
 }
 
 // TestLaunchInTmux_GooseWithBootstrap exercises the goose launch branch which
-// writes the bootstrap prompt file and appends --text "$(cat ...)".
+// writes the bootstrap prompt file and appends --text "$(cat ...)". The file is
+// named after the agent (.hive-bootstrap-<name>.txt) and holds the override
+// verbatim; the no-bootstrap branch writes the same path with a fixed prompt.
 func TestLaunchInTmux_GooseBootstrap(t *testing.T) {
 	if !tmuxAvailable() {
 		t.Skip("tmux not available")
@@ -71,16 +114,20 @@ func TestLaunchInTmux_GooseBootstrap(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{
 		"cxa": {Backend: "goose", Mode: "ISSUES_AND_PRS"},
 	}, discardLogger(), ProjectContext{Org: "o", Repos: []string{"r"}, ACMMLevel: 5})
+	promptFile := filepath.Join(agentStateDir, ".hive-bootstrap-cxa.txt")
+	defer os.Remove(promptFile)
 	// Provide a bootstrap override so the goose --text path fires.
 	if err := m.RestartWithBootstrap(context.Background(), "cxa", "goose boot prompt"); err != nil {
 		t.Fatalf("RestartWithBootstrap: %v", err)
 	}
 	defer cleanupAgent(t, m, "cxa")
-	// Bootstrap file should have been written for goose.
-	if _, err := os.Stat(filepath.Join(agentStateDir, ".hive-bootstrap-a.txt")); err != nil {
-		t.Logf("goose bootstrap file: %v", err)
+	got, err := os.ReadFile(promptFile)
+	if err != nil {
+		t.Fatalf("goose bootstrap file not written: %v", err)
 	}
-	os.Remove(filepath.Join(agentStateDir, ".hive-bootstrap-a.txt"))
+	if string(got) != "goose boot prompt" {
+		t.Fatalf("goose bootstrap file = %q, want the override %q", got, "goose boot prompt")
+	}
 }
 
 // TestLaunchInTmux_GooseNoBootstrap covers the minimal --text branch for goose
@@ -99,7 +146,7 @@ func TestLaunchInTmux_GooseNoBootstrap(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer cleanupAgent(t, m, "cxa")
-	os.Remove(filepath.Join(agentStateDir, ".hive-bootstrap-a.txt"))
+	os.Remove(filepath.Join(agentStateDir, ".hive-bootstrap-cxa.txt"))
 }
 
 // TestLaunchInTmux_ClaudeIssuesOnly / DefaultMode cover the claude mode switch
@@ -202,7 +249,9 @@ func TestPollTmuxOutputForAgent_LoginPrompt(t *testing.T) {
 	agent.paneMu.Lock()
 	needsLogin := agent.NeedsLogin
 	agent.paneMu.Unlock()
-	_ = needsLogin // recorded per pane content; assertion is best-effort
+	if !needsLogin {
+		t.Fatal("a pane ending in a Copilot sign-in prompt did not set NeedsLogin")
+	}
 }
 
 // TestRunCopilotDiagnostic_TimeoutRelaunches pins the inconclusive-diagnostic

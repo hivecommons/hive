@@ -18,7 +18,7 @@ func names(fs []Finding) []string {
 func TestFindVacuous(t *testing.T) {
 	src := `package x
 import "testing"
-func assertOK(t *testing.T) { t.Helper() }
+func assertOK(t *testing.T) { t.Helper(); t.Error("x") }
 func TestEmpty(t *testing.T) {}
 func TestDiscard(t *testing.T) { _ = 1; t.Logf("x") }
 func TestErr(t *testing.T) { t.Errorf("x") }
@@ -42,6 +42,95 @@ func helper(t *testing.T) {}
 	}
 	want := "TestEmpty,TestDiscard,TestSubEmpty"
 	if g := strings.Join(names(got), ","); g != want {
+		t.Fatalf("findings = %s, want %s", g, want)
+	}
+}
+
+// TestFindVacuousResolvesHelpers pins #29365: a call that hands t to a helper
+// counts as an assertion only when that helper can fail the test. A helper of
+// the same directory is read (transitively); one the gate cannot read is
+// assumed to assert; a `setup-only:` helper never counts.
+func TestFindVacuousResolvesHelpers(t *testing.T) {
+	src := `package x
+import "testing"
+func setup(t *testing.T) { t.Helper(); t.Cleanup(func() {}) }
+func check(t *testing.T) { t.Helper(); t.Errorf("x") }
+func viaCheck(t testing.TB) { t.Helper(); check(t) }
+func viaSetup(t *testing.T) { setup(t) }
+// harness fails only when the fixture cannot be built.
+//
+// setup-only: harness breakage, never a production regression
+func harness(t *testing.T) { t.Fatal("broken fixture") }
+func loopA(t *testing.T) { loopB(t) }
+func loopB(t *testing.T) { loopA(t) }
+func cycA(t *testing.T) { cycB(t); t.Fatal("x") }
+func cycB(t *testing.T) { cycA(t) }
+type h struct{ t *testing.T }
+func newH(t *testing.T) *h { return &h{t: t} }
+func logTo(t *testing.T) func(string, ...any) { return t.Fatalf }
+func subtest(t *testing.T) { t.Error("x") }
+func TestSetupOnly(t *testing.T) { setup(t) }
+func TestTransitiveSetup(t *testing.T) { viaSetup(t) }
+func TestDirect(t *testing.T) { setup(t); check(t) }
+func TestTransitive(t *testing.T) { viaCheck(t) }
+func TestMarkedHarness(t *testing.T) { harness(t) }
+func TestCycle(t *testing.T) { loopA(t) }
+func TestCycleEntry(t *testing.T) { cycA(t) }
+func TestCycleInner(t *testing.T) { cycB(t) }
+func TestOtherPackage(t *testing.T) { require.NoError(t, nil) }
+func TestMethod(t *testing.T) { var v h; v.check(t) }
+func TestClosureVar(t *testing.T) { f := func(t *testing.T) {}; f(t) }
+func TestEscapesViaHelper(t *testing.T) { _ = newH(t) }
+func TestEscapesInLiteral(t *testing.T) { _ = h{t: t} }
+func TestMethodValue(t *testing.T) { _ = logTo(t); fail := t.Fatalf; _ = fail }
+func TestNamedSubtest(t *testing.T) { t.Run("a", subtest) }
+func TestNamedSetupSubtest(t *testing.T) { t.Run("a", setup) }
+func TestBlank(t *testing.T) { _ = t }
+`
+	got, err := FindVacuous("helpers_test.go", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "TestSetupOnly,TestTransitiveSetup,TestMarkedHarness,TestCycle,TestNamedSetupSubtest,TestBlank"
+	if g := strings.Join(names(got), ","); g != want {
+		t.Fatalf("findings = %s, want %s", g, want)
+	}
+}
+
+// TestScanResolvesHelpersAcrossTheDirectory covers the resolution scope: a
+// helper declared in another file of the same directory, test or not, is
+// read; one in another directory is not in scope, so a same-named function
+// there cannot vouch for a test; a non-test file that does not parse only
+// drops its helpers.
+func TestScanResolvesHelpersAcrossTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"a/helpers_test.go": "package a\nimport \"testing\"\nfunc setup(t *testing.T) { t.Helper() }\n",
+		"a/assert.go":       "package a\nimport \"testing\"\nfunc Check(t testing.TB) { t.Fatal(\"x\") }\n",
+		"a/broken.go":       "package a\nfunc (",
+		"a/a_test.go":       "package a\nimport \"testing\"\nfunc TestSetup(t *testing.T) { setup(t) }\nfunc TestCheck(t *testing.T) { Check(t) }\n",
+		"a/ext_test.go":     "package a_test\nimport \"testing\"\nfunc TestExtCheck(t *testing.T) { Check(t) }\n",
+		"b/b_test.go":       "package b\nimport \"testing\"\nfunc Check(t *testing.T) {}\nfunc TestLocal(t *testing.T) { Check(t) }\n",
+	}
+	for rel, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, f := range got {
+		keys = append(keys, f.key())
+	}
+	want := "a/a_test.go TestSetup,b/b_test.go TestLocal"
+	if g := strings.Join(keys, ","); g != want {
 		t.Fatalf("findings = %s, want %s", g, want)
 	}
 }

@@ -57,6 +57,8 @@ func forceSharedUID(t *testing.T, m *Manager, name string) {
 // cleanupAgent cancels the agent's poll goroutine and tears down its tmux
 // session so a launched agent leaves nothing running after the test.
 //
+// setup-only: teardown; it never fails on a production regression (#29365).
+//
 // It then blocks until the launch goroutines (pollTmuxOutputForAgent,
 // watchForTrustPromptForAgent, deliverStartupKick, dismissInferencePrompts)
 // have actually observed the cancellation and returned. Those goroutines read
@@ -89,6 +91,8 @@ func cleanupAgent(t *testing.T, m *Manager, name string) {
 // keeping the marker visible in the pane. It restores the original stub on
 // cleanup. This does NOT mutate PATH — avoiding a data race between a leaked
 // launch goroutine's env read and a t.Setenv env restore.
+//
+// setup-only: it fails only when the harness stub cannot be written (#29365).
 func overrideStub(t *testing.T, name, firstLine string) {
 	t.Helper()
 	p := filepath.Join(stubBinDir, name)
@@ -124,6 +128,8 @@ func inferenceReadyStub(t *testing.T) {
 // newRawTmuxSession creates a bare tmux session on the package test tmux server
 // and registers cleanup. Used to drive pane-inspection helpers without spawning
 // a real CLI.
+//
+// setup-only: it fails only when tmux cannot create the session (#29365).
 //
 // The session is created at the production pane geometry (500x50, see
 // defaultTmuxPaneWidth/#3878) rather than tmux's detached-session default of
@@ -163,6 +169,8 @@ func newRawTmuxSession(t *testing.T, session string) {
 // paneInject renders literal text into a tmux pane so capture-pane sees it.
 // It types the text as a literal shell comment line (prefixed with ": ")
 // followed by Enter — the text appears verbatim in the pane without executing.
+//
+// setup-only: it fails only when tmux send-keys breaks (#29365).
 func paneInject(t *testing.T, session, text string) {
 	t.Helper()
 	// Send as a literal string; ": " makes bash treat the rest as a no-op arg

@@ -174,6 +174,11 @@ func pruneCustomersUsage(dir string, now time.Time) {
 	}
 }
 
+// customersInferenceModelFor is the model route a pass opens. It is a seam so
+// a test can see whether a pass reached the model at all: customersDataDir is
+// the live volume, so the route leaves no trace a test may look for.
+var customersInferenceModelFor = customersInferenceModel
+
 // runCustomersInference is one inference pass, when inference is on.
 func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
 	c := b.customers.Load()
@@ -181,7 +186,7 @@ func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	now := time.Now()
-	model, ok := customersInferenceModel(ctx, cfg, customersDataDir, now, b.logger)
+	model, ok := customersInferenceModelFor(ctx, cfg, customersDataDir, now, b.logger)
 	if !ok {
 		return
 	}
