@@ -1354,59 +1354,8 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	return out
 }
 
-// stageTrackerApplyReviewerLaneWithhold joins the review queue's farm-facing
-// admission result onto the Review track. The native dispatch wait is useful
-// worker evidence, but it is not the operator's blocker when the external
-// verdict grant cannot admit any reviewer for this repository.
-func stageTrackerApplyReviewerLaneWithhold(out *StageTrackerActivity, cfg *config.Config, stage int, entry github.ReviewQueueEntry, found bool) {
-	if out == nil || !found || stage != trackerNumberReviewPending ||
-		strings.Contains(out.Source, "current-worker") {
-		return
-	}
-	switch out.State {
-	case "approved", "changes_requested", "human_decision", "adjudicating", reviewStateUnverified:
-		return
-	}
-	reason := ""
-	detail := ""
-	switch {
-	case !reviewerGrantsCoverRepo(cfg, entry.Repo):
-		reason = withheldReasonReviewNotGranted
-		detail = withheldReasonLabel(reason)
-	case reviewerLaneDispatchPending(entry):
-		reason = withheldReasonInFlight
-		detail = reviewerLaneDispatchPendingDetail
-	default:
-		return
-	}
-	out.Blocker = detail
-	out.Detail = detail
-	out.Active = false
-	if out.Source != "" {
-		out.Source += "+"
-	}
-	out.Source += "reviewer-lane-" + reason
-	switch reason {
-	case withheldReasonReviewNotGranted:
-		out.State = "unassigned"
-		out.Caption = "Review queued · reviewer-farm grant does not cover this repository"
-	case withheldReasonInFlight:
-		out.Caption = "Review queued · native review dispatch is still in flight"
-	}
-}
-
-func reviewerGrantsCoverRepo(cfg *config.Config, repo string) bool {
-	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
-		return false
-	}
-	managed := cfg.ManagedRepos()
-	for _, grant := range cfg.Review.ExternalVerdicts.Grants {
-		if _, ok := config.ExternalVerdictRepoScope(grant.EffectiveRepos(), repo, managed); ok {
-			return true
-		}
-	}
-	return false
-}
+// stageTrackerApplyReviewerLaneWithhold and reviewerGrantsCoverRepo live in
+// stage_tracker_reviewer_lane.go with the rest of the reviewer-lane join.
 
 func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, now time.Time) {
 	activityCaption := it.CodeActivity != nil && it.CodeActivity.Caption != "" &&

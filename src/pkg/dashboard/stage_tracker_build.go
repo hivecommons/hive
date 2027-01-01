@@ -89,16 +89,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if st, err := review.LoadDispatchState(""); err == nil {
 		dispatchState = st
 	}
-	reviewLaneEntries := map[string]github.ReviewQueueEntry{}
-	if reviewerLane {
-		artifact := review.Artifact{}
-		if verdictArtifact != nil {
-			artifact = *verdictArtifact
-		}
-		for _, entry := range s.reviewQueueSnapshotFrom(now, artifact, dispatchState).Queue {
-			reviewLaneEntries[github.ReviewQueueKey(entry.Repo, entry.Number)] = entry
-		}
-	}
+	reviewLaneEntries := s.reviewerLaneEntriesFor(reviewerLane, verdictArtifact, dispatchState, now)
 	// The reroute policy's read side, resolved per snapshot so a config
 	// reload applies: while it can offer a head an untried fixer agent,
 	// the fixer status below reads fixable instead of exhausted.
@@ -755,17 +746,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			headReview := recommendationReviewFacts(*currentAggregate)
 			it.headReview = &headReview
 		}
-		pendingTTL := config.DefaultPendingReviewTTL
-		if cfg != nil {
-			pendingTTL = cfg.Review.PendingReviewTTL()
-		}
-		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now, pendingTTL)
-		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
-		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
-		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
-		stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(&it, pr, reviewerLane))
-		laneEntry, laneFound := reviewLaneEntries[github.ReviewQueueKey(activityPR.Repo, pr.Number)]
-		stageTrackerApplyReviewerLaneWithhold(it.ReviewActivity, cfg, it.Stage, laneEntry, laneFound)
+		stageTrackerRowReviewActivity(&it, activityPR, bundle, currentAggregate, dispatchState, status, cfg, reviewerLane, reviewLaneEntries, expectedPerspectives, now)
 		// The decision above was derived before the row knew its CI, its
 		// recorded answer and its review activity, so neither the answered
 		// review question nor the CI-only author park could fire there. Now
@@ -865,17 +846,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				a.Repo = currentPR.Repo
 				currentAggregate = &a
 			}
-			pendingTTL := config.DefaultPendingReviewTTL
-			if cfg != nil {
-				pendingTTL = cfg.Review.PendingReviewTTL()
-			}
-			it.ReviewActivity = stageTrackerReviewActivity(currentPR, bundle, currentAggregate, dispatchState, status, now, pendingTTL)
-			stageTrackerCountPerspectives(it.ReviewActivity, currentPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
-			stageTrackerReviewPresenceState(it.ReviewActivity, status, currentPR.Repo, it.Number, now)
-			stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
-			stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(it, currentPR, reviewerLane))
-			laneEntry, laneFound := reviewLaneEntries[github.ReviewQueueKey(currentPR.Repo, it.Number)]
-			stageTrackerApplyReviewerLaneWithhold(it.ReviewActivity, cfg, it.Stage, laneEntry, laneFound)
+			stageTrackerRowReviewActivity(it, currentPR, bundle, currentAggregate, dispatchState, status, cfg, reviewerLane, reviewLaneEntries, expectedPerspectives, now)
 		}
 		// A review an external reviewer has claimed reads as work in flight
 		// (assigned to the holder), not as an unassigned queue entry: the
