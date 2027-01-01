@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.528.4)
+
+### Changed
+
+- Ready rows that ask a person to merge because of a repository-level ACMM cap now name the repository's effective level, so operators can see why the hive is waiting ([#28657](https://github.com/hivecommons/hive/issues/28657)).
+
 ## 2027-01-01 (v6.528.3)
 
 ### Fixed
