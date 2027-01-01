@@ -61,3 +61,27 @@ func TestAdapterFacts(t *testing.T) {
 		t.Fatal("Facts must return a copy")
 	}
 }
+
+// TestMergeStrategyFact pins the mapping a stream's merge method goes through
+// (hivecommons/hive#28729): each of workflowmodel's neutral strategies
+// reports its fact, and a method outside that vocabulary reports none, so a
+// stream naming it is warned about instead of guessed at.
+func TestMergeStrategyFact(t *testing.T) {
+	cases := []struct {
+		method string
+		want   Fact
+	}{
+		{string(MergeStrategyMerge), FactMergeStrategyMerge},
+		{string(MergeStrategySquash), FactMergeStrategySquash},
+		{string(MergeStrategyRebase), FactMergeStrategyRebase},
+		// Empty leaves the merge to a person and reports no fact.
+		{"", ""},
+		// A spelling outside the vocabulary is nobody's guess.
+		{"fast-forward", ""},
+	}
+	for _, c := range cases {
+		if got := MergeStrategyFact(c.method); got != c.want {
+			t.Errorf("MergeStrategyFact(%q) = %q, want %q", c.method, got, c.want)
+		}
+	}
+}
