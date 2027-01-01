@@ -135,7 +135,10 @@ A claim means a worker is on the issue now. A worker's claim ends, and the issue
 
 - the worker is gone for 5 minutes, or connected and busy elsewhere for 2 minutes;
 - the worker has sent no progress for the task for 15 minutes;
-- 30 minutes passed with no pull request, commit or comment by the holder on the issue, and no push by the holder to a branch named for it (a commit pushed with the token the hive gave the relay counts) (`governor.claims.no_evidence_release_s`). For a worker claim, a task-lent pull request under the farm bot's login that cross-references the issue or a relay session output change while its heartbeat and lease stay fresh also keeps the claim alive. A relay that can answer is [asked first](contributor-relay.md#the-hive-asks-a-quiet-worker-before-it-takes-the-task-away-work_question_v1).
+- 30 minutes passed with no pull request, commit or comment by the holder on the issue, and no push by the holder to a branch named for it (a commit pushed with the token the hive gave the relay counts) (`governor.claims.no_evidence_release_s`).
+  For a worker claim, a task-lent pull request under the hive's own login that cross-references the issue within the window also keeps the claim alive.
+  A relay session output change while its heartbeat and lease stay fresh also keeps it alive, for at most 3 hours after the claim was taken.
+  A relay that can answer is [asked first](contributor-relay.md#the-hive-asks-a-quiet-worker-before-it-takes-the-task-away-work_question_v1).
 
 A pull request that waits on your decision is offered to nobody, except for the one mechanical job its head needs before any answer could let it merge, when the hive or an owner opened it: a conflict with its base, or a red check. A worker then merges the base in, or makes the failing checks green, and changes nothing else. See [A parked pull request with a red check or a conflict](#a-parked-pull-request-with-a-red-check-or-a-conflict).
 

@@ -607,7 +607,7 @@ A claimed issue with no pull request carries `work.claim`, whether a worker's se
 a relay reports on a timer, so this only says the session is connected), `last_session_activity_at` (the last output change from a fresh relay session — the relay's own report, so it counts for at most 3 hours past the claim was taken), `release_at` (when the hive takes the claim back without a newer sign — the item's no-evidence window, `governor.claims.no_evidence_release_s` or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label) and `text`.
 The caption carries the same sentence in place of "work is about to start", for example *Claimed;
 the holder is working: its last comment or commit the hive saw was 4m ago*.
-Pull requests opened under the hive's own login count as a worker claim's pull-request output, while a bot comment still counts only as hive bookkeeping.
+Pull requests opened under the hive's own login that cross-reference the issue within the window count as a worker claim's pull-request output, while a bot comment still counts only as hive bookkeeping.
 The hive reads a held issue for this every 5 minutes while the holder's session is on it, and for a person's claim as long as the claim stands.
 
 `needs-decision-while-mechanical-fix-offered` counts pull requests that wait on a person's decision while workers are offered their red check or their conflict (simple workflow, `hub.simple_parked_fix`).

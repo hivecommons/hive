@@ -287,12 +287,14 @@ func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 	const bot = "hive-test[bot]"
 	window := config.DefaultClaimNoEvidenceRelease
 	for _, tc := range []struct {
-		name, event, actor, sourceAuthor string
-		released                         int
+		name, event, actor, sourceAuthor, sourceRepo string
+		released                                     int
 	}{
 		{name: "a commit pushed with the hive's token", event: "referenced", actor: bot},
 		{name: "a comment by the hive", event: "commented", actor: bot, released: 1},
-		{name: "a task-lent pull request opened by the hive", event: "cross-referenced", actor: "timeline-bot", sourceAuthor: bot},
+		{name: "a task-lent pull request opened and referenced by the hive", event: "cross-referenced", actor: bot, sourceAuthor: bot},
+		{name: "someone else's reference on the hive's pull request", event: "cross-referenced", actor: "bystander", sourceAuthor: bot, released: 1},
+		{name: "a task-lent pull request in another repository", event: "cross-referenced", actor: bot, sourceAuthor: bot, sourceRepo: "myorg/other", released: 1},
 		{name: "a commit by someone else", event: "referenced", actor: "bystander", released: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -303,7 +305,7 @@ func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 			t.Cleanup(api.Close)
 			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
 			s.deps.GHClient.SetAppBotLogin(bot)
-			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, SourceAuthor: tc.sourceAuthor, At: now.Add(-20 * time.Minute)})
+			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, SourceAuthor: tc.sourceAuthor, SourceRepo: tc.sourceRepo, At: now.Add(-20 * time.Minute)})
 			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
 				t.Errorf("%s: released %d claims, want %d", tc.name, n, tc.released)
 			}

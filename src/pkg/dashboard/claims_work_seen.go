@@ -35,15 +35,17 @@ func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
 	// login. A cross-reference is still visible output from the holder's
 	// claimed task; unlike a bot comment, it cannot be the claim bookkeeping
 	// itself. The timeline event carries no task id to correlate with the
-	// claim, so the login is the trust boundary — the same one a commit
-	// pushed with the App's token already crosses.
+	// claim, so both the pull-request author and the actor that made the
+	// cross-reference must be the hive's login, and a reported source
+	// repository must be the claim's repository.
 	if e.Event == "cross-referenced" && e.SourcePR > 0 &&
+		(e.SourceRepo == "" || sameRepoSpelling(e.SourceRepo, c.Repo)) &&
 		h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
 		author := e.SourceAuthor
 		if author == "" {
 			author = e.Actor
 		}
-		if h.server.deps.GHClient.IsHiveAuthorLogin(author) {
+		if h.server.deps.GHClient.IsHiveAuthorLogin(author) && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor) {
 			return true
 		}
 	}
