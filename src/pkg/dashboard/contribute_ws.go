@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -3242,29 +3241,6 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 	rec.RunConfig = h.runConfigLocked(c, task.TaskID, false)
 	c.mu.Unlock()
 	h.appendTaskRun(rec)
-}
-
-// rememberTmuxOutputLocked records one relay output snapshot and the instant the
-// snapshot changed for this task. The caller holds c.mu. Empty snapshots keep
-// the diagnostic state current but do not pretend that output grew.
-func (c *ContributorConnection) rememberTmuxOutputLocked(taskID string, output []string, at time.Time) {
-	changed := len(output) > 0 && (c.tmuxOutputTask != taskID || !slices.Equal(c.tmuxOutput, output))
-	c.tmuxOutput = output
-	c.tmuxOutputTask = taskID
-	if changed {
-		c.tmuxOutputAt = at
-	}
-}
-
-// paneTailFor returns a bounded, redacted copy of the relay's last pane
-// snapshot if the relay reported it for taskID, and nil when the snapshot
-// belongs to another task (or there is none) — see tmuxOutputTask. The
-// caller holds c.mu.
-func (c *ContributorConnection) paneTailFor(taskID string) []string {
-	if taskID == "" || c.tmuxOutputTask != taskID {
-		return nil
-	}
-	return boundPaneTail(c.tmuxOutput)
 }
 
 // The operator YANK (the repurposed manual requeue, kubestellar/hive#2568 + follow-up)
