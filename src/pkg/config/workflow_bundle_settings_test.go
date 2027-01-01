@@ -82,9 +82,9 @@ func TestCadenceFromSpec(t *testing.T) {
 
 func TestCadenceForFallbackAndCap(t *testing.T) {
 	cfg := bundleSettingsConfig()
-	declared := bundleProfile(nil, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
+	declared := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
 		"idle": {"scanner": {Interval: "30m"}, "strategist": {Interval: "5m"}},
-	}}, nil)
+	}}, workflowmodel.RolePolicySpec{})
 
 	// No declaration: the hive's own table.
 	if cad, ok := cfg.CadenceFor(nil, "idle", "scanner", "scanner"); !ok || cad != "4h" {
@@ -100,7 +100,7 @@ func TestCadenceForFallbackAndCap(t *testing.T) {
 		t.Fatal("a cadence for an agent the hive does not run must not apply")
 	}
 	// An unreadable declaration falls back to the hive's cadence.
-	bad := bundleProfile(nil, nil, nil)
+	bad := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
 	bad.Cadences = map[string]map[string]workflowmodel.CadenceValue{"idle": {"scanner": {Interval: "soon"}}}
 	if cad, ok := cfg.CadenceFor(bad, "idle", "scanner", "scanner"); !ok || cad != "4h" {
 		t.Fatalf("invalid declaration: %q %v", cad, ok)
@@ -109,12 +109,12 @@ func TestCadenceForFallbackAndCap(t *testing.T) {
 
 func TestCadenceAcrossReposTakesTheLeastFrequent(t *testing.T) {
 	cfg := bundleSettingsConfig()
-	often := bundleProfile(nil, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
+	often := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
 		"idle": {"scanner": {Interval: "10m"}},
-	}}, nil)
-	rarely := bundleProfile(nil, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
+	}}, workflowmodel.RolePolicySpec{})
+	rarely := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
 		"idle": {"scanner": {Interval: "8h"}},
-	}}, nil)
+	}}, workflowmodel.RolePolicySpec{})
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 
 	// One kick serving repositories on two workflows: the least frequent
@@ -125,9 +125,9 @@ func TestCadenceAcrossReposTakesTheLeastFrequent(t *testing.T) {
 		t.Fatalf("across repos: %q %v", cad, ok)
 	}
 	// A workflow that pauses the agent pauses the shared kick.
-	paused := bundleProfile(nil, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
+	paused := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
 		"idle": {"scanner": {Interval: "pause"}},
-	}}, nil)
+	}}, workflowmodel.RolePolicySpec{})
 	if _, ok := cfg.CadenceAcrossRepos([]*workflowmodel.Profile{often, paused}, "idle", "scanner", "scanner", now); ok {
 		t.Fatal("a paused workflow must pause the shared kick")
 	}
@@ -157,7 +157,7 @@ func TestWorkerLaneResolvers(t *testing.T) {
 		PRWaitOwnDraftIdle: "45m",
 		PRWaitOfferLimit:   "20m",
 		PRCopyAfter:        "off",
-	}, nil, nil)
+	}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
 	if !cfg.SimpleWorkflowFor(simple) {
 		t.Fatal("the workflow is simple")
 	}
@@ -180,12 +180,12 @@ func TestWorkerLaneResolvers(t *testing.T) {
 	}
 	// A declared stuck clock with no copy declaration falls back to the
 	// hive's copy clock, which is on.
-	stuck := bundleProfile(workflowmodel.WorkerSpec{PRStuckAfter: "90m"}, nil, nil)
+	stuck := bundleProfile(workflowmodel.WorkerSpec{PRStuckAfter: "90m"}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
 	if wait, on := cfg.PRStuckAfterWaitFor(stuck); !on || wait != 90*time.Minute {
 		t.Fatalf("stuck after %q %v", wait, on)
 	}
 	// A workflow that declares only the mode keeps every hive clock.
-	modeOnly := bundleProfile(workflowmodel.WorkerSpec{Mode: "detailed"}, nil, nil)
+	modeOnly := bundleProfile(workflowmodel.WorkerSpec{Mode: "detailed"}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
 	if cfg.SimpleWorkflowFor(modeOnly) {
 		t.Fatal("the workflow is detailed")
 	}
@@ -202,7 +202,7 @@ func TestRolePolicyForModeCap(t *testing.T) {
 		Agents:    map[string]AgentConfig{"scanner": {Role: "scanner", Enabled: true}},
 		Project:   ProjectConfig{RepoPolicies: []RepoPolicy{{Repo: "acme/held", ACMMLevel: &two}}},
 	}
-	policies := bundleProfile(nil, nil, workflowmodel.RolePolicySpec{Policies: map[string]string{
+	policies := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{Policies: map[string]string{
 		"scanner": "scanner-automerge.md",
 		"quality": "scanner-advisory.md",
 		"guide":   "team-conventions.md",
@@ -220,7 +220,7 @@ func TestRolePolicyForModeCap(t *testing.T) {
 		t.Fatal("an automerge policy must not apply at L2")
 	}
 	// A policy below the mode in force applies.
-	advisory := bundleProfile(nil, nil, workflowmodel.RolePolicySpec{Policies: map[string]string{"scanner": "scanner-advisory.md"}})
+	advisory := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{Policies: map[string]string{"scanner": "scanner-advisory.md"}})
 	if name, ok := cfg.RolePolicyFor(advisory, "acme/held", "scanner"); !ok || name != "scanner-advisory.md" {
 		t.Fatalf("advisory at L2: %q %v", name, ok)
 	}

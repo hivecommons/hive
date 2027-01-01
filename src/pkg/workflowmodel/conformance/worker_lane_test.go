@@ -55,7 +55,7 @@ func workerLaneWorkflow(t *testing.T, shipped *workflowmodel.Model) *workflowmod
 // transcript do not change (the issue's proof).
 func TestShippedWorkflowsDeclareNoWorkerLaneSettings(t *testing.T) {
 	for key, m := range registered(t) {
-		if m.Spec.Worker != nil || m.Spec.Cadences != nil || m.Spec.RolePolicies != nil {
+		if m.Spec.Worker != (workflowmodel.WorkerSpec{}) || m.Spec.Cadences.Modes != nil || m.Spec.RolePolicies.Policies != nil {
 			t.Errorf("%s declares worker-lane settings; a shipped workflow must ship without them", key)
 		}
 		if _, _, err := workflowmodel.Compile(m); err != nil {

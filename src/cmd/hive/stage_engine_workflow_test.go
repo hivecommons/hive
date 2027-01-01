@@ -114,7 +114,7 @@ func TestStageEngineWorkflowForRefusesMissingRolePolicy(t *testing.T) {
 		}
 	}
 	// Taking the names out runs again.
-	m.Spec.RolePolicies = nil
+	m.Spec.RolePolicies = workflowmodel.RolePolicySpec{}
 	if _, err := st.Save(&m, "test", time.Now()); err != nil {
 		t.Fatal(err)
 	}

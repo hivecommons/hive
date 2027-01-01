@@ -641,9 +641,7 @@ func (c *compiler) rolePolicies() {
 	for _, e := range errs {
 		c.errorf(CodeBadRolePolicy, "spec.rolePolicies", "%s", e)
 	}
-	if c.m.Spec.RolePolicies != nil {
-		c.p.RolePolicies = c.m.Spec.RolePolicies.Policies
-	}
+	c.p.RolePolicies = c.m.Spec.RolePolicies.Policies
 }
 
 // timePredicate checks a time predicate's value: a positive age, or a

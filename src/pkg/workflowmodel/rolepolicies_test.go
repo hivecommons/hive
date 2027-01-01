@@ -17,15 +17,12 @@ func TestCompileRolePoliciesValid(t *testing.T) {
 		t.Fatalf("errs %v", errs)
 	}
 	if errs := CompileRolePolicies(RolePolicySpec{}); errs != nil {
-		t.Fatalf("nil errs %v", errs)
-	}
-	if errs := CompileRolePolicies(RolePolicySpec{}); errs != nil {
 		t.Fatalf("empty errs %v", errs)
 	}
 }
 
 func TestCompileRolePoliciesInvalid(t *testing.T) {
-	for name, rs := range map[string]*RolePolicySpec{
+	for name, rs := range map[string]RolePolicySpec{
 		"empty agent":  {Policies: map[string]string{"": "scanner-advisory.md"}},
 		"empty name":   {Policies: map[string]string{"scanner": ""}},
 		"not markdown": {Policies: map[string]string{"scanner": "scanner-advisory"}},

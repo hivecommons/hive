@@ -30,7 +30,7 @@ func TestCompileCadencesValid(t *testing.T) {
 }
 
 func TestCompileCadencesInvalid(t *testing.T) {
-	for name, cs := range map[string]*CadenceSpec{
+	for name, cs := range map[string]CadenceSpec{
 		"unknown mode":      {Modes: map[string]map[string]CadenceValue{"frenzy": {"scanner": {Interval: "5m"}}}},
 		"empty mode":        {Modes: map[string]map[string]CadenceValue{"idle": {}}},
 		"empty agent":       {Modes: map[string]map[string]CadenceValue{"idle": {"": {Interval: "5m"}}}},
@@ -58,7 +58,7 @@ func TestCadenceValueUnmarshal(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := spec.Cadences
-	if cs == nil || len(cs.Modes) != 1 {
+	if len(cs.Modes) != 1 {
 		t.Fatalf("%+v", cs)
 	}
 	scanner := cs.Modes["idle"]["scanner"]

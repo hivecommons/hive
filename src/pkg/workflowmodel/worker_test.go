@@ -57,7 +57,7 @@ func TestCompileWorkerValid(t *testing.T) {
 }
 
 func TestCompileWorkerInvalid(t *testing.T) {
-	for _, ws := range []*WorkerSpec{
+	for _, ws := range []WorkerSpec{
 		{Mode: "sometimes"},
 		{PRWaitOwnDraftIdle: "soon"},
 		{PRWaitOwnDraftIdle: "-5m"},
@@ -76,11 +76,9 @@ func TestCompileWorkerInvalid(t *testing.T) {
 func TestCompileWorkerZeroSpec(t *testing.T) {
 	// A zero section declares nothing: every field keeps the hive's
 	// setting, and the model's hash does not change.
-	for i := 0; i < 2; i++ {
-		w, errs := CompileWorker(WorkerSpec{})
-		if w != nil || errs != nil {
-			t.Fatalf("%+v %v", w, errs)
-		}
+	w, errs := CompileWorker(WorkerSpec{})
+	if w != nil || errs != nil {
+		t.Fatalf("%+v %v", w, errs)
 	}
 }
 
