@@ -8,9 +8,12 @@ the Socket Mode backend in
 [#7585](https://github.com/hivecommons/hive/pull/7585) (`src/pkg/slack/bot.go`,
 `apps.connections.open`), and reconnect/cancellation parity across backends in
 [#7586](https://github.com/hivecommons/hive/pull/7586). The Events API
-accelerator described below is **not built** — Socket Mode is the only
-transport. Nothing here changes v4 or v5 behaviour: `pkg/chat` and `pkg/slack`
-exist on the `v6` branch only, and a v4 or v5 hive still speaks Discord alone.
+accelerator described below is **not built and not scheduled** — Socket Mode
+is the only transport. Revisit the accelerator only on operator demand for
+slash commands or faster ingress from a deployment with a public HTTPS
+endpoint, through a new tracked proposal. Nothing here changes v4 or v5
+behaviour: `pkg/chat` and `pkg/slack` exist on the `v6` branch only, and a v4
+or v5 hive still speaks Discord alone.
 
 Every code reference below was checked against `v4` at `e81d51750` while
 writing this page. Line numbers may drift; the named symbols are the stable
@@ -65,8 +68,10 @@ not internet-facing by default). Socket Mode requires no inbound port: the bot
 opens `apps.connections.open`, receives a WSS URL, and Slack pushes events over
 it. This mirrors how the Discord bot avoids the Gateway today by *polling* —
 but Socket Mode is strictly better than polling and costs nothing extra, so
-Slack starts there. An Events API receiver can be added later behind the same
-`Backend` without touching `pkg/chat`.
+Slack starts there. An Events API receiver would fit behind the same
+`Backend` without touching `pkg/chat`, but it is on-demand rather than planned:
+the cost of a public HTTPS endpoint is not justified without a concrete
+operator request.
 
 Outbound stays plain Web API over HTTPS: `chat.postMessage` for `Send`,
 `conversations.setTopic` for `SetTopic`.
@@ -164,8 +169,11 @@ Slack adds **no authorization surface of its own** (epic #7563 invariant):
 2. **PR B — polish**: threaded replies for command responses (keep channel
    noise down), `conversations.setTopic` presence line, docs page under
    `src/docs/` for operator setup.
-3. **Later**: Events API receiver as an alternative ingress; slash commands
-   (`/hive status`) if teams prefer them over message commands.
+3. **On demand, not scheduled**: an Events API receiver as alternative
+   ingress, or slash commands (`/hive status`) where teams prefer them over
+   message commands. Track a concrete operator request before implementing
+   either and require the requesting deployment to provide the public HTTPS
+   endpoint the receiver needs.
 
 ## What this deliberately does not do
 
