@@ -98,8 +98,21 @@ func (f *fakeTektonLister) ListPipelineRuns(ctx context.Context, cfg workflowmod
 	return f.items, f.err
 }
 
+// Full commit SHAs for the Tekton cases: the observer trusts only full
+// object names (tekton.RunRevision rejects anything else), and range
+// attribution matches them exactly against the observed history.
+var (
+	tekC0 = strings.Repeat("0", 38) + "c0"
+	tekC1 = strings.Repeat("0", 38) + "c1"
+	tekC2 = strings.Repeat("0", 38) + "c2"
+	tekC3 = strings.Repeat("0", 38) + "c3"
+)
+
 // prRun is one PipelineRun document as the lister decodes it: the PaC
 // annotation carries the revision, the Succeeded condition the outcome.
+// The conditions sequence is []any of mappings — the shape JSON decoding
+// produces and the observer's readers assert — and sha is a full commit
+// SHA, the only form the observer trusts.
 func prRun(name, sha, succeeded string) map[string]any {
 	return map[string]any{
 		"kind":       "PipelineRun",
@@ -110,8 +123,8 @@ func prRun(name, sha, succeeded string) map[string]any {
 		},
 		"status": map[string]any{
 			"startTime": "2026-11-01T00:05:00Z",
-			"conditions": []map[string]any{
-				{"type": "Succeeded", "status": succeeded, "reason": "Succeeded"},
+			"conditions": []any{
+				map[string]any{"type": "Succeeded", "status": succeeded, "reason": "Succeeded"},
 			},
 		},
 	}
@@ -150,12 +163,12 @@ func TestObservePostMergeRunsAttributesTektonColumns(t *testing.T) {
 		wantColumn string
 	}{
 		// The runs cover both bound states, so a failure fails the first.
-		{"green", "", []map[string]any{prRun("rel-1", "c3", "True")}, "green", ""},
-		{"red", "", []map[string]any{prRun("rel-1", "c2", "False")}, "red", workflowmodel.StateMainCI},
+		{"green", "", []map[string]any{prRun("rel-1", tekC3, "True")}, "green", ""},
+		{"red", "", []map[string]any{prRun("rel-1", tekC2, "False")}, "red", workflowmodel.StateMainCI},
 		{"unknown", "", nil, "unknown", workflowmodel.StateMainCI},
 		// A tektonRuns column naming the release state keeps the runs out
 		// of main-ci: that column stays unknown with its reason.
-		{"column override", workflowmodel.StateRelease, []map[string]any{prRun("rel-1", "c3", "True")}, "unknown", workflowmodel.StateMainCI},
+		{"column override", workflowmodel.StateRelease, []map[string]any{prRun("rel-1", tekC3, "True")}, "unknown", workflowmodel.StateMainCI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := tektonLister
@@ -172,10 +185,10 @@ func TestObservePostMergeRunsAttributesTektonColumns(t *testing.T) {
 					return
 				}
 				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{"sha": "c3", "parents": []map[string]string{{"sha": "c2"}}},
-					{"sha": "c2", "parents": []map[string]string{{"sha": "c1"}}},
-					{"sha": "c1", "parents": []map[string]string{{"sha": "c0"}}},
-					{"sha": "c0"},
+					{"sha": tekC3, "parents": []map[string]string{{"sha": tekC2}}},
+					{"sha": tekC2, "parents": []map[string]string{{"sha": tekC1}}},
+					{"sha": tekC1, "parents": []map[string]string{{"sha": tekC0}}},
+					{"sha": tekC0},
 				})
 			}))
 			defer srv.Close()
@@ -184,8 +197,8 @@ func TestObservePostMergeRunsAttributesTektonColumns(t *testing.T) {
 
 			got, err := ObservePostMergeRuns(context.Background(), client, PostMergeRequest{
 				Owner: "o", Repo: "r", DefaultBranch: "main",
-				Model: postMergeTektonModel(tc.column), EnabledAt: "c0",
-				PRs: []workflowmodel.MergedPR{{Number: 1, MergeCommit: "c1"}},
+				Model: postMergeTektonModel(tc.column), EnabledAt: tekC0,
+				PRs: []workflowmodel.MergedPR{{Number: 1, MergeCommit: tekC1}},
 			})
 			if err != nil {
 				t.Fatalf("ObservePostMergeRuns: %v", err)
