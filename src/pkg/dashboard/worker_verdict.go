@@ -19,9 +19,14 @@ import (
 // the row (StageTrackerItem.workerOffer), and the one admission ladder
 // (contribute_offerability.go) reads it for every surface that offers work:
 // the websocket listing, the Operations ready-work queue, the role-work
-// lanes, the claim check and the board's withheld rows. What only the asking
-// worker can settle (its capabilities, its repository scope, its quota) stays
-// at the claim.
+// lanes, the claim check and the board's withheld rows. The websocket task
+// selector (selectTaskPass, contribute_select.go) and the stale-claim
+// takeover (stalled_claim_lane.go) keep inline twins of the ladder's gates;
+// withholdsOffered below is the verdict gate's twin, so the dispatcher that
+// commits a claim answers what the ladder lists. The fix queue, the
+// scheduler's kicks and the workflow hand-outs do not read it yet (#28659).
+// What only the asking worker can settle (its capabilities, its repository
+// scope, its quota) stays at the claim.
 //
 // decisions.worker_verdict picks the answer:
 //
@@ -125,25 +130,57 @@ func (lc *admissionLadder) workerVerdictGate(repo FrontendRepo, issue map[string
 	if ref.Repo == "" {
 		ref.Repo = repo.Full
 	}
+	if out.offered != nil {
+		if offer, withhold := lc.verdict.withholdsOffered(lc.hub, ref); withhold {
+			w := newWithheldItem(withheldCandidateFrom(repo.Full, ref, issue), withheldReasonVerdict)
+			if detail := workerVerdictDetail(offer); detail != "" {
+				w.Detail = detail
+			}
+			return admissionOutcome{withheld: &w}
+		}
+		return out
+	}
+	// The ladder withheld the item. A verdict that would offer what the
+	// ladder refuses is a disagreement worth one log line (report and
+	// evaluate alike — the ladder's transient gates keep their answer); a
+	// verdict that withholds too leaves no disagreement to remember.
 	offer, ok := lc.verdict.offerFor(ref)
 	if !ok {
 		return out
 	}
-	legacyOffered := out.offered != nil
-	if legacyOffered == offer.ToContributor() {
+	if offer.ToContributor() {
+		workerVerdictReport(lc.hub, ref.Key(), false, offer, out)
+	} else {
 		workerVerdictForget(lc.hub, ref.Key())
-		return out
 	}
-	if lc.verdict.mode == config.WorkerVerdictReport || !legacyOffered {
-		workerVerdictReport(lc.hub, ref.Key(), legacyOffered, offer, out)
-		return out
+	return out
+}
+
+// withholdsOffered is the verdict's answer for an item the asking surface
+// would otherwise offer: whether the one verdict hands it to nobody or to
+// another worker while decisions.worker_verdict is evaluate. It is the one
+// definition the ladder's gate (workerVerdictGate) and the dispatcher's
+// inline twin (selectTaskPass, contribute_select.go) share, so the selector
+// that commits a claim and the ladder that lists, queues and checks cannot
+// answer differently. The disagreement is reported once per change and
+// forgotten when it no longer stands, exactly as the gate does.
+func (w workerVerdictLadder) withholdsOffered(h *ContributeWSHub, ref worksource.Ref) (stageengine.WorkerOffer, bool) {
+	if w.mode == config.WorkerVerdictLegacy {
+		return stageengine.WorkerOffer{}, false
 	}
-	w := newWithheldItem(withheldCandidateFrom(repo.Full, ref, issue), withheldReasonVerdict)
-	if detail := workerVerdictDetail(offer); detail != "" {
-		w.Detail = detail
+	offer, ok := w.offerFor(ref)
+	if !ok {
+		return stageengine.WorkerOffer{}, false
 	}
-	workerVerdictReport(lc.hub, ref.Key(), legacyOffered, offer, out)
-	return admissionOutcome{withheld: &w}
+	if offer.ToContributor() {
+		workerVerdictForget(h, ref.Key())
+		return stageengine.WorkerOffer{}, false
+	}
+	workerVerdictReport(h, ref.Key(), true, offer, admissionOutcome{})
+	if w.mode != config.WorkerVerdictEvaluate {
+		return stageengine.WorkerOffer{}, false
+	}
+	return offer, true
 }
 
 // workerVerdictDetail is the withheld row's detail: who the verdict gives the
@@ -162,11 +199,20 @@ func workerVerdictDetail(offer stageengine.WorkerOffer) string {
 }
 
 // workerVerdictSeen remembers the last disagreement reported per hub and
-// item, so a pass that finds the same one again logs nothing.
+// item, so a pass that finds the same one again logs nothing. Both levels
+// are bounded (workerVerdictSeenCap): a map at the cap starts a fresh epoch,
+// so a long-lived hive re-logs its standing disagreements once per epoch
+// rather than growing forever, and the transient hubs a hub-less server
+// builds per lane pass (laneAdmissionHub) cannot accumulate one map each.
 var workerVerdictSeen = struct {
 	sync.Mutex
 	byHub map[*ContributeWSHub]map[string]string
 }{byHub: map[*ContributeWSHub]map[string]string{}}
+
+// workerVerdictSeenCap bounds each level of workerVerdictSeen. A live hive
+// has one hub and disagreements that lapse are forgotten, so the cap is a
+// backstop, not a working size.
+const workerVerdictSeenCap = 4096
 
 // workerVerdictReport logs one disagreement between the ladder and the
 // verdict the first time it is seen, and again whenever it changes.
@@ -180,6 +226,9 @@ func workerVerdictReport(h *ContributeWSHub, key string, legacyOffered bool, off
 	}
 	sig := strconv.FormatBool(legacyOffered) + "|" + legacyWhy + "|" + offer.Worker + "|" + offer.Reason
 	workerVerdictSeen.Lock()
+	if len(workerVerdictSeen.byHub) >= workerVerdictSeenCap {
+		workerVerdictSeen.byHub = map[*ContributeWSHub]map[string]string{}
+	}
 	seen := workerVerdictSeen.byHub[h]
 	if seen == nil {
 		seen = map[string]string{}
@@ -188,6 +237,10 @@ func workerVerdictReport(h *ContributeWSHub, key string, legacyOffered bool, off
 	if seen[key] == sig {
 		workerVerdictSeen.Unlock()
 		return
+	}
+	if len(seen) >= workerVerdictSeenCap {
+		seen = map[string]string{}
+		workerVerdictSeen.byHub[h] = seen
 	}
 	seen[key] = sig
 	workerVerdictSeen.Unlock()

@@ -297,6 +297,19 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 			return withheldFilterItem(cand, decision), true
 		}
 	}
+	// The one verdict's gate (#28659), the last rung of the ladder this lane
+	// mirrors by hand (the coupling contract classifyIssue documents): an
+	// issue the verdict hands to nobody or to another worker is not the
+	// takeover's either — every other surface that offers work withholds it
+	// under worker_verdict, and a lapsed claim must not be the one hand-out
+	// that reopens it.
+	if ladder != nil {
+		if offer, withhold := ladder.verdict.withholdsOffered(hub, ref); withhold {
+			w.Reason = withheldReasonVerdict
+			w.Detail = workerVerdictDetail(offer)
+			return w, true
+		}
+	}
 	return w, false
 }
 

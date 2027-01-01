@@ -1373,6 +1373,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// every selection re-observes current state rather than trusting a cache.
 	admissionSweep := h.newAdmissionSweep()
 
+	// The one verdict's offers for this pass (#28659): the dispatcher's inline
+	// twin of the ladder's workerVerdictGate (worker_verdict.go). Every ladder
+	// gate has its inline twin in this scan; the verdict's runs where the
+	// ladder runs it — over a candidate this scan's own gates admitted — so
+	// an issue a bound workflow gave its own agent, or that the verdict hands
+	// to nobody, is assigned to no relay while every other offer surface
+	// withholds it under worker_verdict.
+	verdict := newWorkerVerdictLadder(h.server, time.Now())
+
 	// Active stacking (#22903): whether any scanned repository builds
 	// stacks, and the family siblings being worked right now (a relay lease
 	// or an issue claim), which hold their family's next layer.
@@ -1935,6 +1944,24 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					filtered[filterAssignedToOthers]++
 					return
 				}
+			}
+
+			// The one verdict (#28659), the ladder's last gate's inline twin:
+			// an issue the verdict hands to nobody or to another worker (a
+			// bound workflow's own agent, the reviewer, the closer) is not
+			// this relay's. Every other offer surface withholds it under
+			// worker_verdict; the dispatcher that commits the claim must not
+			// be the one surface that assigns it — two workers on one item
+			// is the exact failure the setting exists to close. Counted
+			// under the same key the ladder's withheld row maps onto
+			// (withheldFilteredKey: excluded).
+			if offer, withhold := verdict.withholdsOffered(h, ref); withhold {
+				filtered[filterExcluded]++
+				h.logger.Info("[contribute-ws] skip: the workflow's verdict does not hand the issue to a contributor",
+					"repo", repo.Full, "number", number,
+					"verdict_worker", offer.Worker, "verdict_workflow", offer.Workflow,
+					"verdict_reason", offer.Reason)
+				return
 			}
 
 			// #2390: instead of assigning the first eligible issue inline, collect

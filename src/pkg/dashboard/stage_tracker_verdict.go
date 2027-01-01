@@ -121,9 +121,11 @@ func stageTrackerVerdictWire(v stageengine.Verdict) *StageTrackerVerdict {
 // stageTrackerVerdictPass runs after the one rule settled which rows ask: it
 // states each finished row's facts to the one evaluator and, while
 // decisions.board_verdict picks the new answer, sets the row's ask, buttons,
-// hold, readiness and words from the verdict. In legacy mode nothing is
-// computed and no row changes, so the payload is byte-identical to the one
-// the row pipeline built.
+// hold, readiness and words from the verdict. With both settings legacy
+// nothing is computed and no row changes, so the payload is byte-identical
+// to the one the row pipeline built; with only decisions.worker_verdict set
+// the verdict is computed for the lanes (#28659) and the row is still left
+// as built.
 func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
 	board := boardVerdictMode(s) == config.BoardVerdictEvaluate
 	// The worker lanes read the same verdict (#28659); the row is left as

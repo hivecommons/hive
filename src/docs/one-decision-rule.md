@@ -591,9 +591,11 @@ hive; the copies in the page follow it out then.
 `decisions.worker_verdict` in `hive.yaml` picks the answer the worker lanes
 read for whether an issue is offered to a contributor, and to whom
 ([#28659](https://github.com/hivecommons/hive/issues/28659)). Every surface
-that offers work goes through the one admission ladder: the websocket
-listing, the Operations ready-work queue, the role-work lanes, the claim
-check and the board's withheld rows.
+that offers an issue to a contributor reads it: the websocket listing, the
+websocket task selector that hands a relay its task, the Operations
+ready-work queue, the role-work lanes, the claim check, the stale-claim
+takeover and the board's withheld rows. The fix queue, the scheduler's kicks
+and the workflow hand-outs do not read it yet.
 
 | setting | default | meaning |
 |---|---|---|
@@ -609,7 +611,9 @@ answer. The ladder's transient gates (cooldowns, live holds, leases) still
 withhold an issue the verdict would offer, and what only the asking worker
 can settle (its capabilities, its repository scope, its quota) stays at the
 claim. The setting is independent of `decisions.board_verdict`: with the
-board on `legacy` the rows are unchanged.
+board on `legacy` a row's own verdict fields stay as built, but the board's
+withheld rows carry the `worker_verdict` reason exactly as the lane's rows
+do.
 
 ## The upgrade sweep
 

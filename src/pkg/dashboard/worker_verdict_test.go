@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -124,5 +125,108 @@ func TestWorkerVerdictGate(t *testing.T) {
 		if tc.want == "withheld:"+withheldReasonVerdict && got.withheld.Detail == "" {
 			t.Errorf("%s: the withheld row names no detail", tc.name)
 		}
+	}
+}
+
+// TestWorkerVerdictDispatcherSkipsWithheldWork: the websocket task selector —
+// the surface that commits a claim — must not hand a relay an issue the one
+// verdict gives to a bound workflow's own agent while every ladder surface
+// withholds it (#28659). Before the inline twin, the listing refused the
+// issue and selectTask still assigned it: two workers on one item.
+func TestWorkerVerdictDispatcherSkipsWithheldWork(t *testing.T) {
+	store := depTestStore(t)
+	hub, s := depTestHub(t, map[string]*beads.Store{"scanner": store})
+	// The board's last build leaves #601's offer on its row: the workflow
+	// hands it to its own agent.
+	offer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "drafter", Workflow: true}
+	row := actionableIssueRow(601)
+	row.Repo = "projectbluefin/dakota"
+	row.workerOffer = &offer
+	now := time.Now()
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = stageTrackerCache{generatedAt: now, items: []StageTrackerItem{row}}
+	s.stageTrackerCacheMu.Unlock()
+
+	// Control: with the setting legacy the first eligible issue, #601, is
+	// offered and assigned, as before.
+	assertQueue(t, hub, 601, 700)
+	assertAssigns(t, hub, 601)
+
+	// Evaluate: the ladder withholds #601 and the dispatcher hands the relay
+	// the other issue, not the one the workflow kept.
+	s.deps.Config.Decisions.WorkerVerdict = config.WorkerVerdictEvaluate
+	assertQueue(t, hub, 700)
+	assertAssigns(t, hub, 700)
+}
+
+// TestWorkerVerdictWithheldRowsOnTheBoard: the interplay the verdict pass
+// alone does not show — with the board on legacy, the row's own fields stay
+// as built, but the board's withheld rows read the same gated ladder as the
+// lane's, so #601 is refused under worker_verdict from the build that has
+// offers onward (#28659).
+func TestWorkerVerdictWithheldRowsOnTheBoard(t *testing.T) {
+	store := depTestStore(t)
+	hub, s := depTestHub(t, map[string]*beads.Store{"scanner": store})
+	s.deps.Config.Decisions.WorkerVerdict = config.WorkerVerdictEvaluate
+	offer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "drafter", Workflow: true}
+	row := actionableIssueRow(601)
+	row.Repo = "projectbluefin/dakota"
+	row.workerOffer = &offer
+	now := time.Now()
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = stageTrackerCache{generatedAt: now, items: []StageTrackerItem{row}}
+	s.stageTrackerCacheMu.Unlock()
+
+	refusals, _ := admissionWithheldRefusals(hub, s.status.Repos, now, nil)
+	w, ok := refusals["projectbluefin/dakota#601"]
+	if !ok {
+		t.Fatalf("withheld = %v, want #601 refused under worker_verdict", refusals)
+	}
+	if w.Reason != withheldReasonVerdict {
+		t.Fatalf("reason = %q, want %q", w.Reason, withheldReasonVerdict)
+	}
+	if w.Detail == "" {
+		t.Error("the withheld row names no detail: an operator reads who takes it")
+	}
+	// #700 keeps the ladder's answer: the verdict said nothing for it.
+	if _, refused := refusals["projectbluefin/dakota#700"]; refused {
+		t.Error("#700 has no verdict and must keep the ladder's answer")
+	}
+}
+
+// TestStaleClaimAdmissionMirrorsTheVerdictGate: the verdict gate is a
+// per-issue ladder gate (#28659), so the takeover mirrors it by hand like
+// every other one — a lapsed claim must not reopen an issue the one verdict
+// hands to a bound workflow's own agent.
+func TestStaleClaimAdmissionMirrorsTheVerdictGate(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	hub := s.laneAdmissionHub()
+	now := time.Now()
+	offer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "drafter", Workflow: true}
+	ladder := &admissionLadder{
+		hub: hub,
+		now: now,
+		verdict: workerVerdictLadder{mode: config.WorkerVerdictEvaluate,
+			offers: map[string]stageengine.WorkerOffer{workerVerdictKey("myorg/repo1", 386): offer}},
+	}
+	it := claimedBoardRow(386, trackerNumberClaimed, "dana", authorKindClanker)
+	w, refused := staleClaimAdmission(ladder, hub, it, now)
+	if !refused {
+		t.Fatal("an issue the verdict hands to the workflow's own agent must not be offered through the takeover")
+	}
+	if w.Reason != withheldReasonVerdict {
+		t.Fatalf("withheld reason = %q, want %q", w.Reason, withheldReasonVerdict)
+	}
+	if w.Detail == "" {
+		t.Error("the withheld row names no detail: an operator reads who takes it")
+	}
+	// Report keeps the takeover's answer, and legacy never reads the verdict.
+	ladder.verdict.mode = config.WorkerVerdictReport
+	if _, refused := staleClaimAdmission(ladder, hub, it, now); refused {
+		t.Error("report mode must keep the takeover's answer")
+	}
+	ladder.verdict.mode = config.WorkerVerdictLegacy
+	if _, refused := staleClaimAdmission(ladder, hub, it, now); refused {
+		t.Error("legacy mode must keep the takeover's answer")
 	}
 }

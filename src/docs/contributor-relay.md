@@ -1903,6 +1903,7 @@ Withheld rows carry a stable reason code and, where the refusing gate had one, t
 | `contributor_filter` | A title, author, or label filter above rejected the candidate. | Which filter matched |
 | `assigned_to_other` | The issue is assigned to someone else and **Skip Assigned to Others** is on. | Assignee logins |
 | `owner_grace` | An owner, maintainer or this hive filed the issue inside `governor.claims.contributor_grace_s` and no person has added `help wanted` ([#18898](https://github.com/hivecommons/hive/issues/18898)). | The forge's sentence: who filed it and how long ago |
+| `worker_verdict` | With `decisions.worker_verdict: evaluate`, the one verdict hands the issue to nobody or to another worker (a bound workflow's own agent), so it is not offered to a contributor ([#28659](https://github.com/hivecommons/hive/issues/28659)). The dispatcher, the Ready queue, the role-work lanes and the claim check all withhold it. Counted under `excluded` in a relay's `filtered` map. | Who the verdict hands it to, or why it hands it to nobody |
 
 #### Owner directions and the Withheld list
 
