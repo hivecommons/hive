@@ -38,9 +38,7 @@ const (
 // watchdogActivityAuditPath is where the readout scans the on-disk audit log;
 // "" means the production auditLogPath. A test seam in the shape of the
 // package-level auditLogPath itself, so a handler test can point the scan at
-// a fixture without touching /data. Package-level rather than a Server field
-// so the seam adds no line to server.go, whose route registrations are cited
-// by line number from docs/api-reference.md.
+// a fixture without touching /data.
 var watchdogActivityAuditPath = ""
 
 // WatchdogActivity is the GET /api/watchdog/activity response.

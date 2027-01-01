@@ -50,6 +50,7 @@ const stubs = {
   DASHBOARD_SECTION_CARD_CONFIG: { governor: { settingsHtml: '' } },
   applySectionCollapse: () => {},
   contributorFirstFactsHtml: () => '',
+  laneHealthFactsHtml: () => '',
 };
 
 function renderGovernorSection(gov) {

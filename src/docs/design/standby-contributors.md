@@ -707,6 +707,10 @@ surface). RFC rollout step 2 begins here.
 
 Manual dispatch is available only while the governor reports the lane as paused:
 standby offers paused budget work, not an alternate path around normal cadence.
+Since [#29294](https://github.com/hivecommons/hive/issues/29294) the same
+control also serves a lane the lane-health latch marked degraded whose standby
+block set `failover_on_degraded` — the trigger widened, the path and its
+guards did not.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -757,7 +761,11 @@ second self-hosted S5/S6 run: [#7563](https://github.com/hivecommons/hive/issues
 **As built.** `auto_dispatch` is a per-lane standby flag and remains off unless
 an owner edits `hive.yaml`. When the governor publishes a lane as paused for
 budget, Hive attempts automatic dispatch only for lanes with both `enabled` and
-`auto_dispatch` set. The automatic path calls the manual standby dispatcher with
+`auto_dispatch` set. Since [#29294](https://github.com/hivecommons/hive/issues/29294)
+a lane the lane-health latch marked degraded is a second trigger of the same
+path, for lanes whose standby block also set `failover_on_degraded`; with no
+lane opted in the trigger set is exactly the paused lanes, the previous
+behaviour. The automatic path calls the manual standby dispatcher with
 no contributor key, so zero qualified contributors, exhausted caps, below-floor
 configurations, suspended contributors, ACMM mode ceilings and hold-gated PR
 completion all behave exactly as the manual path does.

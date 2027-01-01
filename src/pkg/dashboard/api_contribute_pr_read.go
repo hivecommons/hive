@@ -154,8 +154,7 @@ type prReadCacheStore struct {
 
 // prReadCaches maps a server to its memo. A package-level registry, the same
 // shape reviewQueueHistoryByServer uses (api_review_queue.go), keeps this
-// cache off the Server struct: the api-reference cites server.go by line, so a
-// field added there rewrites citations for routes this change never touches.
+// cache off the Server struct.
 var prReadCaches sync.Map // *Server -> *prReadCacheStore
 
 // prReadCache returns this server's memo, creating it on first use.

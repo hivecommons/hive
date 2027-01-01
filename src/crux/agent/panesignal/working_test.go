@@ -54,6 +54,16 @@ func TestPaneShowsAgentWorking(t *testing.T) {
 	ompRunningCancel := `⏺ Running… (esc to cancel)
 ❯`
 
+	// Claude Code usage-limit auto-continue banner (#29301): renders "esc to cancel"
+	// while parked at an idle prompt waiting for quota reset, not mid-turn.
+	claudeUsageLimitAutoContinue := `  ⎿  You've hit your weekly limit · resets 6pm (America/New_York) · out of usage credits
+────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 6pm
+    Continuing automatically at 6pm · esc to cancel · /usage-credits to continue now
+  ⏵⏵ bypass permissions on (shift+tab to cycle)`
+
 	// goose and codex render no working indicator at all; their idle panes
 	// must never be misclassified as working.
 	gooseIdle := "goose is ready\n> "
@@ -73,6 +83,7 @@ func TestPaneShowsAgentWorking(t *testing.T) {
 		{"waiting for background agents footer is working", waitingForBackgroundAgents, true},
 		{"legacy esc to interrupt footer is working", legacyEscToInterrupt, true},
 		{"omp esc to cancel footer is working", ompRunningCancel, true},
+		{"claude usage limit auto-continue banner is not working (#29301)", claudeUsageLimitAutoContinue, false},
 		{"goose idle is not working", gooseIdle, false},
 		{"codex idle is not working", codexIdle, false},
 	}

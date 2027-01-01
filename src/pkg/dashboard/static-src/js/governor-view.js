@@ -1568,6 +1568,7 @@
           ${webhookGovStatHtml(data)}
           <div class="gov-stat" title="${holdTooltip}"><div class="label">on hold</div><div class="spark-row"><span class="val">${holdTotal}</span>${holdSpark}</div></div>
           ${standbyPauseFactsHtml(gov, 'stat')}
+          ${laneHealthFactsHtml('stat')}
           ${contributorFirstFactsHtml(gov, 'stat')}
           <div class="gov-stat" title="RUNS BLOCKED ON HUMAN — active long-running runs whose projection says waiting_on=human."><div class="label">blocked on human</div><div class="val">${(Array.isArray(data.runs) ? data.runs : []).filter(r => r && r.waiting_on === 'human').length}</div></div>
           ${(() => {

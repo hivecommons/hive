@@ -208,6 +208,10 @@ type Server struct {
 	sweepCadence map[string]sweepCadence
 	statusMu     sync.RWMutex
 	status       *StatusPayload
+	// laneHealth is the provider lane-health latch the standby failover
+	// trigger and the status rows read (lane_health.go,
+	// hivecommons/hive#29294); built lazily on first observe.
+	laneHealth laneHealthLatch
 	// flowBalance is the auto-balancer's in-memory last-suggestion state
 	// (flow_balance.go, hivecommons/hive#22459). Deliberately not persisted.
 	flowBalance flowBalanceState
@@ -968,6 +972,10 @@ type StatusPayload struct {
 	// ScannerAutoscale is the scanner-lane autoscaler's snapshot
 	// (hivecommons/hive#21236); absent when autoscale is off.
 	ScannerAutoscale *autoscale.Status `json:"scannerAutoscale,omitempty"`
+	// LaneHealth is the per-lane provider-health verdict — state, guard
+	// reason and the standby failover marker (hivecommons/hive#29294);
+	// absent when the hive has no configured agents.
+	LaneHealth []LaneHealthRow `json:"laneHealth,omitempty"`
 	// SLA is the fleet-wide Delivery SLA roll-up (spans, 30-day history,
 	// stale in-progress issues, targets); per-repo blocks sit on each repo.
 	SLA *FrontendSLA `json:"sla,omitempty"`
@@ -4020,6 +4028,8 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// if it is published.
 	cardNext := s.buildCardStash(status)
 	attachSuppressedStages(status.Repos, s.stageStoreOrShared())
+	// Lane health before the standby reads below; committed on publish (#29294).
+	status.LaneHealth = s.observeLaneHealth(status, time.Now())
 	cardNext.addStages(status, s.stageStoreOrShared())
 	status.ContributorPool = s.BuildContributorPoolStatus()
 	status.Inception = s.buildFrontendInception()
@@ -4042,10 +4052,14 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 			return s.mergedLedger().Entry(repo, number)
 		})
 		queue := snap.queue
+		// The standby counts read the same lane set the auto-dispatch
+		// trigger below uses (#29294): a degraded lane opted into failover
+		// counts its standbys exactly like a governor-paused one.
+		standbyLanes := s.standbyDispatchLanes(status)
 		status.Governor.QualifiedStandbys = s.contributeHub.QualifiedStandbyCounts(
-			status.Governor.SuppressedLanes,
-			standbyLaneItems(status.Governor.SuppressedLanes, queue))
-		status.Governor.SuspendedStandbys = s.contributeHub.SuspendedStandbyCounts(status.Governor.SuppressedLanes)
+			standbyLanes,
+			standbyLaneItems(standbyLanes, queue))
+		status.Governor.SuspendedStandbys = s.contributeHub.SuspendedStandbyCounts(standbyLanes)
 	}
 	status.Swarm = s.SwarmSnapshot()
 	s.attachFleetCostWindows(status, time.Now())
@@ -4169,6 +4183,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 			return false
 		}
 	}
+	s.laneHealth.commit(status) // a dropped build never advances the latch
 
 	// Attach the advisory ACMM level-up recommendation (#5225) from the SAME
 	// signal-collection path the /api/acmm-recommendation endpoint uses, so the
@@ -4200,7 +4215,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.statusMu.Unlock()
 
 	if s.contributeHub != nil {
-		s.contributeHub.AutoDispatchStandby(status.Governor.SuppressedLanes)
+		// Suppressed lanes plus degraded failover lanes (#29294): a lane
+		// whose guards fired hands its queue to clankers like a paused one.
+		s.contributeHub.AutoDispatchStandby(s.standbyDispatchLanes(status))
 	}
 	// A new status is new stage truth: drop the memoised /api/stage-tracker
 	// body so the next GET rebuilds from this payload instead of serving the

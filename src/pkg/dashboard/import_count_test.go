@@ -205,8 +205,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// workflow lineage warnings (hivecommons/hive#28760) share the same
 	// pkg/forge import, consulting the adapters' fact table
 	// (forge.ReportsFact) so a model's assumptions are judged by the adapter
-	// that owns them.
-	const maxDashboardInternalImports = 115
+	// that owns them. Plus pkg/lanehealth, the pure per-lane provider-health
+	// latch whose verdicts the StatusPayload.laneHealth rows and the standby
+	// dispatch lane set fold in, reading the same provider-guard inputs the
+	// autoscale controller reads so the board and an autoscale decision can
+	// never disagree about a cycle (hivecommons/hive#29294).
+	const maxDashboardInternalImports = 116
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

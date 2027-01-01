@@ -308,9 +308,7 @@ func refuseUnverifiedGitHubIdentity(w http.ResponseWriter, failure, purpose stri
 // ghTokenFailure* constants), so a handler can answer 429 or 503 instead of
 // calling a rate-limited but valid credential "unknown". It deliberately
 // repeats the header/token/config reads of resolveVerifiedContributorIdentity
-// (api_contribute.go) rather than editing that function: the api-reference
-// cites api_contribute.go by line, and a re-based resolver would rewrite
-// citations for routes this change never touches. Keep the two in step.
+// (api_contribute.go) rather than editing that function. Keep the two in step.
 func (s *Server) resolveVerifiedContributorIdentityDetail(r *http.Request) (username, failure string) {
 	if user := strings.TrimSpace(r.Header.Get("X-Hive-User")); user != "" {
 		return user, ""

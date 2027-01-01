@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.528.2)
+
+### Changed
+
+- The API reference pages cite route files without line numbers and keep long route descriptions in per-route sections, one sentence per line, so adding a route no longer renumbers other rows and branches editing different sentences merge cleanly; `check-api-reference-citations.sh` now checks that each cited file registers its route and fails on a line-number citation or an over-long row ([#28954](https://github.com/hivecommons/hive/issues/28954)).
+
+## 2027-01-01 (v6.528.1)
+
+### Fixed
+
+- Prevent Claude Code's usage-limit auto-continue banner (`esc to cancel`) from being misclassified as a mid-turn working state, and recognize Claude Code's weekly/usage-limit messages in `paneShowsQuotaExhausted` so quota-limited agents are held by the governor instead of looping through `busy-no-activity` restarts and `kick_failed_repeatedly` self-reports (#29301).
+
+## 2027-01-01 (v6.528.0)
+
+### Added
+
+- A native agent lane whose provider guards fire — the inference budget latch, or provider headroom below the autoscale floor — is latched `degraded` for the status payload after two consecutive cycles, and a lane whose `agents.<lane>.standby` block sets the new opt-in `failover_on_degraded` hands its queued work to qualified standby clankers exactly like a governor-paused lane does: same floors, daily caps, suspension and hold-gated completion, with recovery (and return of new work to the native lane) after two clean cycles. The Governor board shows a "lane health" tile rendering the row's server-built `detail` sentence — "degraded (…) since …; its queued work is offered to standby clankers", or "…; standby failover is not configured for this lane" — instead of items silently parking as `no-review-bundle` while clankers sit idle ([#29294](https://github.com/hivecommons/hive/issues/29294)).
+
+## 2027-01-01 (v6.527.0)
+
+### Added
+
+- The Flow panel's **Auto** can now move reviewer capacity too ([#28692](https://github.com/hivecommons/hive/issues/28692)): with the new `governor.flow_balance.bounds.reviewers` switched on (off by default) and the reviewer autoscaler on, it adds one reviewer above `review.reviewers.autoscale.max` while review is the limit and every reviewer the lane may run is busy with changes still waiting, and takes one it added back when nothing waits — written as `review.reviewers.autoscale.flow_added` so the owner's own maximum is never overwritten, recorded in the change log as the flow controller, audited as `flow_auto_reviewers` and undoable there.
+
 ## 2027-01-01 (v6.526.0)
 
 ### Added

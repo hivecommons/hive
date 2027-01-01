@@ -191,6 +191,13 @@ github.com/hivecommons/hive/pkg/ioscan
 # (hivecommons/hive#18214); no existing seam carries a secret-file write.
 github.com/hivecommons/hive/pkg/keystore
 github.com/hivecommons/hive/pkg/knowledge
+# lanehealth: the lane-health latch behind StatusPayload.laneHealth and the
+# Governor board's lane-health tile (hivecommons/hive#29294) — a pure state
+# machine folding the same provider-guard inputs the autoscale controller
+# reads (pkg/review/autoscale constants) into per-lane degraded verdicts, so
+# the board and an autoscale decision can never disagree about a cycle; no
+# existing seam carries the verdict (pkg/standby is the trigger policy).
+github.com/hivecommons/hive/pkg/lanehealth
 # mailallow, mailin (only its stdlib-only wire subpackage): the email-in
 # endpoints (/api/meetings/invites, calendar-emails, /api/inbox/email) read
 # hive-mx deliveries and the calendar email allowlist (#18395).
