@@ -17,6 +17,7 @@
 100755 9a461b7ee9d8c68f4a9ef9e2d74bdeea34b0e527 src/scripts/check-release-lines.sh
 100755 3e9a9f8dc51071c4c0aa0bdfe05483214005ea68 src/scripts/check-release-sha-ancestry.sh
 100755 60e7dfc5c918012ac537b2025140ad7afd96a884 src/scripts/check-roadmap-lines.sh
+100755 5aed88cdea5b930a1952f6d9bb8c3e50a8f08e97 src/scripts/check-root-files.sh
 100755 0c16c118a615ae18b5b6a4f67fd3d4045352e834 src/scripts/check-security-docs-readability.sh
 100755 b96656da053fb4c0e8ae094c2d51dc2e3be63955 src/scripts/check-security-docs-rot.sh
 100755 1461f436b40121ff5bd8c16346e1f55d0b85bc2d src/scripts/check-squash-signoff-attribution.sh
@@ -84,6 +85,7 @@
 100755 aaf94287ef67fa20380a452a97409b69e7754ac0 src/scripts/test-check-notice-drift.sh
 100755 0aaa8024a27ab3a96f2714ee855cea37d357df68 src/scripts/test-check-release-sha-ancestry.sh
 100755 da220f365eecd93cfc909f3147aae4f419f5a886 src/scripts/test-check-roadmap-lines.sh
+100755 1858a1169dc9ff4b7cbc3f299d773c395ee49086 src/scripts/test-check-root-files.sh
 100755 cba950704549fd9aeca87ffe463420a582fdf0b9 src/scripts/test-check-security-docs-readability.sh
 100755 81d454c4b8ab0bf6daede9571957fe3926c940c8 src/scripts/test-check-squash-signoff-attribution.sh
 100755 5fba0699a0ff132aef0ba83cb0d58aa0c5d502c4 src/scripts/test-check-warning-budget-ratchet.sh
