@@ -154,6 +154,10 @@ func SetBlockedOutsideRecheck(every func() time.Duration) {
 // blockedDeadlinePassedRE reads the deadline an earlier blockedDeadlineNote names.
 var blockedDeadlinePassedRE = regexp.MustCompile(`Unblocked: deadline (\S+) passed`)
 
+// outsideEventNotBeforeRE matches an owner-instructed "not before" date in
+// an outside-event marker's reason, which is exempt from hub.blocked_recheck.
+var outsideEventNotBeforeRE = regexp.MustCompile(`(?i)\bnot[-\s]+before\b`)
+
 // outsideEventWait reads comments[i]'s outside-event marker, with the time the
 // sweep looks at the wait again as its recheck date.
 func (c *Client) outsideEventWait(comments []*gh.IssueComment, i int) (reason string, recheck time.Time, ok bool) {
@@ -161,6 +165,9 @@ func (c *Client) outsideEventWait(comments []*gh.IssueComment, i int) (reason st
 	every := blockedOutsideRecheckEvery.Load()
 	if !ok || every == nil || *every == nil {
 		return reason, recheck, ok
+	}
+	if !recheck.IsZero() && (outsideEventNotBeforeRE.MatchString(reason) || c.externalVerdictOwner(comments[i].GetUser().GetLogin())) {
+		return reason, recheck, true
 	}
 	return reason, c.nextOutsideRecheck(comments, comments[i].GetCreatedAt().Time, recheck, (*every)()), true
 }
@@ -177,7 +184,7 @@ func (c *Client) nextOutsideRecheck(comments []*gh.IssueComment, reported, asked
 	for _, cm := range comments {
 		for _, m := range blockedDeadlinePassedRE.FindAllStringSubmatch(cm.GetBody(), -1) {
 			at, err := time.Parse(time.RFC3339, m[1])
-			if err != nil || at.Before(since) || at.After(blockedSweepNow()) || !c.markerAuthorTrusted(cm.GetUser()) {
+			if err != nil || at.Before(since) || at.After(blockedSweepNow()) || !c.knowsOwnAccounts() || !c.isHiveAccount(cm.GetUser()) {
 				continue
 			}
 			since, looked = at, true

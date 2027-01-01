@@ -69,4 +69,18 @@ func TestOutsideEventWaitRecheckIsBounded(t *testing.T) {
 	if _, _, ok := c.outsideEventWait([]*gh.IssueComment{outsideWaitComment(reported, "no marker")}, 0); ok {
 		t.Fatal("a comment without the marker was read as a wait")
 	}
+	notBefore := outsideWaitComment(reported, BlockedOutsideEventMarker("owner: not before 2027-01-14", far))
+	if _, got, ok := c.outsideEventWait([]*gh.IssueComment{notBefore}, 0); !ok || !got.Equal(far) {
+		t.Fatalf("not-before date = %v, %v, want %v", got, ok, far)
+	}
+	ownerClient := &Client{appBotLogin: hiveLogin}
+	ownerClient.SetExternalVerdictOwnerFunc(func(login string) bool { return login == "owner" })
+	ownerComment := marker(far)
+	ownerComment.User = &gh.User{Login: gh.Ptr("owner")}
+	if _, got, ok := ownerClient.outsideEventWait([]*gh.IssueComment{ownerComment}, 0); !ok || !got.Equal(far) {
+		t.Fatalf("owner-authored date = %v, %v, want %v", got, ok, far)
+	}
+	if _, got, ok := (&Client{}).outsideEventWait([]*gh.IssueComment{marker(soon), note(looked)}, 0); !ok || !got.Equal(soon) {
+		t.Fatalf("no-identity hive wait = %v, %v, want %v (look-note ignored)", got, ok, soon)
+	}
 }

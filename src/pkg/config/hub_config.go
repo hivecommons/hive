@@ -568,8 +568,9 @@ type HubConfig struct {
 	// asked instead. Resolved by EffectivePRTakeoverLimit (workflow_mode.go).
 	PRTakeoverLimit *int `yaml:"pr_takeover_limit,omitempty"`
 	// PRRetryPauseMax caps the pause between two such rounds, which starts at
-	// pr_wait_recheck and doubles (default 6h). One failing for longer is
-	// counted in the health line. Resolved by EffectivePRRetryPauseMax.
+	// pr_wait_recheck and doubles (default 6h). A pull request failing for
+	// longer than this is counted in the board's health line. Resolved by
+	// EffectivePRRetryPauseMax.
 	PRRetryPauseMax string `yaml:"pr_retry_pause_max,omitempty"`
 	// PRCopyAfter is how long the author of a pull request no worker may push
 	// to has, from the worker's report, before the simple workflow opens the
@@ -579,7 +580,8 @@ type HubConfig struct {
 	PRCopyAfter string `yaml:"pr_copy_after,omitempty"`
 	// PRStuckAfter is how long such a pull request may stay on offer unchanged,
 	// with nobody able to push it taking it, before the hive takes that step
-	// anyway (default 1h; "off": no limit). Resolved by PRStuckAfterWait.
+	// anyway (default 1h; "off" waits without limit). Resolved by
+	// PRStuckAfterWait.
 	PRStuckAfter string `yaml:"pr_stuck_after,omitempty"`
 	// BlockedRecheck: see EffectiveBlockedRecheck (default 72h; "off").
 	BlockedRecheck string `yaml:"blocked_recheck,omitempty"`

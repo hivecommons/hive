@@ -77,7 +77,7 @@ const (
 	// DefaultPRWaitRecheck is hub.pr_wait_recheck.
 	DefaultPRWaitRecheck = time.Hour
 	// PRWaitOff is the value that switches hub.pr_wait_own_draft_idle,
-	// hub.pr_copy_after or hub.pr_stuck_after off.
+	// hub.pr_copy_after, hub.pr_stuck_after or hub.blocked_recheck off.
 	PRWaitOff = "off"
 )
 

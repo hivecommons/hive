@@ -115,14 +115,6 @@ func TestPRRetryPauseGrowsToItsCap(t *testing.T) {
 
 // hivecommons/hive#28951: both waits are on by default, and one switch turns
 // each off.
-func TestEffectiveBlockedRecheck(t *testing.T) {
-	for in, want := range map[string]time.Duration{"": DefaultBlockedRecheck, "24h": 24 * time.Hour, " Off ": 0, "soon": DefaultBlockedRecheck} {
-		if got := (HubConfig{BlockedRecheck: in}).EffectiveBlockedRecheck(); got != want {
-			t.Errorf("blocked_recheck %q = %s, want %s", in, got, want)
-		}
-	}
-}
-
 func TestPRCopyAndStuckWaits(t *testing.T) {
 	never := -1
 	for _, tc := range []struct {
@@ -142,6 +134,14 @@ func TestPRCopyAndStuckWaits(t *testing.T) {
 		}
 		if got, on := tc.in.PRStuckAfterWait(); got != tc.stuckAt || on != tc.stuck {
 			t.Errorf("%s: PRStuckAfterWait = %s, %v", tc.name, got, on)
+		}
+	}
+}
+
+func TestEffectiveBlockedRecheck(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": DefaultBlockedRecheck, "24h": 24 * time.Hour, " Off ": 0, "soon": DefaultBlockedRecheck} {
+		if got := (HubConfig{BlockedRecheck: in}).EffectiveBlockedRecheck(); got != want {
+			t.Errorf("blocked_recheck %q = %s, want %s", in, got, want)
 		}
 	}
 }
