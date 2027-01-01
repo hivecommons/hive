@@ -1384,7 +1384,10 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    grace `contributor_grace_online` by default; `"0"` waits however long),
    counted from the question or the author's last word on the pull request,
    whichever is later — a push re-asks on the new head and a comment, review
-   or reply from the author moves the time. One comment per head
+   or reply from the author moves the time. That word is noted once the bound
+   has run out, not as it is written, so the countdown a row shows can lag a
+   newer comment; the sweep re-reads the author's words before it takes over,
+   so a word the countdown had not counted yet still stops the adoption. One comment per head
    (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
    time, if there is one, and how to answer; the clock starts only once that comment is posted.
    Releasing it to the fix queue or rerouting it answers the question for
@@ -1414,7 +1417,7 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    `waiting on @zoe (human · no clanker)`; another hive's PR: the
    unregistered clock). A held adoption (`never`, `adoption.enabled: false`,
    or `ask` while the question has no deadline — `ask_wait: "0"` with the
-   idle bound off, `ask_idle: "0"`, or no relay registered) keeps
+   idle bound off (`ask_idle: "0"`), or no relay registered) keeps
    `next: wait` with no `adopt_at`, so the indicator
    never promises an adoption the pill text denies; once an open `ask`
    question has a deadline, `next` becomes `adopt` with that `adopt_at`.

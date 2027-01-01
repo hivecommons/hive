@@ -392,8 +392,8 @@ func TestMaintainerPolicyAskWait(t *testing.T) {
 	policy.AdoptAskWait = config.AdoptionAskWaitForever
 	policy.AdoptAskIdle = config.AdoptionAskIdleOff
 	h, pass = askHarness(t, policy, &ContributorPresence{Registered: true, Online: true})
-	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], "waits for your answer") {
-		t.Fatalf("question promises a deadline: %v", asks)
+	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], "waits for your answer") || !strings.Contains(asks[0], "however long") || strings.Contains(asks[0], "idle wait") {
+		t.Fatalf("question promises a deadline the idle bound switched off: %v", asks)
 	}
 	if rec := pass(30 * 24 * time.Hour); rec.AdoptedHead != "" {
 		t.Fatalf("adopted with no deadline: %+v", rec)
