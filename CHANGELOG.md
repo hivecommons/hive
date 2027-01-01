@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.525.1)
+
+### Changed
+
+- Binding a repository to a workflow now turns that workflow on and `workflow.enabled: false` is the hive-wide emergency stop; a hive that already had bindings with the switch unset is pinned to the stop on upgrade, so nothing turns on by itself. Label clean-up now follows the workflow that created each label, and `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal` and `handoff_retry` for one workflow ([#28680](https://github.com/hivecommons/hive/issues/28680)).
+
 ## 2027-01-01 (v6.525.0)
 
 ### Added
