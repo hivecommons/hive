@@ -34,7 +34,7 @@ func TestPRModelSummaryVerdictWhyPerCode(t *testing.T) {
 	if w.Data != wantData || w.WouldBeGood || strings.Contains(w.Text, "one person") {
 		t.Fatalf("mixed why = %+v, want data %q and no concentration", w, wantData)
 	}
-	if !strings.HasPrefix(w.Text, "Not clearly better or worse than the baseline yet") {
+	if !strings.HasPrefix(w.Text, "Not clearly better or worse than its bar yet") {
 		t.Fatalf("mixed text = %q", w.Text)
 	}
 
@@ -131,7 +131,7 @@ func TestPRModelSummaryVerdictWhyLargerSampleAlone(t *testing.T) {
 	if big.Verdict != prModelVerdictMixed || w.Code != prModelWhyMixedOverlap || w.ScoreInterval[0] <= w.BaselineInterval[0] {
 		t.Fatalf("big-model = %s, why %+v, want mixed with a low end above the baseline's", big.Verdict, w)
 	}
-	if want := "Not clearly better than the baseline yet: its lead could come from its larger sample alone."; w.Text != want {
+	if want := "Not clearly better than its bar yet: its lead could come from its larger sample alone."; w.Text != want {
 		t.Errorf("text = %q, want %q", w.Text, want)
 	}
 	low, _, _ := prModelSummaryCounts{merged: 360, firstPass: 252}.interval()

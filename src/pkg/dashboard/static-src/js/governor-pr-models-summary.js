@@ -10,9 +10,9 @@
     let govPRModelsSummaryData = null;
     let govPRModelsSummaryLoading = false;
     const GOV_PR_MODEL_VERDICTS = [
-      ['good', 'Good', 'Clearly better than this hive’s baseline'],
-      ['mixed', 'Mixed', 'Not clearly different from the baseline'],
-      ['poor', 'Poor', 'Clearly worse than the baseline'],
+      ['good', 'Good', 'Clearly better than its bar'],
+      ['mixed', 'Mixed', 'Not clearly different from its bar'],
+      ['poor', 'Poor', 'Clearly worse than its bar'],
       ['not_enough_data', 'Not enough data', 'Below the minimum sample: never judged Good or Poor'],
     ];
     const GOV_PR_MODEL_SUMMARY_COLUMNS = {

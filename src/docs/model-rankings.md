@@ -138,19 +138,20 @@ judged model (Good, Mixed or Poor) shows a line like this under its verdict:
   a fix. It goes from 0 to 1, and higher is better.
 - **Why it is a range.** The score is an estimate from a limited number of PRs
   and runs. The more there are, the narrower the range.
-- **This model's bar for Good** is the low end of the other models' own range, so a
-  cautious figure is compared with a cautious figure. It counts their rates
-  over as many PRs and runs as all models have together, so that a model is
-  not Good only because it has more PRs. When the other models have too little
-  data, it includes this model's own.
-- **"The repos it worked in"** are the repos this model opened PRs in. Some repos are
-  stricter than others, and a model's own work is left out of its bar, so each model
-  has its own bar — do not use bars to rank models.
+- **This model's bar for Good** is the low end of the other models' own range,
+  so a cautious figure is compared with a cautious figure. It counts their
+  rates over as many PRs and runs as all models have together, so that a model
+  is not Good only because it has more PRs. When the other models have too
+  little data, it includes this model's own.
+- **"The repos it worked in"** are the repos this model opened PRs in. Some
+  repos are stricter than others, and when the other models have enough data,
+  a model's own work is left out of its bar, so each model has its own bar —
+  do not use bars to rank models.
 - **The baseline in the card's header is a different number.** It is the plain
   average of all models in the whole hive, without the merge rate. Do not
   compare a model's score with it.
 
-A model can be above the number and still be Mixed when most of its PRs come
+A model can be above its bar and still be Mixed when most of its PRs come
 from one person. The line above the score says so.
 
 ## Runs that opened no PR, and rework runs (#24302)

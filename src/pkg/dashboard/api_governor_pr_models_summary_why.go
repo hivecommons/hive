@@ -162,24 +162,24 @@ func prModelVerdictWhyFor(in prModelVerdictWhyInput) governorPRModelVerdictWhy {
 		data = append(data, fmt.Sprintf("lowest likely score %.2f above baseline lowest %.2f for %s", in.low, in.baseLow, scope))
 	case in.raw == prModelVerdictGood:
 		w.Codes = []string{prModelWhyGood}
-		w.Text = fmt.Sprintf("Clearly better than this hive's baseline for %s: even its lowest likely score beats the baseline's lowest.", scope)
+		w.Text = fmt.Sprintf("Clearly better than its bar for %s: even its lowest likely score beats the bar.", scope)
 		data = append(data, fmt.Sprintf("lowest likely score %.2f above baseline lowest %.2f for %s", in.low, in.baseLow, scope))
 		if r.Contributors > 0 {
 			data = append(data, prModelSummaryPlural(r.Contributors, "contributor", "contributors"))
 		}
 	case in.raw == prModelVerdictPoor:
 		w.Codes = []string{prModelWhyPoor}
-		w.Text = fmt.Sprintf("Clearly worse than this hive's baseline for %s: even its highest likely score is below the baseline's lowest.", scope)
+		w.Text = fmt.Sprintf("Clearly worse than its bar for %s: even its highest likely score is below the bar.", scope)
 		data = append(data, fmt.Sprintf("highest likely score %.2f below baseline lowest %.2f for %s", in.high, in.baseLow, scope))
 	default:
 		w.Codes = []string{prModelWhyMixedOverlap}
-		w.Text = "Not clearly better or worse than the baseline yet: its likely range overlaps the baseline's. More PRs narrow the range."
+		w.Text = "Not clearly better or worse than its bar yet: its likely range overlaps the other models'. More PRs narrow the range."
 		if in.sampleLow > 0 {
-			w.Text = "Not clearly better than the baseline yet: its lead could come from its larger sample alone."
+			w.Text = "Not clearly better than its bar yet: its lead could come from its larger sample alone."
 		}
 		if r.Concentrated {
 			w.Codes = append(w.Codes, prModelWhyMixedConcentrated)
-			w.Text = fmt.Sprintf("Not clearly better than the baseline yet, and %s, so it cannot be Good. More PRs narrow the range.", concentration)
+			w.Text = fmt.Sprintf("Not clearly better than its bar yet, and %s, so it cannot be Good. More PRs narrow the range.", concentration)
 		}
 		data = append(data, fmt.Sprintf("score %s vs baseline %s for %s", prModelSummaryRange(in.low, in.high), prModelSummaryRange(in.baseLow, in.baseHigh), scope))
 		if in.sampleLow > 0 {
