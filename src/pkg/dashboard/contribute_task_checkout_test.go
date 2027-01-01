@@ -223,7 +223,11 @@ func TestIssueRequiresCloseCapability(t *testing.T) {
 		{name: "verified done", labels: []string{ghpkg.AlreadyDoneLabel}, want: true},
 		{name: "likely done", labels: []string{ghpkg.LikelyDoneLabel}, want: true},
 		{name: "explicit close", direction: "Close this issue as completed", want: true},
+		{name: "close duplicate", direction: "close as duplicate", want: true},
+		{name: "close not planned", direction: "close as not planned", want: true},
+		{name: "close it", direction: "close it", want: true},
 		{name: "close checklist", direction: "close the checklist", want: true},
+		{name: "no work remains before close", direction: "no work remains; close it", want: true},
 		{name: "work direction supersedes close label", labels: []string{ghpkg.VerifyCloseLabel}, direction: "finish the remaining work", want: false},
 		{name: "work remains", direction: "Do not close this issue; work remains", want: false},
 		{name: "ordinary work", labels: []string{"bug"}, direction: "add a regression test", want: false},
@@ -233,6 +237,15 @@ func TestIssueRequiresCloseCapability(t *testing.T) {
 				t.Fatalf("issueRequiresCloseCapability(%v, %q) = %v, want %v", tc.labels, tc.direction, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIssueRequiresCloseCapabilityForUnreadStandingDirection(t *testing.T) {
+	if !issueRequiresCloseCapabilityForDirection([]string{"bug"}, "", time.Now()) {
+		t.Fatal("a standing direction whose text was not read must fail closed")
+	}
+	if issueRequiresCloseCapabilityForDirection([]string{"bug"}, "finish the remaining work", time.Now()) {
+		t.Fatal("an ordinary direction that was read must remain eligible for ordinary work")
 	}
 }
 

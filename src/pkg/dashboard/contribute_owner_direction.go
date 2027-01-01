@@ -95,19 +95,26 @@ func claimPredatesDirection(claim ghpkg.IssueClaim, directionAt time.Time) bool 
 func issueRequiresCloseCapability(labels []string, direction string) bool {
 	decision := strings.ToLower(strings.Join(strings.Fields(direction), " "))
 	if decision != "" {
-		for _, negated := range []string{"do not close", "don't close", "keep open", "work remains"} {
+		for _, negated := range []string{"do not close", "don't close", "keep open"} {
 			if strings.Contains(decision, negated) {
 				return false
 			}
 		}
+		withoutNoWorkRemaining := strings.ReplaceAll(decision, "no work remains", "")
+		if strings.Contains(withoutNoWorkRemaining, "work remains") {
+			return false
+		}
 		for _, phrase := range []string{
 			"close this issue",
 			"close the issue",
+			"close as duplicate",
+			"close as not planned",
 			"close it as",
 			"close as completed",
 			"close as superseded",
 			"close this checklist",
 			"close the checklist",
+			"close it",
 		} {
 			if decision == "close" || strings.Contains(decision, phrase) {
 				return true
@@ -125,10 +132,11 @@ func issueRequiresCloseCapability(labels []string, direction string) bool {
 }
 
 // issueRequiresCloseCapabilityForDirection preserves a standing owner
-// direction's override even when an older enumeration did not carry its text.
+// direction's override. If an older enumeration did not carry the direction
+// text, it fails closed because the terminal action is unknowable.
 func issueRequiresCloseCapabilityForDirection(labels []string, direction string, directionAt time.Time) bool {
 	if strings.TrimSpace(direction) == "" && !directionAt.IsZero() {
-		return false
+		return true
 	}
 	return issueRequiresCloseCapability(labels, direction)
 }
