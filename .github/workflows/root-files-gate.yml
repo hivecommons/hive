@@ -1,0 +1,63 @@
+name: Root files gate
+
+# The repository root is an allowlist (#29400): every file tracked directly
+# at the root must be named in .root-files-allowlist.txt. Local scratch kept
+# landing there — .ci-log.txt (#16771, closed again by #20017),
+# pr-body.txt / issue14138.txt / section.md (#14543), a workflow-survey
+# binary (#17679), __pycache__ bytecode (#22163), and ci-watch.log +
+# notes-docs.txt (#29400) — and every remedy was filename-specific, so the
+# next filename always sailed through. #20017 declined this gate at two
+# recorded instances; the class has since passed the three-of-a-kind bar
+# that decision set, so the gate now checks the invariant instead of the
+# names: adding a root file is a review-visible one-line allowlist edit,
+# and scratch fails CI with the file named.
+#
+# Like go-file-size-ratchet.yml, it also runs on pushes to v6 so a stray
+# file that reaches the default branch anyway (a whole-tree sweep in
+# release automation, a forward-merge from a line that still carries one)
+# shows as a red run there rather than surfacing only on the next PR that
+# touches the root.
+#
+# The paths filter names the root ('*', which matches root-level entries
+# only), the allowlist, the gate's own scripts and this workflow, so every
+# change that can move the verdict runs it — and nothing else pays for it.
+on:
+  push:
+    branches: [v6]
+    paths:
+      - '*'
+      - '.root-files-allowlist.txt'
+      - 'src/scripts/check-root-files.sh'
+      - 'src/scripts/test-check-root-files.sh'
+      - '.github/workflows/root-files-gate.yml'
+  pull_request:
+    paths:
+      - '*'
+      - '.root-files-allowlist.txt'
+      - 'src/scripts/check-root-files.sh'
+      - 'src/scripts/test-check-root-files.sh'
+      - '.github/workflows/root-files-gate.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  root-files:
+    name: root-files-allowlist
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prove the gate still catches an unallowed root file
+        run: bash src/scripts/test-check-root-files.sh
+
+      - name: Check every tracked root file against the allowlist
+        run: bash src/scripts/check-root-files.sh .

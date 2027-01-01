@@ -910,7 +910,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"token missing a scope, a credential or permission error — is NOT a "+
 			"blocked issue: never print blocked for it; say what failed and print "+
 			"the complete line described below so the issue is offered to another "+
-			"contributor. "+
+			"contributor. "+blockedReportMustNamePrompt+
 			// #7924 (second half): leave the finding on GitHub, not just in this
 			// hub's ledger. fsdk-containers#299 was correctly no_work_needed
 			// (fix in open PR #289) with nothing linking the two on GitHub —
