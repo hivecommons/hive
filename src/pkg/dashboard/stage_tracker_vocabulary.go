@@ -98,6 +98,32 @@ func stageTrackerItemColumn(it *StageTrackerItem) int {
 	return stageTrackerColumn(st)
 }
 
+// stageTrackerProjectWithheldToOpen moves an issue the ONE admission ladder
+// refuses out of the Actionable band: a withheld row is not available to a
+// worker, even while its native stage label remains 010, so the band an
+// operator reads as "available for agents" stops counting rows nobody can
+// claim (hivecommons/hive#29424). The native stage and the admission facts
+// stay intact; rows already resolved as Claimed or driven by a covering pull
+// request keep that more specific state, and a row an operator action already
+// moved keeps its move. The projection runs after the consistency rules have
+// counted, so actionable-idle still reports the native stage's contradiction.
+func stageTrackerProjectWithheldToOpen(items []StageTrackerItem) {
+	for i := range items {
+		it := &items[i]
+		if it.Kind == "issue" && it.Withheld != nil && it.nextStepMoved == nil && it.Simple != nil && it.Simple.Stage == simpleStageActionable {
+			it.Simple.Stage = simpleStageOpen
+		}
+	}
+}
+
+// stageTrackerWithheldActionableIdle is the consistency rule's question: the
+// ladder withholds the issue while its native stage still reads Actionable,
+// and it is on offer to nobody and asks no person.
+func stageTrackerWithheldActionableIdle(it StageTrackerItem, simple StageTrackerSimple) bool {
+	return it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision && !simple.parked() &&
+		!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR)
+}
+
 // stageTrackerPersonActsOnPR: a PR parked at 085 because a person has to
 // act ON THE PR — rerun CI, approve workflow runs, resolve a permission
 // (reason `unauthorized:<step>`), or answer review findings / red or

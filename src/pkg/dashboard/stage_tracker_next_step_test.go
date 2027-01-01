@@ -17,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const nextStepClaimStallTest = 2 * time.Hour
@@ -233,7 +234,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			rule: delegatedecision.CannotDecideRule(nextStepFiltered), says: "leave it out (meta-tracker)", column: simpleStageOpen},
 		{name: "worked on before", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueChurn, Short: "churn"}
-		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, approve it to hand it out as it is, or close it", column: simpleStageActionable},
+		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, approve it to hand it out as it is, or close it", column: simpleStageOpen},
 		{name: "withheld for a person", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
 		}, rule: delegatedecision.CannotDecideRule(nextStepWithheld), says: "only a person can do", column: simpleStageOpen},
