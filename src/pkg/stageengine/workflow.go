@@ -132,8 +132,41 @@ func (d modelDeriver) derive(f Facts) Decision {
 			dec.Stalled, dec.Covered = false, false
 			return dec
 		}
+		if keep, ok := d.keptStage(f); ok {
+			return keep
+		}
 	}
 	return d.resolveBuiltin(dec, f)
+}
+
+// keptStage is the decision that leaves an item in a workflow-declared
+// stage no rule moves it out of (hivecommons/hive#28728). Overrides mode
+// covers unmatched items with the built-in deriver, but a stage in the
+// workflow's own 200 band is not the built-in's to derive: a rule whose
+// time is not yet satisfied — an unknown age, a window not open yet, a
+// push that restarted the soak — would otherwise drop the item back to a
+// built-in stage and its soak with it. The item keeps the stage a rule
+// moved it to until a rule moves it on. The keep sits behind the same
+// guards as the override, so a person's act (a close, a hold, a hand-off)
+// still shows, and a stage this profile does not declare is left to the
+// built-in coverage that rebinds a workflow's stale labels.
+func (d modelDeriver) keptStage(f Facts) (Decision, bool) {
+	if f.Merged { // a merge is a person's act; it shows, not the kept stage
+		return Decision{}, false
+	}
+	current := stagelabels.Current(f.Labels)
+	if !stagelabels.IsWorkflowStageNumber(current.Number()) {
+		return Decision{}, false
+	}
+	state, ok := d.p.StateForNumber(current.Number())
+	if !ok {
+		return Decision{}, false
+	}
+	dec := d.decisionFor(state, fmt.Sprintf("workflow %s@%s: no rule moves the item from %s; it keeps its stage", d.p.Name, d.p.Version, current), f)
+	if dec.Abstain {
+		return Decision{}, false
+	}
+	return dec, true
 }
 
 func overrideAllowed(dec Decision, f Facts) bool {
