@@ -89,6 +89,12 @@
     observe: 'Self-tuning is in observe: it logs what it would change and changes nothing.',
     on: 'Self-tuning is on: it moves one step at a time, and every change is listed below.'
   };
+  // A stance's words, in the record's own vocabulary (#28821): a neutral
+  // kind guesses as the adjudicator always has, and the empty stance is that.
+  var ADJ_STANCES = {
+    cautious: 'needs the owner',
+    confident: 'hedging less'
+  };
 
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
@@ -357,6 +363,9 @@
     return k && k.ask ? type + ' \u2014 ' + k.ask : type;
   }
 
+  // Pure: one stance as the panel words it; anything unread is a guess.
+  function adjStance(s) { return ADJ_STANCES[s] || 'guessing'; }
+
   // Pure: one tally as a row of the adjudicator's tables.
   function adjRow(label, t) {
     t = t || {};
@@ -365,9 +374,9 @@
 
   // Pure: every text of the adjudicator's half for one track-record answer.
   // null is still reading; {unreadable: true} is an answer that could not be
-  // read. The change log and the freeze switch ride on the same answer: the
-  // endpoint does not carry them yet, and the panel shows them the moment it
-  // does (#28821), nothing before.
+  // read. The change log and the freeze switch ride on the same answer, in
+  // its tuning object (#28821): the mode of hub.adjudicator_self_tuning, and
+  // every tuned kind's newest step as one line of the change list.
   function adjView(a) {
     var v = { say: '', shadow: '', lane: '', kinds: [], days: [], tuning: '', changes: [] };
     if (a == null) { v.say = 'Reading how the adjudicator does\u2026'; return v; }
@@ -388,12 +397,18 @@
         + (lane.target_wait_s ? ' The target is ' + adjWait(lane.target_wait_s) + '.' : '');
     v.kinds = (a.kinds || []).map(function (k) { return adjRow(adjKindName(k), k); });
     v.days = (a.days || []).map(function (d) { return adjRow(d && d.day, d); });
-    v.tuning = ADJ_TUNING[a.self_tuning] || '';
-    v.changes = (a.changes || []).map(function (c) {
-      c = c || {};
-      var why = c.why || c.evidence || '', at = new Date(c.at);
-      return { words: (c.what || 'a threshold') + ': from ' + (c.from || UNKNOWN) + ' to ' + (c.to || UNKNOWN)
-        + (why ? ', because ' + why : '') + (isNaN(at) ? '.' : '. ' + when(c.at) + '.') };
+    var tuning = a.tuning || {};
+    v.tuning = ADJ_TUNING[tuning.mode] || '';
+    v.changes = (tuning.kinds || []).filter(function (k) { return k && k.step; }).map(function (k) {
+      var s = k.step, ev = s.evidence || {}, at = new Date(s.at), back = new Date(s.reverted_at);
+      var why = known(ev.cases) && ev.cases > 0
+        ? 'people agreed in ' + (ev.accepted || 0) + ' of ' + ev.cases + ' decided cases'
+          + (known(ev.low_end) && ev.low_end > 0 ? ' (agreement at least ' + Math.round(ev.low_end * 100) + '%)' : '')
+          + (ev.fell_back ? ', counted on the pool of its type and ask' : '')
+        : '';
+      return { words: adjKindName(s.kind || k.kind) + ': from ' + adjStance(s.from) + ' to ' + adjStance(s.to)
+        + (why ? ', because ' + why : '') + (isNaN(at) ? '.' : '. ' + when(s.at) + '.')
+        + (isNaN(back) ? '' : ' Put back ' + when(s.reverted_at) + '.') };
     });
     return v;
   }

@@ -846,24 +846,40 @@ test('no answer yet, and one that could not be read', () => {
   assert.deepEqual([v.kinds, v.days, v.changes], [[], [], []]);
 });
 
-// The change log and the freeze switch ride on the same answer. The endpoint
-// does not carry them yet (#28821); the panel shows them the moment it does.
+// The change log and the freeze switch ride on the same answer, in its tuning
+// object (#28821): the mode, and every tuned kind's newest step.
 test('every change self-tuning made and the freeze switch, when the answer carries them', () => {
+  const ask = 'Allow CI to run on this pull request?';
+  const at = new Date('2026-12-30T14:00:00Z').toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const v = panel.adjView(adjAnswer({
-    self_tuning: 'observe',
-    changes: [{ what: 'the needs-owner threshold for changes that ask for CI', from: '70%', to: '75%',
-      why: 'people decided otherwise in 8 of 10 decided cases', at: '2026-12-30T14:00:00Z' }]
+    tuning: { mode: 'observe', kinds: [
+      { kind: { type: 'change', ask: ask }, stance: 'cautious', step: { kind: { type: 'change', ask: ask }, from: '', to: 'cautious',
+        evidence: { cases: 20, accepted: 9, overridden: 11, reversed: 0, low_end: 0.55 }, at: '2026-12-30T14:00:00Z' } },
+      // A kind with no step has no change to list.
+      { kind: { type: 'issue', ask: 'This issue waits for triage.' }, stance: '' }
+    ] }
   }));
   assert.equal(v.tuning, 'Self-tuning is in observe: it logs what it would change and changes nothing.');
   assert.equal(v.changes.length, 1);
-  const at = new Date('2026-12-30T14:00:00Z').toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   assert.equal(v.changes[0].words,
-    'the needs-owner threshold for changes that ask for CI: from 70% to 75%, because people decided otherwise in 8 of 10 decided cases. ' + at + '.');
-  assert.equal(panel.adjView(adjAnswer({ changes: [{ what: 'x', from: '1', to: '2' }] })).changes[0].words, 'x: from 1 to 2.');
-  assert.equal(panel.adjView(adjAnswer({ changes: [{ what: 'y', from: '2', to: '3', evidence: 'the held-out cases agreed 9 of 10' }] })).changes[0].words,
-    'y: from 2 to 3, because the held-out cases agreed 9 of 10.');
-  assert.equal(panel.adjView(adjAnswer({ self_tuning: 'off' })).tuning, 'Self-tuning is frozen: nothing changes by itself.');
-  assert.equal(panel.adjView(adjAnswer({ self_tuning: 'on' })).tuning, 'Self-tuning is on: it moves one step at a time, and every change is listed below.');
+    'change \u2014 ' + ask + ': from guessing to needs the owner, because people agreed in 9 of 20 decided cases (agreement at least 55%). ' + at + '.');
+  // A step without evidence or a time is said as that.
+  assert.equal(panel.adjView(adjAnswer({ tuning: { mode: 'on', kinds: [
+    { kind: { type: 'issue' }, stance: 'confident', step: { kind: { type: 'issue' }, to: 'confident' } }] } })).changes[0].words,
+    'issue: from guessing to hedging less.');
+  // Evidence without the agreement range is said without it.
+  assert.equal(panel.adjView(adjAnswer({ tuning: { kinds: [
+    { kind: { type: 'issue' }, stance: 'confident', step: { kind: { type: 'issue' }, to: 'confident',
+      evidence: { cases: 21, accepted: 21 } } }] } })).changes[0].words,
+    'issue: from guessing to hedging less, because people agreed in 21 of 21 decided cases.');
+  // A step on the fallback pool says so, and one put back says when.
+  const putBack = new Date('2026-12-31T09:00:00Z').toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  assert.equal(panel.adjView(adjAnswer({ tuning: { kinds: [
+    { kind: { type: 'change', ask: ask }, stance: '', step: { kind: { type: 'change', ask: ask }, from: 'cautious', to: '',
+      evidence: { cases: 25, accepted: 24, low_end: 0.9, fell_back: true }, at: '2026-12-30T14:00:00Z', reverted_at: '2026-12-31T09:00:00Z' } }] } })).changes[0].words,
+    'change \u2014 ' + ask + ': from needs the owner to guessing, because people agreed in 24 of 25 decided cases (agreement at least 90%), counted on the pool of its type and ask. ' + at + '. Put back ' + putBack + '.');
+  assert.equal(panel.adjView(adjAnswer({ tuning: { mode: 'off' } })).tuning, 'Self-tuning is frozen: nothing changes by itself.');
+  assert.equal(panel.adjView(adjAnswer({ tuning: { mode: 'on' } })).tuning, 'Self-tuning is on: it moves one step at a time, and every change is listed below.');
   // Nothing the answer does not carry shows anything.
   const today = panel.adjView(adjAnswer());
   assert.equal(today.tuning, '');
@@ -877,7 +893,8 @@ test('the adjudicator half draws two tables with the same columns, every word es
   assert.equal((html.match(/<table class="flow-adj-table">/g) || []).length, 2);
   assert.equal((html.match(/<th scope="col">/g) || []).length, 14, 'seven columns, two tables');
   assert.match(html, /Refused by the fact check/);
-  const poisoned = panel.adjHtml(panel.adjView(adjAnswer({ changes: [{ what: '<script>x</script>', from: 'a"&b', to: '2', at: 'no' }] })));
+  const poisoned = panel.adjHtml(panel.adjView(adjAnswer({ tuning: { mode: 'on', kinds: [
+    { kind: { type: 'change' }, stance: 'confident', step: { kind: { type: 'change', ask: '<script>x</script>' }, to: 'confident', at: 'no' } }] } })));
   assert.ok(poisoned.includes('&lt;script&gt;'));
   assert.doesNotMatch(poisoned, /<script>/);
 });
