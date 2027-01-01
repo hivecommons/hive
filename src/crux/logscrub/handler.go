@@ -180,8 +180,8 @@ func scrubString(s string, counts map[string]int, opts []Option) string {
 }
 
 // FindSecret reports the category of the first exact-shape credential in s:
-// the hive canary marker, GitHub tokens, JWTs, AWS access keys, Slack and
-// Discord webhook URLs, Slack tokens and private-key blocks — every
+// the hive canary marker, GitHub and GitLab tokens, JWTs, AWS access keys,
+// Slack and Discord webhook URLs, Slack tokens and private-key blocks — every
 // secretPatterns entry that is not heuristic, in table order, honouring each
 // pattern's skip. It is the gate for text that is about to leave the estate
 // (pushbroker's outgoing diff); ScrubString remains the broader masker for

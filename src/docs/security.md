@@ -21,6 +21,7 @@ The current redaction pattern replaces matches with `[REDACTED]` in:
 Recognized patterns are:
 
 - GitHub token prefixes `ghs_`, `ghp_`, `gho_`, `ghu_`, `ghr_`, and `github_pat_` followed by at least ten token characters.
+- GitLab personal access tokens (`glpat-` followed by at least 20 characters from `[A-Za-z0-9_-]`).
 - JWT-like strings beginning with `eyJ` and containing three base64url segments.
 - Hive canary values (`HIVE-CANARY-` followed by 48 hex characters).
 - AWS access key IDs (`AKIA`/`ASIA` followed by 16 uppercase alphanumerics).
@@ -45,6 +46,7 @@ The relay applies `redactTokens()` to agent output before it leaves the host: to
 | --- | :---: | :---: |
 | `ghs_` `ghp_` `gho_` `ghu_` `ghr_` | yes | yes |
 | `github_pat_` | yes | yes |
+| GitLab `glpat-` | yes | yes |
 | JWTs (`eyJ…` triples) | yes | **no** |
 | `HIVE-CANARY-…` | yes | **no** |
 | AWS `AKIA`/`ASIA` keys | yes | **no** |
@@ -55,12 +57,12 @@ The relay applies `redactTokens()` to agent output before it leaves the host: to
 Three further differences worth knowing:
 
 - **Minimum match length.** The Go patterns require 10 or more characters after the prefix; the relay requires 36 or more. A short or truncated token-shaped string is redacted by Go and passed through by the relay. The relay's bound is deliberately `{36,}` rather than `{36}` so a *longer* token is not redacted only in its first 36 characters, leaking its tail ([#4267](https://github.com/hivecommons/hive/issues/4267)).
-- **Character class.** Go accepts `[A-Za-z0-9_]` after every prefix. The relay accepts only `[A-Za-z0-9]` for the `gh*_` prefixes (underscores allowed for `github_pat_` alone).
+- **Character class.** Go accepts `[A-Za-z0-9_]` after every GitHub prefix, and `[A-Za-z0-9_-]` after `glpat-`; the relay uses the same `glpat-` class. The relay accepts only `[A-Za-z0-9]` for the `gh*_` prefixes (underscores allowed for `github_pat_` alone).
 - **Placeholder text.** Go writes `[REDACTED]`; the relay writes `<prefix>_***REDACTED***`, keeping the prefix visible. Alerting that greps for one will not match the other.
 
 When the relay's backend is Pi, `redactTokens()` additionally strips the configured provider credential values by literal substring match — a mechanism neither layer applies to GitHub tokens.
 
-**The practical reading:** GitHub token material is covered on both paths. Everything else in the Go list — JWTs, canaries, AWS keys, `Bearer` headers, private keys — is redacted in the hive's own logs and **not** in relay-forwarded agent output. If an agent's terminal prints a JWT or a private key, the relay will forward it.
+**The practical reading:** GitHub and GitLab (`glpat-`) token material is covered on both paths. Everything else in the Go list — JWTs, canaries, AWS keys, `Bearer` headers, private keys — is redacted in the hive's own logs and **not** in relay-forwarded agent output. If an agent's terminal prints a JWT or a private key, the relay will forward it.
 
 ## When a redaction reaches an agent that is reading code
 
