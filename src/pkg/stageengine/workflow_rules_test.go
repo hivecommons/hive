@@ -186,10 +186,31 @@ func TestRulesFactVocabularyIsComplete(t *testing.T) {
 		if strings.HasPrefix(name, "issue.") {
 			facts, state = fi, "requested"
 		}
+		if strings.HasPrefix(name, "candidate.") {
+			facts = stageengine.Facts{
+				Ref: stageengine.Ref{
+					Owner:  f.Ref.Owner,
+					Repo:   f.Ref.Repo,
+					Kind:   stagelabels.CandidateItem,
+					Digest: "sha256:1234",
+				},
+				Candidate: &stageengine.CandidateFacts{
+					Tests:    "green",
+					Replaced: true,
+					Promoted: true,
+				},
+			}
+			state = "candidate"
+		}
 		rp := *p
-		rp.Rules = []workflowmodel.Rule{{ID: "t", State: state, When: []workflowmodel.Predicate{{Fact: name, Op: pos, Value: value}}}}
 		rn := *p
-		rn.Rules = []workflowmodel.Rule{{ID: "t", State: state, When: []workflowmodel.Predicate{{Fact: name, Op: neg, Value: value}}}}
+		if strings.HasPrefix(name, "candidate.") {
+			rp.Candidates = &workflowmodel.Candidates{Rules: []workflowmodel.Rule{{ID: "t", State: state, When: []workflowmodel.Predicate{{Fact: name, Op: pos, Value: value}}}}}
+			rn.Candidates = &workflowmodel.Candidates{Rules: []workflowmodel.Rule{{ID: "t", State: state, When: []workflowmodel.Predicate{{Fact: name, Op: neg, Value: value}}}}}
+		} else {
+			rp.Rules = []workflowmodel.Rule{{ID: "t", State: state, When: []workflowmodel.Predicate{{Fact: name, Op: pos, Value: value}}}}
+			rn.Rules = []workflowmodel.Rule{{ID: "t", State: state, When: []workflowmodel.Predicate{{Fact: name, Op: neg, Value: value}}}}
+		}
 		gp := stageengine.DeriveFromModel(&rp, facts.Ref.Kind).Derive(facts)
 		gn := stageengine.DeriveFromModel(&rn, facts.Ref.Kind).Derive(facts)
 		if gp.Abstain == gn.Abstain {
@@ -222,6 +243,8 @@ func scalarValue(fact string) string {
 		return "unknown"
 	case "pr.base":
 		return "main"
+	case "candidate.tests":
+		return "green"
 	}
 	return "?"
 }

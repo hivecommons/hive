@@ -30,6 +30,10 @@
     "bluefin-default": [
       "src/examples/workflows/bluefin-default/**",
       "src/pkg/workflowmodel/conformance/testdata/bluefin-default@*"
+    ],
+    "bluefin-release": [
+      "src/examples/workflows/bluefin-release/**",
+      "src/pkg/workflowmodel/conformance/testdata/bluefin-release@*"
     ]
   }
 }

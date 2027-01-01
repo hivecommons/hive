@@ -156,13 +156,19 @@
       // Open work reads "Open · <qualifier>" through the one shared helper.
       // A stage/005 row is no exception: held → Open · hold, blocked →
       // Open · blocked, a tracker/umbrella/filtered issue names its reason
-      // there too (operator directive, 2026-12-21). The literal branches
-      // below are fallbacks for harnesses that lift this function alone.
-      if ((n === 0 || n === 5) && typeof stageTrackerOpenQualifier === 'function') {
+      // there too (operator directive, 2026-12-21). A withheld issue is the
+      // same kind of open work the admission ladder refused: it keeps its
+      // native 010 stage label while its resolved Simple state presents in
+      // Open (hivecommons/hive#29424), so the headline reads the row word
+      // and never "Waiting for a worker", which would promise a claim the
+      // ladder withholds. The literal branches below are fallbacks for
+      // harnesses that lift this function alone.
+      const withheldOpen = item.kind === 'issue' && !!item.withheld && item.simple && item.simple.stage === 'Open';
+      if ((n === 0 || n === 5 || withheldOpen) && typeof stageTrackerOpenQualifier === 'function') {
         const q = stageTrackerOpenQualifier(item);
         // A stage-0 row keeps its old two qualifiers; the wider vocabulary
         // (tracker, filtered, RFC) is the excluded bucket's.
-        if (q && (n === 5 || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+        if (q && (n === 5 || withheldOpen || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       }
       if ((n === 0 || n === 5) && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       if ((n === 0 || n === 5) && mods.indexOf('blocked') >= 0) return 'Open · blocked';

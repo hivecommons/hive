@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
 // shrinkAutoMergeListRetry shrinks the listing retry backoff for one test so
@@ -102,6 +104,7 @@ func TestListOpenPullRequestsRetryExhaustedStillFails(t *testing.T) {
 // the client's pacing has already backed off for; retrying it within the
 // backoff's seconds cannot succeed, so it fails at once.
 func TestListOpenPullRequestsQuotaRefusalNotRetried(t *testing.T) {
+	t.Cleanup(hgithub.ResetRateLimitPacingForTest)
 	shrinkAutoMergeListRetry(t)
 	var calls atomic.Int32
 	api := newSweepListServer(t, 1<<20, http.StatusTooManyRequests, &calls)

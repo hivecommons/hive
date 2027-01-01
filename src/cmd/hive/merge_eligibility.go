@@ -947,6 +947,10 @@ type mergeGates struct {
 	// the hive's fix lane owns its branch, so merge-only blocks such as the
 	// sentinel alert do not keep its red CI or conflict from the fixer.
 	adopted bool
+	// hiveAuthored is independently verified by the GitHub author identity or
+	// the relay's agent_pr_created audit trail. PR-body attribution alone is
+	// not proof of authorship.
+	hiveAuthored bool
 	// repoAutoMergeOff is config.RepoAutoMergeEnabled(repo) == false: every
 	// Hive merge sweep skips the repo ("repo-auto-merge-disabled"), so a PR
 	// that passes every other gate is still not one the sweep would merge.
@@ -1026,7 +1030,7 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 	// hivecommons/hive#13252 (adopted, sentinel-alert, red tests) out of
 	// ci-failing.json for hours with nobody kicked to fix it.
 	sentinelMergeBlock := false
-	if reason := automergeBlockLabelReason(pr.Labels, hiveAuthoredPR(pr)); reason != "" && reason != blockLabelNeedsRebase {
+	if reason := automergeBlockLabelReason(pr.Labels, hiveAuthoredPR(pr, g.hiveAuthored)); reason != "" && reason != blockLabelNeedsRebase {
 		if !(g.adopted && reason == blockLabelSentinel) {
 			return mergeBucketSkip, blockedOrOutstanding(reason), ""
 		}
@@ -1589,12 +1593,29 @@ func adoptedInPlace(fullRepo string, number int) bool {
 	return ok && rec.AdoptedInPlace()
 }
 
-func hiveAuthoredPR(pr github.PullRequest) bool {
-	if pr.AppAuthored || pr.HiveAttributed || strings.TrimSpace(pr.HiveAgent) != "" {
+func hiveAuthoredPR(pr github.PullRequest, verified bool) bool {
+	if verified || pr.AppAuthored {
 		return true
 	}
 	author := strings.ToLower(strings.TrimSpace(pr.Author))
 	return strings.HasPrefix(author, "app/")
+}
+
+func hiveMergeAuthoredByIdentity(cfg *config.Config, pr github.PullRequest) bool {
+	if pr.AppAuthored {
+		return true
+	}
+	author := canonicalAuthorLogin(pr.Author)
+	if author == "" || cfg == nil {
+		return false
+	}
+	own := append([]string{cfg.GitHub.BotLogin()}, cfg.GitHub.AdditionalBotLogins...)
+	for _, login := range own {
+		if canonicalAuthorLogin(login) == author {
+			return true
+		}
+	}
+	return false
 }
 
 // hiveBotAuthoredPR reports whether the PR's GitHub author is one of this
@@ -1812,7 +1833,16 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		Issues       []int      `json:"issues,omitempty"`
 	}
 
-	prAgents := auditPRAgents(org, time.Now().Add(-auditPRAttributionWindow), "")
+	now := time.Now()
+	prAgents := auditPRAgents(org, now.Add(-auditPRAttributionWindow), "")
+	openedOwners := &reviewThreadOwners{
+		org: func() string { return org },
+		load: func(org string, since time.Time) map[string]string {
+			return auditPRAgentsOpened(org, since, "")
+		},
+		now:    func() time.Time { return now },
+		record: sharedRelayOpenedRecord(),
+	}
 
 	type maintainerMergePR struct {
 		Number  int    `json:"number"`
@@ -1906,6 +1936,13 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			prGates.repoAutoMergeOff = !cfg.RepoAutoMergeEnabled(fullRepo)
 		}
 		prGates.mergeQueueRequired = hiveMergeQueueBases.Required(fullRepo, pr.BaseRef, time.Now())
+		ownerAgent, relayOpened := openedOwners.owner(fullRepo, pr.Number)
+		prGates.hiveAuthored = hiveMergeAuthoredByIdentity(cfg, pr) || relayOpened
+		prAgent := prAgents[fmt.Sprintf("%s#%d", fullRepo, pr.Number)]
+		if relayOpened {
+			prAgent = ownerAgent
+		}
+		hiveAuthored := hiveAuthoredPR(pr, prGates.hiveAuthored)
 
 		adopted := adoptedInPlace(fullRepo, pr.Number)
 		// An operator's "Rebase, then merge as maintainer" makes the rebase
@@ -1989,7 +2026,7 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			FailingChecks:   pr.FailingChecks,
 			Excerpt:         pr.CIFailureExcerpt,
 			Escalated:       escalatedPRs[escalation.Key(fullRepo, pr.Number)],
-			Agent:           prAgents[fmt.Sprintf("%s#%d", fullRepo, pr.Number)],
+			Agent:           prAgent,
 			Labels:          pr.Labels,
 			CreatedAt:       pr.CreatedAt,
 			HeadRef:         pr.HeadRef,
@@ -2000,7 +2037,7 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			BaseRedChecks:   pr.BaseRedChecks,
 			BaseRed:         pr.AllFailuresBaseRed(),
 			AppAuthored:     scheduler.PRAppAuthored(pr),
-			PersonAuthored:  !adopted && !hiveAuthoredPR(pr) && !pr.AuthorNonHuman,
+			PersonAuthored:  !adopted && !hiveAuthored && !pr.AuthorNonHuman,
 			HiveBotAuthored: hiveBotAuthoredPR(cfg, pr),
 			HeadPushedAt:    scheduler.PRHeadPushedAt(pr),
 			Issues:          scheduler.PRIssueNumbers(pr),
@@ -2027,7 +2064,7 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			// trusted-author lane skips those on label:needs-rebase and
 			// nothing else ever rebased them. Any PR the hive can push to
 			// and would merge unattended is the hive's to keep mergeable.
-			trustedRebase := !hiveAuthoredPR(pr) && !adopted && trustedAuthorRebasePR(cfg, fullRepo, pr)
+			trustedRebase := !hiveAuthored && !adopted && trustedAuthorRebasePR(cfg, fullRepo, pr)
 			// An operator's approve / merge-now from the dashboard on a
 			// conflicting PR asks for the rebase outright (the episode
 			// carries RequestedBy); that admits any PR the hive can push,
@@ -2036,9 +2073,9 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			// rebase one anyway arms rebase-then-merge, which adopts it above.
 			requested := false
 			if prior, ok := rebaseAttempts().Get(fullRepo, pr.Number); ok && prior.RequestedBy != "" && github.ReachableAction(pr) == github.ReachableActionPush && !github.DependencyBotBranch(pr.HeadRef, pr.Author) {
-				requested = !hiveAuthoredPR(pr) && !adopted && !trustedRebase
+				requested = !hiveAuthored && !adopted && !trustedRebase
 			}
-			if !hiveAuthoredPR(pr) && !adopted && !trustedRebase && !requested {
+			if !hiveAuthored && !adopted && !trustedRebase && !requested {
 				continue
 			}
 			// A merge-train member waiting its turn is not the fixer's to

@@ -160,6 +160,7 @@
       if (mods.indexOf('blocked') >= 0 || lower.indexOf('blocked') === 0) return 'blocked';
       if (item.umbrella) return 'umbrella';
       if (item.is_tracker) return 'tracker';
+      if (item.withheld) return 'withheld from agents';
       if (lower.indexOf('standing meta issue') === 0) return 'tracker';
       if (lower.indexOf('decided; remaining work held for a person') === 0) return 'held for a person';
       if (lower.indexOf('open for discussion') === 0) return 'open for discussion';
