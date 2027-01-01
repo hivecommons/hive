@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.528.2)
+
+### Changed
+
+- The API reference pages cite route files without line numbers and keep long route descriptions in per-route sections, one sentence per line, so adding a route no longer renumbers other rows and branches editing different sentences merge cleanly; `check-api-reference-citations.sh` now checks that each cited file registers its route and fails on a line-number citation or an over-long row ([#28954](https://github.com/hivecommons/hive/issues/28954)).
+
+## 2027-01-01 (v6.528.1)
+
+### Fixed
+
+- Prevent Claude Code's usage-limit auto-continue banner (`esc to cancel`) from being misclassified as a mid-turn working state, and recognize Claude Code's weekly/usage-limit messages in `paneShowsQuotaExhausted` so quota-limited agents are held by the governor instead of looping through `busy-no-activity` restarts and `kick_failed_repeatedly` self-reports (#29301).
+
 ## 2027-01-01 (v6.528.0)
 
 ### Added

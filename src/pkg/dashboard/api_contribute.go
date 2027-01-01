@@ -512,12 +512,8 @@ func (s *Server) registerContributeRoutes() {
 
 	// Read-only PER-RUN task history for one contributor (#7317): the records
 	// behind /api/contribute/run-stats' aggregates — outcome, failure kind,
-	// reason, duration, scenario, per task. Registered at the tail of this
-	// function on purpose: src/docs/api-reference.md cites every route by
-	// file:line, so inserting one mid-list rewrites the citation of every route
-	// below it and check-api-reference-citations.sh goes red for a change that
-	// touched none of them. Public like the other /api/contribute* reads — see
-	// handleContributeRuns for why that posture is inherited rather than chosen.
+	// reason, duration, scenario, per task. Public like the other
+	// /api/contribute* reads — handleContributeRuns says why that is inherited.
 	s.mux.HandleFunc("GET /api/contribute/runs", s.handleContributeRuns)
 	// Read-only HUB DECISIONS for one contributor (#7330): the refusals, fences
 	// and ignored reports the hub makes ABOUT a contributor, which existed only
@@ -526,8 +522,6 @@ func (s *Server) registerContributeRoutes() {
 	// public in isPublicPath. Unlike a run's failure reason (already served
 	// anonymously as last_failure on /api/contribute/fleet) these carry the
 	// hub's internal protocol state, so the handler 403s rather than stripping.
-	// Same tail-registration reasoning as the route above: api-reference.md
-	// cites routes by file:line.
 	s.mux.HandleFunc("GET /api/contribute/decisions", s.handleContributeDecisions)
 	// Sign-in return trampoline for the public /contribute pages on a
 	// hub-proxied spoke (#7453). It is public on the spoke and on the hub
@@ -632,8 +626,7 @@ func safeReturnPath(to string) string {
 	}
 	// A string that starts with a single "/" has no scheme and no authority,
 	// so the prefix checks above are the whole same-origin argument; no URL
-	// parsing is needed (and none is done, to keep this file's route
-	// registrations — cited by line in api-reference.md — where they are).
+	// parsing is needed, and none is done.
 	return to
 }
 
@@ -2513,6 +2506,10 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 	return netguard.IsPrivateURL(ctx, rawURL, netguard.Resolver(privateURLResolver))
 }
 
+// apiV1QueueAutomergePath is the documented queue-automerge endpoint shape:
+// handleAPIv1's default arm matches live requests against its braces.
+const apiV1QueueAutomergePath = "/api/v1/prs/{owner}/{repo}/{number}/queue-automerge"
+
 // handleAPIv1 wraps contribute API endpoints with GitHub token auth.
 //
 // Authentication accepts BOTH the bearer scheme (hosted clients) and the legacy
@@ -2526,6 +2523,9 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 // (knowledge base, contributor roster, activity feed) is hive-private, so a
 // merely-authenticated GitHub user must not be able to read it. /api/v1/me is
 // exempt because it only ever returns the caller's own profile.
+//
+// Each case spells the full route path so the citation checker can grep it:
+// src/docs/api-reference.md cites this file for every /api/v1 row.
 func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 	// Defense in depth: strip any client-supplied identity headers up front so no
 	// downstream handler can ever observe a client-forged identity on this route.
@@ -2568,21 +2568,20 @@ func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	subpath := strings.TrimPrefix(r.URL.Path, "/api/v1")
-	switch subpath {
-	case "/queue":
+	switch r.URL.Path {
+	case "/api/v1/queue":
 		// Paginated ready-work listing: supports ?limit=<int>&offset=<int>
 		// Authentication and allowlist already enforced by handleAPIv1.
 		s.handleAPIv1Queue(w, r)
-	case "/status":
+	case "/api/v1/status":
 		s.handleContributeStatus(w, r)
-	case "/activity":
+	case "/api/v1/activity":
 		s.handleContributeActivity(w, r)
-	case "/contributors":
+	case "/api/v1/contributors":
 		s.handleContributorsList(w, r)
-	case "/knowledge":
+	case "/api/v1/knowledge":
 		s.handleKnowledgeExport(w, r)
-	case "/me":
+	case "/api/v1/me":
 		profiles := listContributorProfiles()
 		for _, p := range profiles {
 			if strings.EqualFold(p.GitHubUsername, username) {
@@ -2606,13 +2605,13 @@ func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"Not registered as a contributor. Run: just contribute-setup"}`))
 	default:
-		if !strings.HasPrefix(subpath, "/prs/") || !strings.HasSuffix(subpath, "/queue-automerge") {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/prs/") || !strings.HasSuffix(r.URL.Path, "/queue-automerge") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"Unknown endpoint","available":["/api/v1/status","/api/v1/queue","/api/v1/activity","/api/v1/contributors","/api/v1/knowledge","/api/v1/me","/api/v1/prs/{owner}/{repo}/{number}/queue-automerge"]}`))
+			_, _ = fmt.Fprintf(w, `{"error":"Unknown endpoint","available":["/api/v1/status","/api/v1/queue","/api/v1/activity","/api/v1/contributors","/api/v1/knowledge","/api/v1/me","%s"]}`, apiV1QueueAutomergePath)
 			return
 		}
-		parts := strings.Split(strings.TrimPrefix(subpath, "/prs/"), "/")
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/prs/"), "/")
 		if len(parts) != 4 || parts[3] != "queue-automerge" {
 			jsonError(w, "Unknown endpoint", http.StatusNotFound)
 			return

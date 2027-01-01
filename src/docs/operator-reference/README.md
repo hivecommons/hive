@@ -1238,15 +1238,15 @@ session agent sat `dirty` with nobody kicked to fix it. Now:
   bot's), it merges the base tip into the head through the repository's own
   `.github/scripts/derived-conflict-merge.sh` (the resolver step,
   hivecommons/hive#29021), which resolves only conflicts with a known
-  deterministic step — the generated dashboard index, number-only API
-  reference citations, the line-break docs pages — and declines anything
-  else, leaving the tree untouched. The script and the Go generator it calls
-  run from a trusted checkout of the base tip, never from the PR's tree, in
-  a step whose environment carries no git credential and has every
-  token-shaped variable stripped; only the fetch and the push run with the
-  credential, and the push is a fast-forward of the head the classification
-  saw, so a branch that moved in the meantime is rejected by git itself. The
-  merge commit is authored and signed off under the App bot's noreply
+  deterministic step — the generated dashboard index and the line-break
+  docs pages — and declines anything else, leaving the tree untouched. The
+  script and the Go generator it calls run from a trusted checkout of the
+  base tip, never from the PR's tree, in a step whose environment carries
+  no git credential and has every token-shaped variable stripped; only the
+  fetch and the push run with the credential, and the push is a
+  fast-forward of the head the classification saw, so a branch that moved
+  in the meantime is rejected by git itself. The merge commit is authored
+  and signed off under the App bot's noreply
   address where one is linked (else the lane's own address), so it is
   self-signed for DCO and read as hive-authored, which keeps a person's
   change request standing across it. A resolved conflict lists no fix row:

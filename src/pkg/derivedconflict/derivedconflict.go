@@ -6,8 +6,9 @@
 // .github/scripts/derived-conflict-merge.sh (landed as the resolver step,
 // hivecommons/hive#29021): it merges the base into a checkout of the PR head
 // and resolves only conflicts with a known deterministic step — the generated
-// dashboard index, number-only API reference citations, and the line-break
-// docs pages — declining anything else and leaving the tree untouched. This
+// dashboard index and the line-break docs pages — declining anything else
+// (API reference citations cite files without line numbers, so an
+// api-reference conflict is always declined) and leaving the tree untouched. This
 // package is the caller that step was left open for: it materialises the two
 // checkouts the script needs, runs the script from the BASE branch's tree in
 // a step that holds no credential, and commits and pushes the resolved merge
