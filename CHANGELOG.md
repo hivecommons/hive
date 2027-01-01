@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.525.0)
+
+### Added
+
+- Workflow bundles can override selected stage rules with `spec.derivation.mode: overrides` and declare their own `stage/200-…` through `stage/299-…` labels. Unmatched items follow built-in derivation, and repository ACMM limits still apply ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
 ## 2027-01-01 (v6.524.0)
 
 ### Added
