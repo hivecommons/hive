@@ -1,0 +1,43 @@
+# Root-file allowlist — the recorded inventory of the repository root
+# (hivecommons/hive#29400).
+#
+# Every file tracked directly at the repository root (dotfiles included)
+# must be named here, one path per line with no directory part;
+# src/scripts/check-root-files.sh (.github/workflows/root-files-gate.yml)
+# fails CI naming any that is not. Adding a root file is then a deliberate,
+# review-visible one-line edit to this list instead of an accident a future
+# sweep has to delete: local scratch kept landing here (.ci-log.txt #16771,
+# pr-body.txt / issue14138.txt / section.md #14543, a workflow-survey binary
+# #17679, __pycache__ bytecode #22163, ci-watch.log and notes-docs.txt
+# #29400), and every guard written for those incidents covered only the
+# filename of the day, so the next filename always sailed through.
+#
+# Removing a root file takes its line too: a stale entry still passes, with
+# a notice naming the line to delete. Directories are not listed — the gate
+# checks files only, so subdirectories stay out of this inventory.
+.clomonitor.yml
+.fossa.yml
+.gitattributes
+.gitignore
+.root-files-allowlist.txt
+.shellcheck-exclude.txt
+.shellcheck-ratchet.txt
+ADOPTERS.md
+AGENTS.md
+CHANGELOG.md
+CLAUDE.md
+CODE_OF_CONDUCT.md
+CONTRIBUTING.md
+GOVERNANCE.md
+Justfile
+LICENSE
+Makefile
+NOTICE
+OWNERS
+README.md
+ROADMAP.md
+SECURITY.md
+UPGRADE.md
+install.sh
+security-insights.yml
+uninstall.sh

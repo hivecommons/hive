@@ -244,6 +244,15 @@ pinned:
   # drift on v6 (#29127) shows as a red run there. The filter names v6 only,
   # so v5 and v7 are written down as exclusions.
   go-file-size-ratchet.yml: [-v5, -v7]
+  # Root-file allowlist gate (#29400): stray scratch files kept landing at
+  # the repository root, and every earlier remedy was filename-specific.
+  # Its push trigger exists so a stray file that reaches the default branch
+  # anyway shows as a red run there, the same reasoning as
+  # go-file-size-ratchet.yml above: the filter names v6 only, so v5 and v7
+  # are written down as exclusions. v7 picks the gate up through v7-sync;
+  # v5 is upstream of the v6 forward-merge and takes feature work only
+  # through deliberate ports.
+  root-files-gate.yml: [-v5, -v7]
   # Lint + hermetic functional test for the root install.sh/uninstall.sh
   # (#26090). The workflow and its test were added on v6 and reach v7 through
   # v7-sync; v5 never carried them, hence the exclusion.

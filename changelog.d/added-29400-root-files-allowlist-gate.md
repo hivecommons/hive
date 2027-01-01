@@ -1,0 +1,1 @@
+- The repository root is now an allowlist: a file that is not named in `.root-files-allowlist.txt` fails the new `root-files-allowlist` CI check, so local scratch committed by mistake (`ci-watch.log` and `notes-docs.txt`, both removed here) can no longer land on a release branch unnoticed (#29400).
