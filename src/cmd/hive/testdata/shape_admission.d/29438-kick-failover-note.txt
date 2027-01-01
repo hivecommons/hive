@@ -1,0 +1,10 @@
+root-files +1
+kick_failover_note.go (#29406, extracted in 8e96d6ee): runEvalCycle's
+kick-failover note/clear bookkeeping — kickFailoverNotes and
+kickDeliveryFailoverReason — pulled out of main_eval_cycle.go when the
+file-size ratchet capped that file and pkg/dashboard/server.go. A
+subpackage cannot hold it: it reads package-main error classifiers
+(isSharedPoolBusyErr, stoppedAgentStartErrorIsBenign) that a separate
+package cannot import, so it sits in the root beside the quota hold's
+gate seam (#18112). Pure functions and one small struct; no new methods
+on the everything-types.
