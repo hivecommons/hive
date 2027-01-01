@@ -15,7 +15,12 @@ import (
 // reconciler: without the install, an out-of-cycle fact (a claim, a start
 // mark, a covering PR's webhook) would derive and write through different
 // answers than the sweeps do.
-func (b *boot) applyGitHubClientStageFactsHooks(client *github.Client) {
+//
+// A free function taking b, not another boot method: this is code motion
+// out of configureGitHubClient, not new behaviour, and the package-shape
+// ratchet admits no further methods on the everything-type
+// (hivecommons/hive#29366, package_shape_ratchet_test.go).
+func applyGitHubClientStageFactsHooks(b *boot, client *github.Client) {
 	// The bound workflow model lookup the stage engine derives through: the
 	// in-progress sweep and the out-of-cycle stage facts must agree with the
 	// sweeps on a model-bound repository (hivecommons/hive#18434,

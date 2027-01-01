@@ -378,7 +378,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	client.SetIssueClaimLane(issueClaimLane(b.cfg))
 	// The stage-facts lookups and switches the out-of-cycle sink resolves
 	// per call (github_client_stage_facts_wire.go).
-	b.applyGitHubClientStageFactsHooks(client)
+	applyGitHubClientStageFactsHooks(b, client)
 	// A marker this hive wrote is live only while its ledger still holds the
 	// claim (hivecommons/hive#13579, issue_claims.go). The ledger itself is
 	// built after this client (main.go), so the hive is resolved per call
