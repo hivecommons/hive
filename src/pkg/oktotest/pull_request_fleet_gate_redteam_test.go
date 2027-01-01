@@ -41,7 +41,8 @@ var pullRequestFleetGateExemptions = map[string]string{
 // — the RUNNER is. Self-hosted fleet runners are shared, persistent machines
 // (native-queue-policy.yml: "do not put fork/group policy scripts on a
 // privileged self-hosted runner"), which is why every pull_request-reachable
-// job that routes to the fleet through vars.HIVE_RUNNER_LABELS gates the
+// job that routes to the fleet through vars.HIVE_RUNNER_LABELS or
+// vars.HIVE_LIGHT_RUNNER_LABELS gates the
 // fork head first: the runs-on expression selects fleet labels only for a
 // same-repository head (github.event.pull_request.head.repo.full_name ==
 // github.repository, as static-security.yml, native-queue-policy.yml and
@@ -76,6 +77,7 @@ func TestEveryPullRequestFleetJobGatesTheForkHead(t *testing.T) {
 	sort.Strings(paths)
 
 	checked := map[string]bool{}
+	lightPoolChecked := false
 	for _, path := range paths {
 		name := filepath.Base(path)
 		data, err := os.ReadFile(path)
@@ -124,8 +126,11 @@ func TestEveryPullRequestFleetJobGatesTheForkHead(t *testing.T) {
 			// portability pin in test_runner_labels_portable.sh is what
 			// keeps those spellings going through the variable.
 			runsOn := fmt.Sprint(job["runs-on"])
-			if !strings.Contains(runsOn, "HIVE_RUNNER_LABELS") {
+			if !routesToSelfHostedFleet(runsOn) {
 				continue
+			}
+			if strings.Contains(runsOn, "HIVE_LIGHT_RUNNER_LABELS") {
+				lightPoolChecked = true
 			}
 			key := name + ":" + jobName
 			checked[key] = true
@@ -142,7 +147,7 @@ func TestEveryPullRequestFleetJobGatesTheForkHead(t *testing.T) {
 			if hasPullRequestFleetGate(runsOn, jobIf) {
 				continue
 			}
-			t.Errorf("%s: job %q routes to the self-hosted fleet (vars.HIVE_RUNNER_LABELS) on a "+
+			t.Errorf("%s: job %q routes to the self-hosted fleet (vars.HIVE_RUNNER_LABELS or vars.HIVE_LIGHT_RUNNER_LABELS) on a "+
 				"pull_request trigger with no fork-head gate: fork pull request code would execute on the "+
 				"fleet's shared, persistent runners. That is the S04 boundary this test pins. Gate the "+
 				"runs-on on github.event.pull_request.head.repo.full_name == github.repository (or "+
@@ -154,10 +159,48 @@ func TestEveryPullRequestFleetJobGatesTheForkHead(t *testing.T) {
 	if len(checked) == 0 {
 		t.Fatalf("no fleet-routed jobs in pull_request workflows found under %s: the pin cannot assert anything", dir)
 	}
+	// The light pool routes through its own variable, whose name does not
+	// contain the heavy pool's as a substring. A fleet selection narrowed
+	// back to HIVE_RUNNER_LABELS alone would silently uninspect every
+	// light-routed pull_request job — the exact regression this pin exists
+	// to catch would pass when written against the light variable — so
+	// refuse to pass without light-pool coverage.
+	if !lightPoolChecked {
+		t.Fatalf("no pull_request fleet job routed via vars.HIVE_LIGHT_RUNNER_LABELS found under %s: the light pool would be uninspected", dir)
+	}
 	for key := range pullRequestFleetGateExemptions {
 		if !checked[key] {
 			t.Errorf("%s is exempted from the pull_request fleet-gate pin but no longer names a fleet-routed job in a pull_request workflow: drop the stale exemption", key)
 		}
+	}
+}
+
+// routesToSelfHostedFleet reports whether a runs-on expression routes the job
+// to the self-hosted fleet through either runner-label variable. It follows
+// the same both-spellings convention as test_runner_labels_portable.sh
+// (HIVE_RUNNER_LABELS or HIVE_LIGHT_RUNNER_LABELS): the light pool's variable
+// name does not contain the heavy pool's as a substring, so a selection
+// matching only HIVE_RUNNER_LABELS would silently uninspect every job routed
+// via vars.HIVE_LIGHT_RUNNER_LABELS.
+func routesToSelfHostedFleet(runsOn string) bool {
+	return strings.Contains(runsOn, "HIVE_RUNNER_LABELS") ||
+		strings.Contains(runsOn, "HIVE_LIGHT_RUNNER_LABELS")
+}
+
+// TestPullRequestFleetSelectionCoversLightPool pins the fleet selection
+// itself: a pull_request job routed via vars.HIVE_LIGHT_RUNNER_LABELS must be
+// selected for inspection and, when gateless, must fail the fork-head
+// detector. "HIVE_LIGHT_RUNNER_LABELS" does not contain "HIVE_RUNNER_LABELS"
+// as a substring, so the exact regression this file exists to catch — a
+// gateless fleet runs-on in a pull_request workflow — would have passed the
+// original single-variable selection when written against the light variable.
+func TestPullRequestFleetSelectionCoversLightPool(t *testing.T) {
+	lightOnly := "${{ fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '[\"ubuntu-latest\"]') }}"
+	if !routesToSelfHostedFleet(lightOnly) {
+		t.Fatal("a runs-on routed via vars.HIVE_LIGHT_RUNNER_LABELS was not selected as fleet-routed: the light pool would be uninspected")
+	}
+	if hasPullRequestFleetGate(lightOnly, "") {
+		t.Fatal("a gateless light-pool runs-on passed the fork-head detector: the pin is vacuous for the light pool")
 	}
 }
 
