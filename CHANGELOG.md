@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.529.7)
+
+### Security
+
+- The Spektacular hub executor no longer follows symlinks when it copies a previous generation's `.spektacular` project into a fresh stage worktree: it reads and writes through `os.Root` and skips anything that is not a regular file, so a symlink planted by the stage CLI can no longer make the hive uid copy its own secrets (such as the GitHub App key) where the executor user can read them ([#29344](https://github.com/hivecommons/hive/issues/29344)).
+
 ## 2027-01-01 (v6.529.6)
 
 ### Fixed
