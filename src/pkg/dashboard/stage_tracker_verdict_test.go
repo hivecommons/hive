@@ -170,7 +170,11 @@ func TestBoardVerdictAutomaticRow(t *testing.T) {
 func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
 	s := newTestServer()
 	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
-	inReview := consistencyPR(stagelabels.ReviewPending.Number(), "running", "unknown")
+	// The shield is the Review column's: a head whose checks run reads CI
+	// first (a running check outranks the review), so the security
+	// hand-off is pinned on a checked head whose review is counting.
+	inReview := consistencyPR(stagelabels.ReviewPending.Number(), "passing", "reviewing")
+	inReview.ReviewActivity.PerspectivesDone, inReview.ReviewActivity.PerspectivesTotal = 2, 5
 	inReview.ReviewActivity.Perspectives = []StageTrackerPerspective{
 		{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: reviewVerdictRequiresHuman},
 		{Name: "tests", Verdict: "pending"}, {Name: "design", Verdict: "pending"},
@@ -251,13 +255,12 @@ func TestBoardVerdictKeepsReviewTrackProgress(t *testing.T) {
 	stageTrackerVerdictPass(s, &StageTrackerResponse{Items: rows})
 	for i, it := range rows {
 		before, after := want[i], *it.Simple
-		verdict, ready := after.Verdict, after.Ready
+		verdict := after.Verdict
 		after.Verdict, after.Ready = nil, false
 		if !reflect.DeepEqual(after, before) {
 			t.Fatalf("%s: the verdict pass moved the row's presentation: got %+v, want %+v",
 				it.Simple.Why, after, before)
 		}
-		after.Verdict, after.Ready = verdict, ready
 		if verdict == nil || verdict.Ask != nil {
 			t.Fatalf("%s: no automatic verdict carried: %+v", it.Simple.Why, verdict)
 		}
