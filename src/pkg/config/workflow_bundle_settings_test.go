@@ -105,6 +105,18 @@ func TestCadenceForFallbackAndCap(t *testing.T) {
 	if cad, ok := cfg.CadenceFor(bad, "idle", "scanner", "scanner"); !ok || cad != "4h" {
 		t.Fatalf("invalid declaration: %q %v", cad, ok)
 	}
+	// The ACMM cap holds for a paused agent too: a table entry the
+	// operator paused or switched off cannot be un-paused by a bundle.
+	pausedHive := bundleSettingsConfig()
+	pausedHive.Governor.Modes["idle"] = ModeConfig{Cadences: map[string]Cadence{"scanner": "off"}}
+	if cad, ok := pausedHive.CadenceFor(declared, "idle", "scanner", "scanner"); !ok || !cad.IsPaused() {
+		t.Fatalf("paused hive: %q %v", cad, ok)
+	}
+	offHive := bundleSettingsConfig()
+	offHive.Governor.Modes["idle"] = ModeConfig{Cadences: map[string]Cadence{"scanner": "pause"}}
+	if cad, ok := offHive.CadenceFor(declared, "idle", "scanner", "scanner"); !ok || !cad.IsPaused() {
+		t.Fatalf("off hive: %q %v", cad, ok)
+	}
 }
 
 func TestCadenceAcrossReposTakesTheLeastFrequent(t *testing.T) {
@@ -134,6 +146,25 @@ func TestCadenceAcrossReposTakesTheLeastFrequent(t *testing.T) {
 	// No workflows: the hive's own cadence.
 	if cad, ok := cfg.CadenceAcrossRepos(nil, "idle", "scanner", "scanner", now); !ok || cad != "4h" {
 		t.Fatalf("no workflows: %q %v", cad, ok)
+	}
+	// A continuous cadence is the most frequent one, so it never wins the
+	// least-frequent pick, whatever order the workflows are listed in.
+	continuous := bundleProfile(workflowmodel.WorkerSpec{}, workflowmodel.CadenceSpec{Modes: map[string]map[string]workflowmodel.CadenceValue{
+		"idle": {"scanner": {Interval: "continuous"}},
+	}}, workflowmodel.RolePolicySpec{})
+	for _, profiles := range [][]*workflowmodel.Profile{
+		{rarely, continuous},
+		{continuous, rarely},
+		{often, continuous, rarely},
+	} {
+		cad, ok := cfg.CadenceAcrossRepos(profiles, "idle", "scanner", "scanner", now)
+		if !ok || cad != "8h" {
+			t.Fatalf("continuous among timed: %q %v", cad, ok)
+		}
+	}
+	// Every workflow continuous: the shared kick is continuous.
+	if cad, ok := cfg.CadenceAcrossRepos([]*workflowmodel.Profile{continuous, continuous}, "idle", "scanner", "scanner", now); !ok || cad != "continuous" {
+		t.Fatalf("all continuous: %q %v", cad, ok)
 	}
 }
 
@@ -169,6 +200,21 @@ func TestWorkerLaneResolvers(t *testing.T) {
 	}
 	if !cfg.DraftTakeoverEnabledFor(simple) {
 		t.Fatal("simple with an offered own draft takes over")
+	}
+	// On a default detailed hive the hive-authored rework lane offers the
+	// copy, so the seam answers what the hive's own DraftTakeoverEnabled
+	// answers — a workflow that changes only the mode cannot switch the
+	// takeover off.
+	if !cfg.DraftTakeoverEnabledFor(nil) {
+		t.Fatal("detailed with rework on takes over")
+	}
+	reworkOff := false
+	noRework := &Config{Hub: HubConfig{WorkflowMode: "detailed", PRWaitOwnDraftIdle: "30m"}, Contribute: ContributeConfig{HiveAuthoredRework: &reworkOff}}
+	if noRework.DraftTakeoverEnabledFor(nil) {
+		t.Fatal("detailed with rework off must not take over")
+	}
+	if !noRework.DraftTakeoverEnabledFor(simple) {
+		t.Fatal("simple takes over whatever the rework lane")
 	}
 	// The copy clock the workflow switches off keeps the stuck clock off,
 	// as the hive's own coupling does.

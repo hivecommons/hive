@@ -77,10 +77,22 @@ func (c *Config) PRWaitOwnDraftIdleAfterFor(p *workflowmodel.Profile) (after tim
 }
 
 // DraftTakeoverEnabledFor reports whether the hive takes over a
-// contributor's draft nobody moves on the repository's workflow.
+// contributor's draft nobody moves on the repository's workflow. The
+// takeover opens another draft, so only take over when workers can be
+// offered the copy: the simple worker lane offers it, and in detailed
+// mode the hive-authored rework lane does while the hive's
+// contribute.hive_authored_rework is on — the same disjunction the hive's
+// own DraftTakeoverEnabled uses, so a workflow that changes only the mode
+// cannot switch the takeover off.
 func (c *Config) DraftTakeoverEnabledFor(p *workflowmodel.Profile) bool {
 	_, offered := c.PRWaitOwnDraftIdleAfterFor(p)
-	return c.SimpleWorkflowFor(p) && offered
+	if !offered {
+		return false
+	}
+	if c == nil {
+		return true // contribute.hive_authored_rework defaults on
+	}
+	return c.SimpleWorkflowFor(p) || c.Contribute.HiveAuthoredReworkEnabled()
 }
 
 // EffectivePRWaitOfferLimitFor resolves hub.pr_wait_offer_limit for the
@@ -210,10 +222,12 @@ func (c *Config) CadenceFor(p *workflowmodel.Profile, modeName, agentName, baseN
 	if !ok {
 		return hive, hiveOK
 	}
-	if !hiveOK {
-		// The hive's table runs no cadence for the agent: the level's
-		// roster does not include it, and a bundle cannot add it.
-		return hive, false
+	if !hiveOK || hive.IsPaused() {
+		// The hive's table runs no live cadence for the agent: the
+		// level's roster does not include it, or the operator paused or
+		// switched it off. A bundle cannot add an agent or un-pause one,
+		// so its declaration does not apply and the hive's cadence stands.
+		return hive, hiveOK
 	}
 	cad, err := CadenceFromSpec(declared)
 	if err != nil {
@@ -243,7 +257,6 @@ func (c *Config) CadenceAcrossRepos(profiles []*workflowmodel.Profile, modeName,
 		return hive, hiveOK
 	}
 	var best Cadence
-	var bestOK bool
 	var bestPeriod time.Duration
 	haveBest := false
 	for _, p := range profiles {
@@ -251,19 +264,28 @@ func (c *Config) CadenceAcrossRepos(profiles []*workflowmodel.Profile, modeName,
 		if !ok || cad.IsPaused() {
 			return cad, false
 		}
-		period, has := cadencePeriod(cad, now)
-		if !haveBest || !has || period > bestPeriod {
-			best, bestOK, bestPeriod, haveBest = cad, ok, period, has
+		// A cadence with no period to rank by — continuous above all —
+		// runs the agent at least as often as any timed one, so it
+		// ranks as the most frequent and never wins the least-frequent
+		// pick. The comparison is on the period alone, so the answer
+		// does not depend on the order the workflows are listed in.
+		period := cadencePeriod(cad, now)
+		if !haveBest || period > bestPeriod {
+			best, bestPeriod, haveBest = cad, period, true
 		}
 	}
-	return best, bestOK
+	return best, true
 }
 
-func cadencePeriod(cad Cadence, now time.Time) (time.Duration, bool) {
-	if cad.IsPaused() || cad.IsContinuous() {
-		return 0, false
+// cadencePeriod ranks one cadence against another for the least-frequent
+// pick: its period when it has one, else zero. Continuous and unreadable
+// cadences have no period, and run the agent at least as often as any
+// timed one, so they rank as the most frequent.
+func cadencePeriod(cad Cadence, now time.Time) time.Duration {
+	if period, ok := cad.Period(now); ok {
+		return period
 	}
-	return cad.Period(now)
+	return 0
 }
 
 // rolePolicyModeLadder maps a policy name's mode suffix to the interaction

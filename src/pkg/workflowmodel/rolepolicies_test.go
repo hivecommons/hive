@@ -27,6 +27,13 @@ func TestCompileRolePoliciesInvalid(t *testing.T) {
 		"empty agent":  {Policies: map[string]string{"": "scanner-advisory.md"}},
 		"empty name":   {Policies: map[string]string{"scanner": ""}},
 		"not markdown": {Policies: map[string]string{"scanner": "scanner-advisory"}},
+		// A policy name is joined into filesystem paths by the hive's
+		// template lookup, so it must be a plain file name: separators
+		// and parent traversal read outside the policy roots.
+		"parent traversal": {Policies: map[string]string{"scanner": "../../secret.md"}},
+		"separator":        {Policies: map[string]string{"scanner": "policies/scanner.md"}},
+		"backslash":        {Policies: map[string]string{"scanner": `policies\scanner.md`}},
+		"dot dot":          {Policies: map[string]string{"scanner": "..scanner.md"}},
 	} {
 		if errs := CompileRolePolicies(rs); len(errs) == 0 {
 			t.Fatalf("%s compiled", name)

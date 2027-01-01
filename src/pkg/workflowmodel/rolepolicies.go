@@ -30,8 +30,12 @@ type RolePolicySpec struct {
 }
 
 // CompileRolePolicies checks the shape of a RolePolicySpec: non-empty
-// agent names and policy names that name a Markdown template. It returns
-// every problem it finds, so an editor can show them at once.
+// agent names and policy names that name a Markdown template. A policy
+// name is resolved by joining it into filesystem paths (the hive's own
+// template lookup), so it must be a plain file name: any directory
+// separator or parent traversal is refused here rather than read from
+// outside the policy roots. It returns every problem it finds, so an
+// editor can show them at once.
 func CompileRolePolicies(rs RolePolicySpec) []string {
 	if len(rs.Policies) == 0 {
 		return nil
@@ -44,6 +48,10 @@ func CompileRolePolicies(rs RolePolicySpec) []string {
 		}
 		if strings.TrimSpace(name) == "" {
 			errs = append(errs, fmt.Sprintf("spec.rolePolicies.policies.%s has an empty policy name", agent))
+			continue
+		}
+		if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+			errs = append(errs, fmt.Sprintf("spec.rolePolicies.policies.%s names %q, which is not a plain policy template file name", agent, name))
 			continue
 		}
 		if !strings.HasSuffix(strings.TrimSpace(name), ".md") {

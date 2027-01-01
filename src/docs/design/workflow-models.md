@@ -214,7 +214,8 @@ not move.
   agent.
 - **`spec.rolePolicies`** names the policy template each agent runs with, resolved by the hive's
   own lookup (the writable override directory, the cloned policy repository, a local directory,
-  then the embedded defaults). A name that is empty or not a `.md` template fails with
+  then the embedded defaults). A name that is empty, not a `.md` template, or not a plain file
+  name (it contains a directory separator or `..`) fails with
   `bad-role-policy`, and a workflow that names a policy the hive does not have does not run for
   its repositories — the engine stops them, as it does for any unusable binding, rather than let
   an agent run without its rules.
@@ -222,10 +223,12 @@ not move.
 Two caps hold over every bundle (the owner's decision of 2026-12-30): a cadence or a role policy
 from a bundle never gives an agent more than its mode at the repository's ACMM level — a cadence
 may only change when an agent wakes, and never summons an agent the hive's own cadence table does
-not run; a role policy that names a rung of the mode ladder above the agent's mode in force does
+not run (a table entry that pauses or switches an agent off cannot be un-paused by a bundle
+either); a role policy that names a rung of the mode ladder above the agent's mode in force does
 not apply — and the hive's budget limits stay above any bundle: the governor's budget gate vetoes
 a due kick whatever declared its cadence. For one kick of an agent that serves repositories on
-two workflows, the least frequent cadence among them applies, and a workflow that pauses the
+two workflows, the least frequent cadence among them applies — a cadence with no period to rank
+by, `continuous` above all, counts as the most frequent — and a workflow that pauses the
 agent pauses the shared kick; a repository's own kick (governor `cadence_scope: per_repo`) uses
 its own workflow's cadence alone.
 
