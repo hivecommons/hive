@@ -49,7 +49,7 @@ func (c *Client) appendNonBlockingChangeRequestNote(ctx context.Context, req Rev
 	if raw == "" {
 		return body
 	}
-	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(req.Repo))
 	if err != nil {
 		return body
 	}

@@ -1453,11 +1453,35 @@
       "coverage": {
         "files": 0,
         "parsed": 0
+      },
+      "review": {
+        "perspectives": [
+          {
+            "name": "correctness",
+            "focus": "correctness, regressions, edge cases, data races, and test adequacy"
+          },
+          {
+            "name": "security",
+            "focus": "exploitable vulnerabilities, unsafe permissions, injection, secrets, and trust-boundary regressions"
+          },
+          {
+            "name": "intent-alignment",
+            "focus": "whether the diff solves the linked issue without unrelated scope creep"
+          },
+          {
+            "name": "style",
+            "focus": "maintainability, conventions, readability, and repository idioms"
+          },
+          {
+            "name": "docs-currency",
+            "focus": "documentation, examples, generated docs, and operator-facing text that must change with behavior"
+          }
+        ]
       }
     }
   },
   "resolved": {
-    "hash": "83be67c9655ffca21c77216fa1a44e4337914f9d82c444d6b776f1d8d38ae48a",
+    "hash": "cc28a952c1faef1b398b72ee88630528b474cf675d8df5bc9f66fd3fbe2a4684",
     "columnOf": {
       "actionable": "actionable",
       "adopted-by-hive": "ci-review",

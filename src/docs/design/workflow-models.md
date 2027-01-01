@@ -152,13 +152,23 @@ change of clocks and a restart of the hive between passes.
 `agent-no-human-gate` (every path from an agent-granted state to a terminal outcome must cross a
 transition gated by a role with `human: true`; closure edges — the item closed unmerged — are
 observations and exempt), `duplicate-event-fact`, `state-no-column` / `unknown-column`,
-`duplicate-stage-number`, `unknown-fact` / `bad-op`, `no-rules`, `no-version`. Elements marked
+`duplicate-stage-number`, `unknown-fact` / `bad-op`, `no-rules`, `no-version`,
+`bad-review-perspective`. Elements marked
 `confidence: inferred` compile with an `inferred-element` warning the editor shows. A gate whose
 `minApprovals` is above one compiles with a `gate-not-enforced` warning, whatever the gate's id —
 the field is plain `minApprovals` on every gate, and `review` is only the id the GitHub
 branch-rules ingest gives the gate it generates: nothing evaluates the count yet, so merging
 follows the hive-wide `auto_merge` and `review` settings and the gate's own count is ignored
 (hivecommons/hive#28660).
+
+`spec.review.perspectives` declares which review perspectives a workflow's repositories are
+reviewed with (hivecommons/hive#28661): a list of `{name, focus}` entries, checked at compile time
+by the same rules as the hive config's perspective selection — a built-in name may omit `focus`, a
+custom name needs it, and an empty name, a duplicate, or a set the perspective rules refuse (a bad
+custom name, over the perspective limit) fails with `bad-review-perspective`. An empty or absent
+list means the hive's own `review.perspectives` setting applies; `hive-default` ships the five
+built-ins for display, and resolution ignores them, since the built-in workflow always reviews with
+the hive-wide setting. Operator-facing behaviour: [Review swarm](../review-swarm.md#perspectives).
 
 Built-in stage numbers in a model come from `stagelabels.Table`, so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item

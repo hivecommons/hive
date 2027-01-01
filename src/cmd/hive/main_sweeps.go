@@ -2888,6 +2888,7 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 // lane but a reviewer or the adjudicator (hivecommons/hive#28781).
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
+	client.SetPerspectivesFor(reviewPerspectiveSetForRepo(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
 		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
 	})
@@ -3133,46 +3134,6 @@ func applyHumanDecisionLabels(ctx context.Context, cfg *config.Config, ghClient 
 	}
 }
 
-// parseReviseCutoff reads Review.ReviseVerdictsBefore. A malformed value is
-// logged and ignored rather than defaulting to "now", because a cutoff that
-// silently becomes the current time would re-open every verdict in the
-// artifact at once — the opposite of the narrow, deliberate correction this
-// setting exists for.
-// reviewPerspectiveSet resolves the hive's configured review perspectives: the
-// set linked from review.perspectives_source when one has resolved, otherwise
-// the inline review.perspectives (ReviewConfig.EffectivePerspectives).
-//
-// A bad configuration falls back to the built-in set and says so, rather than
-// disabling review. Silently reviewing nothing would look identical to a healthy
-// hive with an empty queue; reviewing with the defaults while logging the error
-// keeps coverage up and makes the mistake findable.
-func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.PerspectiveSet {
-	if cfg == nil {
-		return review.PerspectiveSet{}
-	}
-	set, err := review.NewPerspectiveSet(cfg.Review.EffectivePerspectives())
-	if err != nil {
-		if logger != nil {
-			logger.Warn("review.perspectives is invalid; reviewing with the built-in set until it is fixed",
-				"error", err)
-		}
-		set = review.PerspectiveSet{}
-	}
-	// plan_match (#8317) is a separate switch from the selection so turning
-	// it on never requires spelling out the whole set. Applied on the
-	// fallback path too: a typo elsewhere in the selection must not silently
-	// turn plan matching off.
-	if cfg.Review.PlanMatch.Enabled {
-		set = set.WithPlanMatch()
-	}
-	// final_review (#21582) is applied last, on the fallback path too: it is
-	// a merge gate, and a typo elsewhere must not quietly lift it.
-	if cfg.Review.FinalReview.Enabled {
-		set = set.WithFinalReview()
-	}
-	return set
-}
-
 // planWaveFor renders the approved plan a PR's run trailers name, for the
 // plan_match perspective (#8317). The Hive-Plan ref is tried first, then the
 // Hive-Run key, since either may carry the epic ID or the source issue ref.
@@ -3190,6 +3151,11 @@ func planWaveFor(cfg *config.Config, stores map[string]*beads.Store, planRef, ru
 	return ""
 }
 
+// parseReviseCutoff reads Review.ReviseVerdictsBefore. A malformed value is
+// logged and ignored rather than defaulting to "now", because a cutoff that
+// silently becomes the current time would re-open every verdict in the
+// artifact at once — the opposite of the narrow, deliberate correction this
+// setting exists for.
 func parseReviseCutoff(raw string, logger *slog.Logger) time.Time {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -3769,6 +3735,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		HoldLabels: append([]string{cfg.Sentinel.LabelOrDefault()},
 			cfg.Project.IssueFilter.HardSuppressLabels.EffectiveNeedsHuman()...),
 		Perspectives:         reviewPerspectiveSet(cfg, logger),
+		PerspectivesFor:      reviewPerspectiveSetForRepo(cfg, logger),
 		CombinedPerspectives: cfg.Review.CombinedPerspectives,
 		ReviewerAgents:       cfg.Review.ReviewerAgents,
 		FixerAgent:           cfg.Review.FixerAgent,
@@ -4061,6 +4028,7 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		// requires_human.
 		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,
 		Perspectives:         reviewPerspectiveSet(cfg, logger),
+		PerspectivesFor:      reviewPerspectiveSetForRepo(cfg, logger),
 		// A combined kick asks every perspective whatever the cap says, and
 		// every perspective the planner asked for on a head is owed by name
 		// until it reports.

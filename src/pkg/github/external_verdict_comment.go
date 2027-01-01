@@ -180,7 +180,7 @@ func recordExternalVerdictCommentPosted(repo string, number int, head string) {
 // leaving the PR with none. Nothing new is recorded: the verdicts are already
 // on file.
 func (c *Client) recoverExternalVerdictComment(ctx context.Context, repo string, number int, head, login, bodyText string, submitted []review.PerspectiveReport) (ExternalVerdictResult, bool) {
-	onFile := externalVerdictHeadReports(repo, number, head, c.perspectives.List())
+	onFile := externalVerdictHeadReports(repo, number, head, c.perspectivesForRepo(repo).List())
 	if !externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, number, head)) {
 		return ExternalVerdictResult{}, false
 	}

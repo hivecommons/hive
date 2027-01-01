@@ -243,7 +243,7 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 	if shapeErr == "" && strings.TrimSpace(req.Report) != "" {
 		// The report is recorded with the review, so it must validate before
 		// anything is posted, exactly as record_verdict demands.
-		if err := r.verdicts.ValidateReviewReports(strings.TrimSpace(req.Report)); err != nil {
+		if err := r.verdicts.ValidateReviewReports(req.Repo, strings.TrimSpace(req.Report)); err != nil {
 			shapeErr = "verdict rejected, nothing posted: " + err.Error() +
 				". Fix the JSON and resubmit the same review with it."
 		}
