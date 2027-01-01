@@ -1,6 +1,7 @@
 package workflowmodel
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -68,7 +69,7 @@ func TestCheckRolePolicies(t *testing.T) {
 	has := func(name string) bool { return name != "missing.md" }
 	policies := map[string]string{"scanner": "scanner-advisory.md", "quality": "missing.md"}
 	err := CheckRolePolicies(policies, has)
-	if err == nil || !contains([]string{err.Error()}, "missing.md") {
+	if err == nil || !strings.Contains(err.Error(), "missing.md") {
 		t.Fatalf("err %v", err)
 	}
 	// Every name resolves.
