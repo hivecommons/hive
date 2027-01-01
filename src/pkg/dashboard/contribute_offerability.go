@@ -43,6 +43,9 @@ type admissionLadder struct {
 	cfg          *config.Config
 	sweep        *contributorAdmissionSweep
 	now          time.Time
+	// verdict is the one verdict's offers for this pass, while
+	// decisions.worker_verdict reads it (worker_verdict.go, #28659).
+	verdict workerVerdictLadder
 }
 
 // newAdmissionLadder snapshots the observation state for one pass. repos is
@@ -58,6 +61,7 @@ func (h *ContributeWSHub) newAdmissionLadder(now time.Time, repos []FrontendRepo
 			lc.holdReasons = lc.cfg.HubView().ContributeQueueHoldReasons
 		}
 		lc.sweep = h.newAdmissionSweep()
+		lc.verdict = newWorkerVerdictLadder(h.server, now)
 	}
 	return lc
 }
@@ -142,7 +146,7 @@ func (lc *admissionLadder) classifyCandidate(repo FrontendRepo, issue map[string
 		w := lc.withholdRefusal(repo, issue, ref, refusal)
 		return admissionOutcome{withheld: &w}
 	}
-	return lc.classifyIssue(repo, issue, ref)
+	return lc.workerVerdictGate(repo, issue, ref, lc.classifyIssue(repo, issue, ref))
 }
 
 // issueOffer is the one answer to "is this issue on offer to a worker?" for the

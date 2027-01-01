@@ -81,6 +81,14 @@ var laneWithheldReasons = map[string]laneWithheldReason{
 		short:    "duplicate row",
 		filtered: filterExcluded,
 	},
+	// The one verdict gives the issue to nobody or to another worker
+	// (decisions.worker_verdict: evaluate, #28659).
+	withheldReasonVerdict: {
+		label:    "The workflow's verdict does not hand it to a contributor",
+		tag:      "Not a contributor's",
+		short:    "not a contributor's",
+		filtered: filterExcluded,
+	},
 	withheldReasonUnclassified: {
 		label:    "Counted as actionable but no admission gate classified it",
 		tag:      "Unclassified",

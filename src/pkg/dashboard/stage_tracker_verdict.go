@@ -125,7 +125,11 @@ func stageTrackerVerdictWire(v stageengine.Verdict) *StageTrackerVerdict {
 // computed and no row changes, so the payload is byte-identical to the one
 // the row pipeline built.
 func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
-	if boardVerdictMode(s) != config.BoardVerdictEvaluate {
+	board := boardVerdictMode(s) == config.BoardVerdictEvaluate
+	// The worker lanes read the same verdict (#28659); the row is left as
+	// built unless the board reads it too.
+	lanes := workerVerdictMode(s) != config.WorkerVerdictLegacy
+	if !board && !lanes {
 		return
 	}
 	cfg := trackerConfig(s)
@@ -154,6 +158,13 @@ func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
 		}
 		facts, vcap := stageTrackerVerdictFacts(*it, cfg)
 		verdict := stageengine.Evaluate(profile, facts, vcap)
+		if lanes {
+			offer := stageengine.WorkerOfferOf(profile, facts.Kind, verdict)
+			it.workerOffer = &offer
+		}
+		if !board {
+			continue
+		}
 		it.Simple.Verdict = stageTrackerVerdictWire(verdict)
 		noun := forge.Kind(cfg.ForgeKindForRepo(it.Repo)).ChangeRequestNoun()
 		stageTrackerRowFromVerdict(it, verdict, vcap, noun)

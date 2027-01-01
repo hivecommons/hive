@@ -1,0 +1,2 @@
+root-files +1
+worker_verdict.go (#28659) is the worker lanes' read of the one verdict: it reads the board's tracker cache (Server.stageTrackerCache) and gates the admission ladder (admissionLadder, ContributeWSHub), both unexported package state, so a subpackage would have to export them.

@@ -36,6 +36,8 @@ func cardLaneReasonBand(reason, code string) (OverviewCardBand, bool) {
 		return cardBand(cardBandNotWork, code, "It is not in this role's lane; another role or stage owns it."), true
 	case withheldReasonSettledAfterPush:
 		return cardBand(cardBandWorking, code, "It was released after a push; CI or review owns it until its head moves."), true
+	case withheldReasonVerdict:
+		return cardBand(cardBandNotWork, code, "The workflow's verdict hands it to nobody, or to another worker."), true
 	case withheldReasonClosedRow, withheldReasonUnreadableRow, withheldReasonDuplicateRow, withheldReasonUnclassified:
 		return cardBand(cardBandNotWork, code, "The board counted it, but it is not a workable row."), true
 	}

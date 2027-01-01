@@ -17,6 +17,7 @@ import (
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -568,6 +569,9 @@ type StageTrackerItem struct {
 	// fromSavedBoard: the row is the previous process's, shown until this one
 	// has read it (stage_tracker_saved_board.go).
 	fromSavedBoard bool
+	// workerOffer is who the one verdict offers the row to, set while
+	// decisions.worker_verdict reads it (worker_verdict.go, #28659).
+	workerOffer *stageengine.WorkerOffer
 	// laneTakesAuthor: a merge lane accepted the author of this head
 	// (stagelabels.Record.LaneAcceptsAuthor) or trusts the author by its own
 	// rule (mergeLaneTrustsAuthor), so nobody is asked about who wrote it.
