@@ -269,3 +269,31 @@ func TestApproveRefusalAbstainingVerdictFallsBack(t *testing.T) {
 		t.Fatalf("abstaining verdict = (%q, %v), want the legacy answer (%q, %v)", why, refused, wantWhy, wantRefused)
 	}
 }
+
+func TestBoardVerdictBlockedIssueKeepsItsColumn(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	for _, tc := range []struct {
+		stage  stagelabels.Stage
+		column string
+	}{
+		{stagelabels.Excluded, simpleStageOpen},
+		{stagelabels.Actionable, simpleStageActionable},
+	} {
+		t.Run(tc.column, func(t *testing.T) {
+			const why = "Waiting for #10 to be done."
+			resp := &StageTrackerResponse{Items: []StageTrackerItem{{
+				Kind: "issue", Repo: "acme/repo", Number: 9, Stage: tc.stage.Number(),
+				Simple: &StageTrackerSimple{Stage: tc.column, Marker: simpleMarkerBlocked, Blocked: true, Fact: simpleFactBlocked, Why: why},
+			}}}
+			stageTrackerVerdictPass(s, resp)
+			row := resp.Items[0].Simple
+			if row.Verdict == nil || row.Verdict.Next.WaitFor != "blocker" || row.Verdict.Next.Reason != why {
+				t.Fatalf("verdict = %+v, want a wait for the blocker: %s", row.Verdict, why)
+			}
+			if row.Stage != tc.column || row.Marker != simpleMarkerBlocked || !row.Blocked || row.Fact != simpleFactBlocked || row.Why != why || row.NeedsDecision {
+				t.Fatalf("row = %+v, want %s · blocked with its reason and no ask", *row, tc.column)
+			}
+		})
+	}
+}

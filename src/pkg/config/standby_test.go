@@ -161,6 +161,35 @@ func TestStandby_EnabledWithoutApprovedListIsLoadError(t *testing.T) {
 	if !strings.Contains(msg, "standby_contributors") {
 		t.Errorf("error %q does not name hub.standby_contributors — the operator needs to know which list to fill", msg)
 	}
+	if !strings.Contains(msg, "clanker_agent_grants") {
+		t.Errorf("error %q does not name hub.clanker_agent_grants — registration there is the other way to approve (#29386)", msg)
+	}
+}
+
+// TestStandby_EnabledWithOnlyClankerRegistrationLoads: a Clanker-run agent
+// registration is approval (hivecommons/hive#29386) — a lane may be enabled
+// with an empty hub.standby_contributors when the contributor section has
+// registered a Clanker, and that registration is what approves the holder.
+// This is the live config trap the derivation removes: standby.enabled with
+// grants present no longer fails the load.
+func TestStandby_EnabledWithOnlyClankerRegistrationLoads(t *testing.T) {
+	cfg := mustLoadStandby(t, `    standby:
+      enabled: true
+      daily_cap_per_contributor: 3
+`, `  standby_contributors: []
+  clanker_agent_roles: [quality]
+  clanker_agent_grants:
+    - { login: carol, role: quality }
+`)
+	if !cfg.Agents["quality"].Standby.IsStandbyEnabled() {
+		t.Error("IsStandbyEnabled() = false, want true")
+	}
+	if !cfg.Hub.IsStandbyContributorApproved("CAROL") {
+		t.Error("IsStandbyContributorApproved(CAROL) = false; a Clanker-run agent registration approves its holder, logins comparing case-insensitively")
+	}
+	if cfg.Hub.IsStandbyContributorApproved("mallory") {
+		t.Error("IsStandbyContributorApproved(mallory) = true, want false: a login with neither list entry nor registration is not approved")
+	}
 }
 
 func TestStandby_EnabledWithApprovedListLoads(t *testing.T) {

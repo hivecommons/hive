@@ -1,0 +1,1 @@
+- ioscan now withholds four more kinds of malicious change requests from agents, covering credential persistence, checksum bypass, remote startup scripts, and unrestricted passwordless sudo ([#28936](https://github.com/hivecommons/hive/issues/28936)).

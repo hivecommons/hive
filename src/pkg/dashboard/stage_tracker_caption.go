@@ -56,75 +56,6 @@ func stageTrackerUnauthorizedActionableNow(reason string) bool {
 	return ok && strings.TrimSpace(rest) == stageengineprstage.UnauthorizedStepApproveWorkflowRuns
 }
 
-// stageTrackerClassifyModifiers derives the row's markers from its labels,
-// store record and draft flag, each with its class; reason is the lane's
-// stage reason, read for the unauthorized step. Order is the pill priority.
-func stageTrackerClassifyModifiers(labels []string, hiveID string, rec stagelabels.Record, hasRec bool, overrides map[string]time.Duration, now time.Time, draft bool, reason string) []stageTrackerModifier {
-	set := map[string]bool{}
-	for _, l := range labels {
-		switch lower := strings.ToLower(strings.TrimSpace(l)); lower {
-		case stagelabels.StalledLabel:
-			set[modStalled] = true
-		case stagelabels.RegressedLabel:
-			set[modRegressed] = true
-		case "needs-human":
-			set[modNeedsHuman] = true
-		case needsDecisionLabel, prNeedsDecisionLabel, "needs-decision":
-			// The stage label is the park signal (hivecommons/hive#12683;
-			// 045 on an issue, 085 on a PR); the retired spelling is read
-			// until migrated.
-			set[modNeedsDecision] = true
-		case "needs-triage":
-			// Still waiting on triage (reporter trust / maintainer look):
-			// the Open row's action chip reads "triage needed".
-			set[modNeedsTriage] = true
-		case stagelabels.PossiblyExisting.Label():
-			set[modPossibleDupe] = true
-		case "needs-rebase":
-			set[modNeedsRebase] = true
-		case "blocked":
-			set[modBlocked] = true
-		case stagelabels.UnauthorizedLabel:
-			set[modUnauthorized] = true
-		case prowWIPLabel:
-			// Prow's WIP label is the draft marker, present whether or not
-			// the snapshot's draft bit made it this far.
-			draft = true
-		}
-	}
-	if len(slices.DeleteFunc(holdLabels(labels, hiveID), func(l string) bool {
-		return strings.EqualFold(strings.TrimSpace(l), prowWIPLabel)
-	})) > 0 {
-		set[modHold] = true
-	}
-	if hasRec {
-		if stagelabels.Stalled(rec, overrides, now) {
-			set[modStalled] = true
-		}
-		if rec.Regressed() {
-			set[modRegressed] = true
-		}
-	}
-	if draft {
-		set[modDraft] = true
-	}
-	out := make([]stageTrackerModifier, 0, len(set))
-	for _, m := range stageTrackerModifierOrder {
-		if !set[m] {
-			continue
-		}
-		actionable := true
-		switch m {
-		case modNeedsHuman, modNeedsDecision:
-			actionable = false
-		case modUnauthorized:
-			actionable = stageTrackerUnauthorizedActionableNow(reason)
-		}
-		out = append(out, stageTrackerModifier{Name: m, ActionableNow: actionable})
-	}
-	return out
-}
-
 // stageTrackerBlockedBy marks an open issue the scheduler is deliberately
 // holding back for unresolved GitHub "blocked by" dependencies
 // (hivecommons/hive#14765). The kick list already withholds such issues
@@ -292,26 +223,6 @@ func stageTrackerBlockerList(repo string, blockers []string) string {
 		parts = append(parts, b)
 	}
 	return strings.Join(parts, ", ")
-}
-
-// stageTrackerModifiers splits a row's markers into the pills it draws
-// (shown) and the merge-gate pills it holds back (deferred) until the PR
-// reaches the gate band. Everything actionable now is always shown; a
-// merge-gate marker is shown once stageTrackerPillsDeferred says the row
-// is at or past the gate, or the row is an issue on its own stage.
-func stageTrackerModifiers(labels []string, hiveID string, rec stagelabels.Record, hasRec bool, overrides map[string]time.Duration, now time.Time, draft bool, reason string, kind string, stage stagelabels.Stage, mirrored bool) (shown, deferred []string) {
-	held := stageTrackerPillsDeferred(kind, stage.Number(), mirrored)
-	for _, m := range stageTrackerClassifyModifiers(labels, hiveID, rec, hasRec, overrides, now, draft, reason) {
-		if m.ActionableNow || !held {
-			shown = append(shown, m.Name)
-		} else {
-			deferred = append(deferred, m.Name)
-		}
-	}
-	if shown == nil {
-		shown = []string{}
-	}
-	return shown, deferred
 }
 
 // reviewOffHeldCaption is the held-row wording for contributor-lane:review-off:
@@ -1224,31 +1135,6 @@ func (s *Server) stageDwellOverrides() map[string]time.Duration {
 		return nil
 	}
 	return s.deps.Config.Governor.Labels.Stage.DwellOverrides()
-}
-
-// stageTrackerStaleDecisionRecord reports whether rec parks the item at
-// 045/085 while its current labels carry no park signal at all — no stage
-// label for the bay, no `needs-human`, no retired needs-decision spelling.
-// The labels are the newer fact: the park lifted and the record is waiting
-// on the engine's next reconcile. Not so when the write-back gate kept the
-// labels off the item (a contributor PR without the opt-in label): the
-// labels never carried the park, the record is the only stage there is,
-// and dropping it read the row as an unclassified "PR in progress" for
-// hours while the engine held it at 085.
-func stageTrackerStaleDecisionRecord(rec stagelabels.Record, labels []string) bool {
-	if rec.Stage != stagelabels.NeedsDecision && rec.Stage != stagelabels.IssueNeedsDecision {
-		return false
-	}
-	if rec.LabelsSuppressed {
-		return false
-	}
-	for _, l := range labels {
-		switch strings.ToLower(strings.TrimSpace(l)) {
-		case needsDecisionLabel, prNeedsDecisionLabel, "needs-decision", "needs-human", "needs-direction":
-			return false
-		}
-	}
-	return true
 }
 
 // stageTrackerTrackingActor is the actor word of a decomposed parent at 010:

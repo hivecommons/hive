@@ -1,0 +1,8 @@
+root-files +1
+stage_tracker_labels.go (#29241) holds the label-classification helpers the
+go-file-size ratchet moved out of stage_tracker.go and
+stage_tracker_caption.go so neither grows past its baseline: a line move
+with no behaviour change, and the moved functions read unexported package
+helpers (labelSet, holdLabels, stageTrackerPillsDeferred,
+stageTrackerUnauthorizedActionableNow), so they cannot leave the package
+root for a subpackage.

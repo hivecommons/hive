@@ -50,6 +50,7 @@ func seedSpoke(t *testing.T) string {
 	mustWrite(t, filepath.Join(dir, "audit.jsonl"), "{}\n")
 	mustWrite(t, filepath.Join(dir, "nous", "snapshots", "1.json"), "bulk")
 	mustWrite(t, filepath.Join(dir, "nous", "panel-config.json.tmp"), "half-written")
+	mustWrite(t, filepath.Join(dir, "nous", "governor", ".ledger.json.tmp-123456"), "half-written")
 	mustWrite(t, filepath.Join(dir, "logs", "hive.log"), "noise")
 	mustWrite(t, filepath.Join(dir, "home", "agent", "creds"), "token")
 
@@ -240,17 +241,25 @@ func TestBackupWithoutNousDirIsRecordedNotFatal(t *testing.T) {
 
 func TestNousSkip(t *testing.T) {
 	cases := map[string]bool{
-		"snapshots":                 true,
-		"snapshots/1.json":          true,
-		".trash":                    true,
-		".trash/x/governor/l.json":  true,
-		"panel-config.json.tmp":     true,
-		"governor/ledger.json.tmp":  true,
-		"governor":                  false,
-		"governor/ledger.json":      false,
-		"panel-config.json":         false,
-		"snapshots-archive/x.json":  false,
-		"governor/snapshots/x.json": false,
+		"snapshots":                         true,
+		"snapshots/1.json":                  true,
+		".trash":                            true,
+		".trash/x/governor/l.json":          true,
+		"panel-config.json.tmp":             true,
+		"governor/ledger.json.tmp":          true,
+		".panel-config.json.tmp-123456":     true,
+		"governor/.ledger.json.tmp-123456":  true,
+		".g.tmp-1":                          true,
+		".g.tmp-x":                          false,
+		"..tmp-5":                           false,
+		"governor/ledger.tmp-history.json":  false,
+		"governor/.ledger.tmp-history.json": false,
+		"governor/.metadata.json":           false,
+		"governor":                          false,
+		"governor/ledger.json":              false,
+		"panel-config.json":                 false,
+		"snapshots-archive/x.json":          false,
+		"governor/snapshots/x.json":         false,
 	}
 	for rel, want := range cases {
 		if got := nousSkip(rel); got != want {
