@@ -89,7 +89,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if st, err := review.LoadDispatchState(""); err == nil {
 		dispatchState = st
 	}
-	reviewLaneEntries := s.reviewerLaneEntriesFor(reviewerLane, verdictArtifact, dispatchState, now)
+	reviewLaneEntries := s.reviewerLaneEntriesFor(reviewerLane)
 	// The reroute policy's read side, resolved per snapshot so a config
 	// reload applies: while it can offer a head an untried fixer agent,
 	// the fixer status below reads fixable instead of exhausted.

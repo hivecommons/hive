@@ -332,6 +332,16 @@ JSON
 HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-dispatched.json" "$FARM" worker 5 --once >"$tmp/w5.log" 2>&1
 if [[ ! -s "$INVOCATIONS" ]]; then ok "a dispatched, unreviewed PR is skipped"; else bad "dispatched PR was claimed and reviewed"; fi
 
+# A retained pending_since is historical, not authoritative: the queue marks
+# an expired dispatch so the external farm can offer the head again.
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+cat >"$tmp/queue-dispatched-expired.json" <<'JSON'
+{"items":[{"position":1,"repo":"acme/widget","number":11,"head_sha":"aaa112","reviewed":false,"pending_since":"2026-12-17T00:00:00Z","pending_expired":true,"redispatch_count":1}]}
+JSON
+HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-dispatched-expired.json" "$FARM" worker 6 --once >"$tmp/w6.log" 2>&1
+if [[ -s "$INVOCATIONS" ]]; then ok "an expired dispatch is offered again despite retained pending_since"; else bad "expired dispatch was not offered"; fi
+
 # ── 5a. the reviewer lane: every claimable head is reachable (#25953) ──────
 # The farm used to read the first page of the ranked review queue and filter
 # it locally. The queue ranks reviewed heads above unreviewed ones within a

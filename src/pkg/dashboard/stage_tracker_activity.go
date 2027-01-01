@@ -1179,6 +1179,8 @@ func trackerAssignedCodeWorker(status *StatusPayload, repo string, number int, h
 	return nil
 }
 
+// pendingTTL is optional for focused callers that do not have a config;
+// production rows pass the configured review TTL explicitly.
 func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatch review.DispatchState, status *StatusPayload, now time.Time, pendingTTL ...time.Duration) *StageTrackerActivity {
 	configuredTTL := time.Duration(0)
 	if len(pendingTTL) > 0 {

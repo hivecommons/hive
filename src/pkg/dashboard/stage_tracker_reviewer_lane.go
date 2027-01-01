@@ -88,16 +88,16 @@ func reviewerGrantsCoverRepo(cfg *config.Config, repo string) bool {
 // reviewerLaneEntriesFor indexes the review queue's farm-facing admission by
 // PR so each stage-tracker row can join its own entry. Off the reviewer lane
 // it is empty and the join is a no-op.
-func (s *Server) reviewerLaneEntriesFor(reviewerLane bool, verdictArtifact *review.Artifact, dispatchState review.DispatchState, now time.Time) map[string]github.ReviewQueueEntry {
+func (s *Server) reviewerLaneEntriesFor(reviewerLane bool) map[string]github.ReviewQueueEntry {
 	entries := map[string]github.ReviewQueueEntry{}
 	if !reviewerLane {
 		return entries
 	}
-	artifact := review.Artifact{}
-	if verdictArtifact != nil {
-		artifact = *verdictArtifact
+	snapshot, err := s.sharedReviewQueueSnapshot()
+	if err != nil {
+		return entries
 	}
-	for _, entry := range s.reviewQueueSnapshotFrom(now, artifact, dispatchState).Queue {
+	for _, entry := range snapshot.Queue {
 		entries[github.ReviewQueueKey(entry.Repo, entry.Number)] = entry
 	}
 	return entries
