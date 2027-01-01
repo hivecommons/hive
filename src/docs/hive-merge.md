@@ -2625,8 +2625,8 @@ fronts, are ordered by one rule:
 "Priority item" is the hive's one definition
 (`github.PriorityItemClassifier`,
 [#26224](https://github.com/hivecommons/hive/issues/26224): starred by a user
-whose stars count, opened by a listed end user, or carrying a high-priority
-label) read from the row's `priority_reasons`, the same reasons the
+whose stars count, opened by a listed end user, carrying a high-priority
+label, or one a blocked item waits for ([#29179](https://github.com/hivecommons/hive/issues/29179))) read from the row's `priority_reasons`, the same reasons the
 role-work lanes order by
 ([#26260](https://github.com/hivecommons/hive/issues/26260)). All priority
 items are one class: a starred member and an end-user member rank the same,
