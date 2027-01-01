@@ -163,7 +163,7 @@ func followUpBool(s *followUpScript, name string, want bool) bool {
 	case "merged":
 		return followUpSet(s, func(f *stageengine.Facts) { f.Merged = want })
 	case "draft":
-		return followUpPR(s, func(pr *stageengine.PRFacts) { pr.Draft = want })
+		return followUpSet(s, func(f *stageengine.Facts) { f.Draft = want })
 	case "hold":
 		return followUpSet(s, func(f *stageengine.Facts) {
 			if want {
