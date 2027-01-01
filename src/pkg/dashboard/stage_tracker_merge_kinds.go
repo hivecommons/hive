@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -122,4 +123,16 @@ func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Fac
 		}
 	}
 	return f
+}
+
+// stageTrackerSetRepoMergePolicy records who merges when the repository's
+// level or auto-merge switch keeps the merge lane from taking a ready PR.
+func (s *Server) stageTrackerSetRepoMergePolicy(it *StageTrackerItem, cfg *config.Config, repo string) {
+	it.personMerges = s.stageTrackerHumanMerges(repo)
+	if it.personMerges {
+		level := cfg.EffectiveACMMLevelForRepo(repo)
+		if level < config.SelfMergeMinACMMLevel {
+			it.personMergesACMMLevel = level
+		}
+	}
 }
