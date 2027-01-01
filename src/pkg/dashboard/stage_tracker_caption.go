@@ -1182,7 +1182,7 @@ func applyStageTrackerCloseCapabilityWait(it *StageTrackerItem, h *ContributeWSH
 	if it == nil || h == nil || it.Kind != "issue" {
 		return
 	}
-	requiresClose := issueRequiresCloseCapability(it.Labels, "")
+	requiresClose := h.closeCapabilityRequired(it.Labels, "", h.standingDirectionAt(it.Repo, it.Number))
 	if it.Ownership != nil && it.Ownership.Verb == OwnershipVerbClose {
 		requiresClose = true
 	}

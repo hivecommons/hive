@@ -30,6 +30,27 @@ const (
 	oneWorkerRaceYields  = 400
 )
 
+func TestFilterCloseIncapableRoleWorkUsesAdmissionClassification(t *testing.T) {
+	hub := &ContributeWSHub{closeCapabilities: map[string]closeCapabilityObservation{
+		closeCapabilityKey("acme/widgets", "alice"): {verified: time.Now()},
+	}}
+	items := []clankerRoleWorkItem{
+		{Repo: "acme/widgets", Number: 1, priorityLabels: []string{ghpkg.AlreadyDoneLabel}},
+		{
+			Repo: "acme/widgets", Number: 2,
+			OwnerDirection: "finish the remaining work",
+			priorityLabels: []string{ghpkg.AlreadyDoneLabel},
+		},
+	}
+	kept, withheld := filterCloseIncapableRoleWork(hub, "alice", items, nil)
+	if len(kept) != 1 || kept[0].Number != 2 {
+		t.Fatalf("kept = %+v, want only ordinary item 2", kept)
+	}
+	if len(withheld) != 1 || withheld[0].Number != 1 || withheld[0].Reason != withheldReasonClosePermission {
+		t.Fatalf("withheld = %+v, want close_permission for item 1", withheld)
+	}
+}
+
 func oneWorkerIssue(number int) map[string]any {
 	return map[string]any{
 		"number": float64(number), "title": fmt.Sprintf("ordinary bug %d", number), "author": "bob",

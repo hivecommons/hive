@@ -124,12 +124,45 @@ func issueRequiresCloseCapability(labels []string, direction string) bool {
 	return false
 }
 
+// issueRequiresCloseCapabilityForDirection preserves a standing owner
+// direction's override even when an older enumeration did not carry its text.
+func issueRequiresCloseCapabilityForDirection(labels []string, direction string, directionAt time.Time) bool {
+	if strings.TrimSpace(direction) == "" && !directionAt.IsZero() {
+		return false
+	}
+	return issueRequiresCloseCapability(labels, direction)
+}
+
+// issueRequiresCloseCapabilityForHub includes the configured already-done
+// label in the close-terminal classification.
+func issueRequiresCloseCapabilityForHub(hub config.HubConfig, labels []string, direction string, directionAt time.Time) bool {
+	if strings.TrimSpace(direction) != "" || !directionAt.IsZero() {
+		return issueRequiresCloseCapabilityForDirection(labels, direction, directionAt)
+	}
+	alreadyDone := hub.ContributeAlreadyDoneLabelOrDefault()
+	for _, label := range labels {
+		if strings.EqualFold(strings.TrimSpace(label), alreadyDone) {
+			return true
+		}
+	}
+	return issueRequiresCloseCapabilityForDirection(labels, direction, directionAt)
+}
+
+// closeCapabilityRequired classifies with the current hub configuration.
+func (h *ContributeWSHub) closeCapabilityRequired(labels []string, direction string, directionAt time.Time) bool {
+	hub := config.HubConfig{}
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		hub = h.server.deps.Config.HubView()
+	}
+	return issueRequiresCloseCapabilityForHub(hub, labels, direction, directionAt)
+}
+
 // closeCapabilitySkipLabels keeps verified-done work eligible for the
 // close-permission gate instead of treating its label as a skip.
 func closeCapabilitySkipLabels(hub config.HubConfig, subject contributeSkipSubject) []string {
 	labels := subject.labels
 	alreadyDone := hub.ContributeAlreadyDoneLabelOrDefault()
-	if !issueRequiresCloseCapability(labels, "") {
+	if !issueRequiresCloseCapabilityForHub(hub, labels, "", time.Time{}) {
 		return labels
 	}
 	labels = make([]string, 0, len(subject.labels))

@@ -169,13 +169,14 @@ func TestContributorCanCloseIssueUsesEffectiveGitHubPermission(t *testing.T) {
 		permission string
 		status     int
 		want       bool
+		reads      int
 	}{
-		{name: "admin", permission: "admin", status: http.StatusOK, want: true},
-		{name: "maintain", permission: "maintain", status: http.StatusOK, want: true},
-		{name: "write", permission: "write", status: http.StatusOK, want: true},
-		{name: "triage", permission: "triage", status: http.StatusOK, want: true},
-		{name: "read", permission: "read", status: http.StatusOK, want: false},
-		{name: "lookup failure", status: http.StatusForbidden, want: false},
+		{name: "admin", permission: "admin", status: http.StatusOK, want: true, reads: 1},
+		{name: "maintain", permission: "maintain", status: http.StatusOK, want: true, reads: 1},
+		{name: "write", permission: "write", status: http.StatusOK, want: true, reads: 1},
+		{name: "triage", permission: "triage", status: http.StatusOK, want: true, reads: 1},
+		{name: "read", permission: "read", status: http.StatusOK, want: false, reads: 1},
+		{name: "lookup failure", status: http.StatusForbidden, want: false, reads: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0
@@ -201,8 +202,13 @@ func TestContributorCanCloseIssueUsesEffectiveGitHubPermission(t *testing.T) {
 			if got != tc.want || again != tc.want {
 				t.Fatalf("contributorCanCloseIssue() = %v, %v; want %v", got, again, tc.want)
 			}
-			if reads != 1 {
-				t.Fatalf("permission reads = %d, want one cached verification", reads)
+			if reads != tc.reads {
+				t.Fatalf("permission reads = %d, want %d", reads, tc.reads)
+			}
+			if tc.status != http.StatusOK {
+				if waiting, checked := hub.closeCapabilityWait("acme/widgets"); waiting || checked != 0 {
+					t.Fatalf("lookup failure became a capability observation: waiting=%v checked=%d", waiting, checked)
+				}
 			}
 		})
 	}

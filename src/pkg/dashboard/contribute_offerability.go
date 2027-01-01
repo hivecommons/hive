@@ -343,8 +343,9 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		Labels:         labels,
 		Lane:           lane,
 		UnparkDecision: stringFromAny(issue["unpark_decision"]),
-		requiresClose:  issueRequiresCloseCapability(labels, stringFromAny(issue["unpark_decision"])),
-		RemainderAsk:   h.partialRemainderAsk(repo.Full, ref.Number, labels),
+		requiresClose: h.closeCapabilityRequired(labels,
+			stringFromAny(issue["unpark_decision"]), directionAt),
+		RemainderAsk: h.partialRemainderAsk(repo.Full, ref.Number, labels),
 	}
 	return admissionOutcome{offered: &offered}
 }

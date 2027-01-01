@@ -522,8 +522,8 @@ func filterCloseIncapableRoleWork(h *ContributeWSHub, username string, items []c
 	}
 	kept := items[:0]
 	for _, item := range items {
-		requiresClose := issueRequiresCloseCapability(item.priorityLabels, item.OwnerDirection)
-		if !requiresClose {
+		if !h.closeCapabilityRequired(item.priorityLabels, item.OwnerDirection,
+			h.standingDirectionAt(item.Repo, item.Number)) {
 			kept = append(kept, item)
 			continue
 		}

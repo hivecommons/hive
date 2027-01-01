@@ -1879,7 +1879,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// first, then any full-repo override.
 			if h.server.deps != nil && h.server.deps.Config != nil {
 				hub := h.server.deps.Config.HubView()
-				if !hub.EvaluateContributeFiltersFor(repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)).Admitted() {
+				if !rejectingContributorFilter(hub, repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)).Admitted() {
 					filtered[filterConfigFilter]++
 					return
 				}
@@ -2263,7 +2263,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				continue
 			}
 		}
-		if issueRequiresCloseCapability(cand.labels, cand.unparkDecision) {
+		if h.closeCapabilityRequired(cand.labels, cand.unparkDecision, h.standingDirectionAt(cand.repoFull, cand.number)) {
 			allowed, closeErr := h.contributorCanCloseIssue(cand.repoFull, c.profile.GitHubUsername)
 			if !allowed {
 				filtered[filterClosePermission]++

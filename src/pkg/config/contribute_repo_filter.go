@@ -84,6 +84,12 @@ func (h HubConfig) EvaluateContributeFiltersFor(repo, title, author string, labe
 	if label, ok := h.MatchContributeSkipLabelFor(labels, authorTrusted); ok {
 		return ContributeFilterDecision{Reason: "skip_label", Scope: "hive", Filter: "label", Mode: FilterModeDeny, Match: label}
 	}
+	return h.EvaluateContributeFiltersAfterSkip(repo, title, author, labels)
+}
+
+// EvaluateContributeFiltersAfterSkip applies title, author and label
+// allow/deny filters to labels whose contribute skip decision was already made.
+func (h HubConfig) EvaluateContributeFiltersAfterSkip(repo, title, author string, labels []string) ContributeFilterDecision {
 	if d := evaluateContributeFilterScope("hive", "", ContributeRepoFilter{
 		TitlesMode:  h.ContributeTitlesMode,
 		AuthorsMode: h.ContributeAuthorsMode,

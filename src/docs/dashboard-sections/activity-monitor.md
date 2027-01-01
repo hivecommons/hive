@@ -1866,6 +1866,10 @@ the `<!-- hive:unblocked -->` note), it takes the same path as an inbound label 
 A reconcile enumeration that was already listing when the unblock happened used to overwrite that patch with its pre-unblock copy, and the rows reverted to `blocked` until the next pass (~an hour on the hive's hive);
 the governor now replays re-reads newer than the listing's start onto the pass's result before publishing it, so a row never moves backwards behind a read it has already made.
 
+Close-terminal work is dispatched only to a worker whose effective repository permission can close issues.
+When recent permission checks for the repository all failed, a verified-done issue row reads **Awaiting a close-capable worker** and its actor line explains that no checked worker has that permission; a failed permission lookup is not counted as a checked denial.
+The row becomes actionable again when a worker with close authority is observed.
+
 #### Closed issue, open PR
 
 A pull request whose `Fixes #N` issue has already closed (auto-closed by a bot, or closed by hand) while the PR is still open is live work, not a stale line: the row is anchored on the PR ([#14655](https://github.com/hivecommons/hive/issues/14655)).

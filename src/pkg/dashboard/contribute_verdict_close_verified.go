@@ -437,12 +437,14 @@ func (h *ContributeWSHub) contributorCanCloseIssue(repoFull, username string) (b
 
 	level, err := h.contributorPermissionLevel(repoFull, username)
 	allowed := err == nil && contributorLevelCanCloseIssue(level)
-	h.closeCapabilitiesMu.Lock()
-	if h.closeCapabilities == nil {
-		h.closeCapabilities = make(map[string]closeCapabilityObservation)
+	if err == nil {
+		h.closeCapabilitiesMu.Lock()
+		if h.closeCapabilities == nil {
+			h.closeCapabilities = make(map[string]closeCapabilityObservation)
+		}
+		h.closeCapabilities[key] = closeCapabilityObservation{allowed: allowed, verified: now}
+		h.closeCapabilitiesMu.Unlock()
 	}
-	h.closeCapabilities[key] = closeCapabilityObservation{allowed: allowed, verified: now}
-	h.closeCapabilitiesMu.Unlock()
 	if err != nil {
 		return false, err
 	}

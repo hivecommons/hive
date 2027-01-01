@@ -748,12 +748,18 @@ func withheldFromAdmissionDecision(c withheldCandidate, d contributorAdmissionDe
 	return withheldItemFromDecision(c.repoFull, c.ref, c.title, c.url, d.convergence)
 }
 
-// rejectingContributorFilter reports WHICH of the three contributor filters
-// rejects this candidate, or "" when all three pass. Short-circuit order and
-// outcome are identical to the single boolean expression it replaces — the only
-// thing it adds is the name of the filter that said no.
+// rejectingContributorFilter reports which contributor filter rejects this
+// candidate, while allowing close-terminal work past the already-done skip
+// label so the permission gate can make its caller-specific decision.
 func rejectingContributorFilter(hub config.HubConfig, repo, title, author string, labels []string, authorTrusted bool) config.ContributeFilterDecision {
-	return hub.EvaluateContributeFiltersFor(repo, title, author, labels, authorTrusted)
+	subject := contributeSkipSubject{labels: labels, authorTrusted: authorTrusted}
+	if label, skipped := contributeSkipLabelFor(hub, subject); skipped {
+		return config.ContributeFilterDecision{
+			Reason: "skip_label", Scope: "hive", Filter: "label",
+			Mode: config.FilterModeDeny, Match: label,
+		}
+	}
+	return hub.EvaluateContributeFiltersAfterSkip(repo, title, author, labels)
 }
 
 // simpleTurnsSpentDetail is what a withheld row says in the simple workflow in

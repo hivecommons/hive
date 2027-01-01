@@ -284,14 +284,6 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 			what = fmt.Sprintf("#%d already carries branch `%s`", out.Number, branch)
 		}
 	case itemblocker.HiveStepRedispatch:
-		// The ordinary queue cannot verify that a worker's task credential
-		// can close issues on this repository. Keep the existing block
-		// rather than returning a close request to that same queue.
-		if closeRedispatchRequested(reason, ask) {
-			logger.Debug("blocked sweep: awaiting a close-capable worker",
-				"repo", t.repo, "issue", t.number)
-			return false
-		}
 		target = blockedOwnerStepRedispatchTarget
 		if blockedOwnerStepWasTaken(t.repo, t.number, step, target) {
 			return false
@@ -327,22 +319,6 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	logger.Info("blocked sweep: took an owner-action step itself and lifted the block",
 		"repo", t.repo, "issue", t.number, "step", string(step), "reason", reason)
 	return true
-}
-
-// closeRedispatchRequested accepts the explicit requirement and legacy
-// verdict wording from prompt versions before the marker could name a
-// permission. Match the close capability, not one sentence: relays may add
-// articles or rephrase the handoff while the permission remains the blocker.
-func closeRedispatchRequested(reason string, ask *blockedStepAsk) bool {
-	if ask != nil && strings.EqualFold(strings.TrimSpace(ask.args["permission"]), "close-issue") {
-		return true
-	}
-	reason = strings.ToLower(strings.Join(strings.Fields(reason), " "))
-	return strings.Contains(reason, "close") &&
-		strings.Contains(reason, "worker") &&
-		(strings.Contains(reason, "permission") ||
-			strings.Contains(reason, "can close") ||
-			strings.Contains(reason, "able to close"))
 }
 
 // blockedOwnerCoveringPR resolves the issue's covering pull request: the

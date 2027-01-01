@@ -131,7 +131,8 @@ func (h *ContributeWSHub) dispatchStandbyItem(cfg *config.Config, lane string, i
 	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
 	standbyItem := standbypkg.Item{Repo: item.Repo, Labels: item.Labels}
 	itemMatch := itemTiers.Match(standbyItem, standbyProposeItemTier(standbyItem))
-	requiresClose := item.requiresClose || issueRequiresCloseCapability(item.Labels, item.UnparkDecision)
+	requiresClose := item.requiresClose || h.closeCapabilityRequired(item.Labels, item.UnparkDecision,
+		h.standingDirectionAt(item.Repo, item.Number))
 	cand, err := h.pickStandbyCandidate(cfg, lane, item.Repo, requiresClose, itemMatch)
 	if err != nil {
 		return nil, err
