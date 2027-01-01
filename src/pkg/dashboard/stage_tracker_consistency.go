@@ -531,6 +531,8 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // needs a decision, then the furthest along. A hold on the issue itself holds
 // the row, a PR drawn under another issue is decided on that issue's row, and
 // a PR the issue is only blocked on is not its work: the issue stays blocked.
+// A PR the issue is blocked on because it covers the issue is its work: the
+// issue rides it, listed under the issue or not (hivecommons/hive#29404).
 // It also copies each listed PR's `work` to its nested mirror, and the lead
 // PR's to the issue. An issue that reads "checking" stays so in its pull
 // request's column: a current pull request does not make the issue's own facts
@@ -540,6 +542,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	var lead *StageTrackerSimple
 	var leadWork *StageTrackerWork
 	leadOwn := false
+	covering := stageTrackerBlockedOnCoveringPR(*it)
 	for i := range it.LinkedPRs {
 		if row := listed(it.LinkedPRs[i].Number); row != nil {
 			it.LinkedPRs[i].Work = row.Work
@@ -549,7 +552,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 			continue
 		}
 		own := lp.DrawnUnder == 0 || lp.DrawnUnder == it.Number
-		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number {
+		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number && lp.Number != covering {
 			continue
 		}
 		var state StageTrackerSimple
@@ -577,6 +580,18 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		if better {
 			lead, leadOwn, leadWork = &state, own, lp.Work
 		}
+	}
+	if row := listed(covering); lead == nil && covering > 0 && row != nil && row.Simple != nil &&
+		row.Stage < stageTrackerHumanGateTerminal && !slices.Contains(row.Modifiers, "merged") {
+		// The covering PR is not among the issue's links (no closing
+		// keyword, or the links are not read yet): its listed row is. One
+		// drawn under another issue is decided on that issue's row.
+		state := *row.Simple
+		state.PR = covering
+		if row.NestedUnder != 0 && row.NestedUnder != it.Number {
+			state.NeedsDecision = false
+		}
+		lead, leadWork = &state, row.Work
 	}
 	if lead == nil {
 		return

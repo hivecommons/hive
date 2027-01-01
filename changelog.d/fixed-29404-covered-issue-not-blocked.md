@@ -1,0 +1,1 @@
+- The activity monitor no longer shows "PR in progress · blocked" for an issue whose only block is the open pull request covering it: the row now follows that pull request's own state (CI, review, merge queue), so "blocked" is left for work that genuinely cannot move ([#29404](https://github.com/hivecommons/hive/issues/29404)).
