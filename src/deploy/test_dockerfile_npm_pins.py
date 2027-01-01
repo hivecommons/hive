@@ -9,7 +9,10 @@ from pathlib import Path
 
 # Also scan quoted shell bodies (RUN sh -c, exec-form RUN, and heredocs).
 NPM = re.compile(
-    r'''(?<![\w.-])["']?npm["']?[\s,"']+(install|i|in|ins|inst|insta|instal|add|ci|clean-install|ic|install-clean|isntall|isnt|isnta)(?=[\s,"';&|)]|$)([^;&|)\n\]]*)'''
+    r'''(?<![\w.-])["']?npm["']?[\s,"']+'''
+    r'''((?:-[^\s,"';&|)\]]+[\s,"']+)*)'''
+    r'''(install|i|in|ins|inst|insta|instal|add|ci|clean-install|ic|install-clean|isntall|isnt|isnta)'''
+    r'''(?=[\s,"';&|)]|$)([^;&|)\n\]]*)'''
 )
 HELPER = "/usr/local/share/hive/image-npm-tool.cjs"
 
@@ -93,7 +96,8 @@ def check_file(root, file):
 
 
 def check_install(root, install, copies, checks, args):
-    verb, options = install.groups()
+    leading_options, verb, trailing_options = install.groups()
+    options = leading_options + " " + trailing_options
     if verb not in {"ci", "clean-install", "ic", "install-clean"}:
         raise ValueError(f"npm {verb} resolves dependencies at build time; use npm ci with a committed lockfile")
     prefix = re.search(r'''--prefix[=\s,"']+(/[^\s,"']+)''', options)
