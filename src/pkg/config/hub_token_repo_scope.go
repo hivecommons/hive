@@ -15,7 +15,7 @@ const (
 	TokenRepoScopeTask = "task"
 	// TokenRepoScopeTaskAndFixRepo mints for the issue's repository and the
 	// declared fix repository together.
-	TokenRepoScopeTaskAndFixRepo = "task_and_fix_repo"
+	TokenRepoScopeTaskAndFixRepo = "task_and_fix_repo" // #nosec G101 -- configuration mode label, not a credential
 	// TokenRepoScopeAllManaged mints for every GitHub repository in the
 	// hive's contribution-eligible managed set. Temporary operator-selected
 	// test mode: it re-widens what C4 narrowed, so it must not outlive the

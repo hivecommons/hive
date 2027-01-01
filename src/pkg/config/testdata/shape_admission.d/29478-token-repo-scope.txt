@@ -1,0 +1,7 @@
+HubConfig.fields +1
+HubConfig.methods +3
+root-files +1
+
+The live contribution-token repository scope needs one HubConfig key, its
+resolver and validation helpers, and a focused root file shared by load-time
+validation and dashboard settings.
