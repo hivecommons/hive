@@ -207,6 +207,7 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 	// disagreement the owner settled, where the verdict's words replace the
 	// ask.
 	asked := row.NeedsDecision || row.Approve != ""
+	approve, sendBack, security := row.Approve, row.SendBack, row.Security
 	row.NeedsDecision = v.Ask != nil
 	row.Approve, row.SendBack, row.Security = "", false, false
 	row.Ready = v.Ready
@@ -245,6 +246,7 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 			// The row pipeline settled this row's presentation and the
 			// verdict has no ask and no hold for it: the row stands as
 			// built, so the board renders the same answer in both modes.
+			row.Approve, row.SendBack, row.Security = approve, sendBack, security
 			return
 		}
 		// The pipeline asked and the verdict does not: one of the

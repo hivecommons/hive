@@ -171,6 +171,7 @@ func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
 	s := newTestServer()
 	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
 	inReview := consistencyPR(stagelabels.ReviewPending.Number(), "running", "unknown")
+	inReview.SentinelAlert = true
 	inReview.ReviewActivity.Perspectives = []StageTrackerPerspective{
 		{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: "approve"},
 		{Name: "tests", Verdict: "pending"}, {Name: "design", Verdict: "pending"},
@@ -180,6 +181,9 @@ func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
 	reviewed := consistencyPR(stagelabels.Reviewed.Number(), "passing", "approved")
 	items := []StageTrackerItem{inReview, approvedWhileChecksRun, changesRequested, reviewed}
 	resp := consistencyApply(items...)
+	if !resp.Items[0].Simple.Security {
+		t.Fatal("a sentinel-held review row did not carry the pipeline's security shield")
+	}
 	want := make([]StageTrackerSimple, len(resp.Items))
 	for i := range resp.Items {
 		want[i] = *resp.Items[i].Simple
