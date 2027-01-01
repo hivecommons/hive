@@ -77,7 +77,13 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	case limit == FlowLimitReview:
 		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review" + r.each(FlowLimitReview) + "."}
 	case limit == FlowLimitCI:
-		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them" + r.each(FlowLimitCI) + "." + r.RunnerWait.line()}
+		// The split of the time, where Buzzsaw reports it, says more than a
+		// job's wait beside a change's total, so it takes the sentence's place.
+		wait := r.RunnerWait.line()
+		if r.CISplit != nil {
+			wait = r.CISplit.line()
+		}
+		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them" + r.each(FlowLimitCI) + "." + wait}
 	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
 		return FlowSentence{About: FlowSayTooMuch, Line: fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
@@ -110,7 +116,11 @@ func (r FlowReadings) eachSource(said FlowSentence) string {
 		out = " " + t.words(map[string]string{FlowLimitMerge: "merging", FlowLimitReview: "review", FlowLimitCI: "checks"}[limit])
 	}
 	if said.About == FlowSayChecks {
-		out += r.RunnerWait.source()
+		if r.CISplit != nil {
+			out += r.CISplit.source()
+		} else {
+			out += r.RunnerWait.source()
+		}
 	}
 	return out
 }
@@ -124,6 +134,41 @@ type FlowWait struct {
 	Jobs        int     `json:"jobs"`
 	WindowHours int     `json:"window_hours,omitempty"`
 	Record      string  `json:"record"`
+}
+
+// FlowCISplit is how a change's time in checks divides, in the one repository
+// that is measured: the part spent waiting for a runner and the part with a job
+// running (hivecommons/hive#28911, from hivecommons/buzzsaw#561). The two need
+// not sum to the whole: between attempts, with nothing queued and nothing
+// running, time is neither. Where Buzzsaw reports it, it takes the place of
+// FlowWait, which says a job's wait only because the split was not known.
+type FlowCISplit struct {
+	Repo           string  `json:"repo"`
+	WallMinutes    float64 `json:"wall_minutes"`
+	WaitingMinutes float64 `json:"waiting_minutes"`
+	RunningMinutes float64 `json:"running_minutes"`
+	Changes        int     `json:"changes"`
+	WindowHours    int     `json:"window_hours,omitempty"`
+	Record         string  `json:"record"`
+}
+
+// line is what the card's sentence says about it: both numbers are Buzzsaw's,
+// off the same changes, so the one is honestly a part of the other.
+func (c *FlowCISplit) line() string {
+	if c == nil {
+		return ""
+	}
+	return " In " + c.Repo + " a change spends " + flowAbout(c.WallMinutes) + " in checks, " + flowAbout(c.WaitingMinutes) + " of it waiting for a runner."
+}
+
+// source is where the split is from. The last sentence keeps the two parts from
+// being read as wall minus waiting.
+func (c *FlowCISplit) source() string {
+	if c == nil {
+		return ""
+	}
+	return fmt.Sprintf(" The split of checks: %s waiting for a runner and %s running, of %s in checks, medians of %s in %s%s, from %s. Waiting and running need not sum to the whole.",
+		flowDuration(c.WaitingMinutes), flowDuration(c.RunningMinutes), flowBareMinutes(c.WallMinutes), flowCount(c.Changes, "change", "changes"), c.Repo, flowWindow(c.WindowHours), c.Record)
 }
 
 func (w *FlowWait) line() string {
@@ -174,8 +219,8 @@ func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 		return " Producers are paused."
 	case !advise:
 		return ""
-	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
-		return " How often producers run changed less than an hour ago, so wait for the effect."
+	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(r.cooldown())):
+		return " How often producers run changed in the last " + flowWaitWords(r.cooldown()) + ", so wait for the effect."
 	}
 	if r.InWork > t.InWorkMax && r.InWorkHourAgo != nil && r.InWork < *r.InWorkHourAgo {
 		return " It is coming down."

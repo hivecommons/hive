@@ -53,6 +53,7 @@ import (
 	"github.com/hivecommons/hive/pkg/extwork"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -1294,11 +1295,10 @@ func (b *boot) wireBootClosures() {
 			GHClient: b.ghClient,
 			// The PR notification settings routes read and write the same
 			// durable store the delivery engine owns (#25216).
-			PRNoticeStore:       prNoticeStoreHandle,
-			ContributeIssueGate: contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
-			ForgejoHiveLogin: func(ctx context.Context, repo string) (string, error) {
-				return forgejoHiveLogin(ctx, b.cfg, repo)
-			},
+			PRNoticeStore:           prNoticeStoreHandle,
+			ContributeIssueGate:     contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
+			ForgejoHiveLogin:        func(ctx context.Context, repo string) (string, error) { return forgejoHiveLogin(ctx, b.cfg, repo) },
+			ForgeForRepo:            func(repo string) (forge.Forge, error) { return nonGitHubForgeForRepo(b.cfg, repo) },
 			ForgejoContributorCheck: verifyForgejoContributorCredential,
 			RepoHoldForge: func(repo string) dashboard.RepoHoldForge {
 				f, _ := forgeForRepo(b.cfg, repo, b.ghClient, b.logger).(dashboard.RepoHoldForge)
@@ -4294,6 +4294,7 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 	// The meetings TTS service, for the persona sample and the preset
 	// voice previews in Settings, Meeting attendee (#18710).
 	wireMeetingsTTS(b.cfg, b.dashSrv)
+	b.dashSrv.SetHiveNewsModel(hiveNewsModel) // Hive News story writer (#28898)
 	// Meetings (hivecommons/hive#18289): the Quorum child, only when
 	// meetings.enabled is set. Stopped on shutdown.
 	if sup := wireMeetings(b.ctx, b.cfg, b.logger); sup != nil {
@@ -8982,12 +8983,4 @@ func (b *boot) chatDashboardToken() string {
 		return b.cfg.Dashboard.AuthToken
 	}
 	return strings.TrimSpace(os.Getenv("HIVE_DASHBOARD_TOKEN"))
-}
-
-func knowledgeContext7FromHive(c config.KnowledgeContext7) knowledge.Context7Config {
-	var out knowledge.Context7Config
-	for _, it := range c.AutoImport {
-		out.AutoImport = append(out.AutoImport, knowledge.Context7AutoImport{ID: it.ID, Query: it.Query})
-	}
-	return out
 }

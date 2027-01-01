@@ -51,8 +51,9 @@ does. A model that changes either is a workflow of its own: its agent grants han
   issue to a merged pull request, and compares each with its own transcript. An engine change that
   moves a workflow fails the test that carries that workflow's name. Each transcript's header names
   the ACMM level its script ran under, L6 today: the scripts feed the engine a merge lane's reason,
-  and merge lanes stage pull requests only at L6. The engine takes no level yet; that input arrives
-  with the evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)).
+  and merge lanes stage pull requests only at L6. The transition engine these scripts drive takes no
+  level; the evaluator (`stageengine.Evaluate`,
+  [#28656](https://github.com/hivecommons/hive/issues/28656)) takes it, with the opener, as its cap.
 - `src/pkg/workflowmodel/conformance/scenarios_test.go` runs the scenario table of
   [#28679](https://github.com/hivecommons/hive/issues/28679) — every ACMM level L1–L6 and the
   restricted openers — next to the engine, so the level and the opener are test inputs without
@@ -61,10 +62,18 @@ does. A model that changes either is a workflow of its own: its agent grants han
   today — the pull-request relay's per-repository gate, the agent-PR review hold, the auto-merge
   switch every merge lane reads, the write-back gate and the workflow hand-off qualification —
   compared with a transcript of its own under
-  `src/pkg/workflowmodel/conformance/testdata/scenarios/`. The rows whose answer is the engine's
-  alone — a workflow that asks for no approvals and automatic merge at L5, and the
-  forge-neutrality openers (the hive as an app, a bot account, a token user) — still wait on the
-  evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)).
+  `src/pkg/workflowmodel/conformance/testdata/scenarios/`.
+- `src/pkg/workflowmodel/conformance/forge_neutrality_test.go` checks that no transcript names a
+  GitHub-only field (a URL, a bot login, a check-run or run id), and runs "opened by the hive" once
+  as an app, once as a bot account and once as a token user.
+- `src/pkg/workflowmodel/conformance/evaluator_scenarios_test.go` runs the table's last two rows
+  through the evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)), with the
+  level and the opener as its cap: a workflow that asks for no approvals and automatic merge at L5
+  gets the same verdicts as every other workflow at L5 (a person merges the finished pull request),
+  and the finished-agent-pull-request scenario off GitHub — a token user, checks as commit
+  statuses, no merge queue — gets the GitHub adapter's verdict at every level, with the
+  `assumption-not-available` warnings the forge's adapter leaves to expect. Each transcript's
+  header records the level and the opener.
 - `src/cmd/hive/workflow_isolation_test.go` edits one workflow and checks that hive-default stays
   byte for byte the same, and the other way round. It also runs two repositories on two workflows
   through one engine, and a broken workflow next to hive-default.

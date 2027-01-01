@@ -67282,6 +67282,7 @@ function burnAreaChart() {
     const HIVE_NEWS_WINDOWS = Object.freeze([[6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']]);
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
     const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
+    const HIVE_NEWS_MODEL = '<span class="news-model" title="The words of this story were written by an AI model from the items behind it.">written by an AI model</span>';
     // shown is the date on the page; follow is true while it is the newest.
     // edition and record are what is on the page; follow is false while the
     // reader is on a past day or a window of their own.
@@ -67401,12 +67402,13 @@ function burnAreaChart() {
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
         + '<div class="news-pic">' + hiveNewsArt('pictures', story.id) + hiveNewsPhoto(story) + '</div>'
         + hiveNewsPhotoCredit(story)
-        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
+        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + (story.written_by === 'model' ? HIVE_NEWS_MODEL : '') + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'
         + (source ? '<p class="news-source"><strong>How we know</strong> ' + esc(source) + '</p>' : '')
-        + hiveNewsItemsHTML(story) + '</article>';
+        + hiveNewsItemsHTML(story)
+        + (typeof hiveNewsRFCControls === 'function' && _hiveNews.edition ? hiveNewsRFCControls(hiveNewsStoryRef(_hiveNews.edition, story.id), story.headline) : '') + '</article>';
     }
 
     function hiveNewsThemesHTML(e, byId, titles, front) {
@@ -67597,6 +67599,7 @@ function burnAreaChart() {
     async function hiveNewsLoad() {
       hiveNewsControls();
       hiveNewsTools();
+      if (typeof hiveNewsRFCReady === 'function') await hiveNewsRFCReady();
       const seq = _hiveNews.seq;
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {
@@ -67940,6 +67943,7 @@ function burnAreaChart() {
         + hiveNewsPhotoCredit({ photo: card.photo })
         + '<p class="news-kicker"><span>' + esc(card.theme_title) + '</span><span>' + esc(repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0])) + '</span>'
         + (card.private ? HIVE_NEWS_PRIVATE : '')
+        + (card.written_by === 'model' ? HIVE_NEWS_MODEL : '')
         + (one ? '<span>' + esc(HIVE_NEWS_STATES[items[0].state] || items[0].state) + '</span>' : '')
         + '<time datetime="' + esc(card.at) + '">' + esc(formatDashboardDateTime(card.at)) + '</time></p>'
         + '<h4 class="news-headline" id="' + id + '">' + esc(card.headline) + '</h4>'
@@ -67947,7 +67951,8 @@ function burnAreaChart() {
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(card.why) + '</p>'
         + (card.source ? '<p class="news-source"><strong>How we know</strong> ' + esc(card.source) + '</p>' : '')
         + (one ? (link ? '<p class="news-items"><a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(name) + '</a></p>' : '')
-          : hiveNewsItemsHTML({ id: card.key, repos, items })) + '</article>';
+          : hiveNewsItemsHTML({ id: card.key, repos, items }))
+        + (typeof hiveNewsRFCControls === 'function' ? hiveNewsRFCControls(hiveNewsCardRef(card.key), card.headline) : '') + '</article>';
     }
 
     // Pure: how many cards of a fresh first page the reader has not got. Only
@@ -67987,6 +67992,7 @@ function burnAreaChart() {
       hiveNewsFeedSay(p.end, 'loading');
       let page;
       try {
+        if (typeof hiveNewsRFCReady === 'function') await hiveNewsRFCReady();
         const ask = new URLSearchParams();
         if (fresh !== true && f.next) ask.set('after', f.next);
         if (typeof limit === 'number') ask.set('limit', limit);
@@ -68129,6 +68135,177 @@ function burnAreaChart() {
     }).catch(console.error);
     dashboardSetInterval('hive-news-feed', hiveNewsFeedCheck, HIVE_NEWS_FEED_POLL_MS);
     // ---- end Hive News: the Feed ----------------------------------------
+    // ---- Hive News: start an RFC (hivecommons/hive#28900) ---------------
+    // An RFC is a written proposal people discuss before code is written. A
+    // story has a button and a tick box; the bar at the bottom starts one RFC
+    // from every ticked story, also of different days. The hive words a
+    // draft, a person reads it, picks the repository and presses Publish.
+    // Nothing is filed before that. Only a reader who may file issues from
+    // the dashboard sees any of this: GET /api/news/rfc says so once, before
+    // the first story is drawn, so nothing appears late and moves the page.
+    var _hiveNewsRFC = { asked: null, allowed: false, repos: [], picked: new Set() };
+
+    function hiveNewsRFCReady() {
+      if (!_hiveNewsRFC.asked) {
+        _hiveNewsRFC.asked = hiveNewsFetch('/api/news/rfc').then(function(a) {
+          _hiveNewsRFC.allowed = a.allowed === true;
+          _hiveNewsRFC.repos = a.repos || [];
+          hiveNewsRFCBar();
+        }).catch(function() { /* no answer: the stories are read without it */ });
+      }
+      return _hiveNewsRFC.asked;
+    }
+
+    // Pure: how the hive names a story (hivenews.ParseStoryRef). A card of the
+    // Feed carries the day and the id in its key. An edition on demand also
+    // carries when it was made, so the hive reads the window again as the
+    // reader saw it, however late the request comes.
+    function hiveNewsStoryRef(edition, id) {
+      if (!edition.on_demand) return edition.date + '|' + id;
+      return edition.start + '|' + edition.end + (edition.generated_at ? '|' + edition.generated_at : '') + '|' + id;
+    }
+    function hiveNewsCardRef(key) {
+      const m = /^story:(\d{4}-\d{2}-\d{2}):(.+)$/.exec(String(key || ''));
+      return m ? m[1] + '|' + m[2] : '';
+    }
+
+    function hiveNewsRFCControls(ref, headline) {
+      if (!_hiveNewsRFC.allowed || !ref) return '';
+      return '<div class="news-rfc"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveNewsRFCStart" data-arg0="' + esc(ref) + '" aria-label="Start an RFC from: ' + esc(headline) + '">Start an RFC</button>'
+        + '<label><input type="checkbox" data-ux-tier="beginner" data-change-action="hiveNewsRFCPick" data-arg0="' + esc(ref) + '" data-news-pick="' + esc(ref) + '" aria-label="Select: ' + esc(headline) + '"' + (_hiveNewsRFC.picked.has(ref) ? ' checked' : '') + '> Select</label></div>';
+    }
+
+    // The bar keeps its place under the news whether or not anything is
+    // ticked, so ticking a story moves nothing.
+    function hiveNewsRFCBar() {
+      const feed = document.getElementById('hive-news-feed');
+      let bar = document.getElementById('hive-news-rfc-bar');
+      if (!bar) {
+        if (!_hiveNewsRFC.allowed || !feed) return;
+        feed.insertAdjacentHTML('afterend', '<div id="hive-news-rfc-bar" class="news-rfc-bar"><span role="status"></span>'
+          + '<button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="hiveNewsRFCStart">Start an RFC from them</button>'
+          + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveNewsRFCClear">Clear</button></div>');
+        bar = document.getElementById('hive-news-rfc-bar');
+        if (!bar) return;
+      }
+      const n = _hiveNewsRFC.picked.size;
+      bar.classList.toggle('on', n > 0);
+      bar.querySelector('[role="status"]').textContent = n ? hiveNewsPlural(n, 'story', 'stories') + ' selected' : '';
+    }
+
+    // The same story can be on the page twice, in the Newspaper and the Feed.
+    function hiveNewsRFCSync() {
+      document.querySelectorAll('[data-news-pick]').forEach(function(box) { box.checked = _hiveNewsRFC.picked.has(box.getAttribute('data-news-pick')); });
+      hiveNewsRFCBar();
+    }
+    function hiveNewsRFCPick(ref) {
+      if (!_hiveNewsRFC.picked.delete(ref)) _hiveNewsRFC.picked.add(ref);
+      hiveNewsRFCSync();
+    }
+    function hiveNewsRFCClear() {
+      _hiveNewsRFC.picked.clear();
+      hiveNewsRFCSync();
+    }
+
+    function hiveNewsRFCPost(path, body) {
+      return hiveNewsFetch('/api/news/rfc' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }
+
+    // Pure: what the dialog says about stories the draft does not carry.
+    function hiveNewsRFCLeftOut(draft) {
+      if (!draft.left_out) return '';
+      const what = draft.left_out === 1 ? '1 story from a private project is' : draft.left_out + ' stories from private projects are';
+      return what + ' left out: ' + (draft.repo ? 'people outside that project may be able to read ' + draft.repo + '.' : 'pick a repository to see if it may be shown there.');
+    }
+
+    // Pure: what the text box holds after the person picked a repository.
+    // Their own words stay unless the draft under them now leaves out more.
+    function hiveNewsRFCNext(now, before, after) {
+      const edited = now.title !== before.title || now.body !== before.body;
+      if (!edited || after.left_out > before.left_out) return { title: after.title, body: after.body, replaced: edited };
+      return { title: now.title, body: now.body, replaced: false };
+    }
+
+    function hiveNewsRFCDialog() {
+      const overlay = document.createElement('div');
+      overlay.id = 'news-rfc';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = '<div class="hive-dialog hive-dialog-wide news-settings news-rfc-dialog" role="dialog" aria-modal="true" aria-labelledby="news-rfc-title">'
+        + '<h3 id="news-rfc-title" class="hive-dialog-title">Start an RFC</h3>'
+        + '<div class="news-rfc-form"><p>An RFC is a written proposal that people discuss before any code is written. Read this draft and change what you like. Nothing is filed until you press Publish.</p>'
+        + '<label>Repository to file it in <select id="news-rfc-repo" data-initial-focus data-ux-tier="beginner"><option value="">Pick a repository</option>'
+        + _hiveNewsRFC.repos.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select></label>'
+        + '<label>Title <input type="text" id="news-rfc-name" data-ux-tier="beginner" maxlength="200"></label>'
+        + '<label>Text (Markdown) <textarea id="news-rfc-text" data-ux-tier="beginner" rows="16"></textarea></label></div>'
+        + '<p class="news-status" role="status"></p>'
+        + '<div class="hive-dialog-buttons"><button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
+        + '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary hive-dialog-btn primary">Publish</button></div></div>';
+      document.body.appendChild(overlay);
+      return overlay;
+    }
+
+    // ref is one story; without it the ticked ones are used.
+    async function hiveNewsRFCStart(ref) {
+      const stories = ref ? [ref] : Array.from(_hiveNewsRFC.picked);
+      if (!_hiveNewsRFC.allowed || !stories.length || document.getElementById('news-rfc')) return;
+      let draft;
+      try { draft = await hiveNewsRFCPost('/draft', { stories }); } catch (err) {
+        showToast('The draft could not be made: ' + err.message, 'error');
+        return;
+      }
+      if (document.getElementById('news-rfc')) return;
+      const overlay = hiveNewsRFCDialog();
+      const at = function(q) { return overlay.querySelector(q); };
+      const repo = at('#news-rfc-repo'), title = at('#news-rfc-name'), text = at('#news-rfc-text'), status = at('.news-status'), publish = at('.primary');
+      const say = function(line) { status.textContent = line; };
+      title.value = draft.title;
+      text.value = draft.body;
+      say(hiveNewsRFCLeftOut(draft));
+      let seq = 0, done = false;
+      publish.disabled = true;
+      repo.addEventListener('change', async function() {
+        const mine = ++seq;
+        publish.disabled = true;
+        if (!repo.value) return;
+        say('Checking the draft for ' + repo.value + '…');
+        try {
+          const next = await hiveNewsRFCPost('/draft', { stories, repo: repo.value });
+          if (mine !== seq) return;
+          const put = hiveNewsRFCNext({ title: title.value, body: text.value }, draft, next);
+          title.value = put.title;
+          text.value = put.body;
+          draft = next;
+          say((put.replaced ? 'Your changes were replaced, because the text may not name a private project there. ' : '') + hiveNewsRFCLeftOut(next));
+          publish.disabled = false;
+        } catch (err) {
+          if (mine === seq) say('The draft could not be checked: ' + err.message);
+        }
+      });
+      hiveWireDialog(overlay, function() {}, null, '.primary', '.cancel', async function() {
+        if (done || publish.disabled || !repo.value) return;
+        publish.disabled = repo.disabled = true;
+        say('Publishing…');
+        let filed;
+        try {
+          filed = await hiveNewsRFCPost('', { stories, repo: repo.value, title: title.value, body: text.value });
+        } catch (err) {
+          publish.disabled = repo.disabled = false;
+          say(err.message);
+          return;
+        }
+        done = true;
+        const href = hiveNewsHref(filed.url), name = esc(filed.repo + ' #' + filed.number);
+        at('.news-rfc-form').innerHTML = '<p>' + (filed.existed ? 'An open issue with this title was there already, so no new one was filed: ' : 'Your RFC is filed: ')
+          + (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + name + '</a>' : name) + '</p>';
+        say('');
+        publish.hidden = true;
+        at('.cancel').textContent = 'Close';
+        at('.cancel').focus({ preventScroll: true });
+        if (!ref) hiveNewsRFCClear();
+      }, false);
+    }
+    // ---- end Hive News: start an RFC ------------------------------------
     // ── Experiment Lab (Nous) rendering ──────────────────────────────────────
     let _nousCache = null;
     let _nousPollTimer = null;
@@ -99836,7 +100013,7 @@ function burnAreaChart() {
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab dashboard feature experimental planner' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Inception (spek) sessions', key: 'dashboard.sessions.enabled', text: 'sessions enabled shared cli terminal tmux ttyd inception spek replace HIVE_SESSIONS_ENABLED dashboard.sessions.enabled' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Answer the CLI startup screens', key: 'dashboard.sessions.autostart', text: 'sessions autostart auto-answer startup screens first-run trust onboarding press enter inception spek HIVE_SESSIONS_AUTOSTART dashboard.sessions.autostart' },
-      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Publish specs from sessions', key: 'dashboard.sessions.publish', text: 'sessions publish spec rfc child issues push branch hive credential inception spek opt in HIVE_SESSIONS_PUBLISH dashboard.sessions.publish' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Publish specs from sessions', key: 'dashboard.sessions.publish', text: 'sessions publish spec rfc child issues push branch hive credential inception spek hive news story managed repository opt in HIVE_SESSIONS_PUBLISH dashboard.sessions.publish' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Session limits', key: 'dashboard.sessions.max_sessions', text: 'sessions limits max running per user idle close hours ttl HIVE_SESSIONS_MAX HIVE_SESSIONS_MAX_PER_USER HIVE_SESSIONS_IDLE_TTL_HOURS dashboard.sessions.max_sessions dashboard.sessions.max_per_user dashboard.sessions.idle_ttl_hours' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Model effectiveness rank minimum sample', key: 'dashboard.effective_models.min_merged_prs', text: 'model effectiveness rank minimum sample merged prs runs not enough data prs by model most effective models HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS dashboard.effective_models.min_merged_prs dashboard.effective_models.min_runs dashboard.effective_models.half_life_days recency half-life 0.5 age weighting' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Subscription usage gauge in header', key: 'dashboard.subscription_gauge_header', text: 'subscription_gauge_header subscription usage gauge fuel header chip claude usage claude plan copilot premium requests monthly provider weekly 5-hour limit left remaining quota headroom' },
@@ -102619,7 +102796,7 @@ function burnAreaChart() {
         notices.forEach(el => { el.hidden = true; el.textContent = ''; });
         return;
       }
-      const msg = 'The setting is saved when you click Save, but the Experiment Lab (nous) section and sidebar entry stay hidden until your hive reaches ACMM Level ' + EXPERIMENT_LAB_MIN_ACMM_LEVEL + ' (currently Level ' + currentACMMLevelForSettings() + ').';
+      const msg = 'The setting is saved when you click Save. The Experiment Lab section and its menu entry stay hidden until your hive reaches ACMM Level ' + EXPERIMENT_LAB_MIN_ACMM_LEVEL + ' (currently Level ' + currentACMMLevelForSettings() + ').';
       notices.forEach(el => { el.textContent = msg; el.hidden = false; });
       showToast(msg, 'warning');
     }
@@ -102638,9 +102815,9 @@ function burnAreaChart() {
         '<div class="config-field-row">' +
           limit('max_sessions', 'Max running sessions', 'Live sessions per hive. 0 uses the default (12); HIVE_SESSIONS_MAX overrides.') +
           limit('max_per_user', 'Max per user', 'Live sessions one person may create. 0 uses the default (4); HIVE_SESSIONS_MAX_PER_USER overrides.') +
-          limit('idle_ttl_hours', 'Idle close (hours)', 'A session with no input and nobody attached ends after this long. 0 uses the default (72); HIVE_SESSIONS_IDLE_TTL_HOURS overrides.') +
+          limit('idle_ttl_hours', 'Idle close (hours)', 'A session ends after this long with no input and nobody attached. Set 0 for the default (72); HIVE_SESSIONS_IDLE_TTL_HOURS overrides.') +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive answers the vendor CLI\'s startup screens: the first-run notice, folder trust and onboarding. The first request then runs without a person. It never answers a tool or command permission prompt and never signs in. On by default. The HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>' +
         renderGovDashboardSessionsPublish(sessions);
     }
 
@@ -102653,7 +102830,7 @@ function burnAreaChart() {
       const note = sessions.publish_source === 'env'
         ? 'Effective: <strong>' + effective + '</strong>, set by <code>HIVE_SESSIONS_PUBLISH</code> on this hive. The switch shows the saved value, which takes effect only once that variable is unset.'
         : 'Effective: <strong>' + effective + '</strong>' + (sessions.publish_source === 'config' ? ' (saved setting).' : ' (default).');
-      return '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.publish === true ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="publish"></div><span class="config-toggle-label">Publish specs from sessions ' + yamlHint('dashboard.sessions.publish') + ' ' + settingHelpMark('settings', 'dashboard', 'Session publishing', 'Lets the creator of an Inception (spek) session use Publish spec… to have the hive file that session\'s RFC and child issues in the session\'s own workspace repository, and push only the session\'s own hive-session/&lt;id&gt; branch, with the hive\'s GitHub credential. The session itself never receives a credential. Off by default; applies to the next publish without a restart. The HIVE_SESSIONS_PUBLISH environment variable, when set, overrides this switch.') + ' <span class="text-muted" data-testid="sessions-publish-effective">' + note + '</span></span></div>';
+      return '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.publish === true ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="publish"></div><span class="config-toggle-label">Publish specs from sessions ' + yamlHint('dashboard.sessions.publish') + ' ' + settingHelpMark('settings', 'dashboard', 'Session publishing', 'Lets the person who created an Inception (spek) session use the Publish spec… action. The hive then files the session\'s RFC and child issues in the session\'s own workspace repository. It also pushes the session\'s own hive-session/&lt;id&gt; branch, and no other branch. It uses the hive\'s GitHub credential for this. The session itself never receives a credential. The switch also lets a signed-in owner or read-write user start an RFC from Hive News. That RFC is filed in any managed repository that is not paused. Off by default. It applies to the next publish without a restart. The HIVE_SESSIONS_PUBLISH environment variable, when set, overrides this switch.') + ' <span class="text-muted" data-testid="sessions-publish-effective">' + note + '</span></span></div>';
     }
 
     // dashboard.effective_models.* (#21606): the minimum sample before the
@@ -102685,13 +102862,13 @@ function burnAreaChart() {
       const em = dash.effective_models || {};
       const field = (key, label, help, max) =>
         '<div class="config-field"><label>' + label + ' ' + yamlHint('dashboard.effective_models.' + key) + '</label><input type="number" min="0" max="' + (max || 1000) + '" step="1" value="' + esc(String(em[key] || 0)) + '" data-change-action="markDashboardEffectiveModels" data-arg0="' + key + '" data-arg-types="s,v"><div class="config-help">' + help + '</div></div>';
-      return '<h3>Model effectiveness rank ' + settingHelpMark('settings', 'dashboard', 'Model effectiveness rank', 'Governor > PRs by model and Operations > Most effective models rank a model only once it has enough evidence. A row under either minimum is listed under Not enough data yet instead of being ranked. Hive-agent PRs never have contributor runs, so a minimum number of runs leaves their rows unranked.') + '</h3>' +
+      return '<h3>Model effectiveness rank ' + settingHelpMark('settings', 'dashboard', 'Model effectiveness rank', 'Two views rank models: Governor > PRs by model and Operations > Most effective models. They rank a model only once it has enough evidence. A row under either minimum is listed under Not enough data yet instead of being ranked. Hive-agent PRs never have contributor runs, so a minimum number of runs leaves their rows unranked.') + '</h3>' +
         '<div class="config-field-row">' +
           field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
           field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
-          field('half_life_days', 'Recency half-life (days)', '0 keeps recency weighting off and every score unchanged; else each merged PR and run contributes 0.5^(age/half-life) to the counts behind the score. The Operations and governor views can override it per request.', 365) +
+          field('half_life_days', 'Recency half-life (days)', '0 turns recency weighting off, so scores are unchanged. Otherwise each merged PR and run counts 0.5^(age/half-life) toward the score. The Operations and Governor views can override it for one request.', 365) +
         '</div>' +
-        '<div class="config-field"><label>Router aliases ' + yamlHint('dashboard.effective_models.router_aliases') + '</label><textarea rows="3" placeholder="team/glm = glm-5.3" data-change-action="markDashboardRouterAliases" data-arg-types="v">' + esc(Object.entries(em.router_aliases || {}).map(([alias, model]) => alias + ' = ' + model).join('\n')) + '</textarea><div class="config-help">One per line: alias = model. Use this when a contributor works through a router or proxy and the hive cannot read the real model. Every run and PR recorded under that alias, old and new, then counts for the model you name. A model the relay did report always wins.</div></div>';
+        '<div class="config-field"><label>Router aliases ' + yamlHint('dashboard.effective_models.router_aliases') + '</label><textarea rows="3" placeholder="team/glm = glm-5.3" data-change-action="markDashboardRouterAliases" data-arg-types="v">' + esc(Object.entries(em.router_aliases || {}).map(([alias, model]) => alias + ' = ' + model).join('\n')) + '</textarea><div class="config-help">One per line: alias = model. Use this when a contributor works through a router or proxy, so the hive cannot see the real model. Every run and PR recorded under that alias, old and new, then counts for the model you name. A model the relay did report always wins. The relay is the program that connects a contributor\'s agent to this hive.</div></div>';
     }
 
     // dashboard.github_sign_in (#19721): an unset key reads as on. The note
@@ -102705,9 +102882,9 @@ function burnAreaChart() {
       const note = link
         ? ' <span class="text-muted">When off, the login page links to ' + esc(link) + '.</span>'
         : ' <span class="config-toggle-note-warn">' + (on
-          ? 'Cannot be turned off: this hive has no hub sign-in link, so the login page would offer no way to sign in. Set dashboard.hub_sign_in_url (or hub.url / HIVE_HUB_URL) and hive_id first.'
+          ? 'Cannot be turned off yet. This hive has no hub sign-in link, so nobody could sign in. The hub is the service that connects hives. Set dashboard.hub_sign_in_url (or hub.url / HIVE_HUB_URL) and hive_id first.'
           : 'No hub sign-in link: the login page says hub sign-in is not configured. Turn this back on, or set dashboard.hub_sign_in_url (or hub.url / HIVE_HUB_URL) and hive_id.') + '</span>';
-      return '<div class="config-toggle"><div class="config-toggle-switch' + (on ? ' on' : '') + (locked ? ' disabled' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' + (locked ? ' aria-disabled="true" data-disabled="true"' : '') + ' data-action="toggleConfigSwitch" data-section="dashboard" data-key="github_sign_in"></div><span class="config-toggle-label">GitHub sign-in ' + yamlHint('dashboard.github_sign_in') + ' ' + settingHelpMark('settings', 'dashboard', 'GitHub sign-in', 'Offers the "Sign in with GitHub" device flow on the login page. On by default. When off, the login page shows a "Sign in through the hub" link instead, /api/gh-user-auth/start and /poll refuse, and hivectl login to this hive stops working. It can only be turned off when the hive has a hub sign-in link. Applies without a restart.') + note + '</span></div>';
+      return '<div class="config-toggle"><div class="config-toggle-switch' + (on ? ' on' : '') + (locked ? ' disabled' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' + (locked ? ' aria-disabled="true" data-disabled="true"' : '') + ' data-action="toggleConfigSwitch" data-section="dashboard" data-key="github_sign_in"></div><span class="config-toggle-label">GitHub sign-in ' + yamlHint('dashboard.github_sign_in') + ' ' + settingHelpMark('settings', 'dashboard', 'GitHub sign-in', 'Offers the "Sign in with GitHub" device flow on the login page. On by default. When off, the login page shows a "Sign in through the hub" link instead. The hub is the service that connects hives. The /api/gh-user-auth/start and /poll endpoints then refuse, and hivectl login to this hive stops working. It can only be turned off when the hive has a hub sign-in link. Applies without a restart.') + note + '</span></div>';
     }
 
     // dashboard.forager_launch (#28307): the owner's switch for the alpha
@@ -102715,7 +102892,7 @@ function burnAreaChart() {
     // default; the page reads the live setting, so it applies to the next
     // page load without a restart.
     function renderGovDashboardForagerLaunch(dash) {
-      return '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.forager_launch === true ? 'on' : '') + '" data-ux-tier="beginner" data-action="toggleConfigSwitch" data-section="dashboard" data-key="forager_launch" data-testid="forager-launch-toggle"></div><span class="config-toggle-label">Forager launch button on the contributor page (alpha) ' + yamlHint('dashboard.forager_launch') + ' ' + settingHelpMark('settings', 'dashboard', 'Forager launch button', 'Adds a &quot;Use Forager in your browser&quot; section, marked Alpha, to the Onboarding tab of the contributor page: a Launch in browser button that opens an installed Forager at this hive, and the steps to install Forager. The terminal commands stay below it. The link names only this hive: it joins, agrees to and starts nothing. Off by default; while it is off the contributor page is unchanged. Applies to the next page load without a restart. Do not turn it on yet: Forager&rsquo;s install command downloads only from a full Forager release, and the only release so far, v0.1.0-rc1, is a pre-release without the forager-web program, so the install command cannot install anything until a full Forager release with forager-web is out.') + ' <span class="text-muted">Off by default. Do not turn it on before a full Forager release with forager-web is out: until then the install command it shows cannot install anything.</span></span></div>';
+      return '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.forager_launch === true ? 'on' : '') + '" data-ux-tier="beginner" data-action="toggleConfigSwitch" data-section="dashboard" data-key="forager_launch" data-testid="forager-launch-toggle"></div><span class="config-toggle-label">Forager launch button on the contributor page (alpha) ' + yamlHint('dashboard.forager_launch') + ' ' + settingHelpMark('settings', 'dashboard', 'Forager launch button', 'Adds a &quot;Use Forager in your browser&quot; section, marked Alpha, to the Onboarding tab of the contributor page. It has a Launch in browser button, which opens an installed Forager at this hive. It also lists the steps to install Forager. The terminal commands stay below it. The link names only this hive: it joins, agrees to and starts nothing. Off by default; while it is off the contributor page is unchanged. Applies to the next page load without a restart. Do not turn it on yet. Forager&rsquo;s install command downloads only from a full Forager release. The only release so far, v0.1.0-rc1, is a pre-release without the forager-web program. Until a full release with forager-web is out, the install command cannot install anything.') + ' <span class="text-muted">Off by default. Do not turn it on before a full Forager release with forager-web is out. Until then, its install command cannot install anything.</span></span></div>';
     }
 
     function renderGovDashboard(dash) {
@@ -102723,29 +102900,30 @@ function burnAreaChart() {
       const authTokenText = dash.auth_token_configured ? 'Configured — enter a new token to rotate, or save an empty value to clear.' : 'Not configured.';
       return '<div class="config-section">' +
         '<h3>Dashboard runtime</h3>' +
-        '<p class="text-muted fs-base">Settings from <code>dashboard.*</code>. Port, proxy, and token changes may require restart or re-authentication.</p>' +
+        '<p class="text-muted fs-base">These are the <code>dashboard.*</code> settings in hive.yaml. A port, proxy or token change may need a restart. It may also make people sign in again.</p>' +
         '<div class="config-field-row">' +
           '<div class="config-field"><label>Port ' + yamlHint('dashboard.port') + '</label><input type="number" min="1" max="65535" value="' + esc(String(dash.port || 3001)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="port" data-arg-types="s,s,N"><div class="config-help">Requires restart.</div></div>' +
-          '<div class="config-field"><label>Agent poll interval (seconds) ' + yamlHint('dashboard.agent_poll_interval_s') + '</label><input type="number" min="1" value="' + esc(String(dash.agent_poll_interval_s || 0)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="agent_poll_interval_s" data-arg-types="s,s,N"></div>' +
+          '<div class="config-field"><label>Agent poll interval (seconds) ' + yamlHint('dashboard.agent_poll_interval_s') + '</label><input type="number" min="1" value="' + esc(String(dash.agent_poll_interval_s || 0)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="agent_poll_interval_s" data-arg-types="s,s,N"><div class="config-help">How often the hive refreshes each agent\'s status on the dashboard. The default is 10.</div></div>' +
         '</div>' +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Show Experiment Lab in the left menu ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the Experiment Lab (nous) section and its menu entry within a few seconds, without a reload. Off by default. Switching it off hides both and keeps the data.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'By default the owner sees the usage fuel gauge on the Overview. It has a row for each provider the agents use, such as Claude or Copilot. This also shows it as a small chip in the header on every page. The needle points at the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
         renderGovDashboardForagerLaunch(dash) +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Managed by hub on hosted hives.</span></span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Sign-in goes through the hub, the service that connects hives. On hosted hives the hub sets this.</span></span></div>' +
         renderGovDashboardGitHubSignIn(dash) +
         renderGovDashboardSessions(dash) +
         renderGovDashboardEffectiveModels(dash) +
-        '<div class="config-field"><label>Dashboard auth token ' + yamlHint('dashboard.auth_token') + '</label><input type="password" autocomplete="new-password" placeholder="' + esc(authTokenText) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="auth_token" data-arg-types="s,s,v"><div class="config-help">Write-only; the current token is never echoed.</div></div>' +
+        '<div class="config-field"><label>Dashboard auth token ' + yamlHint('dashboard.auth_token') + '</label><input type="password" autocomplete="new-password" placeholder="' + esc(authTokenText) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="auth_token" data-arg-types="s,s,v"><div class="config-help">Write-only: the current token is never shown.</div></div>' +
         '<h3>Access allowlist</h3>' +
-        '<div class="config-field"><label>Authorized users ' + yamlHint('dashboard.authorized_users[]') + '</label><textarea rows="5" data-change-action="markDashboardList" data-arg0="authorized_users" data-arg-types="s,v">' + esc((dash.authorized_users || []).join('\n')) + '</textarea><div class="config-help">One user per line; append <code>:read</code>, <code>:read-write</code>, or <code>:owner</code> for explicit roles.</div></div>' +
-        '<div class="config-field"><label>Authorized user display names ' + yamlHint('dashboard.authorized_user_names.<key>') + '</label><textarea rows="4" placeholder="ibmid:123=Jane Doe" data-change-action="markDashboardNames" data-arg-types="v">' + esc(settingsMapText(dash.authorized_user_names || {})) + '</textarea></div>' +
+        '<div class="config-field"><label>Authorized users ' + yamlHint('dashboard.authorized_users[]') + '</label><textarea rows="5" data-change-action="markDashboardList" data-arg0="authorized_users" data-arg-types="s,v">' + esc((dash.authorized_users || []).join('\n')) + '</textarea><div class="config-help">One user per line. Add <code>:read</code>, <code>:read-write</code> or <code>:owner</code> to give that user a role.</div></div>' +
+        '<div class="config-field"><label>Authorized user display names ' + yamlHint('dashboard.authorized_user_names.<key>') + '</label><textarea rows="4" placeholder="ibmid:123=Jane Doe" data-change-action="markDashboardNames" data-arg-types="v">' + esc(settingsMapText(dash.authorized_user_names || {})) + '</textarea><div class="config-help">One per line: user = the name the dashboard shows for that user.</div></div>' +
         '<h3>Issue bands</h3>' +
+        '<p class="text-muted fs-base">An issue band is a group of issues in a repository card on Projects. Bands only change what you see. They never change which work agents may take.</p>' +
         '<div class="config-field-row">' +
           '<div class="config-field"><label>Waiting labels ' + yamlHint('dashboard.issue_bands.waiting_labels[]') + '</label><textarea rows="4" data-change-action="markDashboardIssueBands" data-arg0="waiting_labels" data-arg-types="s,v">' + esc((bands.waiting_labels || []).join('\n')) + '</textarea></div>' +
           '<div class="config-field"><label>Done labels ' + yamlHint('dashboard.issue_bands.done_labels[]') + '</label><textarea rows="4" data-change-action="markDashboardIssueBands" data-arg0="done_labels" data-arg-types="s,v">' + esc((bands.done_labels || []).join('\n')) + '</textarea></div>' +
         '</div>' +
-        '<div class="config-field"><label>Stale after days ' + yamlHint('dashboard.issue_bands.stale_days') + '</label><input type="number" min="0" value="' + esc(String(bands.stale_days || 0)) + '" data-change-action="markDashboardIssueBands" data-arg0="stale_days" data-arg-types="s,N"></div>' +
+        '<div class="config-field"><label>Stale after days ' + yamlHint('dashboard.issue_bands.stale_days') + '</label><input type="number" min="0" value="' + esc(String(bands.stale_days || 0)) + '" data-change-action="markDashboardIssueBands" data-arg0="stale_days" data-arg-types="s,N"><div class="config-help">An issue with no activity for more than this many days is dimmed. 0 uses the default (14).</div></div>' +
       '</div>';
     }
 
@@ -114948,7 +115126,7 @@ function burnAreaChart() {
     const WF_ED_KINDS = ['issue', 'pr'];
     const WF_ED_OWNERS = ['human', 'registered-agent', 'external-service', 'external-observation'];
     const WF_ED_STATE_TYPES = ['', 'parallel', 'final'];
-    const WF_ED_DERIVATIONS = ['builtin', 'rules'];
+    const WF_ED_DERIVATIONS = ['builtin', 'rules', 'overrides'];
     const WF_ED_DRAWERS = ['problems', 'yaml', 'diff', 'simulate'];
     // Palette: common states and columns. Numbers follow hive-default's
     // stage ladder so a palette-built model lines up with builtin derivation.
@@ -115895,7 +116073,7 @@ function burnAreaChart() {
           wfEdField('Source', `<input type="text" value="${esc(meta.source || 'hand')}" readonly>`, 'where the model came from; a copy keeps its original source, which records the origin rather than deciding how the copy behaves') +
           wfEdField('Provenance', `<input type="text" value="${esc(meta.provenance || 'local')}" readonly>`, 'set by the store on save') +
           wfEdField('Version', `<input type="text" value="${esc(st.source ? st.source.version : (meta.version || ''))}" readonly>`, 'Save assigns the next free integer') +
-          wfEdField('Derivation', wfEdSelectHtml('wfEdFieldSet', 'spec.derivation.mode', (spec.derivation || {}).mode || 'builtin', WF_ED_DERIVATIONS, dis), 'builtin = hive\u2019s stage engine by number; rules = spec.derivation.rules') +
+          wfEdField('Derivation', wfEdSelectHtml('wfEdFieldSet', 'spec.derivation.mode', (spec.derivation || {}).mode || 'builtin', WF_ED_DERIVATIONS, dis), 'builtin = hive\u2019s stage engine by number; rules = spec.derivation.rules; overrides = rules with builtin fallback') +
           wfEdField('Initial state', wfEdSelectHtml('wfEdFieldSet', 'spec.initial', spec.initial || '', states.map(s => [s.id, s.label || s.id]), dis)) +
           wfEdField('Label prefix', wfEdText('spec.labels.prefix', lab.prefix, dis + ' placeholder="stage/"')) +
           wfEdField('Scope repository', wfEdText('spec.scope.repository', (spec.scope || {}).repository, dis + ' placeholder="*"')) +

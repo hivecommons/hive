@@ -474,6 +474,10 @@
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
+        // Auto (plan step 3): one line saying it is on, or why it is held to
+        // Advise, and one naming the producers it may move.
+        has && c.mode === 'auto' ? (c.auto_held || 'Auto is on: the hive applies the advice itself, one step at a time, within the bounds below.') : '',
+        has && c.mode === 'auto' ? boundsView(c.auto_bounds).words : '',
         upgradeLine(upgrade, d && d.generated_at),
         (c.hours || []).length ? 'Hour by hour, newest first:' : '',
       ].concat((c.hours || []).map(function (h) { return h.line || ''; })).filter(Boolean)),
@@ -481,7 +485,28 @@
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
+      // The switch (plan step 3): what the owner set, why Auto may be held
+      // to Advise, and what Auto last did where the button was. The bounds
+      // are the form's minutes.
+      mode: has ? (c.mode || (c.enabled === false ? 'off' : 'advise')) : 'advise',
+      autoHeld: has ? c.auto_held || '' : '',
+      autoNote: autoNote(has ? c.mode : '', has ? (c.changes || []) : []),
+      bounds: boundsView(has ? c.auto_bounds : null),
     };
+  }
+
+  // Pure: the note that stands where the advice's button was in Auto: what
+  // the flow controller last changed, newest first, not one already undone.
+  // Empty in Advise and Off, and while Auto has changed nothing yet.
+  function autoNote(mode, entries) {
+    if (mode !== 'auto') return '';
+    for (var i = 0; i < (entries || []).length; i++) {
+      var e = entries[i] || {};
+      if (e.who === 'flow controller' && !e.undone) {
+        return changeView(e).words + ' Undo it in Details.';
+      }
+    }
+    return '';
   }
 
   // Pure: how many dots ride a step. One for each 5 items an hour, from 1 to
@@ -614,8 +639,17 @@
         from.push('Oldest since opening: ' + st.age.item + ', open ' + sinceWords(st.age.opened, at) + '.');
         from.push(ageComparison('Median age since opening', st.age.half_opened, st.age.count, st.age.usual, at, workedOut));
       }
-      var wait = st.runner_wait;
-      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      // The split of a change's time in checks, where the measured repository
+      // reports it, takes the per-job wait's place. The two parts need not sum
+      // to the whole, so the source says so.
+      var split = st.ci_split;
+      if (split) {
+        says.push(took(split.waiting_minutes) + ' waiting for a runner, ' + took(split.running_minutes) + ' running');
+        from.push('In ' + split.repo + ' a change spends ' + took(split.wall_minutes) + ' in checks: ' + took(split.waiting_minutes) + ' waiting for a runner and ' + took(split.running_minutes) + ' running, the medians of ' + split.changes + (split.changes === 1 ? ' change' : ' changes') + spanSource(split.window_hours) + ', from ' + split.record + '. The two need not sum to the whole.');
+      } else {
+        var wait = st.runner_wait;
+        if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      }
       if (st.count && !st.time) says.push('time not known yet');
       return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: sourceOf(from.join(' '), at) };
     });
@@ -876,10 +910,43 @@
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
+  // Auto's bounds (plan step 3): minutes on the card, seconds in the config.
+  var BOUNDS = [
+    { name: 'cadence_min_s', label: 'At least every', tip: 'The least time between turns Auto leaves in place', def: 30 },
+    { name: 'cadence_max_s', label: 'at most every', tip: 'The most time between turns Auto leaves in place', def: 480 },
+    { name: 'wait_after_change_s', label: 'Wait after a change', tip: 'How long Auto waits after a change before another', def: 60 },
+  ];
+  function boundField(b) { return '<label title="' + b.tip + '">' + b.label + ' <input type="number" min="1" max="1440" step="1" inputmode="numeric" name="' + b.name + '" placeholder="' + b.def + '"> minutes</label>'; }
+  // Pure: the bounds the card sends, from the form's minutes. An error words
+  // itself for the note.
+  function boundsOf(values) {
+    var out = { producers: [] };
+    for (var i = 0; i < BOUNDS.length; i++) {
+      var b = BOUNDS[i], raw = values[b.name];
+      if (raw === '' || raw == null) { out[b.name] = 0; continue; }
+      var n = Number(raw);
+      if (!isFinite(n) || n < 1 || n > 1440) return { error: b.label + ' must be a number of minutes from 1 to 1440.' };
+      out[b.name] = Math.round(n) * 60;
+    }
+    var names = String(values.producers || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    out.producers = names;
+    return { bounds: out };
+  }
+  // Pure: the bounds in force, as the form's minutes and the producers line.
+  function boundsView(b) {
+    b = b || {};
+    var mins = function (s) { var n = Math.round(Number(s) / 60); return isFinite(n) && n > 0 ? n : ''; };
+    return {
+      producers: (b.producers || []).join(', '),
+      words: (b.producers || []).length ? 'Auto may move ' + (b.producers || []).join(', ') + '.' : 'Auto may move every producer the advice names.',
+      cadence_min_s: mins(b.cadence_min_s), cadence_max_s: mins(b.cadence_max_s), wait_after_change_s: mins(b.wait_after_change_s),
+    };
+  }
   function filterBox(name, label, tip) { return '<label title="' + tip + '" data-flow-filter-box="' + name + '" hidden>' + label + ' <select data-flow-filter="' + name + '"></select></label>'; }
   function markup() {
     return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
       + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
+      + choice('auto', 'Auto', 'The hive applies the advice itself, one step at a time, within bounds. Only at level 5 and 6')
       + '</fieldset></div><div class="flow-filters" role="group" aria-label="Show only">'
       + filterBox('repo', 'Repo', 'Also narrows the rest of Throughput') + filterBox('workflow', 'Workflow', 'The workflow the repository uses')
       + filterBox('for', 'For', 'End users: opened by a person Customers tags end-user, or a change that closes such an issue') + filterBox('author', 'Author', 'Hive: opened by the hive\u2019s own agents, also under a person\u2019s account')
@@ -921,6 +988,14 @@
       + field('in_work_max', 'In work, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
+      + '</form>'
+      // Auto's bounds (plan step 3): what Auto may change, in Details and
+      // only while the switch is on Auto. An empty box uses the default it
+      // shows; one step at a time is fixed, not a setting.
+      + '<form class="flow-form flow-auto-form" novalidate hidden>'
+      + '<label title="The producers Auto may move, by name. Empty is every one the advice names">Producers Auto may move <input type="text" name="producers" placeholder="all"></label>'
+      + BOUNDS.map(boundField).join('')
+      + '<button type="submit" class="hv-btn btn-primary btn-sm">Save Auto\u2019s bounds</button>'
       + '</form><p class="flow-note" role="status" data-flow-note></p>'
       // The change log (plan step 2): what the panel's Apply moved, who asked
       // and why, newest first, each entry undone in one click unless somebody
@@ -1462,10 +1537,22 @@
       if (got.error) { say(card, got.error); return; }
       send(card, { targets: got.targets }, function (answer) { card._flow.dirty = false; card._flow.saved = { targets: answer.targets || got.targets }; });
     });
+    // Auto's bounds (plan step 3): a form of its own, so the targets' dirty
+    // tracking and saved state stay theirs.
+    var autoForm = card.querySelector('form.flow-auto-form');
+    autoForm.addEventListener('input', function () { card._flow.autoDirty = true; });
+    autoForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var values = { producers: autoForm.elements.producers.value };
+      BOUNDS.forEach(function (b) { values[b.name] = autoForm.elements[b.name].validity && autoForm.elements[b.name].validity.badInput ? 'x' : autoForm.elements[b.name].value; });
+      var got = boundsOf(values);
+      if (got.error) { say(card, got.error); return; }
+      send(card, { bounds: got.bounds }, function (answer) { card._flow.autoDirty = false; card._flow.autoSaved = boundsView(answer.bounds || got.bounds); });
+    });
     card.querySelectorAll('[name="flow-mode"]').forEach(function (el) {
       el.addEventListener('change', function () {
-        var on = el.value === 'advise';
-        send(card, { enabled: on }, function () { card._flow.enabled = on; });
+        // The switch's three positions (plan step 3): off, advise and auto.
+        send(card, { mode: el.value }, function () { card._flow.mode = el.value; });
       });
     });
     card.querySelector('[data-turn-approve]').addEventListener('click', function () { approveTicked(card); });
@@ -1699,10 +1786,12 @@
     fixBtn.disabled = !!st.fixing;
     // The advice's button (plan step 2) shows while the advice moves
     // producers. It never shows beside Start a fix: that sentence is about
-    // the base branch, and this one about the work in progress.
+    // the base branch, and this one about the work in progress. In Auto it
+    // never shows at all: the hive applies the advice itself, and the note
+    // of what it did stands here instead (plan step 3).
     st.apply = v.apply;
     var applyBtn = card.querySelector('[data-flow-apply]');
-    applyBtn.hidden = !v.apply || !st.owner;
+    applyBtn.hidden = !v.apply || !st.owner || v.mode === 'auto';
     applyBtn.disabled = !!st.applying;
     if (v.apply) setText(applyBtn, v.apply.words);
     // The change log follows the same answer, newest first.
@@ -1718,9 +1807,10 @@
     // before a save still has the old targets, so the saved ones stand until
     // an answer agrees.
     var active = document.activeElement, same = function (a, b) { return TARGETS.every(function (n) { return (a[n] || 0) === (b[n] || 0); }); };
+    var sameBounds = function (a, b) { return BOUNDS.every(function (x) { return (a[x.name] || 0) === (b[x.name] || 0); }) && (a.producers || '') === (b.producers || ''); };
     if (st.saved && same(st.saved.targets, v.targets)) st.saved = null;
-    if (st.enabled === v.enabled) st.enabled = undefined;
-    if (d && st.ok && !st.saved && st.enabled === undefined) { st.ok = false; st.said = ''; }
+    if (st.mode === v.mode) st.mode = undefined;
+    if (d && st.ok && !st.saved && !st.autoSaved && st.mode === undefined) { st.ok = false; st.said = ''; }
     if (d && !st.dirty && !form.contains(active)) {
       var shown = st.saved ? st.saved.targets : v.targets;
       TARGETS.forEach(function (n) {
@@ -1730,8 +1820,34 @@
       });
     }
     if (d && !st.busy) {
-      var mode = (st.enabled === undefined ? v.enabled : st.enabled) ? 'advise' : 'off';
+      var mode = st.mode === undefined ? v.mode : st.mode;
       card.querySelectorAll('[name="flow-mode"]').forEach(function (el) { if (el.checked !== (el.value === mode)) el.checked = el.value === mode; });
+    }
+    // Auto's bounds (plan step 3): the form shows only while the switch is on
+    // Auto, and its boxes follow the hive like the targets' do.
+    var autoForm = card.querySelector('form.flow-auto-form');
+    autoForm.hidden = v.mode !== 'auto';
+    if (v.mode === 'auto' && d && !st.autoDirty && !autoForm.contains(active)) {
+      var shownBounds = st.autoSaved || v.bounds;
+      BOUNDS.forEach(function (b) {
+        var el = autoForm.elements[b.name], text = shownBounds[b.name] ? String(shownBounds[b.name]) : '', hint = v.bounds[b.name] ? String(v.bounds[b.name]) : '';
+        if (el.value !== text) el.value = text;
+        if (el.placeholder !== hint) el.placeholder = hint;
+      });
+      var p = autoForm.elements.producers, words = shownBounds.producers || '';
+      if (p.value !== words) p.value = words;
+    }
+    if (st.autoSaved && sameBounds(st.autoSaved, v.bounds)) st.autoSaved = null;
+    // In Auto the button becomes a note of what was done, with Undo in
+    // Details (plan step 3): nothing offers a click that would double the
+    // hive's own. Leaving Auto clears its note; in Advise the place keeps
+    // what the owner's own click said.
+    if (v.mode === 'auto') {
+      setText(card.querySelector('[data-flow-fix]'), v.autoNote || '');
+      st.autoNoted = true;
+    } else if (st.autoNoted) {
+      setText(card.querySelector('[data-flow-fix]'), '');
+      st.autoNoted = false;
     }
     // The list under Producing follows the same answers. While it is open it
     // is read again; closed, nothing about it moves.
@@ -1743,7 +1859,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, ageWords: ageWords, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, applyView: applyView, changeView: changeView, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, ageWords: ageWords, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, applyView: applyView, changeView: changeView, targetsOf: targetsOf, boundsOf: boundsOf, boundsView: boundsView, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

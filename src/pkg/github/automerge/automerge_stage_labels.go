@@ -1990,10 +1990,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		var want stagelabels.Desired
 		var tr stagelabels.Transition
 		var mergeCommitStats *dcoStats
-		// dcoRead is true once the commit check for this head was read (or
-		// served from the cache) without error; it is what gates caching, not
-		// the label state, which is reset below for informational no-dco and
-		// is unknown for heads with nothing to sign.
+		// dcoRead is true once the commit check for this head was read (or served
+		// from the cache) without error and is settled. It gates caching, not the
+		// label state, which is unknown for heads with nothing to sign.
 		dcoRead := false
 		if !verdict.Terminal && verdict.Stage != stagelabels.None && verdict.Reason != prstage.ReasonSupersessionPending {
 			// The commit check is the one author-side gate decided here,
@@ -2015,12 +2014,12 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 						firstErr = err
 					}
 				}
-				dcoRead = err == nil
+				dcoRead = err == nil && !stats.unsettled
 			}
 			obs.Detail.DCO = dcoState(stats.total, stats.unsigned)
 			obs.Detail.DCOTotal = stats.total
 			obs.Detail.FirstCommitAt = stats.firstCommitAt
-			obs.Detail.DCOUnsigned = stats.unsigned
+			obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedCommits = stats.unsigned, stats.unsignedCommits
 			obs.Detail.DCOUnsignedHive = stats.unsignedHive
 			obs.Detail.DCOUnsignedOther = stats.unsignedOther
 			obs.Detail.DCOSquashUnsafeHive = stats.squashUnsafeHive
@@ -2502,6 +2501,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			noteSoak(store, key, soakLaneReason(obs.Reason, obs.LaneReason, verdict.Stage), obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
+				store.NoteDCOUnsignedCommits(key, obs.HeadSHA, obs.Detail.DCOUnsignedCommits)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 				store.NoteDCOHiveCommits(key, obs.HeadSHA, obs.Detail.DCOHiveCommits, obs.Detail.DCOHiveCommitsFirst)
@@ -3192,15 +3192,15 @@ func (c *Engine) workflowProfile(owner, repo string) *workflowmodel.Profile {
 }
 
 // workflowDerivesPRs reports whether owner/repo is bound to a workflow
-// model whose rules derive PR state (derivation mode rules): its PRs have a
-// stage whatever the auto-merge lanes think of them.
+// model whose rules derive PR state (rules or overrides), even when the
+// auto-merge lanes supply no stage.
 func (c *Engine) workflowDerivesPRs(owner, repo string) bool {
 	p := c.workflowProfile(owner, repo)
-	return p != nil && p.Mode == workflowmodel.DerivationRules
+	return p != nil && (p.Mode == workflowmodel.DerivationRules || p.Mode == workflowmodel.DerivationOverrides)
 }
 
 // observeWorkflowModelPRs records, on the workflow lane, every open PR of a
-// rules-mode bound repository that no auto-merge lane recorded since the
+// rule-bearing bound repository that no auto-merge lane recorded since the
 // last drain. The lanes skip a repository with auto-merge off (every
 // repository below ACMM L6) before listing its PRs, so without this the
 // stage pass never saw a PR there and the model's PR rules never ran: the

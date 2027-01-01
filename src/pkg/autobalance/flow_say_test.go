@@ -48,14 +48,17 @@ func TestSayFlow(t *testing.T) {
 			flowStarved(r)
 			r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil
 		}, FlowSayUncounted, "The one rule is off, so what is in work is not counted."},
-		"many wait":             {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 14 }, FlowSayPerson, "14 items wait for you."},
-		"merging":               {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Merging = 8, 30 }, FlowSayMerging, "Merging is the limit: 30 changes are ready but not merged yet."},
-		"review":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 8 }, FlowSayReview, "Review is the limit: 20 changes are in review."},
-		"checks":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.CI = 8, 30 }, FlowSayChecks, "Checks are the limit: 30 changes wait for them."},
-		"too much":              {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 138 }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110."},
-		"too much, easing":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 138, intPtr(150) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. It is coming down."},
-		"too much, paused":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.Drain = 138, true }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. Producers are paused."},
-		"too much, changed":     {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.LastChange = 138, flowNow.Add(-time.Minute) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. How often producers run changed less than an hour ago, so wait for the effect."},
+		"many wait":         {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 14 }, FlowSayPerson, "14 items wait for you."},
+		"merging":           {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Merging = 8, 30 }, FlowSayMerging, "Merging is the limit: 30 changes are ready but not merged yet."},
+		"review":            {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 8 }, FlowSayReview, "Review is the limit: 20 changes are in review."},
+		"checks":            {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.CI = 8, 30 }, FlowSayChecks, "Checks are the limit: 30 changes wait for them."},
+		"too much":          {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 138 }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110."},
+		"too much, easing":  {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 138, intPtr(150) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. It is coming down."},
+		"too much, paused":  {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.Drain = 138, true }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. Producers are paused."},
+		"too much, changed": {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.LastChange = 138, flowNow.Add(-time.Minute) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. How often producers run changed in the last hour, so wait for the effect."},
+		"too much, changed, long wait": {func(r *FlowReadings, _ *FlowTargets) {
+			r.InWork, r.LastChange, r.Cooldown = 138, flowNow.Add(-90*time.Minute), 2*time.Hour
+		}, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. How often producers run changed in the last 2 hours, so wait for the effect."},
 		"too little":            {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r) }, FlowSayTooLittle, "Too little in work: 30 items."},
 		"under, workers busy":   {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Working = 8, 40 }, FlowSayUnder, "Under target: 8 merged in the last hour, the target is at least 20."},
 		"no targets whatsoever": {func(r *FlowReadings, t *FlowTargets) { *t, r.Stages.Person = FlowTargets{}, 0 }, FlowSayOnTarget, ""},
@@ -205,5 +208,30 @@ func TestSayFlowTimesTheLimit(t *testing.T) {
 		if got := SayFlow(r, want, true); strings.Contains(got.Line, "each") || strings.Contains(got.Line, "runner") || strings.Contains(got.Source, "median") {
 			t.Errorf("%s, not measured: %q from %q", name, got.Line, got.Source)
 		}
+	}
+}
+
+// Where Buzzsaw reports the split of a change's time in checks, the sentence
+// says it in place of a job's wait, both numbers off the same changes; and
+// never says a change's time is waiting without the field for it
+// (hivecommons/hive#28911, hivecommons/buzzsaw#561).
+func TestSayFlowChecksSplit(t *testing.T) {
+	r, want := flowBase()
+	r.MergedLastHour, r.Stages.CI = 8, 32
+	r.Times = map[string]FlowTime{FlowLimitCI: {Minutes: 40, Samples: 36, WindowHours: 24, Record: flowStageRecord}}
+	r.RunnerWait = &FlowWait{Repo: "acme/console", Minutes: 12, Jobs: 840, WindowHours: 168, Record: "Buzzsaw"}
+	r.CISplit = &FlowCISplit{Repo: "acme/console", WallMinutes: 34, WaitingMinutes: 25, RunningMinutes: 9, Changes: 212, WindowHours: 168, Record: "Buzzsaw"}
+	said := SayFlow(r, want, true)
+	if want := "Checks are the limit: 32 changes wait for them, about 40 minutes each. In acme/console a change spends about 34 minutes in checks, about 25 minutes of it waiting for a runner."; said.Line != want {
+		t.Errorf("line %q", said.Line)
+	}
+	if want := " The split of checks: 25 minutes waiting for a runner and 9 minutes running, of 34 in checks, medians of 212 changes in acme/console over 7 days, from Buzzsaw. Waiting and running need not sum to the whole."; !strings.Contains(said.Source, want) {
+		t.Errorf("source %q", said.Source)
+	}
+	// Without the split the sentence keeps to a job's wait, and says nothing
+	// about how a change's time divides.
+	r.CISplit = nil
+	if said := SayFlow(r, want, true); !strings.Contains(said.Line, "A job in acme/console waits about 12 minutes for a runner.") || strings.Contains(said.Line, "of it waiting") || strings.Contains(said.Source, "The split of checks") {
+		t.Errorf("no split: %q from %q", said.Line, said.Source)
 	}
 }

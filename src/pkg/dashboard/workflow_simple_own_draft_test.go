@@ -118,4 +118,8 @@ func TestNothingToChangeGreenCaptionNamesReview(t *testing.T) {
 	if it.Actor != "the hive" || it.StageActor == nil || it.StageActor.Kind != StageActorHive {
 		t.Fatalf("next mover = %q %+v, want the hive", it.Actor, it.StageActor)
 	}
+	// A missing sign-off is not answered by green checks (hivecommons/hive#29175).
+	if it = realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, stagelabels.LaneReasonDCOMissing); strings.Contains(it.Caption, noChangeWaitReview) {
+		t.Fatalf("caption over a missing sign-off = %q", it.Caption)
+	}
 }

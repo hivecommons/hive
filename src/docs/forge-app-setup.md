@@ -14,8 +14,10 @@
 > requests and merge through its adapter, and sandbox Job kicks clone and push
 > there, but a pod-run agent has no clone relay and there are no review or CI
 > reads.
-> **GitLab** can list, comment, label, hold and merge, but cannot file issues or
-> open merge requests. On all three, agents still run through the `gh` CLI
+> **GitLab** can list, comment, label, hold, merge and file issues (the
+> dashboard's Hive News RFC publishing files through its adapter), but cannot
+> open merge requests, and agents' requests are still refused there. On all
+> three, agents still run through the `gh` CLI
 > wrapper, and the advisory report and merge gate are
 > GitHub-only; the stage engine reconciles issue stages on all three and PR
 > stages on Forgejo (Gitea and GitLab PR stages remain open) ([#25723](https://github.com/hivecommons/hive/issues/25723)). The operation list per adapter is on
@@ -39,7 +41,7 @@ this page is the difference.
 | --- | --- | --- | --- | --- | --- | --- |
 | GitHub.com | Yes | Yes | Yes | Yes | Yes | Yes |
 | GitHub Enterprise | Yes | Yes | Yes | Yes | Yes | Yes |
-| GitLab (SaaS or self-managed) | **No**: no clone or push, and agents' requests are refused | Work discovery only | Governor writes only | **Not implemented** | Adapter, used by a mixed hive's merge relay | **No** |
+| GitLab (SaaS or self-managed) | **No**: no clone or push, and agents' requests are refused | Work discovery only | Governor writes only | **Issues hive-side only**: Hive News RFC publishing; no pull requests | Adapter, used by a mixed hive's merge relay | **No** |
 | Gitea | **Partial**: sandbox Job kicks and dashboard Sessions clone and push; no clone relay for pod-run agents | Work discovery only | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Adapter, used by a mixed hive's merge relay | **No** |
 | Forgejo | **Partial**, on a forge-only hive: clone, push, open pull requests, read reviews and CI | Yes | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Yes: the automerge sweep and a mixed hive's merge relay | **No** |
 
@@ -52,7 +54,8 @@ escalation sweep and hold guard post their comments and labels through the
 adapter, while agents' comment and label requests are refused. On a forge-only
 hive, the forge request relay serves agents' `hive-open-pr`, issue, comment and
 label requests through the adapter; on GitLab it refuses them, because its
-adapter cannot create issues or merge requests. A forge-only hive does not serve
+adapter cannot create merge requests (its `CreateIssue` seam serves only the
+hive's own filing, not agents' requests). A forge-only hive does not serve
 agents' merge requests yet. The forge relays run only when every repository is
 off GitHub; in a mixed hive, agents' requests still go to GitHub. Gitea and
 Forgejo are separate kinds (`gitea` and `forgejo`) that share one REST client,
@@ -156,12 +159,16 @@ What is deliberately **absent** matters as much as what is present:
   merge gate itself off GitHub is
   [#22086](https://github.com/hivecommons/hive/issues/22086).
 - **Creation is partial.** Gitea and Forgejo implement `CreateIssue` and
-  `CreateChangeRequest` through optional seams (`forge.IssueSeam`,
+  `CreateChangeRequest` through optional seams (`forge.IssueCreator`,
   `forge.ChangeRequestCreator`), and on a forge-only hive the forge request
   relay uses them for agents' `hive-open-pr`, issue, comment and label requests
-  ([#19670](https://github.com/hivecommons/hive/issues/19670)). GitLab has
-  neither seam ([#22081](https://github.com/hivecommons/hive/issues/22081)), and
-  the `Forge` interface itself still has no create methods.
+  ([#19670](https://github.com/hivecommons/hive/issues/19670)). GitLab
+  implements `CreateIssue` only (`forge.IssueCreator`,
+  [#22081](https://github.com/hivecommons/hive/issues/22081)); it has neither
+  `FindIssueByMarker` nor `CreateChangeRequest` — the former leaves the
+  convergence publisher's paired `forge.IssueSeam` unsatisfiable on it, the
+  latter is why the relay refuses it — and the `Forge` interface itself still
+  has no create methods.
 - **Richer reads are not Forgejo-only; the sweeps still are, for Gitea.**
   `forge.ReadAPI` (one pull request or issue, reviews, comments, CI status and
   logs) is implemented on the REST client the Gitea family shares, so the Gitea

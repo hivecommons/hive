@@ -1,2 +1,0 @@
-- A pull request the merge gate holds on a failed or cancelled optional run no longer reads "In the merge queue: it is ready". The row names the run and is on the waiting list, as on the Overview card ([#29193](https://github.com/hivecommons/hive/issues/29193)).
-- A security-flagged fork pull request no longer promises that the hive updates its branch or takes it over. The row and the hive's comment name the flag, and the row shows whether the author's relay is online ([#29176](https://github.com/hivecommons/hive/issues/29176)).

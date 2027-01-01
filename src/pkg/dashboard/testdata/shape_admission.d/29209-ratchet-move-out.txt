@@ -1,0 +1,8 @@
+root-files +2
+contribute_ws_presence.go holds the Live Activity presence code extracted
+from contribute_ws.go for the go-file-size ratchet. The feature (#29197)
+reserves update departures for returns that identify the previous socket.
+Ordinary reconnects collapse trailing departures without an update reason.
+The presence methods use ContributeWSHub and package-local state.
+contribute_landing_head.go holds the injected head and card constants
+extracted from contribute_landing.go for the same ratchet.

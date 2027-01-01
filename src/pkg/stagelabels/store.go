@@ -254,12 +254,14 @@ type Record struct {
 	DCOUnsignedOther     int    `json:"dco_unsigned_other,omitempty"`
 	DCOSquashUnsafeHive  int    `json:"dco_squash_unsafe_hive,omitempty"`
 	DCOSquashUnsafeKnown bool   `json:"dco_squash_unsafe_known,omitempty"`
+	// DCOUnsignedHead and DCOUnsignedCommits name the unsigned commits of one head.
+	DCOUnsignedHead    string   `json:"dco_unsigned_head,omitempty"`
+	DCOUnsignedCommits []string `json:"dco_unsigned_commits,omitempty"`
 	// FirstCommitAt is when the PR's earliest commit was authored, from the
 	// same commits GET; it outlives the head, which it does not depend on.
 	FirstCommitAt time.Time `json:"first_commit_at,omitzero"`
-	// DCOSplitHiveIdentity marks a split computed with the hive's own
-	// identities (project.ai_author) counted as the hive's; records cached
-	// before that (hivecommons/hive#16701) lack it and are read again once.
+	// DCOSplitHiveIdentity marks a split that counts project.ai_author as the
+	// hive's; records without it (hivecommons/hive#16701) are read again once.
 	DCOSplitHiveIdentity bool `json:"dco_split_hive_identity,omitempty"`
 	// DCOSignoffHead, DCOSquashUnsafeOther and DCOMismatchedSignoff cache
 	// the sign-off attribution split for one head (hivecommons/hive#24908):
@@ -272,10 +274,8 @@ type Record struct {
 	DCOSignoffHead       string `json:"dco_signoff_head,omitempty"`
 	DCOSquashUnsafeOther int    `json:"dco_squash_unsafe_other,omitempty"`
 	DCOMismatchedSignoff int    `json:"dco_mismatched_signoff,omitempty"`
-	// DCOHiveCommitsHead, DCOHiveCommits and DCOHiveCommitsFirst cache, for
-	// one head, the SHAs counted in DCOSquashUnsafeHive (oldest first) and
-	// whether every other commit comes after them (hivecommons/hive#27633).
-	// Set only when there are such commits; own head marker as above.
+	// DCOHiveCommits* cache, for one head, the SHAs counted in DCOSquashUnsafeHive
+	// (oldest first) and whether every other commit comes after them (#27633).
 	DCOHiveCommitsHead  string   `json:"dco_hive_commits_head,omitempty"`
 	DCOHiveCommits      []string `json:"dco_hive_commits,omitempty"`
 	DCOHiveCommitsFirst bool     `json:"dco_hive_commits_first,omitempty"`
@@ -1690,7 +1690,7 @@ func (s *Store) CountOwnComments(key string, n int) {
 // for the reason the record carries is NativeQueueHandBack; callers that hold
 // the record check it beside this function.
 func IsRegression(from, to Stage) bool {
-	if !to.Before(from) {
+	if IsWorkflowStageNumber(from.Number()) || IsWorkflowStageNumber(to.Number()) || !to.Before(from) {
 		return false
 	}
 	if to == Excluded {

@@ -86,6 +86,18 @@ An initial state is selected only when a rule matches it; it is not a fallback f
 Rules reach only the facts the engine already computes; no LLM is ever in the derivation path.
 `testdata/models/techdocs.json` is the hand-written reference model (cncf/techdocs engagement).
 
+Use `spec.derivation.mode: overrides` to keep built-in derivation and change selected stages.
+Put the exception in `spec.derivation.rules`. The first rule matching the item kind and all
+predicates selects the state. If none matches, built-in derivation and coverage apply.
+The evaluator keeps built-in holds, human asks, readiness and actions, including the repository's
+ACMM cap. Rules can use `author.kind` to match the kind of opener across forges.
+
+A workflow can declare its own stage in the reserved range 200–299. Set the state's
+`lifecycle.number` and provide a matching `lifecycle.stageLabel` such as
+`stage/200-follow-up`. Declare the item kinds the state applies to and use its state ID as
+the rule's target. A merged change request can match a rule on the `merged` fact while
+retaining its completed action.
+
 `Compile` refuses (error diagnostics, no profile): `state-no-exit`, `gate-no-owner`,
 `agent-no-human-gate` (every path from an agent-granted state to a terminal outcome must cross a
 transition gated by a role with `human: true`; closure edges — the item closed unmerged — are
@@ -108,14 +120,14 @@ list means the hive's own `review.perspectives` setting applies; `hive-default` 
 built-ins for display, and resolution ignores them, since the built-in workflow always reviews with
 the hive-wide setting. Operator-facing behaviour: [Review swarm](../review-swarm.md#perspectives).
 
-Stage numbers in a model are Hive's label numbers (`stagelabels.Table`), so a bound repo's
+Built-in stage numbers in a model come from `stagelabels.Table`, so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item
 kind is not covered. Models are whole (no inheritance) through phase 4.
 
 A numbered state may spell its own stage label in its number band with `lifecycle.stageLabel`
 (hivecommons/hive#19611): `{"number": 20, "stageLabel": "stage/020-accepted"}` makes items in that
 state wear `stage/020-accepted` instead of the built-in `stage/020-claimed`. The label must be
-`stage/NNN-<slug>` with `NNN` the state's zero-padded number (a number in the stage table) and a
+`stage/NNN-<slug>` with `NNN` the state's zero-padded number (a built-in or reserved workflow number) and a
 slug of lowercase letters, digits and single hyphens; a retired spelling (`stagelabels.Renames`) or
 a label on an unnumbered state is refused with `bad-stage-label`. Everything that reads a stage
 reads it by number (`stagelabels.StageOfLabel`, `stagelabels.Current`), so the stage store,
@@ -318,7 +330,8 @@ kind are `skipped`; rules are `evaluated` until the first `matched` one, each wi
 with `evaluated: false`. The uncovered case has no matched rule and the decision carries
 `abstain: true, covered: false, reason "workflow: not covered…"`. For `derivation: builtin`
 (hive-default and ingested models) the trace is a single `{builtin: true, state, reason}` entry,
-because the built-in derivers are not rule lists. `column` is looked up from the profile and
+because the built-in derivers are not rule lists. With `overrides`, an unmatched rule list
+is followed by the built-in trace entry. `column` is looked up from the profile and
 `stage` from the state's `lifecycle.number`; a built-in decision of Stage None (for example a
 draft PR) returns `covered: true` with an empty `state` and the deriver's reason.
 

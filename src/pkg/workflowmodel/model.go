@@ -97,6 +97,9 @@ type Metadata struct {
 // Spec is the model body: the process graph (states, transitions, guards,
 // lanes) and the execution graphs (pipelines) bound into it.
 type Spec struct {
+	// Engine names the facts and verdict contract. An empty value follows
+	// the current contract.
+	Engine      string       `json:"engine,omitempty"`
 	Meta        Meta         `json:"meta,omitzero"`
 	Scope       Scope        `json:"scope"`
 	Sources     []Source     `json:"sources,omitempty"`
@@ -336,7 +339,8 @@ func New(name string, scope Scope) *Model {
 // stage labels are the engine's own. A copy takes over exactly what it
 // declares beyond that.
 func (m *Model) RunsHiveLifecycle() bool {
-	return m.Spec.Derivation.Mode == DerivationBuiltin && m.Spec.Meta.Source == SourceBuiltIn
+	return m.Spec.Meta.Source == SourceBuiltIn &&
+		(m.Spec.Derivation.Mode == DerivationBuiltin || m.Spec.Derivation.Mode == DerivationOverrides)
 }
 
 // Hash is the content hash of the spec: the same spec always hashes the

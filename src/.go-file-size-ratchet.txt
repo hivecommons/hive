@@ -54,7 +54,7 @@
 1095 pkg/dashboard/agent_canvas.go
 1892 pkg/dashboard/api.go
 1271 pkg/dashboard/api_acmm_eval.go
-2492 pkg/dashboard/api_agent_config.go
+2483 pkg/dashboard/api_agent_config.go
 1011 pkg/dashboard/api_agent_control.go
 830 pkg/dashboard/api_agents.go
 1269 pkg/dashboard/api_ci_cost.go
@@ -85,7 +85,7 @@
 1182 pkg/dashboard/api_version.go
 1159 pkg/dashboard/api_widget_panels.go
 994 pkg/dashboard/audit.go
-898 pkg/dashboard/bands.go
+865 pkg/dashboard/bands.go
 973 pkg/dashboard/claims_api.go
 949 pkg/dashboard/clanker_resolution.go
 2784 pkg/dashboard/cli_models.go
@@ -93,7 +93,7 @@
 1329 pkg/dashboard/contribute_effective_models.go
 2861 pkg/dashboard/contribute_fixqueue.go
 917 pkg/dashboard/contribute_fleet.go
-10164 pkg/dashboard/contribute_landing.go
+10147 pkg/dashboard/contribute_landing.go
 1931 pkg/dashboard/contribute_leases.go
 1277 pkg/dashboard/contribute_ledgers.go
 1065 pkg/dashboard/contribute_profiles.go
@@ -104,7 +104,7 @@
 1136 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
 823 pkg/dashboard/contribute_withheld.go
-8745 pkg/dashboard/contribute_ws.go
+8674 pkg/dashboard/contribute_ws.go
 1096 pkg/dashboard/contributor_rotation.go
 985 pkg/dashboard/contributor_rotation_wire.go
 829 pkg/dashboard/cost.go
@@ -170,7 +170,7 @@
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
 1246 pkg/github/external_verdict.go
-2096 pkg/github/issue_blocked.go
+1992 pkg/github/issue_blocked.go
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
 1503 pkg/github/issue_stage_labels.go
@@ -203,7 +203,7 @@
 1521 pkg/hivectl/commands/hives.go
 822 pkg/hivectl/commands/skins.go
 1212 pkg/hivectl/profiles.go
-2679 pkg/hivectl/relay_launch.go
+2675 pkg/hivectl/relay_launch.go
 865 pkg/holdguard/holdguard.go
 842 pkg/hub/affiliation_lfx_projects.go
 816 pkg/hub/agent_capability.go
@@ -227,7 +227,7 @@
 1853 pkg/hub/saas_upgrade.go
 909 pkg/hub/saas_users_admin.go
 1128 pkg/hub/selfservice_api.go
-6233 pkg/hub/server.go
+6214 pkg/hub/server.go
 997 pkg/hub/skinmarket.go
 1243 pkg/hub/skinmarket_store.go
 3474 pkg/hub/spoke/heartbeat.go
@@ -251,7 +251,7 @@
 952 pkg/meetings/betty/direct_weather.go
 1154 pkg/meetings/betty/queue.go
 1321 pkg/meetings/live/session.go
-1373 pkg/meetings/manager.go
+1295 pkg/meetings/manager.go
 958 pkg/meetings/meetllm/cli.go
 805 pkg/meetings/quorumproc/quorumproc.go
 1004 pkg/mergelane/lane.go
@@ -275,7 +275,7 @@
 945 pkg/spektacular/runner.go
 1555 pkg/stageengine/derive_pr_classify.go
 1679 pkg/stagelabels/human.go
-1149 pkg/stagelabels/stagelabels.go
+1081 pkg/stagelabels/stagelabels.go
 4342 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go
@@ -288,5 +288,5 @@
 1131 pkg/tui/panes/hives.go
 856 pkg/tui/panes/hives_tree.go
 841 pkg/worksource/jira.go
-1040 pkg/worksource/linear.go
+1037 pkg/worksource/linear.go
 939 pkg/writeback/gate.go

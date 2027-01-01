@@ -117,6 +117,8 @@ type DerivationMode string
 const (
 	DerivationBuiltin DerivationMode = "builtin"
 	DerivationRules   DerivationMode = "rules"
+	// DerivationOverrides tries ordered rules and falls back to builtin.
+	DerivationOverrides DerivationMode = "overrides"
 	// derivationStopped is a bound workflow that cannot be used
 	// (StoppedProfile). No model declares it: the compiler refuses it.
 	derivationStopped DerivationMode = "stopped"

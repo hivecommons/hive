@@ -1155,6 +1155,8 @@ dashboard:
     show_highlights: true          # show the highlights under the lead story
     show_themes: true              # show a section for each kind of work
     show_projects: true            # show the list project by project
+    model_daily_tokens: 20000      # token budget per day for the model that words the stories (#28898; default 20000; negative turns the model off, so every story keeps its plain words)
+    model_writes_private: false    # let the model word stories whose repositories are all private (default false: no title from a private repository is sent to any model)
     images_per_edition: 5          # real pictures from pull requests and issues one edition keeps (default 5; -1 turns real pictures off)
     image_max_mb: 2                # largest picture kept, in megabytes (default 2)
     images_total_mb: 256           # space all kept pictures of all editions may use, in megabytes (default 256)
