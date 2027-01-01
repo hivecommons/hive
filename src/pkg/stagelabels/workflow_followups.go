@@ -71,7 +71,9 @@ func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous
 }
 
 // WorkflowActionCause reports whether labels the action journal expected
-// explain the state the next derivation saw.
+// explain the state the next derivation saw. An empty journal means no
+// follow-up ran on the previous visit, so nothing the hive did explains the
+// new labels: the change is not action-caused.
 func (s *Store) WorkflowActionCause(key string, labels []string) bool {
 	if s == nil {
 		return false
@@ -82,6 +84,9 @@ func (s *Store) WorkflowActionCause(key string, labels []string) bool {
 	}
 	if rec.FollowUpStateChange {
 		return true
+	}
+	if len(rec.LabelChanges) == 0 {
+		return false
 	}
 	return allWorkflowLabelChanges(rec.LabelChanges, labels)
 }

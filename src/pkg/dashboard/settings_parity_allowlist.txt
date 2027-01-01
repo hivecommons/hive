@@ -1053,6 +1053,7 @@ project.workflow_bindings[].version # see project.workflow_bindings[].name
 workflow.label_gc # operator safety knob for model-label garbage collection on rebind; yaml-only, no Settings control planned (RFC #17620)
 workflow.per_workflow.<key>.label_gc # one workflow's own label_gc; yaml-only, GET /api/workflows lists it as per_workflow (#28680)
 workflow.per_workflow.<key>.sticky_label_removal # see workflow.per_workflow.<key>.label_gc
+workflow.per_workflow.<key>.follow_up_actions # see workflow.per_workflow.<key>.label_gc
 workflow.per_workflow.<key>.handoff_retry.max_attempts # see workflow.per_workflow.<key>.label_gc
 workflow.per_workflow.<key>.handoff_retry.cooldown_s # see workflow.per_workflow.<key>.label_gc
 workflow.per_workflow.<key>.handoff_retry.max_cooldown_s # see workflow.per_workflow.<key>.label_gc

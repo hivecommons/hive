@@ -48,22 +48,22 @@ func (c *Client) ApplyWorkflowFollowUp(ctx context.Context, req stageengine.Foll
 	case workflowmodel.EffectAddLabel:
 		label := strings.TrimSpace(req.Effect.Params["label"])
 		changed := !slices.ContainsFunc(labels, func(have string) bool { return strings.EqualFold(have, label) })
-		err := c.AddLabelsFresh(ctx, repo, req.Ref.Number, label) // writeback:gated — the transition action passed KindStageLabel above
+		err := c.AddLabelsFresh(ctx, repo, req.Ref.Number, label) // writeback:gated: the transition action passed KindStageLabel above
 		return stageengine.FollowUpResult{Changed: changed && err == nil}, err
 	case workflowmodel.EffectRemoveLabel:
 		label := strings.TrimSpace(req.Effect.Params["label"])
 		changed := slices.ContainsFunc(labels, func(have string) bool { return strings.EqualFold(have, label) })
-		err := c.RemoveLabelsFresh(ctx, repo, req.Ref.Number, label) // writeback:gated — the transition action passed KindStageLabel above
+		err := c.RemoveLabelsFresh(ctx, repo, req.Ref.Number, label) // writeback:gated: the transition action passed KindStageLabel above
 		return stageengine.FollowUpResult{Changed: changed && err == nil}, err
 	case workflowmodel.EffectComment:
-		err := c.CreateIssueComment(ctx, repo, req.Ref.Number, req.Effect.Params["body"]) // writeback:gated — the transition action passed KindGateComment above
+		err := c.CreateIssueComment(ctx, repo, req.Ref.Number, req.Effect.Params["body"]) // writeback:gated: the transition action passed KindGateComment above
 		return stageengine.FollowUpResult{}, err
 	case workflowmodel.EffectAssign:
 		login := strings.TrimSpace(req.Effect.Params["login"])
 		changed := !slices.ContainsFunc(issue.Assignees, func(user *gh.User) bool {
 			return strings.EqualFold(user.GetLogin(), login)
 		})
-		_, resp, err := c.client.Issues.AddAssignees(ctx, req.Ref.Owner, req.Ref.Repo, req.Ref.Number, []string{login}) // writeback:gated — the transition action passed KindClaimComment above
+		_, resp, err := c.client.Issues.AddAssignees(ctx, req.Ref.Owner, req.Ref.Repo, req.Ref.Number, []string{login}) // writeback:gated: the transition action passed KindClaimComment above
 		c.noteWritebackOutcome(repo, resp, err)
 		return stageengine.FollowUpResult{Changed: changed && err == nil}, err
 	default:

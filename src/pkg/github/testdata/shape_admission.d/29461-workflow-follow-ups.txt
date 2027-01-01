@@ -1,0 +1,2 @@
+root-files +1
+ApplyWorkflowFollowUp is the forge adapter that executes a bound workflow model's compiled bookkeeping actions through the write-back gate. It sits on Client in workflow_followups.go because it needs Client's label, comment and assignment primitives and the WritebackAllowed gate itself, and the stage engine reaches it through the FollowUpWriter interface instead of another Client field or Set* method (hivecommons/hive#28727).

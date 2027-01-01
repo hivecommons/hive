@@ -97,7 +97,8 @@ func (s *Server) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 		"handoff_retry": workflowHandoffRetryStatusFor(s.deps.Config),
 		// workflow.sticky_label_removal (hivecommons/hive#20979).
 		"sticky_label_removal": s.deps.Config == nil || s.deps.Config.Workflow.StickyLabelRemovalEnabled(),
-		"follow_up_actions":    s.deps.Config == nil || s.deps.Config.Workflow.FollowUpActionsEnabled(),
+		// workflow.follow_up_actions (hivecommons/hive#28727).
+		"follow_up_actions": s.deps.Config == nil || s.deps.Config.Workflow.FollowUpActionsEnabled(),
 	})
 }
 

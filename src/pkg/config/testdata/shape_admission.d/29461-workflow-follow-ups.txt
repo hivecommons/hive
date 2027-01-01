@@ -1,0 +1,2 @@
+root-files +1
+The workflow.follow_up_actions switch and its per-workflow override resolve on WorkflowConfig in workflow_followups.go, beside the sticky-label removal switch they mirror. Keeping the resolver out of config.go also holds config.go under the go-file-size ratchet's 800-line limit (hivecommons/hive#28727).
