@@ -61,7 +61,11 @@ type Kind struct {
 	Repo string `json:"repo,omitempty"`
 	// Author is "trusted" or "untrusted", "" when it was not read.
 	Author string `json:"author,omitempty"`
-	Size   string `json:"size,omitempty"`
+	// AuthorLogin is the item author's login as the board read it, "" when
+	// the record predates it. The self-tuning layers' per-author caps read
+	// it (hivecommons/hive#28821, #28823).
+	AuthorLogin string `json:"author_login,omitempty"`
+	Size        string `json:"size,omitempty"`
 	// Area is "docs", "tests", "code" or "mixed", "" when the files were not
 	// read.
 	Area string `json:"area,omitempty"`
@@ -423,6 +427,23 @@ func (t *Track) Reverted(repo, id string, at time.Time) error {
 		return nil
 	}
 	return nil
+}
+
+// DecidedCases returns the cases a person decided since, newest last, as a
+// copy: the kind, the recommendation, the outcome with its note, and the
+// reversal, which is everything the self-tuning layers read
+// (hivecommons/hive#28821, #28823). It decides nothing and writes nothing.
+func (t *Track) DecidedCases(since time.Time) []Case {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []Case
+	for _, c := range t.state.Cases {
+		if c.Outcome == nil || c.Outcome.At.Before(since) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // Tally counts what became of a set of recommendations.

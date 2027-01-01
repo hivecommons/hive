@@ -147,6 +147,7 @@ type recommendationRow struct {
 	Number             int                 `json:"number"`
 	Kind               string              `json:"kind"`
 	Title              string              `json:"title"`
+	Author             string              `json:"author"`
 	Labels             []string            `json:"labels"`
 	Origin             string              `json:"origin"`
 	ChangesRequestedBy []string            `json:"changes_requested_by"`
