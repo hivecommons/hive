@@ -126,6 +126,8 @@ func externalVerdictGrantCoverageFor(grants []config.ExternalVerdictGrant, manag
 	return out
 }
 
+// externalVerdictGrantCoverageHealth describes enabled external-verdict farm
+// configuration that leaves reviewer submissions without a covering grant.
 func externalVerdictGrantCoverageHealth(cfg *config.Config) (string, bool) {
 	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
 		return "", false
@@ -160,8 +162,9 @@ type reviewerCandidate struct {
 	// Available is false for agents the gate never dispatches to regardless
 	// of selection: disabled, paused or on-demand.
 	Available bool `json:"available"`
-	// KeywordMatch reports whether the agent qualifies by the "review"
-	// keyword scan alone, i.e. what runs when reviewer_agents is empty.
+	// KeywordMatch is the compatibility name for implicit reviewer admission:
+	// role is decisive, with the legacy keyword scan used only when role is
+	// unset. It reports what runs when reviewer_agents is empty.
 	KeywordMatch bool `json:"keyword_match"`
 	// ReviewCapable is dashboardAgentReviewCapable under the CURRENT
 	// reviewer_agents list: the agents that actually review today.

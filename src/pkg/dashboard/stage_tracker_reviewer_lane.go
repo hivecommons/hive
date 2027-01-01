@@ -11,9 +11,8 @@ import (
 )
 
 // stageTrackerApplyReviewerLaneWithhold joins the review queue's farm-facing
-// admission result onto the Review track. The native dispatch wait is useful
-// worker evidence, but it is not the operator's blocker when the external
-// verdict grant cannot admit any reviewer for this repository.
+// admission result onto the Review track. A live native dispatch explains the
+// row first; external-verdict grants matter only when that farm is enabled.
 func stageTrackerApplyReviewerLaneWithhold(out *StageTrackerActivity, cfg *config.Config, stage int, entry github.ReviewQueueEntry, found bool) {
 	if out == nil || !found || stage != trackerNumberReviewPending ||
 		strings.Contains(out.Source, "current-worker") {
@@ -26,12 +25,13 @@ func stageTrackerApplyReviewerLaneWithhold(out *StageTrackerActivity, cfg *confi
 	reason := ""
 	detail := ""
 	switch {
-	case !reviewerGrantsCoverRepo(cfg, entry.Repo):
-		reason = withheldReasonReviewNotGranted
-		detail = withheldReasonLabel(reason)
 	case reviewerLaneDispatchPending(entry):
 		reason = withheldReasonInFlight
 		detail = reviewerLaneDispatchPendingDetail
+	case cfg != nil && cfg.Review.ExternalVerdicts.Enabled &&
+		!reviewerGrantsCoverRepo(cfg, entry.Repo):
+		reason = withheldReasonReviewNotGranted
+		detail = withheldReasonLabel(reason)
 	default:
 		return
 	}
@@ -51,6 +51,8 @@ func stageTrackerApplyReviewerLaneWithhold(out *StageTrackerActivity, cfg *confi
 	}
 }
 
+// reviewerGrantsCoverRepo reports whether at least one enabled
+// external-verdict grant admits a reviewer for repo.
 func reviewerGrantsCoverRepo(cfg *config.Config, repo string) bool {
 	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
 		return false

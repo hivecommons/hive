@@ -33,7 +33,6 @@ func TestStageTrackerReviewerLaneWithholdNamesActionableBlocker(t *testing.T) {
 		t.Fatalf("grant blocker not joined onto review activity: %+v", activity)
 	}
 
-	cfg.Review.ExternalVerdicts.Grants[0].Repos = []string{config.ExternalVerdictScopeManagedRepos}
 	entry.PendingSince = time.Now().Add(-time.Minute)
 	activity = &StageTrackerActivity{Head: "h7", State: "assigned", Source: "review-dispatch"}
 	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
@@ -41,6 +40,23 @@ func TestStageTrackerReviewerLaneWithholdNamesActionableBlocker(t *testing.T) {
 		t.Fatalf("in-flight blocker not joined onto review activity: %+v", activity)
 	}
 
+	cfg.Review.ExternalVerdicts.Enabled = false
+	entry.PendingSince = time.Time{}
+	activity = &StageTrackerActivity{Head: "h7", State: "unassigned", Source: "review-dispatch-wait"}
+	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
+	if activity.Blocker != "" {
+		t.Fatalf("disabled external-verdict farm invented grant blocker: %+v", activity)
+	}
+
+	entry.PendingSince = time.Now().Add(-time.Minute)
+	activity = &StageTrackerActivity{Head: "h7", State: "assigned", Source: "review-dispatch"}
+	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
+	if activity.Blocker != reviewerLaneDispatchPendingDetail || !strings.Contains(activity.Source, withheldReasonInFlight) {
+		t.Fatalf("disabled external-verdict farm hid native in-flight review: %+v", activity)
+	}
+
+	cfg.Review.ExternalVerdicts.Enabled = true
+	cfg.Review.ExternalVerdicts.Grants[0].Repos = []string{config.ExternalVerdictScopeManagedRepos}
 	entry.PendingExpired = true
 	activity = &StageTrackerActivity{Head: "h7", State: "unassigned", Source: "review-dispatch-wait"}
 	stageTrackerApplyReviewerLaneWithhold(activity, cfg, trackerNumberReviewPending, entry, true)
