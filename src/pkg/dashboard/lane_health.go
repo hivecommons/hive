@@ -41,7 +41,7 @@ type LaneHealthRow struct {
 	// (autoscale's GuardProviderBudget / GuardProviderHeadroom).
 	Reason string `json:"reason,omitempty"`
 	// Since is when the lane entered the state it is in.
-	Since time.Time `json:"since,omitempty"`
+	Since time.Time `json:"since,omitzero"`
 	// Failover is true when the lane is degraded and its standby block
 	// opted into failover_on_degraded: the lane's queued work is being
 	// offered to standby clankers (auto dispatch additionally requires
@@ -56,9 +56,40 @@ type LaneHealthRow struct {
 // laneHealthLatch is the Server's handle on the provider lane-health latch:
 // the monitor plus the mutex guarding its lazy construction, so the server
 // struct carries one field instead of three (hivecommons/hive#29294).
+//
+// pending is the cycle the latest status build evaluated but has not yet
+// published: UpdateStatusIfFresh commits it only once the build survives
+// the stale-snapshot guard, so a dropped build never advances a lane's
+// latch or recovery streak. pendingFor names the build it belongs to; a
+// newer build replaces it, and the older build's commit is then a no-op.
 type laneHealthLatch struct {
-	mu      sync.Mutex
-	monitor *lanehealth.Monitor
+	mu         sync.Mutex
+	monitor    *lanehealth.Monitor
+	pending    *lanehealth.Pending
+	pendingFor *StatusPayload
+}
+
+// stage records status's evaluated lane-health cycle for commit.
+func (l *laneHealthLatch) stage(status *StatusPayload, p *lanehealth.Pending) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pending, l.pendingFor = p, status
+}
+
+// commit adopts status's staged cycle into the monitor, if it is still the
+// one staged. Called once status is being published; a build that was
+// dropped as stale never reaches it.
+func (l *laneHealthLatch) commit(status *StatusPayload) {
+	l.mu.Lock()
+	p, m := l.pending, l.monitor
+	if status == nil || l.pendingFor != status {
+		p = nil
+	}
+	if p != nil {
+		l.pending, l.pendingFor = nil, nil
+	}
+	l.mu.Unlock()
+	m.Commit(p)
 }
 
 // laneHealthMonitor returns the server's lane-health latch, building it on
@@ -79,6 +110,13 @@ func (s *Server) laneHealthMonitor() *lanehealth.Monitor {
 // autoscale decision about the same cycle. No I/O — the budget latch is
 // the registered provider's in-memory state and the headroom is the
 // rotation manager's last snapshot.
+//
+// Lanes keep their config key as written (trimmed only), so the row's Lane
+// looks up cfg.Agents and DispatchStandby the same way a mixed-case lane's
+// paused path does. A lane whose backend maps to no usage provider reads no
+// headroom at all: LowestPctRemainingFor("") means "every provider", and an
+// unrelated provider below the floor must not fail a lane over whose own
+// provider is unknown. The budget latch still applies to it.
 func (s *Server) laneHealthObservations(now time.Time) map[string]lanehealth.Observation {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return nil
@@ -94,15 +132,16 @@ func (s *Server) laneHealthObservations(now time.Time) map[string]lanehealth.Obs
 	}
 	obs := make(map[string]lanehealth.Observation)
 	for lane, ac := range cfg.Agents {
-		lane = strings.ToLower(strings.TrimSpace(lane))
-		if lane == "" || !ac.Enabled {
+		if strings.TrimSpace(lane) == "" || !ac.Enabled {
 			continue
 		}
 		headroom := lanehealth.UnknownHeadroomPct
 		if reporter != nil {
 			provider := rotation.UsageProviderForBackend(ac.Backend, cfg.Governor.Rotation.Providers)
-			if pct, ok := reporter.HeadroomResponse().LowestPctRemainingFor(provider); ok {
-				headroom = pct
+			if provider != "" {
+				if pct, ok := reporter.HeadroomResponse().LowestPctRemainingFor(provider); ok {
+					headroom = pct
+				}
 			}
 		}
 		obs[lane] = lanehealth.Observation{
@@ -114,17 +153,19 @@ func (s *Server) laneHealthObservations(now time.Time) map[string]lanehealth.Obs
 	return obs
 }
 
-// observeLaneHealth folds one status cycle's provider signals into the
-// lane-health latch and returns the status rows: every configured lane's
+// observeLaneHealth evaluates one status cycle's provider signals against
+// the lane-health latch and returns status's rows: every configured lane's
 // verdict, with the failover marker where the lane's standby block opted
-// in. Nil when the server has no config, so a hive without agents adds no
-// rows.
-func (s *Server) observeLaneHealth(now time.Time) []LaneHealthRow {
+// in. The cycle is staged, not adopted: UpdateStatusIfFresh commits it
+// (laneHealthLatch.commit) only when status is published. Nil when the
+// server has no config, so a hive without agents adds no rows.
+func (s *Server) observeLaneHealth(status *StatusPayload, now time.Time) []LaneHealthRow {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return nil
 	}
 	cfg := s.deps.Config
-	verdicts := s.laneHealthMonitor().Observe(s.laneHealthObservations(now))
+	verdicts, pending := s.laneHealthMonitor().Evaluate(s.laneHealthObservations(now))
+	s.laneHealth.stage(status, pending)
 	return laneHealthRowsForConfig(verdicts, func(lane string) *config.StandbyConfig {
 		return cfg.Agents[lane].Standby
 	}, now)
@@ -151,7 +192,7 @@ func formatLaneHealthTime(t, now time.Time) string {
 		return "unknown"
 	}
 	if sameDay(t, now) {
-		return t.Format("15:04") + " UTC"
+		return t.UTC().Format("15:04") + " UTC"
 	}
 	return t.UTC().Format(time.RFC3339)
 }

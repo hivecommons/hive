@@ -13,7 +13,7 @@
 // so a one-cycle blip neither fails work over nor claims recovery.
 //
 // Like pkg/standby it is deliberately pure — no I/O, no ambient clock, no
-// hub or config types. The dashboard reads the signals, calls in, and
+// hub or config types: every timestamp comes from Observation.Now. The dashboard reads the signals, calls in, and
 // renders the answer; what lives here is the latch, so "when is a lane
 // degraded?" has exactly one answer and that answer is a table test.
 package lanehealth
@@ -84,17 +84,12 @@ type Observation struct {
 }
 
 // Degraded reports whether the provider guard fires for these inputs, and
-// under which reason. It is the same predicate as
-// autoscale.ProviderGuard, restated here so the package stays pure while
-// sharing the guard constants and the floor.
+// under which reason. It delegates to autoscale.ProviderGuard rather than
+// restating it, so a lane-health verdict and an autoscale decision share one
+// predicate and cannot drift apart.
 func Degraded(budgetExceeded bool, headroomPct float64) (bool, string) {
-	if budgetExceeded {
-		return true, ReasonProviderBudget
-	}
-	if headroomPct >= 0 && headroomPct < autoscale.MinProviderHeadroomPct {
-		return true, ReasonProviderHeadroom
-	}
-	return false, ""
+	reason := autoscale.ProviderGuard(budgetExceeded, headroomPct)
+	return reason != "", reason
 }
 
 // Status is one lane's verdict, the durable half of what the status payload
@@ -108,8 +103,9 @@ type Status struct {
 	// Reason names the guard that latched a degraded lane; empty while
 	// healthy and until the latch fires.
 	Reason string `json:"reason,omitempty"`
-	// Since is when the lane entered the state it is in.
-	Since time.Time `json:"since,omitempty"`
+	// Since is when the lane entered the state it is in; zero (and omitted)
+	// when the observation that set it carried no time.
+	Since time.Time `json:"since,omitzero"`
 }
 
 // laneState is the monitor's private per-lane bookkeeping.
@@ -127,62 +123,87 @@ type laneState struct {
 // can overlap on a busy hive.
 type Monitor struct {
 	mu    sync.Mutex
-	lanes map[string]*laneState
+	lanes map[string]laneState
+	// gen counts committed cycles, so Commit can refuse a Pending folded
+	// from a state that has since moved on.
+	gen uint64
 }
 
 // NewMonitor returns an empty monitor.
 func NewMonitor() *Monitor {
-	return &Monitor{lanes: map[string]*laneState{}}
+	return &Monitor{lanes: map[string]laneState{}}
 }
 
 // Observe folds one cycle's observations and returns the current verdict
 // for every lane in obs, sorted by lane name. Lanes absent from obs are
 // forgotten: a lane removed from the config must not keep a degraded row
 // alive in the status payload. A nil or empty map clears everything, the
-// same way.
+// same way. It is Evaluate followed at once by Commit.
 func (m *Monitor) Observe(obs map[string]Observation) []Status {
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	present := make(map[string]bool, len(obs))
-	for lane := range obs {
-		present[lane] = true
-	}
-	for lane := range m.lanes {
-		if !present[lane] {
-			delete(m.lanes, lane)
-		}
-	}
-	out := make([]Status, 0, len(obs))
-	for lane, o := range obs {
-		out = append(out, m.observeLocked(lane, o))
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Lane < out[j].Lane })
+	out, p := m.Evaluate(obs)
+	m.Commit(p)
 	return out
 }
 
-// observeLocked is Observe for one lane; the caller holds m.mu.
-func (m *Monitor) observeLocked(lane string, o Observation) Status {
-	st, ok := m.lanes[lane]
-	if !ok {
-		st = &laneState{status: Status{Lane: lane, State: StateHealthy, Since: o.Now}}
-		m.lanes[lane] = st
+// Pending is a folded cycle that Evaluate computed but the monitor has not
+// adopted yet. A caller whose cycle may still be thrown away (a status build
+// dropped as stale) commits it only once the cycle counts, so a discarded
+// build never advances a lane's latch or recovery streak.
+type Pending struct {
+	gen   uint64
+	lanes map[string]laneState
+}
+
+// Evaluate folds one cycle's observations against the monitor's current
+// state without changing it: the verdicts are what Observe would return,
+// and the Pending is what Commit adopts.
+func (m *Monitor) Evaluate(obs map[string]Observation) ([]Status, *Pending) {
+	if m == nil {
+		return nil, nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := &Pending{gen: m.gen, lanes: make(map[string]laneState, len(obs))}
+	out := make([]Status, 0, len(obs))
+	for lane, o := range obs {
+		st, ok := m.lanes[lane]
+		if !ok {
+			st = laneState{status: Status{Lane: lane, State: StateHealthy, Since: o.Now}}
+		}
+		st = fold(lane, st, o)
+		p.lanes[lane] = st
+		out = append(out, st.status)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Lane < out[j].Lane })
+	return out, p
+}
+
+// Commit adopts a Pending from Evaluate as the monitor's state. A Pending
+// evaluated before another cycle was committed is ignored: it folded an
+// older state, and adopting it would undo the newer cycle. Nil is a no-op.
+func (m *Monitor) Commit(p *Pending) {
+	if m == nil || p == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.gen != m.gen {
+		return
+	}
+	m.lanes = p.lanes
+	m.gen++
+}
+
+// fold is one lane's transition for one observation.
+func fold(lane string, st laneState, o Observation) laneState {
 	now := o.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
 	degraded, reason := Degraded(o.BudgetExceeded, o.HeadroomPct)
 	switch {
 	case degraded && st.status.State == StateDegraded:
 		// Already latched and still firing: the streak matters only for the
 		// latch itself, so it is reset rather than grown.
 		st.degradedStreak, st.healthyStreak = 0, 0
-		if reason != "" {
-			st.status.Reason = reason
-		}
+		st.status.Reason = reason
 	case degraded:
 		st.degradedStreak++
 		st.healthyStreak = 0
@@ -198,22 +219,5 @@ func (m *Monitor) observeLocked(lane string, o Observation) Status {
 	default:
 		st.degradedStreak, st.healthyStreak = 0, 0
 	}
-	return st.status
-}
-
-// Snapshot returns the current verdict for every tracked lane, sorted by
-// lane name, without folding any observation. Nil for a monitor that has
-// never observed anything.
-func (m *Monitor) Snapshot() []Status {
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]Status, 0, len(m.lanes))
-	for _, st := range m.lanes {
-		out = append(out, st.status)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Lane < out[j].Lane })
-	return out
+	return st
 }

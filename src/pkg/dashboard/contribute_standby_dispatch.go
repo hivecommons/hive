@@ -18,6 +18,11 @@ import (
 
 const (
 	taskUnavailableModeCeiling = "mode_ceiling"
+	// taskUnavailableLanePaused refuses a lane that is neither paused by
+	// the governor nor degraded with failover_on_degraded on
+	// (hivecommons/hive#29294). The wire value predates the degraded
+	// trigger and is kept so existing clients keep matching it; the error
+	// text names both conditions.
 	taskUnavailableLanePaused  = "standby_lane_not_paused"
 	taskUnavailablePrivateRepo = "private_repo"
 )

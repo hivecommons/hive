@@ -135,8 +135,8 @@ func TestObserveForgetsRemovedLanes(t *testing.T) {
 	if len(got) != 1 || got[0].Lane != "reviewer" {
 		t.Fatalf("verdicts = %+v, want only reviewer", got)
 	}
-	if s := m.Snapshot(); len(s) != 1 || s[0].Lane != "reviewer" {
-		t.Fatalf("snapshot = %+v, want only reviewer", s)
+	if len(m.lanes) != 1 {
+		t.Fatalf("monitor still tracks %d lanes, want only reviewer", len(m.lanes))
 	}
 }
 
@@ -167,7 +167,48 @@ func TestNilMonitorIsInert(t *testing.T) {
 	if got := m.Observe(obs(base, true, 5)); got != nil {
 		t.Fatalf("nil monitor observed: %+v", got)
 	}
-	if got := m.Snapshot(); got != nil {
-		t.Fatalf("nil monitor snapshotted: %+v", got)
+	got, p := m.Evaluate(obs(base, true, 5))
+	if got != nil || p != nil {
+		t.Fatalf("nil monitor evaluated: %+v, %+v", got, p)
+	}
+	m.Commit(p) // must not panic
+}
+
+// TestEvaluateWithoutCommitDoesNotAdvance: a cycle that is evaluated but
+// never committed (a status build dropped as stale) leaves the latch where
+// it was, so two dropped builds cannot latch a lane between them.
+func TestEvaluateWithoutCommitDoesNotAdvance(t *testing.T) {
+	m := NewMonitor()
+	m.Observe(obs(base, true, 80))
+	got, _ := m.Evaluate(obs(base.Add(time.Minute), true, 80))
+	if got[0].State != StateDegraded {
+		t.Fatalf("evaluated verdict = %+v, want the latch Observe would report", got[0])
+	}
+	// Dropped: the next committed cycle is only the second degraded one.
+	if s := m.Observe(obs(base.Add(2*time.Minute), false, 80))[0]; s.State != StateHealthy {
+		t.Fatalf("uncommitted evaluation advanced the latch: %+v", s)
+	}
+}
+
+// TestCommitRefusesAnOutdatedPending: a Pending folded before another cycle
+// committed is ignored rather than rolling the newer cycle back.
+func TestCommitRefusesAnOutdatedPending(t *testing.T) {
+	m := NewMonitor()
+	_, older := m.Evaluate(obs(base, true, 80))
+	m.Observe(obs(base, true, 80))
+	m.Observe(obs(base.Add(time.Minute), true, 80)) // latched
+	m.Commit(older)
+	if s := m.lanes["reviewer"].status; s.State != StateDegraded {
+		t.Fatalf("outdated pending rolled the latch back: %+v", s)
+	}
+}
+
+// TestZeroNowLeavesSinceZero: the package reads no ambient clock, so an
+// observation without a time records a zero Since rather than inventing one.
+func TestZeroNowLeavesSinceZero(t *testing.T) {
+	m := NewMonitor()
+	m.Observe(obs(time.Time{}, true, 80))
+	if s := m.Observe(obs(time.Time{}, true, 80))[0]; s.State != StateDegraded || !s.Since.IsZero() {
+		t.Fatalf("zero-time latch = %+v, want degraded with zero since", s)
 	}
 }

@@ -262,3 +262,54 @@ func standbyAutoDispatchHarnessNoRelay(t *testing.T, cfg *config.Config) (*Serve
 	seedStandbyAutoQueue(s)
 	return s, ts
 }
+
+// TestUpdateStatusIfFreshStaleDropDoesNotAdvanceLatch: a status build the
+// stale-snapshot guard drops must not count as a lane-health cycle, so a
+// blip observed only by a discarded build cannot latch a lane.
+func TestUpdateStatusIfFreshStaleDropDoesNotAdvanceLatch(t *testing.T) {
+	inferenceBudgetMu.RLock()
+	prev := inferenceBudgetFn
+	inferenceBudgetMu.RUnlock()
+	t.Cleanup(func() { SetInferenceBudgetProvider(prev) })
+
+	cfg := laneHealthFailoverConfig(false)
+	s, _ := standbyAutoDispatchHarnessNoRelay(t, cfg)
+	newStatus := func() *StatusPayload {
+		st := standbyAutoStatus(1, false)
+		st.Governor.SuppressedLanes = nil
+		return st
+	}
+	SetInferenceBudgetProvider(func() (string, time.Time, time.Time, int) {
+		return "provider spending limit reached", time.Now().UTC(), time.Now().UTC(), 3
+	})
+	if !s.UpdateStatusIfFresh(newStatus(), s.BeginStatusSnapshot()) {
+		t.Fatal("fresh status was not published")
+	}
+	// A build that a mutation overtakes is dropped, and with it its cycle.
+	epoch := s.BeginStatusSnapshot()
+	s.noteStatusMutation()
+	if s.UpdateStatusIfFresh(newStatus(), epoch) {
+		t.Fatal("stale status was published")
+	}
+	// The budget clears: had the dropped build counted, this cycle would
+	// publish a latched lane; it must publish the lane still healthy.
+	SetInferenceBudgetProvider(nil)
+	st := newStatus()
+	if !s.UpdateStatusIfFresh(st, s.BeginStatusSnapshot()) {
+		t.Fatal("fresh status was not published")
+	}
+	if row := laneHealthRow(st, "quality"); row.State != lanehealth.StateHealthy {
+		t.Fatalf("lane after a dropped build = %+v, want healthy", row)
+	}
+}
+
+// TestFormatLaneHealthTimeIsUTC: the same-day clock form is labelled UTC,
+// so it must render the UTC clock, not the instant's own zone.
+func TestFormatLaneHealthTimeIsUTC(t *testing.T) {
+	zone := time.FixedZone("UTC+5", 5*3600)
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	at := time.Date(2026, 12, 31, 15, 30, 0, 0, zone) // 10:30 UTC
+	if got := formatLaneHealthTime(at, now); got != "10:30 UTC" {
+		t.Fatalf("formatLaneHealthTime = %q, want 10:30 UTC", got)
+	}
+}

@@ -4028,9 +4028,8 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// if it is published.
 	cardNext := s.buildCardStash(status)
 	attachSuppressedStages(status.Repos, s.stageStoreOrShared())
-	// Lane health is folded before the standby reads below: the counts
-	// and the auto-dispatch trigger consume the same rows (#29294).
-	status.LaneHealth = s.observeLaneHealth(time.Now())
+	// Lane health before the standby reads below; committed on publish (#29294).
+	status.LaneHealth = s.observeLaneHealth(status, time.Now())
 	cardNext.addStages(status, s.stageStoreOrShared())
 	status.ContributorPool = s.BuildContributorPoolStatus()
 	status.Inception = s.buildFrontendInception()
@@ -4184,6 +4183,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 			return false
 		}
 	}
+	s.laneHealth.commit(status) // a dropped build never advances the latch
 
 	// Attach the advisory ACMM level-up recommendation (#5225) from the SAME
 	// signal-collection path the /api/acmm-recommendation endpoint uses, so the
