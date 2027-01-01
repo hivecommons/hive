@@ -27,6 +27,7 @@ func TestARelayReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 		{"open issue", "waiting on myorg/repo1#8 (the golden test) to land", ghpkg.VerdictBlockerLinked, false, false},
 		{"already recorded", "blocked on https://github.com/myorg/repo1/pull/8.", ghpkg.VerdictBlockerAlreadyMarked, false, false},
 		{"blocker already closed", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerClosed, false, true},
+		{"blocker is a parent or child", "waiting on myorg/repo1#8 to merge", ghpkg.VerdictBlockerRelatedIssue, false, true},
 		{"only mentions an item", "the owner must choose a name, see myorg/repo1#8", ghpkg.VerdictBlockerLinked, false, true},
 		{"opens with the task issue", "#7: the owner must pick a name, see myorg/repo1#8", ghpkg.VerdictBlockerMarked, false, true},
 		{"repository this hive does not manage", "waiting on elsewhere/tool#8 to be released", ghpkg.VerdictBlockerMarked, false, true},

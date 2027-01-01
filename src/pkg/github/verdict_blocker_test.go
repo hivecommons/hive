@@ -202,41 +202,20 @@ func TestRecordVerdictBlocker_RejectsBadInput(t *testing.T) {
 	}
 }
 
-// A relay's blocked verdict that names the issue's own parent must not become
-// a native "blocked by" link: the parent closes only after the issue itself
-// does, so nothing could ever lift it. The issue form of the blocked-on
-// marker goes on instead, which the blocked sweep ends once a pull request
-// that belongs to the parent merges (hivecommons/hive#29166).
-func TestRecordVerdictBlocker_OwnParentGetsMarkerNotLink(t *testing.T) {
+func TestRecordVerdictBlocker_ParentAndChildWriteNothing(t *testing.T) {
 	f := &verdictBlockerFake{blockers: map[string]map[string]any{
 		"o/r#2": {"id": 22, "number": 2, "state": "open"},
 		"o/r#5": {"id": 55, "number": 5, "state": "open", "parent_issue_url": "https://api.github.com/repos/o/r/issues/2"},
 	}}
 	c := newTestClient(t, f.server(t), "o", []string{"r"})
-	ref := VerdictBlocker{Repo: "o/r", Number: 2}
-
-	got, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, ref)
-	if err != nil || got != VerdictBlockerMarked {
-		t.Fatalf("want marked, got %q err=%v", got, err)
+	for _, pair := range [][2]int{{5, 2}, {2, 5}} {
+		got, err := c.RecordVerdictBlocker(context.Background(), "o/r", pair[0], VerdictBlocker{Repo: "o/r", Number: pair[1]})
+		if err != nil || got != VerdictBlockerRelatedIssue {
+			t.Fatalf("#%d waiting on #%d: got %q, err=%v, want related_issue", pair[0], pair[1], got, err)
+		}
 	}
-	if len(f.links) != 0 {
-		t.Fatalf("the parent must not be linked natively, links=%v", f.links)
-	}
-	if len(f.posted) != 1 {
-		t.Fatalf("one marker comment must be posted, got %v", f.posted)
-	}
-	if repo, issue, ok := parseBlockedOnIssueMarker(f.posted[0]); !ok || repo != "o/r" || issue != 2 {
-		t.Fatalf("the posted comment must parse as the issue form of the blocked-on marker, got %s#%d ok=%v:\n%s", repo, issue, ok, f.posted[0])
-	}
-
-	// Re-delivery: the marker is already on the issue, so nothing is written
-	// again — least of all a native link.
-	got, err = c.RecordVerdictBlocker(context.Background(), "o/r", 5, ref)
-	if err != nil || got != VerdictBlockerAlreadyMarked {
-		t.Fatalf("want already_marked, got %q err=%v", got, err)
-	}
-	if len(f.links) != 0 || len(f.posted) != 1 {
-		t.Fatalf("re-delivery must write nothing, links=%v posted=%v", f.links, f.posted)
+	if len(f.links) != 0 || len(f.posted) != 0 {
+		t.Fatalf("parent and child must write nothing, links=%v posted=%v", f.links, f.posted)
 	}
 }
 
