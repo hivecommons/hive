@@ -216,6 +216,7 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 		row.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateHeld), Line: forgeNounWords(v.Hold.Reason, noun)}
 	case v.Hold != nil && v.Hold.By == "blocked":
 		row.Marker, row.Blocked = simpleMarkerBlocked, true
+		row.Fact = v.Row.Fact
 		row.Why, row.WhyFull = forgeNounWords(v.Hold.Reason, noun), ""
 		row.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateOutsideWait), Line: forgeNounWords(v.Hold.Reason, noun)}
 	default:
@@ -357,6 +358,11 @@ func stageTrackerVerdictFacts(it StageTrackerItem, cfg *config.Config) (stageeng
 	vcap := stageTrackerVerdictCap(it, cfg)
 
 	if it.Kind != "pr" {
+		// Read the resolved park so the evaluator keeps the issue's wait and
+		// its display column, including waits with no raw blocked label.
+		if row := it.Simple; row != nil && row.Marker == simpleMarkerBlocked {
+			f.Blocked, f.BlockedReason = true, row.Why
+		}
 		f.Issue = stageTrackerVerdictIssueFacts(it)
 		return f, vcap
 	}

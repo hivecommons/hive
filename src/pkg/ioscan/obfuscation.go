@@ -1,6 +1,7 @@
 package ioscan
 
 import (
+	"encoding/base64"
 	"html"
 	"net/url"
 	"regexp"
@@ -223,4 +224,35 @@ func quotedMention(text string, start, end int) bool {
 		from = 0
 	}
 	return quotedMentionCue.MatchString(text[from:open])
+}
+
+// tryDecodeBase64 attempts std and raw base64 decoding and reports success only
+// when the decoded bytes are printable-ish text (avoids treating random binary
+// as decoded instructions).
+func tryDecodeBase64(s string) (string, bool) {
+	for _, dec := range []func(string) ([]byte, error){
+		base64.StdEncoding.DecodeString,
+		base64.RawStdEncoding.DecodeString,
+	} {
+		if b, err := dec(s); err == nil && isMostlyPrintable(b) {
+			return string(b), true
+		}
+	}
+	return "", false
+}
+
+// isMostlyPrintable reports whether the bytes look like text (used to reject
+// binary base64 payloads).
+func isMostlyPrintable(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	printable := 0
+	for _, c := range b {
+		if c == '\n' || c == '\t' || c == '\r' || (c >= 0x20 && c < 0x7f) {
+			printable++
+		}
+	}
+	const printableFraction = 0.85
+	return float64(printable)/float64(len(b)) >= printableFraction
 }

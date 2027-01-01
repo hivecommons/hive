@@ -36,7 +36,7 @@ gateway or model backend  POST <endpoint>/v1/chat/completions
 
 Routes are installed in `src/cmd/hive/main.go`:
 
-1. A backend name that matches a configured `governor.gateways` entry (and is not one of the built-in names) routes to that gateway's `endpoint`, `default_model`, resolved key and `ca_bundle` (`src/crux/config/agent_config.go:609`, wired at `src/cmd/hive/main.go:5302-5330`). The key resolver is attached there (`src/cmd/hive/inference_key_resolver.go:25-35`).
+1. A backend name that matches a configured `governor.gateways` entry (and is not one of the built-in names) routes to that gateway's `endpoint`, `default_model`, resolved key and `ca_bundle` (`src/crux/config/agent_config.go:617`, wired at `src/cmd/hive/main.go:5302-5330`). The key resolver is attached there (`src/cmd/hive/inference_key_resolver.go:25-35`).
 2. The built-in `litellm` backend resolves in this order: `governor.litellm.local_proxy` first, then an explicit `gateways:` entry named `litellm`, then the legacy `governor.litellm` block or `HIVE_LITELLM_ENDPOINT` (`src/crux/config/litellm_route.go:96-125`, `src/crux/inference/inference.go:37-57`).
 3. `vllm` and `llm-d` use `HIVE_VLLM_ENDPOINT` and `HIVE_LLMD_ENDPOINT` and send no key (`src/cmd/hive/main.go:4350-4366`, `src/cmd/hive/main.go:4514-4520`).
 

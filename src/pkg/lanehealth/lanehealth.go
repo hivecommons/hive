@@ -1,16 +1,19 @@
-// Package lanehealth latches a native agent lane's provider health so the
-// hive can route around a degraded lane instead of parking its work
-// (hivecommons/hive#29294).
+// Package lanehealth latches a native agent lane's health so the hive can
+// route around a degraded lane instead of parking its work
+// (hivecommons/hive#29294), and fires on ANY unavailability, not only
+// provider throttles (hivecommons/hive#29386).
 //
-// Today the provider signals a lane's guards read — the inference budget
-// latch and the per-provider headroom floor — are surfaced (the usage gauge,
-// the review queue's throttled_intervals, an autoscale decision's blocked
-// reason) but nothing ACTS on them at the lane level: a reviewer lane whose
-// provider hit its monthly spend limit keeps its queue while standby
-// clankers sit idle, and the dashboard says nothing. This package is the
-// missing half: a small, pure state machine that folds one observation per
-// status cycle into a per-lane verdict, with hysteresis in both directions
-// so a one-cycle blip neither fails work over nor claims recovery.
+// Today the signals a lane's guards read — the inference budget latch, the
+// per-provider headroom floor, and the agent runtime's own liveness state —
+// are surfaced (the usage gauge, the review queue's throttled_intervals, an
+// autoscale decision's blocked reason, the crashed-agent dots) but nothing
+// ACTS on them at the lane level: a reviewer lane whose provider hit its
+// monthly spend limit, and a reviewer lane whose agents all crashed, both
+// keep their queues while standby clankers sit idle, and the dashboard says
+// nothing. This package is the missing half: a small, pure state machine
+// that folds one observation per status cycle into a per-lane verdict, with
+// hysteresis in both directions so a one-cycle blip neither fails work over
+// nor claims recovery.
 //
 // Like pkg/standby it is deliberately pure — no I/O, no ambient clock, no
 // hub or config types: every timestamp comes from Observation.Now. The dashboard reads the signals, calls in, and
@@ -30,13 +33,15 @@ import (
 const (
 	// StateHealthy is a lane whose provider guards are not firing.
 	StateHealthy = "healthy"
-	// StateDegraded is a lane the monitor latched: its provider guards
-	// fired for LatchCycles consecutive observations.
+	// StateDegraded is a lane the monitor latched: an unavailability guard
+	// — a provider guard, or the agent-liveness guard — fired for
+	// LatchCycles consecutive observations.
 	StateDegraded = "degraded"
 )
 
-// Reasons a lane is degraded. They name the autoscale guard that fired, so a
-// lane-health row never disagrees with the autoscaler's own vocabulary.
+// Reasons a lane is degraded. The provider reasons name the autoscale guard
+// that fired, so a lane-health row never disagrees with the autoscaler's own
+// vocabulary; the agent reason names the lanehealth-level liveness guard.
 const (
 	// ReasonProviderBudget is the inference budget latch
 	// (autoscale.GuardProviderBudget): the provider is refusing on a money
@@ -47,6 +52,13 @@ const (
 	// provider the lane's backends spend fell below
 	// autoscale.MinProviderHeadroomPct.
 	ReasonProviderHeadroom = autoscale.GuardProviderHeadroom
+	// ReasonAgentsDown is the agent-liveness guard
+	// (hivecommons/hive#29386): none of the lane's native agents can take
+	// work — crashed, failed to start, stopped, or parked at a login prompt
+	// — so the lane cannot run its own queue no matter how healthy its
+	// provider is. It is a lanehealth reason, not an autoscale guard,
+	// because the autoscaler scales reviewer pods, not agent liveness.
+	ReasonAgentsDown = "agents-down"
 )
 
 const (
@@ -67,10 +79,11 @@ const (
 	UnknownHeadroomPct = -1.0
 )
 
-// Observation is one lane's provider-guard inputs for one status cycle.
-// Both fields mirror what the autoscale controller's ProviderGuard reads,
-// so a lane-health row and an autoscale decision can never disagree about
-// the same cycle.
+// Observation is one lane's unavailability inputs for one status cycle.
+// The provider fields mirror what the autoscale controller's ProviderGuard
+// reads, so a lane-health row and an autoscale decision can never disagree
+// about the same cycle; AgentsDown mirrors the agent runtime's liveness
+// state the same way.
 type Observation struct {
 	Now time.Time
 	// BudgetExceeded is the inference budget latch
@@ -81,6 +94,13 @@ type Observation struct {
 	// backends spend; UnknownHeadroomPct when no provider has a reading,
 	// which never degrades the lane.
 	HeadroomPct float64
+	// AgentsDown is the agent-liveness guard's answer for the lane: none of
+	// its native agents can take work (crashed, failed, stopped, or parked
+	// at a login prompt). The caller derives it from the agent runtime's own
+	// snapshots; false whenever liveness is unknown (no agent runtime, agent
+	// not defined), because unknown is not a verdict and must not fail a
+	// lane over (#29386).
+	AgentsDown bool
 }
 
 // Degraded reports whether the provider guard fires for these inputs, and
@@ -90,6 +110,24 @@ type Observation struct {
 func Degraded(budgetExceeded bool, headroomPct float64) (bool, string) {
 	reason := autoscale.ProviderGuard(budgetExceeded, headroomPct)
 	return reason != "", reason
+}
+
+// Unavailable reports whether ANY unavailability guard fires for one
+// observation — the provider guards Degraded reads, plus the agent-liveness
+// guard — and under which reason (hivecommons/hive#29386). The provider
+// guards are consulted first, so a lane that is both spent-limited and
+// agent-down names the provider reason: it is the one the operator can act
+// on from the provider's console. This is the predicate the latch folds;
+// Degraded stays the provider-only half so the autoscaler's vocabulary and
+// the lane-health rows keep sharing it.
+func Unavailable(o Observation) (bool, string) {
+	if degraded, reason := Degraded(o.BudgetExceeded, o.HeadroomPct); degraded {
+		return true, reason
+	}
+	if o.AgentsDown {
+		return true, ReasonAgentsDown
+	}
+	return false, ""
 }
 
 // Status is one lane's verdict, the durable half of what the status payload
@@ -197,7 +235,7 @@ func (m *Monitor) Commit(p *Pending) {
 // fold is one lane's transition for one observation.
 func fold(lane string, st laneState, o Observation) laneState {
 	now := o.Now
-	degraded, reason := Degraded(o.BudgetExceeded, o.HeadroomPct)
+	degraded, reason := Unavailable(o)
 	switch {
 	case degraded && st.status.State == StateDegraded:
 		// Already latched and still firing: the streak matters only for the

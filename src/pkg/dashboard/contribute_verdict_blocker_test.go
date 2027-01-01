@@ -81,7 +81,7 @@ func TestRecordVerdictBlocker_ErrorAllowsRetry(t *testing.T) {
 // a reason that happens to cite a reference writes nothing.
 func TestRecordVerdictBlocker_ToolingReclassifiedWritesNothing(t *testing.T) {
 	reason := "the push to my fork is rejected; see hivecommons/hive#11775"
-	verdict, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason)
+	verdict, ok := reclassifyToolingBlockedVerdict(completionVerdictBlocked, reason, "")
 	if !ok || verdict == completionVerdictBlocked {
 		t.Fatalf("tooling reason must be reclassified away from blocked, got (%q, %v)", verdict, ok)
 	}

@@ -52,7 +52,11 @@ func TestDockerfileInstallsPiCLI(t *testing.T) {
 		// pi installs from the committed lockfile, not a fresh resolution.
 		"ARG PI_VERSION=", "npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi",
 		// The Kiro API-key provider ships pinned and loads via piLaunchCmd.
-		"ARG PI_KIRO_API_VERSION=", "\"pi-kiro-api@${PI_KIRO_API_VERSION}\"",
+		"ARG PI_KIRO_API_VERSION=",
+		"COPY src/deploy/pi-kiro-api/package.json src/deploy/pi-kiro-api/package-lock.json /opt/hive/npm/pi-kiro-api/",
+		"image-npm-tool.cjs check /opt/hive/npm/pi-kiro-api PI_KIRO_API_VERSION",
+		"npm ci --ignore-scripts --legacy-peer-deps --no-fund --no-audit --install-strategy=nested --prefix /opt/hive/npm/pi-kiro-api",
+		`image-npm-tool.cjs link /opt/hive/npm/pi-kiro-api "$(npm root -g)"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Dockerfile must install pi CLI; missing %q", want)

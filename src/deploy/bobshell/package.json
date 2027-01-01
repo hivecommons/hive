@@ -1,0 +1,7 @@
+{
+  "name": "hive-image-bobshell",
+  "private": true,
+  "dependencies": {
+    "bobshell": "file:./bobshell.tgz"
+  }
+}

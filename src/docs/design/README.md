@@ -189,10 +189,12 @@ that status is the thing to check before treating a page as current behaviour:
 - [Escalation surfaces: email and push](escalation-surfaces.md) — **partly
   shipped (v6).** Track 6 of the v6 epic (#7563): a severity-routed
   `pkg/escalate` fan-out feeding SMTP mail (immediate escalations + daily
-  digest) and push/on-call sinks (ntfy, Pushover, PagerDuty), with inbound
-  reply-to-act email deliberately last and defaulting off. The outbound half
-  landed on `v6` in [#7618](https://github.com/hivecommons/hive/pull/7618);
-  the inbound reply-to-act path is still unbuilt.
+  digest) and push/on-call sinks (ntfy, Pushover, PagerDuty). The outbound
+  half landed on `v6` in
+  [#7618](https://github.com/hivecommons/hive/pull/7618). Inbound reply-to-act
+  is descoped by [#26030](https://github.com/hivecommons/hive/issues/26030);
+  email and push are notify-only unless a concrete authenticated design
+  reopens it.
 
 - [Slack integration on the chat spine](slack-integration.md) — **shipped
   (v6).** Track 3 of the v6 epic (#7563): Socket Mode transport as a pure
@@ -200,7 +202,8 @@ that status is the thing to check before treating a page as current behaviour:
   the spine. The backend landed on `v6` in
   [#7585](https://github.com/hivecommons/hive/pull/7585), on the spine from
   [#7572](https://github.com/hivecommons/hive/pull/7572); the Events API
-  accelerator remains future work.
+  accelerator is on demand, not scheduled, for a concrete operator request
+  that has a public HTTPS endpoint and a slash-command or faster-ingress need.
 
 - [Session taint: remembering what an agent has read](session-taint.md) - **design only / proposed.** RFC [#18987](https://github.com/hivecommons/hive/issues/18987): a Hive-owned, session-level record of what an agent has observed (secret-shaped tool results, private-repository reads, the kick's own private target) and a small deterministic rule set that holds or denies later pushes, comments and PRs against it. Records the threat model, what exists today with file citations, source and sink coverage per path, fail-closed behaviour, the false-positive budget and observe-only exit criteria, an off-by-default phased rollout, what the design cannot catch, and the open questions.
 

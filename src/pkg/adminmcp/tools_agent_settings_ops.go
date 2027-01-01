@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/pkg/config"
 )
 
 // agent.settings changes one agent's General settings, the agent config
@@ -97,7 +96,7 @@ var agentSettingsFields = []agentSettingField{
 	{"onDemand", agentSettingBool, nil, "On demand: the governor never kicks the agent on a cadence; it runs only when started."},
 	{"repos", agentSettingList, nil, "The agent's repository scope (owner/repo names); [] clears it, so the agent works hive-wide."},
 	{"includeRepos", agentSettingBool, nil, "Whether each kick names the hive's repositories."},
-	{"replicas", agentSettingCount, nil, fmt.Sprintf("How many copies of the agent run (1 to %d).", config.MaxAgentReplicas)},
+	{"replicas", agentSettingCount, nil, "How many copies of the agent run (1 to the fleet replica cap; see max_agent_replicas, default 5)."},
 	{"staleTimeout", agentSettingCount, nil, "Seconds without output before the agent is flagged stale; 0 disables."},
 	{"restartStrategy", agentSettingEnum, agentSettingsRestartStrategies, "How a stale agent is restarted: \"immediate\", or \"\" for the default."},
 	{"clearOnKick", agentSettingBool, nil, "Clear the agent's session before each kick."},
@@ -263,8 +262,12 @@ func agentSettingValue(f agentSettingField, raw any) (any, error) {
 		if f.kind == agentSettingSeconds && n == 0 {
 			return nil, fmt.Errorf("%s must be a whole number of seconds greater than 0", where)
 		}
-		if f.key == "replicas" && (n < 1 || n > config.MaxAgentReplicas) {
-			return nil, fmt.Errorf("%s must be between 1 and %d", where, config.MaxAgentReplicas)
+		// Only the lower bound is checked here: this tool has no live config,
+		// and the fleet replica cap is configurable (max_agent_replicas), so
+		// the endpoint — which knows the resolved cap — refuses values above
+		// it with the actual number.
+		if f.key == "replicas" && n < 1 {
+			return nil, fmt.Errorf("%s must be between 1 and the fleet replica cap (max_agent_replicas)", where)
 		}
 		return n, nil
 	case agentSettingList:

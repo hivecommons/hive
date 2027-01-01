@@ -1195,8 +1195,11 @@ agent uid and keep `/data` and `/data/home` closed to "other".
 headers are always set. The metrics endpoint is off unless
 `HIVE_METRICS_ENABLED` is set.
 
-**Supply chain.** Global npm installs run with `--ignore-scripts`. Base
-images are pinned by digest. Tools such as tmux, ttyd, `gh`, goose and
+**Supply chain.** Image builds use `npm ci --ignore-scripts` with committed
+lockfiles. The Dockerfile sweep checks install flags, lockfile integrity pins,
+and version agreement with Dockerfile ARGs where applicable. Bob’s vendor
+tarball is SHA-256-verified before npm reads it, and its registry dependencies
+are pinned in the lockfile. Base images are pinned by digest. Tools such as tmux, ttyd, `gh`, goose and
 `su-exec` are checksum-verified at build. Third-party Actions are pinned to
 commit SHAs. CI runs `govulncheck`, `gosec` and `golangci-lint` as separate
 jobs; the agent image ships the same pinned `govulncheck` and `gosec` so the

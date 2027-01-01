@@ -30,6 +30,14 @@ _inline.js
 /issue[0-9]*.txt
 /section.md
 
+# CI-watch output and one-line notes scratch, committed by mistake from
+# dirty working trees in #29400 (ci-watch.log, notes-docs.txt; the earlier
+# shapes are #11588, #14197 and #16771). The class-wide guard is the
+# root-file allowlist (.root-files-allowlist.txt, root-files-gate.yml);
+# these patterns keep the shapes out of a whole-tree `git add`.
+/*.log
+/notes-*.txt
+
 # Test-run scratch: crux/agent tests create stub CLI binaries under a
 # randomly-suffixed dir. Generated per run; never part of the tree.
 .hive-agent-stubs-*/
