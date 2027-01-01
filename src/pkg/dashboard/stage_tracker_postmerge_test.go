@@ -83,7 +83,7 @@ func TestStageTrackerPostMergeObserveFollowsWithinWindow(t *testing.T) {
 	led.Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: 2, MergedAt: now.Add(-stageTrackerPostMergeFollowWindow - time.Hour)}, now)
 	led.Record(MergedLedgerEntry{Repo: "myorg/other", Number: 7, MergedAt: now.Add(-time.Hour)}, now)
 
-	facts := s.stageTrackerPostMergeObserve(context.Background(), now)
+	facts := s.stageTrackerPostMergeObserve(context.Background(), now, s.deps, led)
 	f, ok := facts[stageTrackerPostMergeKey("myorg/repo1", 1)]
 	if !ok || f.Status != workflowmodel.PostMergeGreen {
 		t.Fatalf("repo1#1: %+v", f)
@@ -110,7 +110,7 @@ func TestStageTrackerPostMergeObserveKeepsGreenWithoutRereading(t *testing.T) {
 	led := s.mergedLedger()
 	led.Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: 1, MergedAt: now.Add(-time.Hour)}, now)
 
-	first := s.stageTrackerPostMergeObserve(context.Background(), now)
+	first := s.stageTrackerPostMergeObserve(context.Background(), now, s.deps, led)
 	if *snapshots != 1 {
 		t.Fatalf("first pass read %d snapshots, want 1", *snapshots)
 	}
@@ -118,7 +118,7 @@ func TestStageTrackerPostMergeObserveKeepsGreenWithoutRereading(t *testing.T) {
 	s.postMergeFollow.observed = first
 	s.postMergeFollow.mu.Unlock()
 
-	again := s.stageTrackerPostMergeObserve(context.Background(), now.Add(stageTrackerPostMergeRefresh))
+	again := s.stageTrackerPostMergeObserve(context.Background(), now.Add(stageTrackerPostMergeRefresh), s.deps, led)
 	if *snapshots != 1 {
 		t.Fatalf("green pull request was read again: %d snapshots", *snapshots)
 	}
@@ -136,7 +136,7 @@ func TestStageTrackerPostMergeObserveCapsFollowed(t *testing.T) {
 	for i := 1; i <= stageTrackerPostMergeFollowMax+1; i++ {
 		led.Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: i, MergedAt: now.Add(-time.Hour)}, now)
 	}
-	facts := s.stageTrackerPostMergeObserve(context.Background(), now)
+	facts := s.stageTrackerPostMergeObserve(context.Background(), now, s.deps, led)
 	if len(facts) != stageTrackerPostMergeFollowMax {
 		t.Fatalf("followed %d, want the cap %d", len(facts), stageTrackerPostMergeFollowMax)
 	}
@@ -153,9 +153,10 @@ func TestStageTrackerPostMergeObserveRecordsFailedRead(t *testing.T) {
 		return nil, context.DeadlineExceeded
 	}
 	now := postMergeFollowNow
-	s.mergedLedger().Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: 1, MergedAt: now.Add(-time.Hour)}, now)
+	led := s.mergedLedger()
+	led.Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: 1, MergedAt: now.Add(-time.Hour)}, now)
 
-	facts := s.stageTrackerPostMergeObserve(context.Background(), now)
+	facts := s.stageTrackerPostMergeObserve(context.Background(), now, s.deps, led)
 	f := facts[stageTrackerPostMergeKey("myorg/repo1", 1)]
 	if f == nil || f.Status != workflowmodel.PostMergeUnknown || f.Reason == "" {
 		t.Fatalf("failed read: %+v", f)
@@ -174,7 +175,7 @@ func TestStageTrackerPostMergeAttachedToMergedLists(t *testing.T) {
 	now := postMergeFollowNow
 	s.mergedLedger().Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: 1, MergedAt: now.Add(-5 * time.Minute)}, now)
 
-	s.stageTrackerPostMergeRefresh(now)
+	s.stageTrackerPostMergeRefresh(now, s.deps, s.mergedLedger())
 	resp := s.buildStageTracker(nil, nil, now)
 	var carried int
 	for _, list := range [][]StageTrackerMerged{resp.Merged24h, resp.RecentlyMerged} {

@@ -103,14 +103,22 @@ func (s *Server) stageTrackerPostMergeFacts(now time.Time) map[string]*StageTrac
 	}
 	r.mu.Unlock()
 	if stale {
-		go s.stageTrackerPostMergeRefresh(now)
+		// The refresh outlives this build's goroutine, and the server's
+		// fields may be reassigned under it (a test wiring a fresh
+		// Dependencies, a config reload), so it must not read them while
+		// it runs. Everything the pass needs is captured here, in the
+		// spawning goroutine, where the build's program order still
+		// covers it; the ledger is safe to hold because mergedLedger
+		// builds it once under sync.Once and guards its own state.
+		deps, ledger := s.deps, s.mergedLedger()
+		go s.stageTrackerPostMergeRefresh(now, deps, ledger)
 	}
 	return facts
 }
 
 // stageTrackerPostMergeRefresh runs one bounded follow pass and installs
 // its facts as the runtime's current observation.
-func (s *Server) stageTrackerPostMergeRefresh(now time.Time) {
+func (s *Server) stageTrackerPostMergeRefresh(now time.Time, deps *Dependencies, ledger *MergedLedger) {
 	r := &s.postMergeFollow
 	defer func() {
 		r.mu.Lock()
@@ -118,7 +126,7 @@ func (s *Server) stageTrackerPostMergeRefresh(now time.Time) {
 		r.inflight = false
 		r.mu.Unlock()
 	}()
-	facts := s.stageTrackerPostMergeObserve(context.Background(), now)
+	facts := s.stageTrackerPostMergeObserve(context.Background(), now, deps, ledger)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.observed = facts
@@ -127,13 +135,16 @@ func (s *Server) stageTrackerPostMergeRefresh(now time.Time) {
 // stageTrackerPostMergeObserve is one follow pass: the merged pull
 // requests of every repository bound to a model with post-merge
 // pipelines, newest first, within the follow window and the per-refresh
-// cap. Pure with respect to the runtime: it returns what it read.
-func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time) map[string]*StageTrackerPostMerge {
-	if s.deps == nil || s.deps.Config == nil || s.deps.WorkflowStore == nil ||
-		s.deps.WorkflowPostMerge == nil || s.deps.WorkflowItemSnapshot == nil {
+// cap. Pure with respect to the runtime: it returns what it read, from
+// the deps and ledger handed to it rather than the server's fields —
+// the background refresh calls it after the build that spawned it has
+// moved on (see stageTrackerPostMergeFacts).
+func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time, deps *Dependencies, ledger *MergedLedger) map[string]*StageTrackerPostMerge {
+	if deps == nil || deps.Config == nil || deps.WorkflowStore == nil ||
+		deps.WorkflowPostMerge == nil || deps.WorkflowItemSnapshot == nil {
 		return nil
 	}
-	cfg := s.deps.Config
+	cfg := deps.Config
 	if !cfg.Workflow.IsEnabled() {
 		return nil
 	}
@@ -152,14 +163,14 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 	byRepo := map[string][]MergedLedgerEntry{}
 	binding := map[string]config.WorkflowBinding{}
 	var repoOrder []string
-	for _, e := range s.mergedLedger().Since(now.Add(-stageTrackerPostMergeFollowWindow), now) {
+	for _, e := range ledger.Since(now.Add(-stageTrackerPostMergeFollowWindow), now) {
 		b, ok := cfg.WorkflowBindingFor(e.Repo)
 		if !ok {
 			continue
 		}
 		repo := config.QualifyRepo(cfg.Project.Org, e.Repo)
 		if _, seen := byRepo[repo]; !seen {
-			m, _, err := s.deps.WorkflowStore.Get(b.Name, b.Version)
+			m, _, err := deps.WorkflowStore.Get(b.Name, b.Version)
 			if err != nil || !stageTrackerPostMergeDeclared(m) {
 				continue
 			}
@@ -176,7 +187,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 		if followed >= stageTrackerPostMergeFollowMax {
 			break
 		}
-		m, _, err := s.deps.WorkflowStore.Get(binding[repo].Name, binding[repo].Version)
+		m, _, err := deps.WorkflowStore.Get(binding[repo].Name, binding[repo].Version)
 		if err != nil || !stageTrackerPostMergeDeclared(m) {
 			continue
 		}
@@ -196,7 +207,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 				facts[key] = f
 				continue
 			}
-			snap, err := s.deps.WorkflowItemSnapshot(ctx, repo, e.Number)
+			snap, err := deps.WorkflowItemSnapshot(ctx, repo, e.Number)
 			if err != nil || snap.MergeCommitSHA == "" || snap.DefaultBranch == "" {
 				// Missing evidence leaves the item where it is; the row
 				// says unknown with the reason, never passed.
@@ -217,7 +228,7 @@ func (s *Server) stageTrackerPostMergeObserve(ctx context.Context, now time.Time
 			continue
 		}
 		followed += len(prs)
-		got, err := s.deps.WorkflowPostMerge(ctx, repo, m, defaultBranch, prs)
+		got, err := deps.WorkflowPostMerge(ctx, repo, m, defaultBranch, prs)
 		if err != nil {
 			// A failed read is recorded, never guessed around: every
 			// followed pull request of this repository reads unknown.
