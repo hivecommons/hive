@@ -312,11 +312,22 @@ func TestWorkflowFollowUpsUnrelatedFactNotSuppressed(t *testing.T) {
 		}
 	}
 
+	// Observe the initial state before the accepted label opens the
+	// requested -> analysing transition.
+	reconcile(followUpFacts(ref, writer.labels[key]))
+
 	// Entry into analysing runs the add-label follow-up.
 	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
 	reconcile(followUpFacts(ref, writer.labels[key]))
 	if len(followUps.seen) != 1 {
 		t.Fatalf("entry actions = %+v", followUps.seen)
+	}
+
+	// The follow-up's analysis label moves the model to analysis-review,
+	// but the action's own echo must not start a comment chain.
+	reconcile(followUpFacts(ref, writer.labels[key]))
+	if len(followUps.seen) != 1 {
+		t.Fatalf("action echo started a chain: %+v", followUps.seen)
 	}
 
 	// The action's label is on the item, but the next transition fires on
