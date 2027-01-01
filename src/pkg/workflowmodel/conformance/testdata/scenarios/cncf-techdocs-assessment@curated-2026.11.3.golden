@@ -1,5 +1,5 @@
 workflow cncf-techdocs-assessment@curated-2026.11.3
-definition 6bc676bd8ce2a229f201af8f96db7fcc162109d0af4f5bc499bcc1fc02bb6ad9
+definition c58cb078bf9763225067371b0909f49656d257940269cefa633fb9a886e673ab
 
 # finished agent pull request
 level L1 in force (hive L1)

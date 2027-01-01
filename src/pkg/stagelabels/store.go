@@ -38,6 +38,16 @@ var StatePath = filepath.Join(DefaultStateDir, StateFile)
 type Record struct {
 	Stage     Stage     `json:"stage"`
 	EnteredAt time.Time `json:"entered_at"`
+	// WorkflowState/Visit track model state separately from the stage label:
+	// two model states may share a stage number and terminal states have no
+	// stage at all. Follow-ups use this state visit as their durable key.
+	Workflow            string                `json:"workflow,omitempty"`
+	WorkflowHash        string                `json:"workflow_hash,omitempty"`
+	WorkflowState       string                `json:"workflow_state,omitempty"`
+	WorkflowVisit       uint64                `json:"workflow_visit,omitempty"`
+	FollowUps           []WorkflowFollowUp    `json:"follow_ups,omitempty"`
+	LabelChanges        []WorkflowLabelChange `json:"workflow_label_changes,omitempty"`
+	FollowUpStateChange bool                  `json:"follow_up_state_change,omitempty"`
 	// RegressedFrom is the stage the item fell back from; None when the item
 	// has not regressed or has since recovered.
 	RegressedFrom Stage     `json:"regressed_from,omitempty"`

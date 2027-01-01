@@ -83,6 +83,7 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		// sweeps do: a fact derived built-in on a model-bound repository
 		// would write a stage the next sweep reverts (hivecommons/hive#18434).
 		WorkflowFor: c.stageWorkflowFor,
+		FollowUps:   c,
 		// Shares the process counters with the sweeps' reconciler so
 		// /metrics and /api/status count fact-driven writes too.
 		Metrics: stageengine.DefaultCounters(),

@@ -1,0 +1,1 @@
+- Added workflow follow-up actions for model-owned labels, comments, and assignments, with compile-time allowlisting, durable once-per-state journalling, and a per-workflow rollback switch ([#28727](https://github.com/hivecommons/hive/issues/28727)).

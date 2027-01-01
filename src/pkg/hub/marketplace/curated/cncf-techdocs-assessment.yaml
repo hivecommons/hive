@@ -452,14 +452,14 @@ spec:
     source: "spec:15. The provenance block#L793-L877"
   bookkeeping:
   - on: accepted
-    action: notify-contacts
-    params: {note: "mention the validated project contacts on the intake issue before drafting (HC-6)", source: "spec:12. Lifecycle bindings#L482-L636"}
+    action: comment
+    params: {body: "mention the validated project contacts on the intake issue before drafting (HC-6)", source: "spec:12. Lifecycle bindings#L482-L636"}
   - on: ready
-    action: mention-stakeholders
-    params: {note: "mention the stakeholder set frozen at acceptance with the participant guide link", source: "spec:12. Lifecycle bindings#L482-L636"}
+    action: comment
+    params: {body: "mention the stakeholder set frozen at acceptance with the participant guide link", source: "spec:12. Lifecycle bindings#L482-L636"}
   - on: merged
-    action: open-next-phase-tracking-issue
-    params: {note: "open the next phase's tracking issue labeled phase/* and needs-triage (phase C when skip-implementation is set); close the intake as completed after the final phase", source: "spec:12. Lifecycle bindings#L482-L636"}
+    action: comment
+    params: {body: "deliverable merged; open the next phase's tracking issue labeled phase/* and needs-triage (phase C when skip-implementation is set), or close the intake as completed after the final phase", source: "spec:12. Lifecycle bindings#L482-L636"}
   labels:
     entries:
     - {name: Docs analysis, color: c2e0c6, description: CNCF technical documentation assistance}

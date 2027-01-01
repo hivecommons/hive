@@ -65,6 +65,9 @@ const (
 	// CodeBadTime is a spec.time declaration or time predicate the engine
 	// cannot read.
 	CodeBadTime = "bad-time"
+	// CodeBadAction refuses a follow-up action the executor does not know
+	// how to perform safely, or one missing the bounded parameters it needs.
+	CodeBadAction = "bad-bookkeeping-action"
 )
 
 // CurrentEngineContract changes when a shipped workflow needs a new
@@ -107,6 +110,8 @@ type Profile struct {
 	// Events and transitions retain the intake edges of ingested models.
 	Events      []Event      `json:"-"`
 	Transitions []Transition `json:"-"`
+	// Bookkeeping is the safe follow-up list to run on model state entry.
+	Bookkeeping []Effect `json:"-"`
 	// Columns in display order with their states resolved.
 	Columns []Column `json:"columns"`
 	// States by id, flattened (regions included).
@@ -199,7 +204,7 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, Bookkeeping: m.Spec.Bookkeeping, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
 	c.p.Engine = CurrentEngineContract
 	switch m.Spec.Engine {
 	case "", CurrentEngineContract:
@@ -250,12 +255,72 @@ func (c *compiler) run() {
 	c.exits()
 	c.roles()
 	c.events()
+	c.bookkeeping()
 	c.timing()
 	c.derivation()
 	c.dispatch()
 	c.review()
 	c.inferred()
 	c.gatesNotEnforced()
+}
+
+// EffectsForTransition returns the safe actions bound to the event that
+// advances from to, in declaration order. A state reached by another event
+// does not inherit them.
+func (p *Profile) EffectsForTransition(from, to string) []Effect {
+	if p == nil || from == "" || from == to || len(p.Bookkeeping) == 0 {
+		return nil
+	}
+	events := map[string]bool{}
+	for _, tr := range p.Transitions {
+		if tr.From == from && tr.To == to {
+			events[tr.On] = true
+		}
+	}
+	var out []Effect
+	for _, effect := range p.Bookkeeping {
+		if events[effect.On] {
+			out = append(out, effect)
+		}
+	}
+	return out
+}
+
+func (c *compiler) bookkeeping() {
+	ownedLabels := map[string]bool{}
+	for _, entry := range c.m.Spec.Labels.Entries {
+		ownedLabels[entry.Name] = true
+	}
+	for _, effect := range c.m.Spec.Bookkeeping {
+		allowed := map[string]bool{"source": true}
+		switch effect.Action {
+		case EffectAddLabel, EffectRemoveLabel:
+			allowed["label"] = true
+			label := strings.TrimSpace(effect.Params["label"])
+			if label == "" {
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.label", effect.Action)
+			} else if !ownedLabels[label] {
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is not owned by this workflow", effect.Action, label)
+			}
+		case EffectComment:
+			allowed["body"] = true
+			if strings.TrimSpace(effect.Params["body"]) == "" {
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.body", effect.Action)
+			}
+		case EffectAssign:
+			allowed["login"] = true
+			if strings.TrimSpace(effect.Params["login"]) == "" {
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.login", effect.Action)
+			}
+		default:
+			c.errorf(CodeBadAction, effect.Action, "bookkeeping action %q is not in the safe list", effect.Action)
+		}
+		for key := range effect.Params {
+			if !allowed[key] {
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q does not accept params.%s", effect.Action, key)
+			}
+		}
+	}
 }
 
 // ReviewPerspectives returns the workflow's declared perspective names and

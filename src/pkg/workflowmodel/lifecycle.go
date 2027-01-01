@@ -320,6 +320,16 @@ type Effect struct {
 	Params map[string]string `json:"params,omitempty"`
 }
 
+// The complete safe vocabulary for bookkeeping. No other action reaches a
+// forge adapter: in particular, a bundle cannot run a command, merge, close,
+// release, or create another work item.
+const (
+	EffectAddLabel    = "add-label"
+	EffectRemoveLabel = "remove-label"
+	EffectComment     = "comment"
+	EffectAssign      = "assign"
+)
+
 // LabelSet is the label vocabulary reconciled against the repository.
 type LabelSet struct {
 	Prefix  string       `json:"prefix,omitempty"`

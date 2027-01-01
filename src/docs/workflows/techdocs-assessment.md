@@ -172,7 +172,7 @@ starts the verifier (see [Starting the drafter](#starting-the-drafter-accepted--
 | `phase/assessment` `phase/implementation` `phase/backlog` | intake form; the phase-advance workflow | which phase the issue and its PR belong to | the drafter copies the issue's phase label onto the draft PR; no state depends on it | the phase-advance workflow |
 | `verified` | the reviewer by hand (a deliberate skip, with the reason in a comment), or the hive on `/hive verify` | the verification this PR needs is satisfied | state `in-review` (draft) or `stakeholder-review` (ready); `/hive ready` is offered | a person |
 | `confirmed` | a person, or the hive on `/hive confirm` | a stakeholder confirmed factual accuracy | state `awaiting-merge`; writes `stage/090-ready-for-human-merge` | a person |
-| `skip-implementation` | a person | phase B is skipped; the phase A merge opens phase C | nothing; the next-phase bookkeeping is declarative (see [Not representable today](#not-representable-today)) | a person |
+| `skip-implementation` | a person | phase B is skipped; the phase A merge opens phase C | posts a safe follow-up reminder; opening phase C remains manual (see [Not representable today](#not-representable-today)) | a person |
 | `Docs analysis` | the drafter on its PR; people on issues | the PR is an assessment deliverable | a PR without it is outside the model (no state) | a person |
 
 The verifier's report never applies `verified`: it is a PR comment the reviewer reads before
@@ -662,9 +662,10 @@ the engine:
 - Close *reason* (completed vs. not planned) — no fact distinguishes them.
 - Approver independence from the drafter and reviewer — no fact records who drafted or
   reviewed.
-- Phase as a state dimension and the A→C skip — carried by labels; the
-  `open-next-phase-tracking-issue`, `notify-contacts` and `mention-stakeholders`
-  bookkeeping actions are declarative only.
+- Phase as a state dimension and the A→C skip — carried by labels. Safe
+  bookkeeping comments remind the operator to contact the project or stakeholder
+  set and to open the next phase, but the engine does not resolve those people
+  or create the next tracking issue.
 - Membership of the frozen stakeholder set — the gate exists, the check does not yet:
   `/hive confirm` is accepted from anyone with write access to `cncf/techdocs`.
 - Data-collection scripts and the strict provenance check — a manual check.

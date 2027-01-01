@@ -460,6 +460,10 @@ type WorkflowConfig struct {
 	// first. nil means true; false makes the stage engine re-add a removed
 	// label on its next pass. Applied live.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
+	// FollowUpActions permits a bound workflow's compiled bookkeeping list
+	// to run. nil means true; false keeps the journal and log output but
+	// makes every action a dry run.
+	FollowUpActions *bool `yaml:"follow_up_actions,omitempty" json:"follow_up_actions,omitempty"`
 	// UnboundPath runs repositories with no workflow of their own beside
 	// the workflow path, as before hivecommons/hive#28655. nil means true.
 	// false runs them through the built-in hive-default bundle, the way a
@@ -490,6 +494,8 @@ type WorkflowOverrides struct {
 	// StickyLabelRemoval is workflow.sticky_label_removal for items this
 	// workflow derives.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
+	// FollowUpActions is workflow.follow_up_actions for this workflow.
+	FollowUpActions *bool `yaml:"follow_up_actions,omitempty" json:"follow_up_actions,omitempty"`
 	// HandoffRetry is workflow.dispatch.handoff_retry for this workflow's
 	// hand-offs; a zero field takes the hive's value for that field.
 	HandoffRetry *WorkflowHandoffRetryConfig `yaml:"handoff_retry,omitempty" json:"handoff_retry,omitempty"`
@@ -550,6 +556,21 @@ func (c WorkflowConfig) StickyLabelRemovalEnabledFor(workflow string) bool {
 		return *o.StickyLabelRemoval
 	}
 	return c.StickyLabelRemovalEnabled()
+}
+
+// FollowUpActionsEnabled is the effective hive-wide
+// workflow.follow_up_actions switch (default true).
+func (c WorkflowConfig) FollowUpActionsEnabled() bool {
+	return c.FollowUpActions == nil || *c.FollowUpActions
+}
+
+// FollowUpActionsEnabledFor applies one workflow's rollback switch before
+// falling back to the hive-wide value.
+func (c WorkflowConfig) FollowUpActionsEnabledFor(workflow string) bool {
+	if o := c.override(workflow); o.FollowUpActions != nil {
+		return *o.FollowUpActions
+	}
+	return c.FollowUpActionsEnabled()
 }
 
 // UnboundPathEnabled is the effective workflow.unbound_path (default true).

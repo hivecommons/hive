@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestCompileSafeBookkeeping(t *testing.T) {
+	m := techdocs(t)
+	m.Spec.Labels.Entries = []LabelEntry{{Name: "techdocs/owned"}}
+	m.Spec.Bookkeeping = []Effect{
+		{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "techdocs/owned", "source": "spec"}},
+		{On: "accepted", Action: EffectRemoveLabel, Params: map[string]string{"label": "techdocs/owned"}},
+		{On: "accepted", Action: EffectComment, Params: map[string]string{"body": "accepted"}},
+		{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "alice"}},
+	}
+	p, diags, err := Compile(m)
+	if err != nil {
+		t.Fatalf("compile: %v (%+v)", err, diags)
+	}
+	if len(p.Bookkeeping) != len(m.Spec.Bookkeeping) {
+		t.Fatalf("profile bookkeeping = %+v", p.Bookkeeping)
+	}
+}
+
 func loadModel(t *testing.T, path string) *Model {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -131,6 +149,18 @@ func TestCompileRefusals(t *testing.T) {
 		{"bookkeeping on undeclared event", func(m *Model) {
 			m.Spec.Bookkeeping = []Effect{{On: "thunder", Action: "comment"}}
 		}, CodeUnknownEvent},
+		{"bookkeeping action outside safe list", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: "open-issue"}}
+		}, CodeBadAction},
+		{"bookkeeping comment needs a body", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment}}
+		}, CodeBadAction},
+		{"bookkeeping label is workflow owned", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "someone-elses-label"}}}
+		}, CodeBadAction},
+		{"bookkeeping assignment needs a login", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAssign}}
+		}, CodeBadAction},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

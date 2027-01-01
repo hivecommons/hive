@@ -1889,11 +1889,13 @@ nous:
 #   enabled: true            # default; false is the emergency stop
 #   label_gc: true           # delete labels a previous binding provisioned once nothing wears them
 #   sticky_label_removal: true  # a whose-turn label a person removes stays off until the item's state changes or a new commit lands (Settings → Repos; applied live)
-#   per_workflow:            # one workflow's own label_gc, sticky_label_removal and handoff_retry,
+#   follow_up_actions: true  # execute compiled bookkeeping actions; false journals and logs without writing
+#   per_workflow:            # one workflow's own label_gc, sticky_label_removal, follow_up_actions and handoff_retry,
 #                            # keyed by the bound model's name; anything left out takes the value above (#28680)
 #     cncf-techdocs-assessment:
 #       label_gc: false      # clean-up of the labels this workflow provisioned
 #       sticky_label_removal: true
+#       follow_up_actions: true
 #       handoff_retry:
 #         max_attempts: 5    # each field left out takes workflow.dispatch.handoff_retry's
 #   unbound_path: true       # true (default): a repository with no workflow of its own runs beside the workflow path; false: it runs through the built-in hive-default file (same behaviour, stopped by enabled: false; applied live)

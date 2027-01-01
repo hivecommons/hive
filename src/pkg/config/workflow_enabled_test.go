@@ -136,12 +136,13 @@ func TestWorkflowPerWorkflowSettings(t *testing.T) {
 	off, on := false, true
 	c := &Config{}
 	c.Workflow.StickyLabelRemoval = &off
+	c.Workflow.FollowUpActions = &off
 	c.Workflow.Dispatch.HandoffRetry = &WorkflowHandoffRetryConfig{MaxAttempts: 4, CooldownS: 600}
 	c.Workflow.PerWorkflow = map[string]WorkflowOverrides{
-		"techdocs": {LabelGC: &off, StickyLabelRemoval: &on, HandoffRetry: &WorkflowHandoffRetryConfig{MaxAttempts: 2}},
+		"techdocs": {LabelGC: &off, StickyLabelRemoval: &on, FollowUpActions: &on, HandoffRetry: &WorkflowHandoffRetryConfig{MaxAttempts: 2}},
 	}
 	for _, wf := range []string{"techdocs", "techdocs@3"} {
-		if c.Workflow.LabelGCEnabledFor(wf) || !c.Workflow.StickyLabelRemovalEnabledFor(wf) {
+		if c.Workflow.LabelGCEnabledFor(wf) || !c.Workflow.StickyLabelRemovalEnabledFor(wf) || !c.Workflow.FollowUpActionsEnabledFor(wf) {
 			t.Fatalf("%s: per-workflow values not applied", wf)
 		}
 		if r := c.WorkflowHandoffRetryFor(wf); r.MaxAttempts != 2 || r.CooldownS != 600 || r.MaxCooldownS != 0 {
@@ -149,7 +150,7 @@ func TestWorkflowPerWorkflowSettings(t *testing.T) {
 		}
 	}
 	for _, wf := range []string{"other", ""} {
-		if !c.Workflow.LabelGCEnabledFor(wf) || c.Workflow.StickyLabelRemovalEnabledFor(wf) {
+		if !c.Workflow.LabelGCEnabledFor(wf) || c.Workflow.StickyLabelRemovalEnabledFor(wf) || c.Workflow.FollowUpActionsEnabledFor(wf) {
 			t.Fatalf("%q: must take the hive's values", wf)
 		}
 		if r := c.WorkflowHandoffRetryFor(wf); r.MaxAttempts != 4 || r.CooldownS != 600 {
@@ -163,12 +164,12 @@ func TestWorkflowPerWorkflowSettings(t *testing.T) {
 	var decoded struct {
 		Workflow WorkflowConfig `yaml:"workflow"`
 	}
-	src := "workflow:\n  per_workflow:\n    techdocs:\n      label_gc: false\n      handoff_retry:\n        max_attempts: 5\n"
+	src := "workflow:\n  per_workflow:\n    techdocs:\n      label_gc: false\n      follow_up_actions: false\n      handoff_retry:\n        max_attempts: 5\n"
 	if err := yaml.Unmarshal([]byte(src), &decoded); err != nil {
 		t.Fatal(err)
 	}
 	o := decoded.Workflow.PerWorkflow["techdocs"]
-	if o.LabelGC == nil || *o.LabelGC || o.StickyLabelRemoval != nil || o.HandoffRetry == nil || o.HandoffRetry.MaxAttempts != 5 {
+	if o.LabelGC == nil || *o.LabelGC || o.StickyLabelRemoval != nil || o.FollowUpActions == nil || *o.FollowUpActions || o.HandoffRetry == nil || o.HandoffRetry.MaxAttempts != 5 {
 		t.Fatalf("decoded %+v", o)
 	}
 }

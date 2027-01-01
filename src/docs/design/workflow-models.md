@@ -246,6 +246,28 @@ numbered state starts a new built-in stage record.
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
   abstentions. Settings → Repos has a per-repo Workflow select that PUTs the binding.
 
+### Follow-up actions
+
+A compiled model may bind `bookkeeping` to an event with one of four actions:
+`add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
+that model's `labels.entries`; comments carry `params.body`; assignments carry
+`params.login`. Any other action, a missing parameter, or a label the model does
+not own is a `bad-bookkeeping-action` compile error. The runtime never interprets
+arbitrary commands or offers merge, close, release, or issue-creation operations.
+
+The stage reconciler runs the list only for the transition that declares the
+effect's event. Each declaration is journalled in the stage store before the
+forge adapter runs it, keyed to the item's model-state visit: duplicate observations
+and restarts do not repeat it, while leaving the state and entering it again gets
+a new visit. A label change made by a follow-up is remembered so the resulting
+state is not itself an action source; two actions cannot trigger a loop.
+
+Every real write uses the write-back kind for the operation: `stage_label` for
+labels, `gate_comment` for comments and `claim_comment` for assignment, with the
+repository's effective policy and level. `workflow.follow_up_actions: false` is the rollback
+switch: actions are still journalled and logged but nothing is written. The same
+key can be set below `workflow.per_workflow.<name>` to stop one workflow only.
+
 ## Ingest → lifecycle (RFC phase 3a)
 
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
@@ -619,7 +641,7 @@ of these inputs produce the byte-identical model as before (`TestLifecyclePipeli
 | `MAINTAINERS`, `MAINTAINERS.md` (root, `.github/`, `docs/`) | `@handle` and `github.com/handle` spellings (plain list, markdown table or prose; names and e-mail addresses are not identities) | The hive-default permission-based `maintainer` role becomes kind `members` listing those handles (`source: path:line`); when no `approver` role exists, the review gate is released by `maintainer`. |
 | `kind/*`, `priority/*`, `type/*`, `area/*`, `severity/*`, `size/*` labels declared in `labels.yml`, `settings.yml`, `labeler.yml`, templates or backticked in `CONTRIBUTING.md` | Classification vocabulary triage applies | Plain `labels.entries` rows (no state), sorted by name, so the triage gate's vocabulary is visible in the editor. |
 | Any `approver` role | | Gate `review` released by `approver` (condition `pr.review is approved`) attached to the hive-default edges from CI / Review into the admitted Merge-queue states (`awaiting-merge-admission`, `ready-for-human-merge`, `pre-merge-soak`, `merge-queue`), so the compiler's "gate with no owner role" refusal is satisfied by a real role. |
-| Branch rules: `GET /repos/{o}/{r}/branches/{b}/protection`, falling back to `GET /repos/{o}/{r}/rules/branches/{b}` (repository and organisation rulesets); or probot `.github/settings.yml` `branches[].protection` when the API gave nothing | required status checks, required approving reviews, code-owner review, dismiss stale reviews, enforce admins, linear history, signed commits | `checks` entries `check-<slug>` of kind `ci`, `required: true`; guard `required-checks` (params `contexts`) on the same merge edges; `review.minApprovals: N`; gate `codeowner-review`; bookkeeping effects on `merged` (`enforce-admins`, `require-linear-history`, `require-signed-commits`, `dismiss-stale-reviews`) with the source in their params. |
+| Branch rules: `GET /repos/{o}/{r}/branches/{b}/protection`, falling back to `GET /repos/{o}/{r}/rules/branches/{b}` (repository and organisation rulesets); or probot `.github/settings.yml` `branches[].protection` when the API gave nothing | required status checks, required approving reviews, code-owner review, dismiss stale reviews, enforce admins, linear history, signed commits | `checks` entries `check-<slug>` of kind `ci`, `required: true`; guard `required-checks` (params `contexts`) on the same merge edges; `review.minApprovals: N`; gate `codeowner-review`; safe `comment` bookkeeping effects on `merged` for the other merge-shape facts, with the source in their params. |
 
 The forge half arrives as a synthetic file at `ingest.BranchRulesPath` (`.hive/branch-rules.json`,
 `ingest.BranchRules`): `cmd/hive`'s `workflowRepoFiles` fills it through `Client.FetchBranchRules`

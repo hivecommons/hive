@@ -2,9 +2,12 @@ package stageengine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
 
 // fakeWriter is an in-memory StageWriter: it keeps each item's labels and
@@ -23,6 +27,174 @@ type fakeWriter struct {
 	labels map[string][]string
 	Writes int
 	Err    error
+}
+
+type recordingFollowUps struct {
+	labels *fakeWriter
+	seen   []FollowUpRequest
+}
+
+func (r *recordingFollowUps) ApplyWorkflowFollowUp(_ context.Context, req FollowUpRequest) (FollowUpResult, error) {
+	r.seen = append(r.seen, req)
+	if !req.Run {
+		return FollowUpResult{}, nil
+	}
+	changed := false
+	switch req.Effect.Action {
+	case workflowmodel.EffectAddLabel:
+		r.labels.mu.Lock()
+		labels := r.labels.labels[req.Ref.Key()]
+		label := req.Effect.Params["label"]
+		if !slices.Contains(labels, label) {
+			r.labels.labels[req.Ref.Key()] = append(labels, label)
+			changed = true
+		}
+		r.labels.mu.Unlock()
+	case workflowmodel.EffectRemoveLabel:
+		r.labels.mu.Lock()
+		changed = slices.Contains(r.labels.labels[req.Ref.Key()], req.Effect.Params["label"])
+		r.labels.labels[req.Ref.Key()] = slices.DeleteFunc(r.labels.labels[req.Ref.Key()], func(label string) bool {
+			return label == req.Effect.Params["label"]
+		})
+		r.labels.mu.Unlock()
+	}
+	return FollowUpResult{Changed: changed}, nil
+}
+
+func followUpProfile(t *testing.T) *workflowmodel.Profile {
+	t.Helper()
+	data, err := os.ReadFile("../workflowmodel/testdata/models/techdocs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var model workflowmodel.Model
+	if err := json.Unmarshal(data, &model); err != nil {
+		t.Fatal(err)
+	}
+	model.Spec.Labels.Entries = append(model.Spec.Labels.Entries, workflowmodel.LabelEntry{Name: "techdocs/analysis"})
+	model.Spec.Bookkeeping = []workflowmodel.Effect{
+		{On: "accepted", Action: workflowmodel.EffectAddLabel, Params: map[string]string{"label": "techdocs/analysis"}},
+		{On: "analysis-posted", Action: workflowmodel.EffectComment, Params: map[string]string{"body": "do not start from another action"}},
+	}
+	p, diags, err := workflowmodel.Compile(&model)
+	if err != nil {
+		t.Fatalf("compile: %v (%+v)", err, diags)
+	}
+	return p
+}
+
+func followUpFacts(ref Ref, labels []string) Facts {
+	return Facts{
+		Ref: ref, Open: true, Labels: labels,
+		Author: AuthorFacts{Kind: authorkind.Human, Role: stagelabels.RoleTrusted},
+		Issue:  &IssueFacts{Bucket: BucketActionable},
+	}
+}
+
+func TestWorkflowFollowUpsJournaledPerStateVisit(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "stages.json")
+	now := time.Unix(1000, 0).UTC()
+	store := stagelabels.NewStore(path, func() time.Time { return now })
+	writer := newFakeWriter()
+	followUps := &recordingFollowUps{labels: writer}
+	p := followUpProfile(t)
+	newReconciler := func(s *stagelabels.Store) Reconciler {
+		return New(Options{
+			Mode: ModeEnforce, Store: s, Writer: writer,
+			Workflow: p, FollowUps: followUps,
+			Now:    func() time.Time { return now },
+			Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+		})
+	}
+
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 7, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request"}
+	reconcile := func(r Reconciler) {
+		t.Helper()
+		now = now.Add(time.Minute)
+		labels, err := writer.Labels(ctx, ref.Owner, ref.Repo, ref.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Reconcile(ctx, followUpFacts(ref, labels)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := newReconciler(store)
+	reconcile(r)
+	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
+	reconcile(r)
+	if len(followUps.seen) != 1 || followUps.seen[0].Effect.Action != workflowmodel.EffectAddLabel {
+		t.Fatalf("first entry actions = %+v", followUps.seen)
+	}
+
+	// The add-label changed the workflow state. Even though the new state has
+	// a follow-up on its entry event, it is not an action source.
+	reconcile(r)
+	if len(followUps.seen) != 1 {
+		t.Fatalf("action caused another action: %+v", followUps.seen)
+	}
+	reconcile(r)
+	if len(followUps.seen) != 1 {
+		t.Fatalf("duplicate observation repeated action: %+v", followUps.seen)
+	}
+
+	restarted := stagelabels.NewStore(path, func() time.Time { return now })
+	if err := restarted.Load(); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(newReconciler(restarted))
+	if len(followUps.seen) != 1 {
+		t.Fatalf("restart repeated action: %+v", followUps.seen)
+	}
+
+	writer.mu.Lock()
+	writer.labels[key] = slices.DeleteFunc(writer.labels[key], func(label string) bool {
+		return label == "techdocs/accepted" || label == "techdocs/analysis"
+	})
+	writer.mu.Unlock()
+	r = newReconciler(restarted)
+	reconcile(r)
+	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
+	reconcile(r)
+	if len(followUps.seen) != 2 {
+		t.Fatalf("re-entry did not run a new visit: %+v", followUps.seen)
+	}
+}
+
+func TestWorkflowFollowUpsRollbackOnlyJournals(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1000, 0).UTC()
+	writer := newFakeWriter()
+	followUps := &recordingFollowUps{labels: writer}
+	p := followUpProfile(t)
+	r := New(Options{
+		Mode: ModeEnforce, Store: stagelabels.NewStore("", nil), Writer: writer,
+		Workflow: p, FollowUps: followUps,
+		FollowUpsEnabledFor: func(string) bool { return false },
+		Now:                 func() time.Time { return now },
+		Logger:              slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+	})
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 8, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request"}
+	if _, err := r.Reconcile(ctx, followUpFacts(ref, writer.labels[key])); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
+	if _, err := r.Reconcile(ctx, followUpFacts(ref, writer.labels[key])); err != nil {
+		t.Fatal(err)
+	}
+	if len(followUps.seen) != 1 || followUps.seen[0].Run {
+		t.Fatalf("rollback request = %+v", followUps.seen)
+	}
+	if slices.Contains(writer.labels[key], "techdocs/analysis") {
+		t.Fatal("rollback wrote the follow-up label")
+	}
 }
 
 func newFakeWriter() *fakeWriter { return &fakeWriter{labels: map[string][]string{}} }

@@ -1,0 +1,182 @@
+package stagelabels
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// WorkflowFollowUp is written before one workflow action starts. Its key
+// identifies one declaration on one persisted state visit, so a restart and
+// a duplicate event both skip it while leaving and re-entering starts anew.
+type WorkflowFollowUp struct {
+	Key    string            `json:"key"`
+	Event  string            `json:"event,omitempty"`
+	Action string            `json:"action"`
+	Params map[string]string `json:"params,omitempty"`
+	At     time.Time         `json:"at,omitzero"`
+	DryRun bool              `json:"dry_run,omitempty"`
+}
+
+// WorkflowLabelChange identifies a label mutation that one follow-up just
+// caused. The next derivation that observes it is not another action source.
+type WorkflowLabelChange struct {
+	Label   string `json:"label"`
+	Present bool   `json:"present"`
+}
+
+// ObserveWorkflowState advances the durable model-state visit independently
+// from stage labels. The previous record comes from before a terminal Stage
+// None observation may have removed it.
+func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous Record, now time.Time) (visit uint64, changed bool) {
+	if s == nil || state == "" {
+		return 0, false
+	}
+	s.mu.Lock()
+	rec := s.items[key]
+	sameWorkflow := previous.Workflow != "" && previous.Workflow == workflow && previous.WorkflowHash == hash
+	changed = sameWorkflow && previous.WorkflowState != "" && previous.WorkflowState != state
+	visit = previous.WorkflowVisit
+	if !sameWorkflow || previous.WorkflowState != state {
+		visit++
+		rec.Workflow = workflow
+		rec.WorkflowHash = hash
+		rec.WorkflowState = state
+		rec.WorkflowVisit = visit
+		rec.FollowUps = nil
+		rec.LabelChanges = nil
+		rec.FollowUpStateChange = false
+	}
+	if now.After(rec.LastSeen) {
+		rec.LastSeen = now
+	}
+	s.items[key] = rec
+	s.dirty = true
+	s.mu.Unlock()
+	return visit, changed
+}
+
+// WorkflowActionCause reports whether labels the action journal expected
+// explain the state the next derivation saw.
+func (s *Store) WorkflowActionCause(key string, labels []string) bool {
+	if s == nil {
+		return false
+	}
+	rec, ok := s.Get(key)
+	if !ok {
+		return false
+	}
+	if rec.FollowUpStateChange {
+		return true
+	}
+	return allWorkflowLabelChanges(rec.LabelChanges, labels)
+}
+
+func allWorkflowLabelChanges(changes []WorkflowLabelChange, labels []string) bool {
+	for _, change := range changes {
+		present := slices.ContainsFunc(labels, func(label string) bool {
+			return strings.EqualFold(label, change.Label)
+		})
+		if present != change.Present {
+			return false
+		}
+	}
+	return true
+}
+
+// BeginWorkflowFollowUp records an action and its possible label mutation,
+// and flushes that journal before the caller may touch the forge.
+func (s *Store) BeginWorkflowFollowUp(key, actionKey, event, action string, params map[string]string, now time.Time) (bool, error) {
+	started, err := s.BeginWorkflowFollowUps(key, []WorkflowFollowUp{{
+		Key: actionKey, Event: event, Action: action, Params: params, At: now,
+	}})
+	return len(started) == 1 && started[0], err
+}
+
+// BeginWorkflowFollowUps journals the complete state-entry batch in one flush,
+// before the caller is allowed to start its first forge write.
+func (s *Store) BeginWorkflowFollowUps(key string, actions []WorkflowFollowUp) ([]bool, error) {
+	if s == nil {
+		return nil, fmt.Errorf("workflow follow-up: no stage store")
+	}
+	s.mu.Lock()
+	rec, ok := s.items[key]
+	if !ok || rec.WorkflowState == "" {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("workflow follow-up: no state visit for %s", key)
+	}
+	started := make([]bool, len(actions))
+	for i := range actions {
+		duplicate := false
+		for _, done := range rec.FollowUps {
+			if done.Key == actions[i].Key {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		actions[i].Params = cloneStrings(actions[i].Params)
+		rec.FollowUps = append(rec.FollowUps, actions[i])
+		started[i] = true
+	}
+	s.items[key] = rec
+	s.dirty = true
+	s.mu.Unlock()
+	if err := s.Save(); err != nil {
+		return nil, err
+	}
+	return started, nil
+}
+
+// NoteWorkflowFollowUpChange records a successful, state-visible forge
+// mutation so the next state it produces cannot become an action source.
+func (s *Store) NoteWorkflowFollowUpChange(key, action string, params map[string]string) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	rec, ok := s.items[key]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("workflow follow-up: no state visit for %s", key)
+	}
+	switch action {
+	case "add-label":
+		rec.LabelChanges = appendLabelChange(rec.LabelChanges, params["label"], true)
+	case "remove-label":
+		rec.LabelChanges = appendLabelChange(rec.LabelChanges, params["label"], false)
+	case "assign":
+		rec.FollowUpStateChange = true
+	default:
+		s.mu.Unlock()
+		return nil
+	}
+	s.items[key] = rec
+	s.dirty = true
+	s.mu.Unlock()
+	return s.Save()
+}
+
+func appendLabelChange(changes []WorkflowLabelChange, label string, present bool) []WorkflowLabelChange {
+	for i := range changes {
+		if strings.EqualFold(changes[i].Label, label) {
+			changes[i].Present = present
+			return changes
+		}
+	}
+	return append(changes, WorkflowLabelChange{Label: label, Present: present})
+}
+
+func cloneStrings(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}

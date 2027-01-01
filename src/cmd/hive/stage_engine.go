@@ -64,6 +64,7 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 			stageEngine.opts.StickyLabels = stageengine.OpenStickyLabels(filepath.Join(wfstore.Root(cfg.Data.WorkflowsDir), stageengine.StickyLabelFile))
 			stageEngine.opts.StickyLabelRemoval = func() bool { return cfg.Workflow.StickyLabelRemovalEnabled() }
 			stageEngine.opts.StickyLabelRemovalFor = func(workflow string) bool { return cfg.Workflow.StickyLabelRemovalEnabledFor(workflow) }
+			stageEngine.opts.FollowUpsEnabledFor = func(workflow string) bool { return cfg.Workflow.FollowUpActionsEnabledFor(workflow) }
 			// governor.labels.stage.debounce (hivecommons/hive#22942), read
 			// live so a reload takes effect on the next pass.
 			stageEngine.opts.StageLabelDebounce = func() time.Duration { return cfg.Governor.Labels.Stage.StageLabelDebounce() }

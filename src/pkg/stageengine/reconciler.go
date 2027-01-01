@@ -55,6 +55,12 @@ type Options struct {
 	// Workflow: Workflow is the engine-wide model, WorkflowFor the
 	// per-repository override. hivecommons/hive#17620 (RFC phase 2).
 	WorkflowFor func(owner, repo string) *workflowmodel.Profile
+	// FollowUps performs a workflow's compiled bookkeeping action. It is
+	// installed by a forge adapter; the engine still journals and logs an
+	// action when the adapter is absent.
+	FollowUps FollowUpWriter
+	// FollowUpsEnabledFor is the per-workflow rollback switch. Nil means on.
+	FollowUpsEnabledFor func(workflow string) bool
 	// WorkflowProvisioned remembers, per repository, the model labels the
 	// label reconciler created, so a later pass can tell its own labels
 	// from the repository's. nil: nothing is remembered and no model label
@@ -216,6 +222,7 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	key := f.Ref.Key()
 	prev, _ := r.opts.Store.Get(key)
 	tr.From, tr.To, tr.Reason = prev.Stage, d.Stage, d.Reason
+	actionCaused := r.opts.Store.WorkflowActionCause(key, f.Labels)
 	if last, suppressed := r.suppressStageFlap(f, d); suppressed {
 		tr.From, tr.To, tr.Reason = last.to, last.to, last.reason
 		// Legacy sweep callers may already have observed their opinion.
@@ -298,7 +305,88 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	if err != nil {
 		return tr, fmt.Errorf("stage engine: write %s: %w", f.Ref, err)
 	}
+	if err := r.runFollowUps(ctx, f, prev, d, actionCaused); err != nil {
+		return tr, err
+	}
 	return tr, nil
+}
+
+func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagelabels.Record, d Decision, actionCaused bool) error {
+	profile := d.ModelProfile
+	if profile == nil || d.ModelState == "" || len(profile.Bookkeeping) == 0 {
+		return nil
+	}
+	visit, changed := r.opts.Store.ObserveWorkflowState(
+		f.Ref.Key(), profile.Name, profile.Hash, d.ModelState, previous, f.ObservedAt,
+	)
+	if !changed {
+		return nil
+	}
+	effects := followUpEffects(profile, f, previous.WorkflowState, d.ModelState)
+	if len(effects) == 0 || actionCaused {
+		return nil
+	}
+
+	run := r.opts.FollowUpsEnabledFor == nil || r.opts.FollowUpsEnabledFor(profile.Name)
+	records := make([]stagelabels.WorkflowFollowUp, len(effects))
+	for i, effect := range effects {
+		records[i] = stagelabels.WorkflowFollowUp{
+			Key:   fmt.Sprintf("%s@%s#%d:%d:%s", profile.Name, profile.Hash, visit, i, effect.Action),
+			Event: effect.On, Action: effect.Action, Params: effect.Params, At: f.ObservedAt,
+			DryRun: !run,
+		}
+	}
+	started, err := r.opts.Store.BeginWorkflowFollowUps(f.Ref.Key(), records)
+	if err != nil {
+		return fmt.Errorf("workflow follow-up: journal %s: %w", f.Ref, err)
+	}
+	for i, effect := range effects {
+		if !started[i] {
+			continue
+		}
+		r.opts.Logger.Info("workflow follow-up",
+			"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
+			"from", previous.WorkflowState, "to", d.ModelState,
+			"event", effect.On, "action", effect.Action, "run", run)
+		if r.opts.FollowUps == nil {
+			continue
+		}
+		result, err := r.opts.FollowUps.ApplyWorkflowFollowUp(ctx, FollowUpRequest{
+			Ref: f.Ref, Workflow: profile.Name, From: previous.WorkflowState,
+			To: d.ModelState, Effect: effect, Run: run,
+		})
+		if err != nil {
+			return fmt.Errorf("workflow follow-up: %s %s: %w", f.Ref, effect.Action, err)
+		}
+		if result.Changed {
+			if err := r.opts.Store.NoteWorkflowFollowUpChange(f.Ref.Key(), effect.Action, effect.Params); err != nil {
+				return fmt.Errorf("workflow follow-up: record %s %s: %w", f.Ref, effect.Action, err)
+			}
+		}
+	}
+	return nil
+}
+
+func followUpEffects(profile *workflowmodel.Profile, f Facts, from, to string) []workflowmodel.Effect {
+	fired := map[string]bool{}
+	for _, event := range profile.Events {
+		if holdsIn(profile, f, event.Fact) {
+			fired[event.ID] = true
+		}
+	}
+	enteredOn := map[string]bool{}
+	for _, transition := range profile.Transitions {
+		if transition.From == from && transition.To == to && fired[transition.On] {
+			enteredOn[transition.On] = true
+		}
+	}
+	var out []workflowmodel.Effect
+	for _, effect := range profile.Bookkeeping {
+		if enteredOn[effect.On] {
+			out = append(out, effect)
+		}
+	}
+	return out
 }
 
 // fillClock gives a workflow's time conditions the hive's own stage

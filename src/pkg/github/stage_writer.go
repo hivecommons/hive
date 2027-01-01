@@ -178,6 +178,9 @@ func (c *Client) StageReconciler(store *stagelabels.Store, opts *stageengine.Opt
 		o = *opts
 	}
 	o.Store = store
+	if o.FollowUps == nil {
+		o.FollowUps = c
+	}
 	if o.Writer == nil {
 		if c.stageWriter == nil {
 			c.stageWriter = &stageWriter{c: c}
