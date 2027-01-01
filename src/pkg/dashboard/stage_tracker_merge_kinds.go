@@ -125,11 +125,17 @@ func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Fac
 	return f
 }
 
+// stageTrackerRepoHumanMerges reports a repository whose auto-merge is off.
+func stageTrackerRepoHumanMerges(cfg *config.Config, repo string) bool {
+	return cfg != nil && !cfg.RepoAutoMergeEnabled(repo)
+}
+
 // stageTrackerSetRepoMergePolicy records who merges when the repository's
 // level or auto-merge switch keeps the merge lane from taking a ready PR.
 func stageTrackerSetRepoMergePolicy(it *StageTrackerItem, cfg *config.Config, repo string) {
-	it.personMerges = cfg != nil && !cfg.RepoAutoMergeEnabled(repo)
-	if it.personMerges {
+	it.personMerges = stageTrackerRepoHumanMerges(cfg, repo)
+	it.personMergesACMMLevel = 0
+	if it.personMerges && cfg.ACMMLevelOrZero() >= config.SelfMergeMinACMMLevel {
 		level := cfg.EffectiveACMMLevelForRepo(repo)
 		if level < config.SelfMergeMinACMMLevel {
 			it.personMergesACMMLevel = level

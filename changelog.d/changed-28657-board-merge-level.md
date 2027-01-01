@@ -1,1 +1,1 @@
-- Ready rows that ask a person to merge because of the ACMM cap now name the repository's effective level, so operators can see why the hive is waiting ([#28657](https://github.com/hivecommons/hive/issues/28657)).
+- Ready rows that ask a person to merge because of a repository-level ACMM cap now name the repository's effective level, so operators can see why the hive is waiting ([#28657](https://github.com/hivecommons/hive/issues/28657)).

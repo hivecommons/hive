@@ -51,6 +51,8 @@ const (
 	// one where the hive merges.
 	ReasonPersonMerges = "Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6)."
 
+	reasonPersonMergesACMMCap = "Ready: a person merges it because this repository is at L%d."
+
 	reasonRiskHigh       = "High risk: "
 	reasonSentinelUnread = "A security flag stands on this pull request: it needs your security sign-off."
 	reasonAuthorHold     = "The person behind this work is not trusted here yet: admit them, or close it?"
@@ -189,7 +191,7 @@ func (s Settings) decidePR(f Facts) *Ask {
 		// level and switch. The kind is the one the lane gives where it runs.
 		reason := ReasonPersonMerges
 		if f.PersonMergesACMMLevel > 0 {
-			reason = fmt.Sprintf("Ready: a person merges it because this repository is at L%d.", f.PersonMergesACMMLevel)
+			reason = fmt.Sprintf(reasonPersonMergesACMMCap, f.PersonMergesACMMLevel)
 		}
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reason, MergeKind: MergeKindAutoMergeOff}
 	}

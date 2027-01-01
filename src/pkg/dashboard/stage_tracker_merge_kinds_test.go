@@ -128,6 +128,12 @@ func TestBuildStatesWhoMergesOnTheRepository(t *testing.T) {
 	if it := build(level(6, nil)); it.personMerges {
 		t.Fatal("at L6 with the switch on the facts must say nothing, as before")
 	}
+	if it := build(level(3, nil)); !it.personMerges || it.personMergesACMMLevel != 0 {
+		t.Fatalf("hive at L3: person merges = %t, cap level = %d", it.personMerges, it.personMergesACMMLevel)
+	}
+	if it := build(&config.Config{}); !it.personMerges || it.personMergesACMMLevel != 0 {
+		t.Fatalf("hive level unset: person merges = %t, cap level = %d", it.personMerges, it.personMergesACMMLevel)
+	}
 	five := 5
 	held := level(6, nil)
 	held.Project.RepoPolicies = []config.RepoPolicy{{Repo: "acme/console", ACMMLevel: &five}}

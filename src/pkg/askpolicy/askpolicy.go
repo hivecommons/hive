@@ -286,8 +286,8 @@ type Facts struct {
 	// the caller states it from the repository's own level and switch. Zero
 	// means the hive may merge here.
 	PersonMerges bool
-	// PersonMergesACMMLevel is the effective level when it prevents auto-merge.
-	// Zero means the reason is not known to be the ACMM cap.
+	// PersonMergesACMMLevel is the repository's effective level when its cap
+	// prevents auto-merge on a hive whose level permits it.
 	PersonMergesACMMLevel int
 	// OwnerApproved: a person already approved this head, so neither the
 	// author nor the kind of merge is asked about again.
