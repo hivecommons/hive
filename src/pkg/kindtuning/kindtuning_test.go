@@ -357,3 +357,113 @@ func TestADamagedStoreIsSetAsideNotReset(t *testing.T) {
 		t.Fatalf("the damaged store's replacement did not take: %q", st.Posture(plainKind))
 	}
 }
+
+// A store whose file cannot be read is never written over: the moves are
+// kept in memory and the error says why.
+func TestAnUnreadableStoreIsNotOverwritten(t *testing.T) {
+	st := New(t.TempDir())
+	if moves, err := st.Tune(tuningNow, manyCases(plainKind, MinSample, false)); err == nil {
+		t.Fatalf("tune on an unreadable store: %+v err=%v", moves, err)
+	}
+	if !strings.Contains(st.Notice(), "unreadable") {
+		t.Fatalf("notice = %q, want the unreadable-file notice", st.Notice())
+	}
+}
+
+// A store whose file cannot be written reports it: the moves are kept in
+// memory and Tune says the path failed.
+func TestPersistReportsAPathItCannotWrite(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "kind-tuning.json.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st := New(filepath.Join(dir, "kind-tuning.json"))
+	if moves, err := st.Tune(tuningNow, manyCases(plainKind, MinSample, false)); err == nil {
+		t.Fatalf("tune onto a blocked path: %+v err=%v", moves, err)
+	}
+}
+
+// The owner's page reads the live postures and the whole history: every
+// posture, key order, and every change newest first.
+func TestSnapshotListsEveryLivePostureAndHistoryEveryChange(t *testing.T) {
+	st := New("")
+	if got := st.Snapshot(); len(got) != 0 {
+		t.Fatalf("an empty store snapshots %+v", got)
+	}
+	other := plainKind
+	other.Ask = "A person must decide"
+	cases := append(manyCases(plainKind, MinSample, false), manyCases(other, 35, true)...)
+	moves, err := st.Tune(tuningNow, cases)
+	if err != nil || len(moves) != 2 {
+		t.Fatalf("tune: %+v err=%v", moves, err)
+	}
+	got := st.Snapshot()
+	if len(got) != 2 || got[0].Key >= got[1].Key {
+		t.Fatalf("snapshot = %+v, want two postures in key order", got)
+	}
+	if got[0].Posture != PostureConfident || got[1].Posture != PostureCautious {
+		t.Fatalf("snapshot = %+v, want the confident kind before the cautious one", got)
+	}
+	if got[0].Kind == "" || got[0].Level != LevelKind || !got[0].LastStep.Equal(tuningNow) {
+		t.Fatalf("snapshot = %+v, want the kind, the level and the step time", got[0])
+	}
+	history := st.History()
+	if len(history) != 2 || history[0].At.Before(history[1].At) {
+		t.Fatalf("history = %+v, want every change, newest first", history)
+	}
+}
+
+// The advice sentences are fixed: one for a cautious kind, one for a
+// confident one, none at standard.
+func TestPostureAdviceIsOneFixedSentence(t *testing.T) {
+	if got := PostureAdvice(PostureStandard, "a change"); got != "" {
+		t.Fatalf("standard advice = %q", got)
+	}
+	if got := PostureAdvice(PostureCautious, "a change"); !strings.Contains(got, "needs-owner") || !strings.Contains(got, "a change") {
+		t.Fatalf("cautious advice = %q", got)
+	}
+	if got := PostureAdvice(PostureConfident, "a change"); !strings.Contains(got, "without hedging") || !strings.Contains(got, "a change") {
+		t.Fatalf("confident advice = %q", got)
+	}
+}
+
+// A kind with no facts read is still described, in plain words.
+func TestAnUnreadKindIsDescribedInPlainWords(t *testing.T) {
+	if got := (Kind{}).describe(); got != "an item of an unread kind" {
+		t.Fatalf("an empty kind describes as %q", got)
+	}
+	got := Kind{Type: "issue", Ask: "Why?", Repo: "o/r", AuthorTrust: "untrusted", Size: "S", Area: "docs"}.describe()
+	for _, want := range []string{"a issue", "asking: Why?", "in o/r", "by an untrusted author", "size S", "docs files"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("describe = %q, want %q in it", got, want)
+		}
+	}
+}
+
+// The Wilson bound of no sample is zero, not a divide by zero.
+func TestWilsonLowOfNothingIsZero(t *testing.T) {
+	if low := wilsonLow(0, 0); low != 0 {
+		t.Fatalf("wilsonLow of no sample = %v", low)
+	}
+}
+
+// A kind the hive does not trust is never confident, whatever the pooled
+// rate at its type and ask says.
+func TestAPooledConfidentPostureIsRefusedForAnUntrustedKind(t *testing.T) {
+	one, two := plainKind, plainKind
+	one.Size, two.Size = "S", "M"
+	cases := append(manyCases(one, 18, true), manyCases(two, 17, true)...)
+	st := New("")
+	moves, err := st.Tune(tuningNow, cases)
+	if err != nil || len(moves) != 1 || moves[0].To != PostureConfident || moves[0].Level != LevelFallback {
+		t.Fatalf("pooled tune: %+v err=%v", moves, err)
+	}
+	if st.Posture(one) != PostureConfident {
+		t.Fatalf("a trusted small kind = %q, want confident through the fallback", st.Posture(one))
+	}
+	untrusted := one
+	untrusted.AuthorTrust = "untrusted"
+	if got := st.Posture(untrusted); got != PostureStandard {
+		t.Fatalf("an untrusted kind = %q, want standard", got)
+	}
+}

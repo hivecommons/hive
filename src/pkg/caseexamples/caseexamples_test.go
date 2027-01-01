@@ -203,7 +203,8 @@ func TestHeldOutIsOneInFiveByHashAndNeverAnExample(t *testing.T) {
 	}
 	// The pick is a hash of the item: stable, and not the same answer for
 	// every repository.
-	if HeldOut("testorg/repo", 7) != HeldOut("testorg/repo", 7) {
+	pick := HeldOut("testorg/repo", 7)
+	if pick != HeldOut("testorg/repo", 7) {
 		t.Fatal("the held-out pick is not stable")
 	}
 	same, diff := 0, 0
