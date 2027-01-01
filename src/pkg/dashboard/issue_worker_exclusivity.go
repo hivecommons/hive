@@ -515,3 +515,41 @@ func (s *Server) LaneIssueHolder(repo string, number int) (string, bool) {
 	}
 	return laneIssueHoldName(claim), true
 }
+
+func filterCloseIncapableRoleWork(h *ContributeWSHub, username string, items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	if username == "" {
+		return items, withheld
+	}
+	kept := items[:0]
+	for _, item := range items {
+		requiresClose := issueRequiresCloseCapability(item.priorityLabels, item.OwnerDirection)
+		if !requiresClose {
+			kept = append(kept, item)
+			continue
+		}
+		allowed := false
+		if h != nil {
+			allowed, _ = h.contributorCanCloseIssue(item.Repo, username)
+		}
+		if !allowed {
+			w := AdmissionWithheldItem{
+				Repo: item.Repo, Number: item.Number, Title: item.Title, URL: item.URL,
+				Reason: withheldReasonClosePermission, Detail: withheldReasonLabel(withheldReasonClosePermission),
+			}
+			withheld = append(withheld, clankerWithheldRow(w))
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, withheld
+}
+
+func closeCapableRoleWorkPage(s *Server, username string, snap *clankerLaneSnapshot, role string, limit int) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	items, withheld := s.issueLanePage(snap, role, limit)
+	return filterCloseIncapableRoleWork(s.contributeHub, username, items, withheld)
+}
+
+func closeCapableRoleWorkTotal(h *ContributeWSHub, username string, snap *clankerLaneSnapshot) int {
+	items, _ := filterCloseIncapableRoleWork(h, username, append([]clankerRoleWorkItem(nil), snap.items...), nil)
+	return len(items)
+}

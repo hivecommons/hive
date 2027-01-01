@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strings"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -85,4 +86,35 @@ func (h *ContributeWSHub) noWorkVerdictPredatesDirection(key string, directionAt
 // pull request is on the issue right now, whenever it was opened.
 func claimPredatesDirection(claim ghpkg.IssueClaim, directionAt time.Time) bool {
 	return claim.MergedPR && claim.PredatesDirection(directionAt)
+}
+
+// issueRequiresCloseCapability names work whose intended terminal action is an
+// issue close. Ordinary implementation issues remain compatible with the
+// current task token tiers.
+func issueRequiresCloseCapability(labels []string, direction string) bool {
+	for _, label := range labels {
+		if hasLabelFold(verifiedDoneLabels, label) {
+			return true
+		}
+	}
+	decision := strings.ToLower(strings.Join(strings.Fields(direction), " "))
+	for _, negated := range []string{"do not close", "don't close", "keep open", "work remains"} {
+		if strings.Contains(decision, negated) {
+			return false
+		}
+	}
+	for _, phrase := range []string{
+		"close this issue",
+		"close the issue",
+		"close it as",
+		"close as completed",
+		"close as superseded",
+		"close this checklist",
+		"close the checklist",
+	} {
+		if decision == "close" || strings.Contains(decision, phrase) {
+			return true
+		}
+	}
+	return false
 }

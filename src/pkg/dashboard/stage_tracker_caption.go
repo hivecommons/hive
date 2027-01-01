@@ -1177,3 +1177,26 @@ func nativeQueueRepeatedHours(d time.Duration) string {
 	}
 	return "1 hour"
 }
+
+func applyStageTrackerCloseCapabilityWait(it *StageTrackerItem, h *ContributeWSHub) {
+	if it == nil || h == nil || it.Kind != "issue" {
+		return
+	}
+	requiresClose := issueRequiresCloseCapability(it.Labels, "")
+	if it.Ownership != nil && it.Ownership.Verb == OwnershipVerbClose {
+		requiresClose = true
+	}
+	if !requiresClose {
+		return
+	}
+	waiting, checked := h.closeCapabilityWait(it.Repo)
+	if !waiting {
+		return
+	}
+	it.Caption = "Awaiting a close-capable worker"
+	why := "close-only work is waiting for a worker with verified permission to close issues in this repository"
+	if checked > 1 {
+		why = fmt.Sprintf("%d workers were checked; none has permission to close issues in this repository", checked)
+	}
+	it.StageActor = &StageTrackerActor{Kind: StageActorNone, Since: it.StageSince, Why: why}
+}

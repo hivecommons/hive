@@ -561,51 +561,6 @@ func (h *ContributeWSHub) tierDisabled(tier string) bool {
 	return false
 }
 
-// mintFailureRepoCooldown is how long a repository stays excluded from selection
-// after the App refused to mint a token scoped to it (#7869). A renamed repo
-// stays broken until the operator fixes the repo list, so the block is long
-// enough that the fleet is not re-discovering it on every 30 s retry; it is short
-// enough that the fix takes effect without a restart.
-const mintFailureRepoCooldown = 10 * time.Minute
-
-// maxUnmintableRepoRetries bounds how many repo-scoped mint failures one
-// selectTask call will absorb by moving to the next candidate before it gives up
-// and reports the pass as unavailable. Each retry costs one GitHub round-trip.
-const maxUnmintableRepoRetries = 3
-
-// markRepoUnmintable records that a token scoped to repo could not be minted, so
-// selection skips the repo's items until the cooldown lapses (#7869).
-func (h *ContributeWSHub) markRepoUnmintable(repo string, now time.Time) {
-	h.unmintableMu.Lock()
-	defer h.unmintableMu.Unlock()
-	if h.unmintableRepos == nil {
-		h.unmintableRepos = make(map[string]time.Time)
-	}
-	h.unmintableRepos[repo] = now.Add(mintFailureRepoCooldown)
-}
-
-// repoUnmintable reports whether repo is inside its post-mint-failure cooldown,
-// dropping the record once it has lapsed so a fixed repo is re-offered.
-func (h *ContributeWSHub) repoUnmintable(repo string, now time.Time) bool {
-	return !h.repoUnmintableUntil(repo, now).IsZero()
-}
-
-// repoUnmintableUntil shares the recorded exclusion and its expiry with the
-// read-only queue projection. It never attempts a token mint.
-func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.Time {
-	h.unmintableMu.Lock()
-	defer h.unmintableMu.Unlock()
-	until, ok := h.unmintableRepos[repo]
-	if !ok {
-		return time.Time{}
-	}
-	if !now.Before(until) {
-		delete(h.unmintableRepos, repo)
-		return time.Time{}
-	}
-	return until
-}
-
 func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	// The contributor round-robin (hivecommons/hive#26265) follows one
 	// `ready` from here to its answer: who is waiting, what was kept for

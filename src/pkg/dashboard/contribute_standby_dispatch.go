@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	standbypkg "github.com/hivecommons/hive/pkg/standby"
@@ -535,4 +536,237 @@ func buildStandbyTaskPrompt(base, lane, policy string) string {
 		b.WriteString(policy)
 	}
 	return b.String()
+}
+
+func normalizeStandbyLanes(lanes []string) []string {
+	if len(lanes) == 0 {
+		return []string{"all"}
+	}
+	out := make([]string, 0, len(lanes))
+	seen := map[string]struct{}{}
+	for _, lane := range lanes {
+		lane = strings.ToLower(strings.TrimSpace(lane))
+		if lane == "" {
+			continue
+		}
+		if len(lane) > 64 {
+			lane = lane[:64]
+		}
+		if _, ok := seen[lane]; ok {
+			continue
+		}
+		seen[lane] = struct{}{}
+		out = append(out, lane)
+	}
+	if len(out) == 0 {
+		return []string{"all"}
+	}
+	return out
+}
+
+func standbyDispatchKey(contributor, lane string) string {
+	return strings.ToLower(strings.TrimSpace(contributor)) + "\x00" + strings.ToLower(strings.TrimSpace(lane))
+}
+
+func (h *ContributeWSHub) standbyDispatchWindow(contributor, lane string, now time.Time) []time.Time {
+	if h == nil {
+		return nil
+	}
+	key := standbyDispatchKey(contributor, lane)
+	cutoff := now.Add(-rateLimitDayWindow)
+	h.standbyMu.Lock()
+	defer h.standbyMu.Unlock()
+	if h.standbyDispatches == nil {
+		h.standbyDispatches = map[string][]time.Time{}
+	}
+	times := h.standbyDispatches[key]
+	kept := times[:0]
+	for _, at := range times {
+		if !at.Before(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) == 0 {
+		delete(h.standbyDispatches, key)
+		return nil
+	}
+	h.standbyDispatches[key] = kept
+	return append([]time.Time(nil), kept...)
+}
+
+func (h *ContributeWSHub) recordStandbyDispatch(contributor, lane string, at time.Time) {
+	if h == nil {
+		return
+	}
+	key := standbyDispatchKey(contributor, lane)
+	h.standbyMu.Lock()
+	if h.standbyDispatches == nil {
+		h.standbyDispatches = map[string][]time.Time{}
+	}
+	h.standbyDispatches[key] = append(h.standbyDispatches[key], at)
+	h.standbyMu.Unlock()
+}
+
+// QualifiedStandbyCounts is the M in each paused lane's "N waiting, M qualify".
+//
+// laneItems carries each lane's queued work, keyed by lane, so the count can
+// honour the item tiers of RFC #7629 S7. It may be nil: with the owner's
+// item-tier list empty — the shipped state — item-tier matching is not in
+// force, the queue is not consulted at all, and this is the S4 count unchanged.
+func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[string][]standbypkg.Item) map[string]int {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil || len(lanes) == 0 {
+		return nil
+	}
+	cfg := h.server.deps.Config
+	tiers := standbyTierMapFromConfig(cfg.HubView().StandbyModelTiers)
+	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
+	out := make(map[string]int, len(lanes))
+	now := time.Now()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, lane := range lanes {
+		agentCfg := cfg.Agents[lane]
+		standbyCfg := agentCfg.Standby
+		if standbyCfg == nil || !standbyCfg.IsStandbyEnabled() {
+			continue
+		}
+		policy := standbypkg.LanePolicy{
+			Floor:    standbypkg.NormalizeTier(standbyCfg.StandbyFloor()),
+			DailyCap: standbyCfg.StandbyDailyCap(),
+		}
+		candidates := make([]standbypkg.Candidate, 0, len(h.connections))
+		for _, conn := range h.connections {
+			if conn == nil || conn.profile == nil {
+				continue
+			}
+			conn.mu.Lock()
+			state, ok := conn.standby[lane]
+			if !ok {
+				state, ok = conn.standby["all"]
+			}
+			conn.mu.Unlock()
+			if !ok {
+				continue
+			}
+			candidateConfig := standbyConfigFromState(state)
+			suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
+			candidate := standbypkg.Candidate{
+				Contributor: conn.profile.GitHubUsername,
+				Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
+				Suspended:   suspended,
+				Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
+				Config:      candidateConfig,
+			}
+			candidates = append(candidates, candidate)
+		}
+		queue := itemTiers.LaneQueue(laneItems[lane], standbyProposeItemTier)
+		out[lane] = standbypkg.QualifiedCountForQueue(candidates, policy, queue, tiers, now)
+	}
+	return out
+}
+
+// standbyItemTiersFromConfig builds the owner's authoritative item-tier list.
+//
+// A list that does not validate yields the EMPTY list, matching
+// standbyTierMapFromConfig: the config loader rejects such a list at boot, so
+// reaching here means a Config assembled some other way, and an empty list is
+// the safe reading of "the owner has not said which items are donatable".
+func standbyItemTiersFromConfig(entries []config.StandbyItemTier) standbypkg.ItemTiers {
+	itemEntries := make([]standbypkg.ItemTierEntry, 0, len(entries))
+	for _, entry := range entries {
+		itemEntries = append(itemEntries, standbypkg.ItemTierEntry{
+			Repo:   entry.Repo,
+			Label:  entry.Label,
+			Tier:   standbypkg.NormalizeTier(entry.Tier),
+			Signal: entry.Signal,
+		})
+	}
+	items, err := standbypkg.NewItemTiers(itemEntries)
+	if err != nil {
+		return standbypkg.ItemTiers{}
+	}
+	return items
+}
+
+// standbyProposeItemTier is the classifier's non-authoritative tier candidate
+// for an item. It is carried into the match for logging and decides nothing:
+// ItemTiers.Match answers from the owner's list alone.
+func standbyProposeItemTier(item standbypkg.Item) standbypkg.Tier {
+	return standbypkg.NormalizeTier(classify.ProposeStandbyItemTierFromLabels(item.Labels).Tier)
+}
+
+// standbyLaneItems projects the dispatchable admission queue into the per-lane
+// item lists QualifiedStandbyCounts takes. Its lane and held-item filters match
+// standbyDispatchItem so the tile counts only work dispatch can offer.
+func standbyLaneItems(lanes []string, queue []ReadyQueueItem) map[string][]standbypkg.Item {
+	if len(lanes) == 0 || queue == nil {
+		return nil
+	}
+	out := make(map[string][]standbypkg.Item, len(lanes))
+	for _, lane := range lanes {
+		items := make([]standbypkg.Item, 0, len(queue))
+		for _, item := range queue {
+			if item.Held || !strings.EqualFold(strings.TrimSpace(item.Lane), lane) {
+				continue
+			}
+			items = append(items, standbypkg.Item{Repo: item.Repo, Labels: item.Labels})
+		}
+		out[lane] = items
+	}
+	return out
+}
+
+func (h *ContributeWSHub) SuspendedStandbyCounts(lanes []string) map[string]int {
+	if h == nil || len(lanes) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(lanes))
+	laneSet := map[string]bool{}
+	for _, lane := range lanes {
+		laneSet[lane] = true
+	}
+	byKey := map[string][]standbypkg.Outcome{}
+	keyLane := map[string]string{}
+	h.completedMu.Lock()
+	for _, rec := range h.standbyOutcomes {
+		if rec.Key == "" {
+			continue
+		}
+		byKey[rec.Key] = append(byKey[rec.Key], rec)
+		if rec.Lane != "" {
+			keyLane[rec.Key] = rec.Lane
+		}
+	}
+	h.completedMu.Unlock()
+	for key, rows := range byKey {
+		lane := keyLane[key]
+		if !laneSet[lane] {
+			continue
+		}
+		if suspended, _ := standbypkg.SuspendState(rows, standbypkg.DefaultSuspendThreshold); suspended {
+			out[lane]++
+		}
+	}
+	return out
+}
+
+func standbyTierMapFromConfig(entries []config.StandbyModelTier) standbypkg.TierMap {
+	tierEntries := make([]standbypkg.TierEntry, 0, len(entries))
+	for _, entry := range entries {
+		tierEntries = append(tierEntries, standbypkg.TierEntry{
+			Config: standbypkg.Configuration{
+				Backend:         entry.Backend,
+				Model:           entry.Model,
+				ReasoningEffort: entry.ReasoningEffort,
+				AdvisorModel:    entry.AdvisorModel,
+				AdvisorEffort:   entry.AdvisorReasoningEffort,
+			},
+			Tier: standbypkg.NormalizeTier(entry.Tier),
+		})
+	}
+	tiers, err := standbypkg.NewTierMap(tierEntries)
+	if err != nil {
+		return standbypkg.TierMap{}
+	}
+	return tiers
 }

@@ -99,12 +99,11 @@
 1065 pkg/dashboard/contribute_profiles.go
 980 pkg/dashboard/contribute_protocol.go
 828 pkg/dashboard/contribute_repo_push_hold.go
-3390 pkg/dashboard/contribute_select.go
-913 pkg/dashboard/contribute_sse.go
+3358 pkg/dashboard/contribute_select.go
+850 pkg/dashboard/contribute_sse.go
 1076 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
-823 pkg/dashboard/contribute_withheld.go
-8674 pkg/dashboard/contribute_ws.go
+8445 pkg/dashboard/contribute_ws.go
 1096 pkg/dashboard/contributor_rotation.go
 985 pkg/dashboard/contributor_rotation_wire.go
 829 pkg/dashboard/cost.go
@@ -126,7 +125,7 @@
 1529 pkg/dashboard/stage_tracker_activity.go
 812 pkg/dashboard/stage_tracker_ask_policy.go
 1676 pkg/dashboard/stage_tracker_build.go
-1298 pkg/dashboard/stage_tracker_caption.go
+1202 pkg/dashboard/stage_tracker_caption.go
 1294 pkg/dashboard/stage_tracker_consistency.go
 829 pkg/dashboard/stage_tracker_decision.go
 860 pkg/dashboard/stage_tracker_decision_pr.go

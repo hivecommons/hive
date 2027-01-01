@@ -397,3 +397,93 @@ func (f ghVerifiedCloseForge) CloseVerified(ctx context.Context, repo string, nu
 // errVerifiedCloseCommentFailed marks a close that went through without its
 // comment.
 var errVerifiedCloseCommentFailed = errors.New("the issue is closed, but the comment could not be posted")
+
+// The issue-close permission behind verified-close dispatch
+// (hivecommons/hive#29428).
+//
+// Close-only work — an issue whose terminal action is closing it, not opening
+// a pull request — is handed only to a contributor the hub has verified holds
+// a repository permission that can close issues. The observation is cached
+// briefly so one denied worker does not turn every dispatch pass into a
+// permission read.
+
+const closeCapabilityObservationTTL = 5 * time.Minute
+
+type closeCapabilityObservation struct {
+	allowed  bool
+	verified time.Time
+}
+
+func closeCapabilityKey(repoFull, username string) string {
+	return strings.ToLower(strings.TrimSpace(username)) + "\x00" + strings.ToLower(strings.TrimSpace(repoFull))
+}
+
+// contributorCanCloseIssue verifies the contributor's effective permission on
+// the target repository. Issue triage can close issues without code-write,
+// while read-only and unverified identities cannot.
+func (h *ContributeWSHub) contributorCanCloseIssue(repoFull, username string) (bool, error) {
+	key := closeCapabilityKey(repoFull, username)
+	now := time.Now()
+	h.closeCapabilitiesMu.Lock()
+	if cached, ok := h.closeCapabilities[key]; ok && now.Sub(cached.verified) < closeCapabilityObservationTTL {
+		allowed := cached.allowed
+		h.closeCapabilitiesMu.Unlock()
+		if allowed {
+			return true, nil
+		}
+		return false, errors.New("contributor has no verified issue-close permission")
+	}
+	h.closeCapabilitiesMu.Unlock()
+
+	level, err := h.contributorPermissionLevel(repoFull, username)
+	allowed := err == nil && contributorLevelCanCloseIssue(level)
+	h.closeCapabilitiesMu.Lock()
+	if h.closeCapabilities == nil {
+		h.closeCapabilities = make(map[string]closeCapabilityObservation)
+	}
+	h.closeCapabilities[key] = closeCapabilityObservation{allowed: allowed, verified: now}
+	h.closeCapabilitiesMu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		return false, fmt.Errorf("contributor repository permission %q cannot close issues", level)
+	}
+	return true, nil
+}
+
+func contributorLevelCanCloseIssue(level string) bool {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "admin", "maintain", "write", "triage":
+		return true
+	default:
+		return false
+	}
+}
+
+// closeCapabilityWait reports a terminal-close row that has recently been
+// checked for dispatch and found no close-capable contributor. A positive
+// observation wins so a capable worker leaves the row actionable.
+func (h *ContributeWSHub) closeCapabilityWait(repoFull string) (waiting bool, checked int) {
+	if h == nil {
+		return false, 0
+	}
+	now := time.Now()
+	repoFull = strings.ToLower(strings.TrimSpace(repoFull))
+	denied := 0
+	h.closeCapabilitiesMu.Lock()
+	for key, observation := range h.closeCapabilities {
+		_, repo, ok := strings.Cut(key, "\x00")
+		if !ok || repo != repoFull || now.Sub(observation.verified) >= closeCapabilityObservationTTL {
+			continue
+		}
+		checked++
+		if observation.allowed {
+			h.closeCapabilitiesMu.Unlock()
+			return false, checked
+		}
+		denied++
+	}
+	h.closeCapabilitiesMu.Unlock()
+	return denied > 0 && denied == checked, checked
+}
