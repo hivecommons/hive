@@ -710,7 +710,10 @@ standby offers paused budget work, not an alternate path around normal cadence.
 Since [#29294](https://github.com/hivecommons/hive/issues/29294) the same
 control also serves a lane the lane-health latch marked degraded whose standby
 block set `failover_on_degraded` — the trigger widened, the path and its
-guards did not.
+guards did not. Since [#29386](https://github.com/hivecommons/hive/issues/29386)
+a healthy lane whose standby block set `parity` is a third trigger of the same
+control, and the degraded trigger's inputs widened beyond provider guards to
+agent liveness, so a lane whose native fleet cannot run fails over too.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -765,7 +768,13 @@ budget, Hive attempts automatic dispatch only for lanes with both `enabled` and
 a lane the lane-health latch marked degraded is a second trigger of the same
 path, for lanes whose standby block also set `failover_on_degraded`; with no
 lane opted in the trigger set is exactly the paused lanes, the previous
-behaviour. The automatic path calls the manual standby dispatcher with
+behaviour. Since [#29386](https://github.com/hivecommons/hive/issues/29386) a
+healthy lane whose standby block set `parity` is a third trigger, and the one
+with a policy attached: a parity lane's automatic dispatch passes a load
+balance first — the standby side hands the lane's next queued item over only
+while it holds at most as many tasks as the native side has agents mid-turn,
+so clankers are used as equals of native agents rather than as overflow only.
+The automatic path calls the manual standby dispatcher with
 no contributor key, so zero qualified contributors, exhausted caps, below-floor
 configurations, suspended contributors, ACMM mode ceilings and hold-gated PR
 completion all behave exactly as the manual path does.
