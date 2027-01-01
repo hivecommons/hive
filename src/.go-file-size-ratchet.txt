@@ -165,7 +165,7 @@
 824 pkg/github/automerge/automerge_sweep_queued.go
 1519 pkg/github/automerge/automerge_sweep_trusted.go
 1681 pkg/github/automerge/automerge_train_pull_request.go
-7536 pkg/github/client.go
+7533 pkg/github/client.go
 1271 pkg/github/close_on_merge.go
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
@@ -262,7 +262,7 @@
 1117 pkg/retro/retro.go
 1135 pkg/review/delta.go
 3389 pkg/review/dispatch.go
-2542 pkg/review/review.go
+2540 pkg/review/review.go
 834 pkg/reviewfeedback/reviewfeedback.go
 965 pkg/reviewrules/store.go
 2782 pkg/rotation/rotation.go
