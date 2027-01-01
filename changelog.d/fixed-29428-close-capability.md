@@ -1,0 +1,1 @@
+- Terminal-close issues now require a server-verified repository close permission before contributor, standby, or role-work dispatch, so permission-less workers cannot loop on checklists and the Activity Monitor explains the wait ([#29428](https://github.com/hivecommons/hive/issues/29428)).

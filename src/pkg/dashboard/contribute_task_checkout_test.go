@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -159,5 +160,89 @@ func TestContributorCanPushUsesEffectiveGitHubPermission(t *testing.T) {
 				t.Fatalf("contributorCanPush() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestContributorCanCloseIssueUsesEffectiveGitHubPermission(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		permission string
+		status     int
+		want       bool
+	}{
+		{name: "admin", permission: "admin", status: http.StatusOK, want: true},
+		{name: "maintain", permission: "maintain", status: http.StatusOK, want: true},
+		{name: "write", permission: "write", status: http.StatusOK, want: true},
+		{name: "triage", permission: "triage", status: http.StatusOK, want: true},
+		{name: "read", permission: "read", status: http.StatusOK, want: false},
+		{name: "lookup failure", status: http.StatusForbidden, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if r.URL.Path != "/repos/acme/widgets/collaborators/alice/permission" {
+					t.Errorf("permission request path = %q", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusOK {
+					_, _ = w.Write([]byte(`{"permission":"` + tc.permission + `"}`))
+				}
+			}))
+			defer api.Close()
+
+			client := ghpkg.NewClientForTest(api.URL, "acme", []string{"widgets"}, slog.Default())
+			hub := &ContributeWSHub{
+				server: &Server{deps: &Dependencies{Ctx: context.Background(), GHClient: client}},
+				logger: slog.Default(),
+			}
+			got, _ := hub.contributorCanCloseIssue("acme/widgets", "alice")
+			again, _ := hub.contributorCanCloseIssue("acme/widgets", "alice")
+			if got != tc.want || again != tc.want {
+				t.Fatalf("contributorCanCloseIssue() = %v, %v; want %v", got, again, tc.want)
+			}
+			if reads != 1 {
+				t.Fatalf("permission reads = %d, want one cached verification", reads)
+			}
+		})
+	}
+}
+
+func TestIssueRequiresCloseCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name, direction string
+		labels          []string
+		want            bool
+	}{
+		{name: "verified done", labels: []string{ghpkg.AlreadyDoneLabel}, want: true},
+		{name: "likely done", labels: []string{ghpkg.LikelyDoneLabel}, want: true},
+		{name: "explicit close", direction: "Close this issue as completed", want: true},
+		{name: "close checklist", direction: "close the checklist", want: true},
+		{name: "work remains", direction: "Do not close this issue; work remains", want: false},
+		{name: "ordinary work", labels: []string{"bug"}, direction: "add a regression test", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := issueRequiresCloseCapability(tc.labels, tc.direction); got != tc.want {
+				t.Fatalf("issueRequiresCloseCapability(%v, %q) = %v, want %v", tc.labels, tc.direction, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCloseCapabilityWaitAndStageTrackerState(t *testing.T) {
+	hub := &ContributeWSHub{closeCapabilities: map[string]closeCapabilityObservation{
+		closeCapabilityKey("acme/widgets", "alice"): {verified: time.Now()},
+	}}
+	item := StageTrackerItem{
+		Kind: "issue", Repo: "acme/widgets", Number: 7,
+		Labels:    []string{ghpkg.AlreadyDoneLabel},
+		Ownership: &Ownership{Verb: OwnershipVerbClose},
+	}
+	applyStageTrackerCloseCapabilityWait(&item, hub)
+	if item.Caption != "Awaiting a close-capable worker" {
+		t.Fatalf("caption = %q", item.Caption)
+	}
+	if item.StageActor == nil || item.StageActor.Kind != StageActorNone || !strings.Contains(item.StageActor.Why, "verified permission") {
+		t.Fatalf("actor = %+v", item.StageActor)
 	}
 }

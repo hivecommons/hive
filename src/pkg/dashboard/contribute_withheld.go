@@ -92,6 +92,11 @@ const (
 	// withheldReasonAssignedToOther: the issue is assigned to someone else and
 	// the skip-assigned toggle is on.
 	withheldReasonAssignedToOther = "assigned_to_other"
+	// withheldReasonClosePermission: the issue's terminal action is closing,
+	// but this contributor has no verified issue-close permission on the
+	// repository. It waits for a close-capable worker instead of returning to
+	// the ordinary contributor pool.
+	withheldReasonClosePermission = "close_permission"
 	// withheldReasonLiveGate: the live assign gate refused this issue on a
 	// recent forge read (a hold, a lost triage label, a closed issue, a skip
 	// label added since the snapshot, or a failed read) and the remembered
@@ -237,6 +242,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonNoProgress:                    "Clanker turns ended on this head without a push; waiting for a new head or a person",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
+	withheldReasonClosePermission:               "Waiting for a worker with verified permission to close issues in this repository",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
 	filterOperatorHold:                          "On hold: an operator parked it with #queue-hold, and lifting the hold is a person's decision",
 	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
@@ -321,6 +327,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonNoProgress:                    "No progress on this head",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
+	withheldReasonClosePermission:               "Needs close-capable worker",
 	withheldReasonLiveGate:                      "Live check refused",
 	filterOperatorHold:                          "On hold",
 	withheldReasonReviewSettled:                 "Reviewed",

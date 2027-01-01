@@ -130,7 +130,8 @@ func (h *ContributeWSHub) dispatchStandbyItem(cfg *config.Config, lane string, i
 	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
 	standbyItem := standbypkg.Item{Repo: item.Repo, Labels: item.Labels}
 	itemMatch := itemTiers.Match(standbyItem, standbyProposeItemTier(standbyItem))
-	cand, err := h.pickStandbyCandidate(cfg, lane, item.Repo, itemMatch)
+	requiresClose := item.requiresClose || issueRequiresCloseCapability(item.Labels, item.UnparkDecision)
+	cand, err := h.pickStandbyCandidate(cfg, lane, item.Repo, requiresClose, itemMatch)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +274,7 @@ func (h *ContributeWSHub) standbyDispatchItem(lane, key string) (ReadyQueueItem,
 	return ReadyQueueItem{}, fmt.Errorf("no dispatchable standby item")
 }
 
-func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo string, itemMatch standbypkg.ItemMatch) (standbyDispatchCandidate, error) {
+func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo string, requiresClose bool, itemMatch standbypkg.ItemMatch) (standbyDispatchCandidate, error) {
 	agentCfg := cfg.Agents[lane]
 	policy := standbypkg.LanePolicy{
 		Floor:    standbypkg.NormalizeTier(agentCfg.Standby.StandbyFloor()),
@@ -310,6 +311,15 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 		if reason := h.contributorHoldReason(conn, repo, now); reason != "" {
 			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", lane, "username", conn.profile.GitHubUsername, "reason", reason)
 			continue
+		}
+		if requiresClose {
+			allowed, closeErr := h.contributorCanCloseIssue(repo, conn.profile.GitHubUsername)
+			if !allowed {
+				h.logger.Info("[contribute-ws] standby candidate did not qualify",
+					"lane", lane, "username", conn.profile.GitHubUsername,
+					"reason", filterClosePermission, "error", closeErr)
+				continue
+			}
 		}
 		candidateConfig := standbyConfigFromState(state)
 		suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))

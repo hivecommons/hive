@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // contribute_protocol_test.go covers the ADDITIVE, backward-compatible
@@ -728,6 +729,45 @@ func TestSelectTask_AllCapabilityMismatchesReturnsReason(t *testing.T) {
 	msg := hub.selectTask(conn)
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableCapabilityMismatch {
 		t.Fatalf("expected task_unavailable/%s, got %+v", taskUnavailableCapabilityMismatch, msg)
+	}
+}
+
+func TestSelectTask_CloseOnlyIssueNeedsVerifiedPermission(t *testing.T) {
+	hub, s := covK2Hub(t)
+	permissionReads := 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		permissionReads++
+		if r.URL.Path != "/repos/myorg/repo1/collaborators/alice/permission" {
+			t.Errorf("permission request path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"permission":"read"}`))
+	}))
+	defer api.Close()
+	s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, slog.Default())
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{{
+		Name: "repo1",
+		Full: "myorg/repo1",
+		ActionableIssues: []any{map[string]any{
+			"number": float64(10),
+			"title":  "Verified duplicate checklist",
+			"url":    "https://github.com/myorg/repo1/issues/10",
+			"labels": []string{ghpkg.AlreadyDoneLabel},
+			"author": "hive",
+		}},
+	}}}
+	s.statusMu.Unlock()
+	conn := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "contributor"},
+		lastPong: time.Now(),
+	}
+
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Filtered[filterClosePermission] != 1 {
+		t.Fatalf("close-only issue was not capability-gated: %+v", msg)
+	}
+	if permissionReads != 1 {
+		t.Fatalf("permission reads = %d, want one", permissionReads)
 	}
 }
 

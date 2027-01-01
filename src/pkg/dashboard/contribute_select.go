@@ -381,6 +381,9 @@ const (
 	filterRoleMismatch               = "role_mismatch"
 	filterConfigFilter               = "denied_by_filter"
 	filterAssignedToOthers           = "assigned_to_others"
+	// filterClosePermission: the issue's terminal action is closing, and the
+	// connected worker has no verified repository permission to perform it.
+	filterClosePermission = "close_permission"
 	// filterRepoOutOfScope (the silent-drop half of the 2026-12-20 role-work
 	// incident): the connection's
 	// acknowledged repo scope excludes the repository. Counted so a scoped
@@ -2302,6 +2305,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issue,
 				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
 				filtered[turn.Reason]++
+				continue
+			}
+		}
+		if issueRequiresCloseCapability(cand.labels, cand.unparkDecision) {
+			allowed, closeErr := h.contributorCanCloseIssue(cand.repoFull, c.profile.GitHubUsername)
+			if !allowed {
+				filtered[filterClosePermission]++
+				h.logger.Info("[contribute-ws] skip: issue requires an issue-close permission this contributor does not have",
+					"repo", cand.repoFull, "number", cand.number,
+					"username", c.profile.GitHubUsername, "error", closeErr)
 				continue
 			}
 		}

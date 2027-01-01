@@ -559,6 +559,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
+		if advisory == nil {
+			applyStageTrackerCloseCapabilityWait(&it, s.contributeHub)
+		}
 		add(it)
 	}
 	addPR := func(repoName string, decisions map[string]Ownership, pr github.PullRequest, verdict *github.MergeVerdict, bucket, bucketReason string) {

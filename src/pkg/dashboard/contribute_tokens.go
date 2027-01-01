@@ -660,6 +660,179 @@ func contributorLevelCanPush(level string) bool {
 	return level == "admin" || level == "write"
 }
 
+const closeCapabilityObservationTTL = 5 * time.Minute
+
+type closeCapabilityObservation struct {
+	allowed  bool
+	verified time.Time
+}
+
+func closeCapabilityKey(repoFull, username string) string {
+	return strings.ToLower(strings.TrimSpace(username)) + "\x00" + strings.ToLower(strings.TrimSpace(repoFull))
+}
+
+// contributorCanCloseIssue verifies the contributor's effective permission on
+// the target repository. Issue triage can close issues without code-write,
+// while read-only and unverified identities cannot.
+func (h *ContributeWSHub) contributorCanCloseIssue(repoFull, username string) (bool, error) {
+	key := closeCapabilityKey(repoFull, username)
+	now := time.Now()
+	h.closeCapabilitiesMu.Lock()
+	if cached, ok := h.closeCapabilities[key]; ok && now.Sub(cached.verified) < closeCapabilityObservationTTL {
+		allowed := cached.allowed
+		h.closeCapabilitiesMu.Unlock()
+		if allowed {
+			return true, nil
+		}
+		return false, errors.New("contributor has no verified issue-close permission")
+	}
+	h.closeCapabilitiesMu.Unlock()
+
+	level, err := h.contributorPermissionLevel(repoFull, username)
+	allowed := err == nil && contributorLevelCanCloseIssue(level)
+	h.closeCapabilitiesMu.Lock()
+	if h.closeCapabilities == nil {
+		h.closeCapabilities = make(map[string]closeCapabilityObservation)
+	}
+	h.closeCapabilities[key] = closeCapabilityObservation{allowed: allowed, verified: now}
+	h.closeCapabilitiesMu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		return false, fmt.Errorf("contributor repository permission %q cannot close issues", level)
+	}
+	return true, nil
+}
+
+func contributorLevelCanCloseIssue(level string) bool {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "admin", "maintain", "write", "triage":
+		return true
+	default:
+		return false
+	}
+}
+
+// issueRequiresCloseCapability names work whose intended terminal action is an
+// issue close. Ordinary implementation issues remain compatible with the
+// current task token tiers.
+func issueRequiresCloseCapability(labels []string, direction string) bool {
+	for _, label := range labels {
+		if hasLabelFold(verifiedDoneLabels, label) {
+			return true
+		}
+	}
+	decision := strings.ToLower(strings.Join(strings.Fields(direction), " "))
+	for _, negated := range []string{"do not close", "don't close", "keep open", "work remains"} {
+		if strings.Contains(decision, negated) {
+			return false
+		}
+	}
+	for _, phrase := range []string{
+		"close this issue",
+		"close the issue",
+		"close it as",
+		"close as completed",
+		"close as superseded",
+		"close this checklist",
+		"close the checklist",
+	} {
+		if decision == "close" || strings.Contains(decision, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// closeCapabilityWait reports a terminal-close row that has recently been
+// checked for dispatch and found no close-capable contributor. A positive
+// observation wins so a capable worker leaves the row actionable.
+func (h *ContributeWSHub) closeCapabilityWait(repoFull string) (waiting bool, checked int) {
+	if h == nil {
+		return false, 0
+	}
+	now := time.Now()
+	repoFull = strings.ToLower(strings.TrimSpace(repoFull))
+	denied := 0
+	h.closeCapabilitiesMu.Lock()
+	for key, observation := range h.closeCapabilities {
+		_, repo, ok := strings.Cut(key, "\x00")
+		if !ok || repo != repoFull || now.Sub(observation.verified) >= closeCapabilityObservationTTL {
+			continue
+		}
+		checked++
+		if observation.allowed {
+			h.closeCapabilitiesMu.Unlock()
+			return false, checked
+		}
+		denied++
+	}
+	h.closeCapabilitiesMu.Unlock()
+	return denied > 0 && denied == checked, checked
+}
+
+func filterCloseIncapableRoleWork(h *ContributeWSHub, username string, items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	if username == "" {
+		return items, withheld
+	}
+	kept := items[:0]
+	for _, item := range items {
+		requiresClose := issueRequiresCloseCapability(item.priorityLabels, item.OwnerDirection)
+		if !requiresClose {
+			kept = append(kept, item)
+			continue
+		}
+		allowed := false
+		if h != nil {
+			allowed, _ = h.contributorCanCloseIssue(item.Repo, username)
+		}
+		if !allowed {
+			w := AdmissionWithheldItem{
+				Repo: item.Repo, Number: item.Number, Title: item.Title, URL: item.URL,
+				Reason: withheldReasonClosePermission, Detail: withheldReasonLabel(withheldReasonClosePermission),
+			}
+			withheld = append(withheld, clankerWithheldRow(w))
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, withheld
+}
+
+func closeCapableRoleWorkPage(s *Server, username string, snap *clankerLaneSnapshot, role string, limit int) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	items, withheld := s.issueLanePage(snap, role, limit)
+	return filterCloseIncapableRoleWork(s.contributeHub, username, items, withheld)
+}
+
+func closeCapableRoleWorkTotal(h *ContributeWSHub, username string, snap *clankerLaneSnapshot) int {
+	items, _ := filterCloseIncapableRoleWork(h, username, append([]clankerRoleWorkItem(nil), snap.items...), nil)
+	return len(items)
+}
+
+func applyStageTrackerCloseCapabilityWait(it *StageTrackerItem, h *ContributeWSHub) {
+	if it == nil || h == nil || it.Kind != "issue" {
+		return
+	}
+	requiresClose := issueRequiresCloseCapability(it.Labels, "")
+	if it.Ownership != nil && it.Ownership.Verb == OwnershipVerbClose {
+		requiresClose = true
+	}
+	if !requiresClose {
+		return
+	}
+	waiting, checked := h.closeCapabilityWait(it.Repo)
+	if !waiting {
+		return
+	}
+	it.Caption = "Awaiting a close-capable worker"
+	why := "close-only work is waiting for a worker with verified permission to close issues in this repository"
+	if checked > 1 {
+		why = fmt.Sprintf("%d workers were checked; none has permission to close issues in this repository", checked)
+	}
+	it.StageActor = &StageTrackerActor{Kind: StageActorNone, Since: it.StageSince, Why: why}
+}
+
 // contributorPermissionLevel is username's permission on repoFull as GitHub
 // names it (admin, write, read, none), lower-cased; the repository owner is
 // admin without a read (hivecommons/hive#25022).

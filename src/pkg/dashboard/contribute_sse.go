@@ -131,6 +131,10 @@ type ReadyQueueItem struct {
 	// github.Issue.UnparkDecision (hivecommons/hive#23238) so standby
 	// dispatch passes it into the contributor prompt too.
 	UnparkDecision string `json:"unpark_decision,omitempty"`
+	// requiresClose is server-only dispatch metadata. It is not a wire
+	// capability or a trust grant; assignment paths still verify the
+	// contributor's effective repository permission before hand-out.
+	requiresClose bool
 	// RemainderAsk is what a worker is asked to do on an issue merged pull
 	// requests already did part of (partialRemainderAsk).
 	RemainderAsk string `json:"remainder_ask,omitempty"`

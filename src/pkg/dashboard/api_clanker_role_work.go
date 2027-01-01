@@ -1931,7 +1931,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			writeLaneSnapshotUnavailable(w, role)
 			return
 		}
-		resp.Items, resp.Withheld = s.issueLanePage(snap, role, limit)
+		resp.Items, resp.Withheld = closeCapableRoleWorkPage(s, username, snap, role, limit)
 		// A hive-authored rework row this caller is known not to be able to
 		// push is withheld from its page with the reason: a lane worker is
 		// lent no credential (hivecommons/hive#26253).
@@ -1940,7 +1940,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// (hivecommons/hive#28233).
 		resp.Items, resp.Withheld = s.withoutOwnCannotPushRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
-		resp.OfferableTotal = len(snap.items)
+		resp.OfferableTotal = closeCapableRoleWorkTotal(s.contributeHub, username, snap)
 		resp.ActionableTotal = snap.actionableTotal
 		resp.LaneTotal = len(snap.items) + len(snap.withheld)
 		resp.Total = resp.LaneTotal

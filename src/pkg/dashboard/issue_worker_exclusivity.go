@@ -324,6 +324,13 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		}
 		return &issueLaneClaimRefusal{withheld: w}
 	}
+	if outcome.offered != nil && outcome.offered.requiresClose {
+		login, _, _ := strings.Cut(holder, "#")
+		if allowed, _ := hub.contributorCanCloseIssue(repoFull, login); !allowed {
+			w := newWithheldItem(cand, withheldReasonClosePermission)
+			return &issueLaneClaimRefusal{withheld: &w}
+		}
+	}
 	if reason := s.issueLaneCoverRefusal(ctx, hub, repoFull, number, cand.ref.Key()); reason != "" {
 		code := withheldReasonLiveGate
 		if strings.HasPrefix(reason, ghpkg.ClaimBlockReasonOpenPRPrefix) {

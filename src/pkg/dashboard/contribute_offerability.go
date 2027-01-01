@@ -343,6 +343,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		Labels:         labels,
 		Lane:           lane,
 		UnparkDecision: stringFromAny(issue["unpark_decision"]),
+		requiresClose:  issueRequiresCloseCapability(labels, stringFromAny(issue["unpark_decision"])),
 		RemainderAsk:   h.partialRemainderAsk(repo.Full, ref.Number, labels),
 	}
 	return admissionOutcome{offered: &offered}
@@ -362,7 +363,8 @@ var filteredMapKeys = map[string]bool{
 	filterFailureCooldown: true, filterReclaimCooldown: true, filterInFlight: true,
 	filterAdmission: true, filterExcluded: true, filterRoleMismatch: true,
 	filterConfigFilter: true, filterAssignedToOthers: true, filterLiveGate: true,
-	filterArchivedRepo: true, filterCIPressure: true, filterRepoOutOfScope: true,
+	filterClosePermission: true,
+	filterArchivedRepo:    true, filterCIPressure: true, filterRepoOutOfScope: true,
 	filterRepoPushHold: true, taskUnavailableRepoUnmintable: true,
 	filterForkArchived: true,
 }
@@ -503,6 +505,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "assigned to @" + strings.TrimPrefix(w.Assignees[0], "@")
 		}
 		return "assigned to someone else"
+	case withheldReasonClosePermission:
+		return "awaiting a close-capable worker"
 	case withheldReasonReviewSettled:
 		return "already reviewed"
 	case withheldReasonReviewStage:

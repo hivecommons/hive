@@ -1887,6 +1887,11 @@ type ContributeWSHub struct {
 	verdictDisproofRead func(repoFull string, number int, claim ghpkg.IssueClaim) bool
 	connections         map[string]*ContributorConnection
 	mu                  sync.RWMutex
+	// closeCapabilities memoizes the server-verified repository permission
+	// read that gates terminal issue-close work. A denied worker must not send
+	// a close-only item through the generic queue again.
+	closeCapabilitiesMu sync.Mutex
+	closeCapabilities   map[string]closeCapabilityObservation
 	// releasedClaims remembers contributor claims that were released on
 	// purpose (a person's DELETE /api/claims, a takeover, a lease end), keyed
 	// by releasedClaimKey, so a progress renewal does not re-record a claim
