@@ -299,6 +299,29 @@ review_turn_env() {
   [[ -z "$broker_url" ]] || _review_turn_git_config "http.$broker_url/.extraheader" "$(cat "$broker_dir/header")"
 }
 
+# review_turn_model <agent-binary> [<custom-command>] - the model name a review
+# turn's verdict carries: HIVE_REVIEW_MODEL, or for the default claude launch
+# the model ANTHROPIC_MODEL pins in the worker's environment. Prints nothing
+# when neither says for certain: a custom command or another binary, an alias
+# such as "opus" (it has no version), sub-agents set to another model, or a
+# value that is not a plain model id (an ARN holds an account number, and the
+# name is posted in public).
+review_turn_model() {
+  local model="${HIVE_REVIEW_MODEL:-}" subagent
+  if [[ -n "$model" || -n "${2:-}" || "$(basename "$1")" != "claude" ]]; then
+    printf '%s' "$model"
+    return 0
+  fi
+  # printenv, not the shell variable: one set but not exported by the worker's
+  # config file never reaches claude.
+  model="$(printenv ANTHROPIC_MODEL || true)"
+  subagent="$(printenv CLAUDE_CODE_SUBAGENT_MODEL || true)"
+  [[ -z "$subagent" || "$subagent" == "$model" ]] || return 0
+  model="${model%%\[*}"
+  [[ "$model" =~ ^[A-Za-z][A-Za-z0-9._-]*$ && "$model" == *[0-9]* ]] || return 0
+  printf '%s' "$model"
+}
+
 # review_turn_prompt_note [<owner/repo>] - what the agent is told about its
 # GitHub access, so a turn does not burn itself trying to authenticate.
 review_turn_prompt_note() {

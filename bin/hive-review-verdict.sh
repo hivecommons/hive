@@ -96,6 +96,12 @@
 #   HIVE_REVIEW_VERDICT_RETRY_BUDGET_S    most seconds one call may spend
 #                                waiting, backoff and Retry-After together
 #                                (default 540)
+#   HIVE_REVIEW_MODEL            the model that wrote this review, for example
+#                                claude-sonnet-5.5. Recorded with the verdict
+#                                and named in the public review comment. Unset,
+#                                the report is sent as it was written, and a
+#                                report that names no model is recorded as
+#                                unknown.
 #   HIVE_REVIEW_DELIVERY_LOG     when set, a file this command appends one
 #                                JSON line to for every delivery outcome
 #                                (delivered, duplicate, red_ci, stale_head,
@@ -261,6 +267,13 @@ else
   fi
   REPORT_HEAD="$(printf '%s' "$REPORT" | jq -r '.head_sha // ""')"
   [ -n "$REPORT_HEAD" ] || die "the verdict file has no head_sha; it must name the commit the review judged"
+fi
+if [ -n "${HIVE_REVIEW_MODEL:-}" ]; then
+  # Set in the report itself, a field every hive already reads. What the
+  # operator configured beats what the agent believes it is.
+  REPORT="$(printf '%s' "$REPORT" | jq -c --arg model "$HIVE_REVIEW_MODEL" \
+    'if type == "array" then map(.review_model = $model) else .review_model = $model end')" ||
+    die "could not add the review model to the verdict"
 fi
 # A --head the caller supplies may only confirm the report, never point the
 # recorder at a different commit than the one that was reviewed.

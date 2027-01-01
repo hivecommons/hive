@@ -672,6 +672,13 @@ func TestExternalVerdictLimiterNamesTheLimit(t *testing.T) {
 // same keys and the same aggregate.
 func TestExternalVerdictIndistinguishableDownstream(t *testing.T) {
 	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	// As on a running hive, which knows its own agents' model and no login's.
+	h.client.SetAttributionResolver(func(agent string) InvocationMeta {
+		if agent == "reviewer" {
+			return InvocationMeta{Agent: agent, Model: "claude-opus-5-5"}
+		}
+		return InvocationMeta{Agent: agent}
+	})
 	external := externalReport(t, "o/r", 8, "correctness", "approve", externalTestHead)
 	if out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 8, "granted", external)); err != nil || !out.OK {
 		t.Fatalf("external submit: %+v err=%v", out, err)

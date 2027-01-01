@@ -1605,6 +1605,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
+| `HIVE_REVIEW_MODEL` | `ANTHROPIC_MODEL`, when certain | model name recorded with each review and shown in the public comment, for example `claude-sonnet-5.5`; it does not choose the model. Set it to `unknown` to keep the name private. Unset, the default `claude` launch uses `ANTHROPIC_MODEL` when that is a full model id (not an alias such as `opus`) and sub-agents are not set to another model; a custom agent command or another binary records unknown, so set it there ([#29378](https://github.com/hivecommons/hive/issues/29378)) |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` | `10` | first wait after a hub claim that could not be confirmed; doubles per consecutive failure |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC` | `120` | longest claim retry wait before jitter |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` | `10` | random 0..N seconds added to every claim retry wait |
@@ -2684,6 +2685,7 @@ are never retried.
 | `HIVE_REVIEW_VERDICT_RETRY_BASE_S` | `5` | first backoff wait; doubles per attempt |
 | `HIVE_REVIEW_VERDICT_RETRY_CAP_S` | `60` | longest single backoff wait |
 | `HIVE_REVIEW_VERDICT_RETRY_BUDGET_S` | `540` | most seconds one call spends waiting, backoff and `Retry-After` together; a wait that would pass it ends the call at once |
+| `HIVE_REVIEW_MODEL` | unset | the model that wrote the review; set as `review_model` on every report in the call, over a name the report already carries. The reviewer farm and a lane worker lent for reviews set it per turn |
 | `HIVE_REVIEW_DELIVERY_LOG` | unset | file the client appends one JSON line to per delivery outcome (`delivered`, `duplicate`, `red_ci`, `stale_head`, `stale_holder`, `malformed`, `rate_limited`, `unreachable`, `refused`); the reviewer farm sets it per turn |
 
 The defaults wait 315 seconds across nine attempts, which covers a hive

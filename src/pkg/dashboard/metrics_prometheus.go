@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/modelfamily"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/tracing"
@@ -290,7 +291,7 @@ func prometheusReviewModelPairSeries() []reviewModelPairPrometheusSeries {
 	for _, item := range art.Items {
 		author := strings.TrimSpace(item.AuthorModel)
 		reviewer := strings.TrimSpace(item.ReviewModel)
-		if author == "" || reviewer == "" {
+		if author == "" || reviewer == "" || reviewer == modelfamily.Unknown {
 			continue
 		}
 		verdict := strings.TrimSpace(string(item.Verdict))
