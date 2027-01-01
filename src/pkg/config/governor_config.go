@@ -776,7 +776,8 @@ type StageAdoptionConfig struct {
 	// before the hive adopts, counted from when it was asked
 	// (hivecommons/hive#27407). Unset or invalid reads as the wait the author
 	// got (after_offline, after_unregistered or contributor_grace_*); "0" sets
-	// no deadline, so the hive waits for an answer.
+	// no deadline, so the hive waits for an answer while the author's relay is
+	// connected (an offline relay still gets after_offline, #29304).
 	AskWait string `yaml:"ask_wait,omitempty"`
 	// CloseSuperseded says when a supersede adoption closes a clanker- or
 	// hive-authored original once the hive's copy carries its commits

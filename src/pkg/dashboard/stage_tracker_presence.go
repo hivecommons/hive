@@ -223,7 +223,14 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 	if hasRec && (rec.AdoptionBlocked(head) != "" || rec.ForkRehomeRefused(head)) {
 		// Held (maintainer_policy ask / never, or a fork head the hive
 		// cannot push to): the adoption text says so; the engine will not
-		// adopt on its own.
+		// adopt on its own — except once an open ask question has a
+		// deadline, which the relay line then names like any takeover
+		// clock (hivecommons/hive#29304: an offline maintainer's relay).
+		if rec.AdoptionBlocked(head) == stagelabels.AdoptBlockedAuthorMaintainer {
+			if at, ok := automerge.AskTakeoverAt(rec, head, clock.AdoptionClock, p, hasPresence); ok {
+				out.Next, out.AdoptAt = presenceNextAdopt, &at
+			}
+		}
 		return out
 	}
 	v := automerge.AutoAdoption(rec, head, clock.AdoptionClock, now, p, hasPresence)

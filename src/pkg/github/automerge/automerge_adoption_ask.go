@@ -68,8 +68,14 @@ func AdoptionAskComment(obs stageObservation, takeover time.Time, wait time.Dura
 	keep := "push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again."
 	switch {
 	case wait < 0:
-		deadline = "**The hive waits for your answer: while `adoption.ask_wait` is `0` it does not adopt this head on its own.**"
-		keep = "do nothing, push a new head, or add the `hold` label."
+		// No deadline while the relay is connected; an offline relay gets the
+		// offline wait (AskTakeoverAt, hivecommons/hive#29304).
+		deadline = "**The hive waits for your answer while your relay is connected: `adoption.ask_wait` is `0`.** If your relay is offline, the hive adopts this head once it stays offline for the offline wait (`adoption.after_offline`)"
+		if !takeover.IsZero() {
+			deadline += fmt.Sprintf(", which as things stand is after %s", takeover.UTC().Format(markerHistoryTimeLayout))
+		}
+		deadline += "."
+		keep = "do nothing while your relay is connected, push a new head, or add the `hold` label."
 	case wait == 0:
 		deadline += " That time can move if your relay connects or disconnects."
 	}

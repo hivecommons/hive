@@ -177,10 +177,31 @@ func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time
 // from when it was put. ok is false when no unanswered question stands on head
 // or the question has no deadline (hivecommons/hive#27329, #27407). The sweep
 // and the tracker read this one function.
+//
+// A question with no deadline (ask_wait "0") waits for an answer only while
+// the author's relay is connected. A registered relay that is offline cannot
+// answer or push, and the row sat pinned to it with no clock at all
+// (hivecommons/hive#29304: #29247 waited 3.4h on an offline maintainer's
+// relay): it gets the same bounded wait an offline contributor's PR gets,
+// AdoptAfterOffline, counted from the question or from the relay's last
+// heartbeat, whichever is later. The heartbeat is not capped here as it is for
+// the offline clock: without a deadline the hive waits for as long as the relay
+// is connected, so the wait starts once it goes away. A reconnect removes the
+// deadline again.
 func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, presence ContributorPresence, hasPresence bool) (at time.Time, ok bool) {
 	asked, ok := rec.AdoptionAskOpen(head)
-	if !ok || clock.AskWait < 0 {
+	if !ok {
 		return time.Time{}, false
+	}
+	if clock.AskWait < 0 {
+		if !askRelayOffline(presence, hasPresence) {
+			return time.Time{}, false
+		}
+		since := asked
+		if presence.LastSeen.After(since) {
+			since = presence.LastSeen
+		}
+		return since.Add(clock.afterOffline()), true
 	}
 	if clock.AskWait > 0 {
 		return asked.Add(clock.AskWait), true
@@ -198,6 +219,13 @@ func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, pre
 		wait = clock.afterOffline()
 	}
 	return asked.Add(wait), true
+}
+
+// askRelayOffline reports an author whose registered relay is offline or
+// push-held from the repository: nothing on it can answer the question or
+// move the head, so a question with no deadline still gets the offline wait.
+func askRelayOffline(presence ContributorPresence, hasPresence bool) bool {
+	return hasPresence && presence.Registered && (!presence.Online || presence.PushHeld)
 }
 
 // cappedSince is where an offline wait counts from: the later of start
