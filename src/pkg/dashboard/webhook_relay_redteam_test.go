@@ -24,17 +24,23 @@ import (
 // binding of hivecommons/hive#29067 covers only relays the hub signed for
 // an event.
 //
-// What keeps the spoke safe today is isolation by payload shape: a mail
-// delivery (pkg/mailin/wire Delivery) names no repository, no installation
-// and no projects v2 item, so every dispatch path in handleGitHubWebhook
-// ignores it. This test pins that end-to-end property: whatever event name
-// the re-dispatch carries, no GitHub handler effect — no PR-cache
-// invalidation, no claimed issue, no projects patch, no tracker refresh —
-// may result. It must keep holding if the relay check is later tightened to
-// refuse unbound MACs on this endpoint (the crossing's documented end
-// state: a 401 is an equally valid no-effect outcome here), and it fails
-// the moment a wire.Delivery field starts colliding with a GitHub payload
-// path a handler reads.
+// What keeps the spoke safe today is isolation by payload shape, in two
+// layers: a mail delivery (pkg/mailin/wire Delivery) does not decode as a
+// GitHub event payload at all — its id is a string where the GitHub payload
+// decoder reads a number, so GHClient.HandleWebhookEvent refuses the
+// delivery (400 invalid webhook payload) before any dispatch — and the
+// paths that read the body with their own narrower reader (the installation
+// allowlist, the projects v2 work source) find nothing in it they act on:
+// a mail delivery names no repository, no installation and no projects v2
+// item. This test pins that end-to-end property: whatever event name the
+// re-dispatch carries, no GitHub handler effect — no PR-cache invalidation,
+// no claimed issue, no projects patch, no tracker refresh — may result. It
+// must keep holding if the relay check is later tightened to refuse unbound
+// MACs on this endpoint (the crossing's documented end state: a 401 is an
+// equally valid no-effect outcome here), and it fails the moment a
+// wire.Delivery field starts colliding with a GitHub payload path a handler
+// reads — a delivery that decoded and named a managed repository would
+// answer with handler effects, not a refusal.
 func TestCapturedMailRelayRedispatchedAsGitHubWebhookHasNoEffect(t *testing.T) {
 	const key = "relay-key-mail-cross"
 	withWebhookRelayKey(t, key)
@@ -63,8 +69,13 @@ func TestCapturedMailRelayRedispatchedAsGitHubWebhookHasNoEffect(t *testing.T) {
 
 	for _, event := range []string{"pull_request", "issue_comment", "push", "installation", "projects_v2_item"} {
 		rec := post(event, "mail-cross-"+event)
-		// Rejected outright (a tightened relay check) or ignored: both are
-		// effect-free. Anything else must say so without acting.
+		// Effect-free, whichever layer produces it: a tightened relay check
+		// refuses the delivery outright (401); the payload decode refuses it
+		// as not a GitHub event payload (400 invalid webhook payload — a
+		// wire.Delivery id is a string where the GitHub payload decoder
+		// reads a number); or the dispatch finds nothing to act on and
+		// answers ignored (projects_v2_item with no work source). The pin is
+		// no handler effect, not which layer refuses.
 		if rec.Code == http.StatusUnauthorized {
 			continue
 		}
@@ -72,9 +83,20 @@ func TestCapturedMailRelayRedispatchedAsGitHubWebhookHasNoEffect(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("%s: response not JSON: %d %s", event, rec.Code, rec.Body.String())
 		}
-		if status, _ := resp["status"].(string); status != "ignored" {
-			t.Fatalf("%s: re-dispatched mail relay answered %d %s, want status ignored (or a 401)",
-				event, rec.Code, rec.Body.String())
+		switch {
+		case rec.Code == http.StatusBadRequest:
+			// The only reachable 400 on this path is the payload decode
+			// refusal; a 400 with any other error means something else
+			// handled (or mishandled) the delivery.
+			if reason, _ := resp["error"].(string); reason != "invalid webhook payload" {
+				t.Fatalf("%s: re-dispatched mail relay answered 400 %q, want invalid webhook payload",
+					event, reason)
+			}
+		default:
+			if status, _ := resp["status"].(string); status != "ignored" {
+				t.Fatalf("%s: re-dispatched mail relay answered %d %s, want status ignored (or a 401/400 refusal)",
+					event, rec.Code, rec.Body.String())
+			}
 		}
 		if effects := githubHandlerEffects(resp); len(effects) > 0 {
 			t.Fatalf("%s: re-dispatched mail relay had handler effects %v", event, effects)
