@@ -130,6 +130,12 @@ type EvalFacts struct {
 	Open   bool
 	Merged bool
 	Draft  bool
+	Labels []string // nil when labels were not reported
+	Origin string
+
+	// Additional observations use the workflow vocabulary. An absent key
+	// is unknown, including for a negative predicate.
+	RuleFacts map[string]string
 
 	HeldByPerson     bool
 	HoldReason       string

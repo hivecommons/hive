@@ -54,7 +54,7 @@ var legacyCoveredByPRLabels = []string{stagelabels.LegacyCoveredByPR, stagelabel
 // reconciler put it there to say a human ruling is owed, with or without a
 // PR.
 func HasCoveredByPRLabel(labels []string) bool {
-	if cur := stagelabels.Current(labels); cur != stagelabels.None && !cur.Before(stagelabels.CoveredByPR) && cur != stagelabels.NeedsDecision && cur != stagelabels.IssueNeedsDecision {
+	if cur := stagelabels.Current(labels); cur != stagelabels.None && !stagelabels.IsWorkflowStageNumber(cur.Number()) && !cur.Before(stagelabels.CoveredByPR) && cur != stagelabels.NeedsDecision && cur != stagelabels.IssueNeedsDecision {
 		return true
 	}
 	for _, legacy := range legacyCoveredByPRLabels {

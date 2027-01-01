@@ -189,7 +189,7 @@ func TestWorkflowAPILifecycle(t *testing.T) {
 		Bindings  []json.RawMessage
 		Enabled   bool
 	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Workflows) != 1 || list.Bindings == nil || list.Enabled {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Workflows) != 1 || list.Bindings == nil || !list.Enabled {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 
@@ -377,6 +377,12 @@ func TestWorkflowEnabledPut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Binding turned the workflows on (hivecommons/hive#28680); start from
+	// the emergency stop, as a hive pinned at upgrade does.
+	if !s.deps.Config.Workflow.IsEnabled() {
+		t.Fatal("binding did not turn the workflow on")
+	}
+	s.deps.Config.Workflow.SetEnabled(false)
 
 	if rec := wfReq(s, http.MethodPut, "/api/workflows/enabled", map[string]bool{"enabled": true}, false); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner: %d %s", rec.Code, rec.Body)
@@ -386,8 +392,8 @@ func TestWorkflowEnabledPut(t *testing.T) {
 			t.Fatalf("body %s: %d %s", bad, rec.Code, rec.Body)
 		}
 	}
-	if s.deps.Config.Workflow.Enabled || len(provisioned) != 0 {
-		t.Fatalf("rejected requests changed state: enabled=%v provisioned=%v", s.deps.Config.Workflow.Enabled, provisioned)
+	if s.deps.Config.Workflow.IsEnabled() || len(provisioned) != 0 {
+		t.Fatalf("rejected requests changed state: enabled=%v provisioned=%v", s.deps.Config.Workflow.IsEnabled(), provisioned)
 	}
 
 	rec := wfReq(s, http.MethodPut, "/api/workflows/enabled", map[string]bool{"enabled": true}, true)
@@ -400,7 +406,7 @@ func TestWorkflowEnabledPut(t *testing.T) {
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || !out.Enabled || !out.Changed || len(out.Bindings) != 2 {
 		t.Fatalf("enable: %d %s", rec.Code, rec.Body)
 	}
-	if !s.deps.Config.Workflow.Enabled {
+	if !s.deps.Config.Workflow.IsEnabled() {
 		t.Fatal("flag not applied to the live config")
 	}
 	if len(provisioned) != 2 || len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "repo2") {
@@ -427,8 +433,8 @@ func TestWorkflowEnabledPut(t *testing.T) {
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Enabled || !out.Changed || len(out.Warnings) != 0 {
 		t.Fatalf("disable: %d %s", rec.Code, rec.Body)
 	}
-	if s.deps.Config.Workflow.Enabled || len(provisioned) != 0 {
-		t.Fatalf("disable: enabled=%v provisioned=%v", s.deps.Config.Workflow.Enabled, provisioned)
+	if s.deps.Config.Workflow.IsEnabled() || len(provisioned) != 0 {
+		t.Fatalf("disable: enabled=%v provisioned=%v", s.deps.Config.Workflow.IsEnabled(), provisioned)
 	}
 
 	var actions []string
@@ -443,8 +449,8 @@ func TestWorkflowEnabledPut(t *testing.T) {
 
 	// A failed save leaves the live flag where it was.
 	s.deps.Config.SourcePath = filepath.Join(t.TempDir(), "missing", "hive.yaml")
-	if rec := wfReq(s, http.MethodPut, "/api/workflows/enabled", map[string]bool{"enabled": true}, true); rec.Code != http.StatusInternalServerError || s.deps.Config.Workflow.Enabled {
-		t.Fatalf("unsaveable: %d %s enabled=%v", rec.Code, rec.Body, s.deps.Config.Workflow.Enabled)
+	if rec := wfReq(s, http.MethodPut, "/api/workflows/enabled", map[string]bool{"enabled": true}, true); rec.Code != http.StatusInternalServerError || s.deps.Config.Workflow.IsEnabled() {
+		t.Fatalf("unsaveable: %d %s enabled=%v", rec.Code, rec.Body, s.deps.Config.Workflow.IsEnabled())
 	}
 
 	s.deps.Config = nil

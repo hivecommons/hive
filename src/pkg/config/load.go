@@ -131,6 +131,9 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 		return nil, fmt.Errorf("expanding agent replicas: %w", err)
 	}
 	cfg.CompileModePolicies()
+	if cfg.PinWorkflowEnabled() {
+		slog.Warn("[config] workflow.enabled is not set and repositories are bound: it is pinned to false, the emergency stop, as it ran before; turn it on from Settings → Workflows", "bindings", len(cfg.Project.WorkflowBindings))
+	}
 
 	if err := cfg.validateWithOptions(validateOpts); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
@@ -282,6 +285,8 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 			}
 		}
 		cfg.applyBootstrapEnv()
+		// An adopted workflow block replaces the pinned one whole.
+		cfg.PinWorkflowEnabled()
 	}
 	if len(overlay.RemovedAgents) > 0 {
 		cfg.RemovedAgents = overlay.RemovedAgents
@@ -692,31 +697,6 @@ func (c *Config) applyBootstrapEnv() {
 			c.GitHub.ETagCacheMaxEntries = n
 		}
 	}
-}
-
-// dashboardTokenFromSecret returns the dashboard token supplied by the
-// deployment Secret — the DASHBOARD_AUTH_TOKEN env projection, else the
-// mounted token file — or "" when neither is present. It is the authoritative
-// source for a hosted spoke (see the override in applyBootstrapEnv): the hub
-// reads the same Secret to build its X-Hive-Proxy-Auth proof, so the two sides
-// can only agree if both resolve the token from here.
-func dashboardTokenFromSecret() string {
-	if v := strings.TrimSpace(os.Getenv("DASHBOARD_AUTH_TOKEN")); v != "" {
-		return v
-	}
-	return readDashboardAuthTokenFile()
-}
-
-func readDashboardAuthTokenFile() string {
-	path := strings.TrimSpace(os.Getenv("DASHBOARD_AUTH_TOKEN_FILE"))
-	if path == "" {
-		path = dashboardAuthTokenFile
-	}
-	data, err := os.ReadFile(path) // #nosec G703 -- DASHBOARD_AUTH_TOKEN_FILE is operator deployment config, read once at load
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
 }
 
 // parseAuthorizedUsers splits a comma-separated authorized-users list, trimming

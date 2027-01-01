@@ -1690,7 +1690,7 @@ func (s *Store) CountOwnComments(key string, n int) {
 // for the reason the record carries is NativeQueueHandBack; callers that hold
 // the record check it beside this function.
 func IsRegression(from, to Stage) bool {
-	if !to.Before(from) {
+	if IsWorkflowStageNumber(from.Number()) || IsWorkflowStageNumber(to.Number()) || !to.Before(from) {
 		return false
 	}
 	if to == Excluded {

@@ -291,6 +291,22 @@ func (s *StickyLabels) Suppressed(key string) map[string]StickyRemoval {
 	return out
 }
 
+// Forget drops what is recorded for key, used when the setting is off for
+// that item's workflow only (hivecommons/hive#28680).
+func (s *StickyLabels) Forget(key string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.items[key]; !ok {
+		return
+	}
+	s.dropTombstoneLocked(key, time.Now())
+	delete(s.items, key)
+	s.saveLocked()
+}
+
 // Reset forgets everything, used when the setting is turned off so a later
 // turn-on starts from what the item looks like then.
 func (s *StickyLabels) Reset() {
