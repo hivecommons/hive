@@ -142,6 +142,44 @@ func TestClaimProgressSeesAHoldersComment(t *testing.T) {
 	}
 }
 
+// The row reads the item's own window off the assigned task, the same labels
+// the release rule reads, so the caption a worker sees and the release the
+// hive makes cannot disagree: a task marked size/xl with
+// no_evidence_release_large_s set is promised the large window
+// (hivecommons/hive#29473).
+func TestClaimProgressCaptionReadsTheLargeWindow(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(12 * time.Minute)
+	large := time.Hour
+	_, s, _, conn := evidenceHub(t, 28663, t0, now)
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = int(large / time.Second)
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 28663, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	c := it.Work.Claim
+	if c == nil {
+		t.Fatalf("work.claim is nil; caption = %q", it.Caption)
+	}
+	if !strings.Contains(it.Caption, "the hive takes the claim back after 1h without one") {
+		t.Errorf("caption = %q, want the large window in it", it.Caption)
+	}
+	if c.ReleaseAt == nil || !c.ReleaseAt.Equal(t0.Add(large)) {
+		t.Errorf("release_at = %v, want %v", c.ReleaseAt, t0.Add(large))
+	}
+
+	// An item that is not large keeps the plain window on the row.
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/m"}
+	conn.mu.Unlock()
+	s.stageTrackerApplyClaimProgress(&it, now)
+	if c := it.Work.Claim; c == nil || c.ReleaseAt == nil || !c.ReleaseAt.Equal(t0.Add(config.DefaultClaimNoEvidenceRelease)) {
+		t.Errorf("a size/m row promises the large release: work.claim = %+v", c)
+	}
+}
+
 // A read that fails is not a sign of work: the row keeps "nothing yet".
 func TestClaimProgressFailedReadShowsNoSign(t *testing.T) {
 	t0 := time.Now()

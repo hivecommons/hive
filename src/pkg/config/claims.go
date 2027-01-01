@@ -67,6 +67,19 @@ type ClaimsConfig struct {
 	// person's see pkg/dashboard/claims_person_quiet.go.
 	// 0 → DefaultClaimNoEvidenceRelease (30m); negative turns the rule off.
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
+	// NoEvidenceReleaseLargeS overrides no_evidence_release_s for an item
+	// whose assigned task wears a large size label (size/l, size/xl,
+	// size/xxl) (hivecommons/hive#29473): epic- and chain-link-scale work
+	// legitimately runs longer heads-down before its first comment, commit
+	// or pull request — one such task (hivecommons/hive#28663) was taken
+	// back at exactly the default 30m while its session was actively
+	// writing, re-claimed four minutes later, and left one bounce from a
+	// needs-human park. The release rule and the tracker row read the label
+	// off the same assigned task, so the caption a worker sees and the
+	// release the hive makes can never disagree. 0 (or negative) follows the
+	// effective no_evidence_release_s: nothing changes until the operator
+	// sets it.
+	NoEvidenceReleaseLargeS int `yaml:"no_evidence_release_large_s,omitempty" json:"no_evidence_release_large_s,omitempty"`
 	// IdleDraftReleaseS is how long, in seconds, a person's own draft pull
 	// request keeps their claim on its issue with no push to it and no comment
 	// by them on it or on the issue (hivecommons/hive#28005). Past it the claim
@@ -187,6 +200,18 @@ func (c ClaimsConfig) EffectiveNoEvidenceRelease() time.Duration {
 	return time.Duration(c.NoEvidenceReleaseS) * time.Second
 }
 
+// EffectiveNoEvidenceReleaseLarge returns no_evidence_release_large_s with
+// its fallback applied: unset (or negative) follows the effective
+// no_evidence_release_s, and 0 means the rule is off. It is the no-evidence
+// window for an item whose assigned task wears a large size label (size/l,
+// size/xl, size/xxl).
+func (c ClaimsConfig) EffectiveNoEvidenceReleaseLarge() time.Duration {
+	if c.NoEvidenceReleaseLargeS <= 0 {
+		return c.EffectiveNoEvidenceRelease()
+	}
+	return time.Duration(c.NoEvidenceReleaseLargeS) * time.Second
+}
+
 // DefaultClaimIdleDraftRelease is the idle_draft_release_s default.
 const DefaultClaimIdleDraftRelease = time.Hour
 
@@ -209,7 +234,13 @@ const DefaultClaimQuietAfterFraction = 1.0 / 3
 // row says "quiet". With the no-evidence rule off it is measured against that
 // rule's default window: a silent claim is still a silent claim.
 func (c ClaimsConfig) EffectiveQuietAfter() time.Duration {
-	window := c.EffectiveNoEvidenceRelease()
+	return c.QuietAfterFractionOf(c.EffectiveNoEvidenceRelease())
+}
+
+// QuietAfterFractionOf is the quiet-after measure for a given no-evidence
+// window, so a claim on an item with its own window (a large one, from
+// no_evidence_release_large_s) goes quiet on the same fraction of it.
+func (c ClaimsConfig) QuietAfterFractionOf(window time.Duration) time.Duration {
 	if window <= 0 {
 		window = DefaultClaimNoEvidenceRelease
 	}
