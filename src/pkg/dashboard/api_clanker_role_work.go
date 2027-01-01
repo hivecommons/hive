@@ -19,7 +19,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -3371,12 +3370,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	claim, status, blocked, running, fleetCapped := s.takeLaneClaim(r.Context(), claims, lane, role, canonicalRepo, req.Number, holder, limit, username, fleetLimit)
 	if rotated && status == "claimed" {
 		s.laneRotationGranted(role, username, holder, req.Model, req.Number, turnItem, turn.Continuity, time.Now())
-		bookTurn := s.simpleWorkflow()
-		if !bookTurn && reworkRotated && !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			_, hasRec := s.stageStoreOrShared().Get(stagelabels.Key(canonicalRepo, req.Number))
-			bookTurn = !hasRec
-		}
-		if bookTurn {
+		if s.laneClaimBooksSimpleTurn(canonicalRepo, req.Number, reworkRotated) {
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
