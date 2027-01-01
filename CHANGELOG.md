@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.533.1)
+
+### Fixed
+
+- Ending a headless contributor task — revoke, timeout, startup deadline, hand-back or drop — now terminates the agent's whole process tree instead of only the direct child PID, so background subprocesses the agent spawned no longer survive the exit reparented to PID 1, still holding the container's memory and disk while the relay waits for its next task. The tree is frozen and snapshotted before the root is killed; cline keeps its graceful `SIGTERM`, with a `HIVE_CHILD_TERM_GRACE_MS` (default 1.5 s) pause before the `SIGKILL` that catches whatever ignored it ([#29402](https://github.com/hivecommons/hive/issues/29402)).
+
 ## 2027-01-01 (v6.533.0)
 
 ### Added
