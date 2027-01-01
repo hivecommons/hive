@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/lanehealth"
 	"github.com/hivecommons/hive/pkg/rotation"
@@ -530,14 +531,17 @@ func TestStandbyParityGateAndAutoDispatchLoadBalance(t *testing.T) {
 	}
 
 	// Case 2: standby holds 1 task, native holds 0 -> standby must skip so
-	// native takes the next item.
+	// native takes the next item. Asserted server-side, not with a timed-out
+	// websocket read: gorilla keeps the first read error on the connection,
+	// so that timeout would leave conn unusable for case 3's assignment read
+	// (the same reason TestStandbyFailoverEndToEndBudgetGuardToStandbyAssignment
+	// asserts its no-dispatch cycle through the dispatch window).
 	st2 := standbyAutoStatus(2, false)
 	st2.Governor.SuppressedLanes = nil
 	seedLaneHealthStatus(s, st2)
 	s.contributeHub.AutoDispatchStandby(s.standbyDispatchLanes(st2))
-	conn.SetReadDeadline(testReadDeadline())
-	if _, _, err := conn.ReadMessage(); err == nil {
-		t.Fatal("parity auto dispatch handed a second item to standby while native had 0 in-flight")
+	if n := len(s.contributeHub.standbyDispatchWindow("alice", "quality", time.Now())); n != 1 {
+		t.Fatalf("parity dispatch window after the case-1 assignment = %d, want 1: standby must skip while native has fewer in-flight", n)
 	}
 
 	// Case 3: native now has 1 turn in-flight (equal 1 vs 1) -> standby is
@@ -561,7 +565,12 @@ func TestStandbyParityGateAndAutoDispatchLoadBalance(t *testing.T) {
 
 func TestUpdateStatusIfFreshLatchesAgentLivenessAndRelayOffline(t *testing.T) {
 	cfg := laneHealthFailoverConfig(true)
-	rt := &healthStatusRuntime{statuses: map[string]*crux.Process{
+	// The embedded runtime must be non-nil: UpdateStatusIfFresh also asks the
+	// agent manager for the owner's Copilot token source
+	// (ownerProviderLogins), and a promoted method on a nil embedded
+	// interface panics. The recorder answers "" (nothing owner-established);
+	// AllStatuses stays overridden below so the lane reads its fake process.
+	rt := &healthStatusRuntime{Runtime: cruxtest.NewRecorder(), statuses: map[string]*crux.Process{
 		"quality": {Name: "quality", State: crux.StateStopped},
 	}}
 	s, _ := standbyAutoDispatchHarness(t, cfg)
