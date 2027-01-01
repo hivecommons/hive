@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.4)
+
+### Fixed
+
+- Crux sidecar snapshot lookups now report missing agents the same way as in-process lookups, while retaining the HTTP error details ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+- Relay-pushed task PRs opened with the hive App token now retain clanker attribution in stage labels and the activity monitor, so contributor work is not shown as a native hive-agent PR ([#29474](https://github.com/hivecommons/hive/issues/29474)).
+
 ## 2027-01-01 (v6.537.3)
 
 ### Fixed
