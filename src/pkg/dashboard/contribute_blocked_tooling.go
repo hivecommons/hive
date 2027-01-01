@@ -114,7 +114,16 @@ var blockedVerdictFooterLineRE = regexp.MustCompile(`(?i)^\s*(?:-{3,}|.*🐝.*|.
 // nothing: empty, or only HTML comments, footer lines and punctuation.
 // projectbluefin/utah#1002 was labelled `blocked` 30 seconds after a relay
 // comment that was the footer alone; nothing could say what it waited on.
+// A step request marker is not noise of that kind: it is an ask in comment
+// form — the structured way a worker asks the hive for one of its own steps
+// (hivecommons/hive#27719) — so a reason carrying one is not reasonless
+// however little else it says, and isBlockedVerdictNothingCheckable reads the
+// step and keeps the report (a marker naming no requestable step falls to the
+// nothing-checkable ground below, which refuses it with its own note).
 func isBlockedVerdictReasonless(reason string) bool {
+	if blocker.HasStepRequest(reason) {
+		return false
+	}
 	reason = blockedVerdictCommentRE.ReplaceAllString(reason, " ")
 	for _, line := range strings.Split(reason, "\n") {
 		if blockedVerdictFooterLineRE.MatchString(line) {

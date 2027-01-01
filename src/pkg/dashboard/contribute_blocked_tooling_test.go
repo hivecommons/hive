@@ -108,7 +108,10 @@ func TestBlockedVerdictReasonlessIsReleased(t *testing.T) {
 			t.Errorf("marker for %q = %q", reason, got)
 		}
 	}
-	for _, reason := range []string{"waiting on #450", "#450", "---\nblocked until the factory publishes\n🐝 **Hive Agent**"} {
+	// A step request marker is an ask in comment form (#27719), not the
+	// footer-and-punctuation noise this ground refuses: the reason it carries
+	// must reach the blocked booking the relay kept for it.
+	for _, reason := range []string{"waiting on #450", "#450", "---\nblocked until the factory publishes\n🐝 **Hive Agent**", "<!-- hive:request step=redispatch -->"} {
 		if isBlockedVerdictReasonless(reason) {
 			t.Errorf("isBlockedVerdictReasonless(%q) = true, want false", reason)
 		}
