@@ -9,11 +9,11 @@ import (
 )
 
 func TestPerspectivesForHookPerRepo(t *testing.T) {
-	alphaSet, err := NewPerspectiveSet([]string{"correctness"})
+	alphaSet, err := NewPerspectiveSet([]string{"correctness"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	betaSet, err := NewPerspectiveSet([]string{"security", "style"})
+	betaSet, err := NewPerspectiveSet([]string{"security", "style"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestPerspectivesForHookPerRepo(t *testing.T) {
 	})
 	var alphaPersp, betaPersp []Perspective
 	for _, k := range plan.ReviewKicks {
-		switch k.PR.Repo {
+		switch k.Repo {
 		case "acme/alpha":
 			alphaPersp = append(alphaPersp, k.Perspective)
 		case "acme/beta":
