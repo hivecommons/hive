@@ -585,8 +585,9 @@ agent (nous-hive-gate.py)              hive (pkg/dashboard + pkg/nousstore)     
         ▼ approve | reject | abort
 ```
 
-**Files** (all under `<nous_dir>/gates/`, written atomically via `.tmp` +
-rename, included in the owner spoke backup):
+**Files** (all under `<nous_dir>/gates/`, written atomically via a unique
+staging file with data and directory fsync plus rename, included in the owner
+spoke backup):
 
 | File | Written by | Contents |
 |---|---|---|
