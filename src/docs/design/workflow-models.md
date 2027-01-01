@@ -211,10 +211,12 @@ not move.
   an interval (`"15m"`), a pause (`"pause"`, `"off"`), `"continuous"`, or an object with `times`,
   `days`, `tz` or `cron`. An unknown governor mode or an unreadable cadence fails with
   `bad-cadence`; a cadence the hive's governor refuses falls back to the hive's own for that
-  agent.
+  agent. Within a declared mode the cadence is looked up for the agent, else for its base agent
+  (a replica shares its base's cadence), else for the agent in the `idle` mode.
 - **`spec.rolePolicies`** names the policy template each agent runs with, resolved by the hive's
-  own lookup (the writable override directory, the cloned policy repository, a local directory,
-  then the embedded defaults). A name that is empty, not a `.md` template, or not a plain file
+  own lookup (the writable override directory, the user-saved copy the dashboard's prompt editor
+  writes, the cloned policy repository, a configured local directory, then the embedded
+  defaults). A name that is empty, not a `.md` template, or not a plain file
   name (it contains a directory separator or `..`) fails with
   `bad-role-policy`, and a workflow that names a policy the hive does not have does not run for
   its repositories — the engine stops them, as it does for any unusable binding, rather than let
@@ -225,15 +227,19 @@ from a bundle never gives an agent more than its mode at the repository's ACMM l
 may only change when an agent wakes, and never summons an agent the hive's own cadence table does
 not run (a table entry that pauses or switches an agent off cannot be un-paused by a bundle
 either); a role policy that names a rung of the mode ladder above the agent's mode in force does
-not apply — and the hive's budget limits stay above any bundle: the governor's budget gate vetoes
-a due kick whatever declared its cadence. For one kick of an agent that serves repositories on
-two workflows, the least frequent cadence among them applies — a cadence with no period to rank
-by, `continuous` above all, counts as the most frequent — and a workflow that pauses the
-agent pauses the shared kick; a repository's own kick (governor `cadence_scope: per_repo`) uses
-its own workflow's cadence alone.
+not apply — a rung is named by the template's filename suffix (`-advisory`, `-issues`,
+`-holdgated`, `-automerge` or `-full`, as in `scanner-holdgated.md`), and a name with no known
+suffix, like the `quality-measured.md` example above, names no rung and applies uncapped: the
+write-mode seams around the prompt hold whatever the template says. The hive's budget limits stay
+above any bundle: the governor's budget gate vetoes a due kick whatever declared its cadence. For
+one kick of an agent that serves repositories on two workflows, the least frequent cadence among
+them applies — a cadence with no period to rank by, `continuous` above all, counts as the most
+frequent — and a workflow that pauses the agent pauses the shared kick; a repository's own kick
+(governor `cadence_scope: per_repo`) uses its own workflow's cadence alone.
 
-The worker lanes themselves — the listing, the claim check and the fix queue — still read the
-hive-wide settings until they read the workflow's own answers
+The worker lanes (the listing, the claim check and the fix queue), the governor's timer and the
+scheduler's kick-template resolution still read the hive-wide settings until they read the
+workflow's own answers
 ([#28659](https://github.com/hivecommons/hive/issues/28659)); the resolvers above
 (`config.Config.SimpleWorkflowFor`, `PRWaitOwnDraftIdleAfterFor` and the other clock resolvers,
 `CadenceFor`, `RolePolicyFor`) are the seam that change reads. The conformance suite runs the
