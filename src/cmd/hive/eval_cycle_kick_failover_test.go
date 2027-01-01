@@ -53,6 +53,9 @@ func TestKickFailoverQuotaOffersNoneWhenNothingWithheld(t *testing.T) {
 // TestOfferKickFailoverWorkNilServer: an embedded hive with no dashboard is
 // not a crash — the work simply has nowhere to be offered.
 func TestOfferKickFailoverWorkNilServer(t *testing.T) {
+	// vacuous: panic contract — the offer returns nothing and writes no
+	// state a caller can see, so the crash itself is the only failure
+	// mode this test can catch (#28798).
 	offerKickFailoverWork(nil, []scheduler.KickMessage{{Agent: "scanner", IssueRefs: []string{"alice/repo#1"}}}, "provider quota exhausted")
 	offerKickFailoverWork(nil, nil, "")
 }
