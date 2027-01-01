@@ -171,9 +171,8 @@ func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
 	s := newTestServer()
 	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
 	inReview := consistencyPR(stagelabels.ReviewPending.Number(), "running", "unknown")
-	inReview.SentinelAlert = true
 	inReview.ReviewActivity.Perspectives = []StageTrackerPerspective{
-		{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: "approve"},
+		{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: reviewVerdictRequiresHuman},
 		{Name: "tests", Verdict: "pending"}, {Name: "design", Verdict: "pending"},
 	}
 	approvedWhileChecksRun := consistencyPR(stagelabels.ReviewPending.Number(), "running", "approved")
@@ -182,7 +181,7 @@ func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
 	items := []StageTrackerItem{inReview, approvedWhileChecksRun, changesRequested, reviewed}
 	resp := consistencyApply(items...)
 	if !resp.Items[0].Simple.Security {
-		t.Fatal("a sentinel-held review row did not carry the pipeline's security shield")
+		t.Fatal("a security hand-off did not carry the pipeline's security shield")
 	}
 	want := make([]StageTrackerSimple, len(resp.Items))
 	for i := range resp.Items {
@@ -190,6 +189,10 @@ func TestBoardVerdictReviewTrackMatchesThePipeline(t *testing.T) {
 	}
 	checked := 0
 	stageTrackerVerdictPass(s, &resp)
+	securityVerdict := resp.Items[0].Simple.Verdict
+	if securityVerdict == nil || securityVerdict.abstained() || securityVerdict.Ask != nil || securityVerdict.Hold != nil {
+		t.Fatalf("the security hand-off did not take the no-ask/no-hold path: %+v", securityVerdict)
+	}
 	for i := range resp.Items {
 		before, after := want[i], *resp.Items[i].Simple
 		verdict := after.Verdict
