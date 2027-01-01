@@ -267,8 +267,8 @@ func surfaceImports(files map[string]*ast.File, path string) bool {
 // Nothing inbound exists here yet: no IMAP poller, no reply parser, no verb
 // dispatch. This test fails the moment one appears without pkg/ioscan
 // alongside it, so "we have no inbound path" cannot quietly become "we have an
-// unscanned inbound path" — the failure mode the design doc calls out when it
-// says inbound mail ships last and defaults off.
+// unscanned inbound path" — the failure mode the design record's reopening
+// guards address.
 func TestV6ConformanceEmail_NoUnscannedInboundMailPath(t *testing.T) {
 	files := parseSurface(t)
 	scansInbound := surfaceImports(files, ioscanImport)
