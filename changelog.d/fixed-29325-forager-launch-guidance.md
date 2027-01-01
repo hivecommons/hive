@@ -1,1 +1,0 @@
-- The Forager launch setting now explains that the installer skips pre-releases, including those that carry forager-web ([#29325](https://github.com/hivecommons/hive/issues/29325)).
