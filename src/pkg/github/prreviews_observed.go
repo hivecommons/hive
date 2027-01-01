@@ -1,13 +1,16 @@
 package github
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 )
 
 // prTerminalReviewCacheTTL bounds how long a terminal PR's reviews stay
@@ -204,4 +207,51 @@ func (p *prTerminalReviewCache) put(key string, updatedAt time.Time, reviews []P
 		}
 	}
 	p.entries[key] = prTerminalReviewEntry{reviews: reviews, updatedAt: updatedAt, storedAt: now}
+}
+
+// ListPullRequestReviews collects GitHub review pages in listing order.
+// A zero maxPages reads all pages.
+func ListPullRequestReviews(ctx context.Context, api *gh.Client, owner, repo string, number, maxPages int) ([]*gh.PullRequestReview, error) {
+	return collectPagesLimit(
+		func(opts *gh.ListOptions) ([]*gh.PullRequestReview, *gh.Response, error) {
+			return api.PullRequests.ListReviews(ctx, owner, repo, number, opts)
+		},
+		func(rv *gh.PullRequestReview) (*gh.PullRequestReview, bool) { return rv, true },
+		maxPages,
+	)
+}
+
+// StandingGitHubReviews applies reviewgate.Standing and returns the original
+// GitHub reviews keyed by normalized login.
+func StandingGitHubReviews(reviews []*gh.PullRequestReview) map[string]*gh.PullRequestReview {
+	// Rank by forge ID first so each entry has a unique index to map back
+	// to, even when reviews omit IDs or share one in the listing.
+	ordered := slices.Clone(reviews)
+	slices.SortStableFunc(ordered, func(a, b *gh.PullRequestReview) int {
+		return cmp.Compare(a.GetID(), b.GetID())
+	})
+	in := make([]reviewgate.Review, 0, len(ordered))
+	for i, rv := range ordered {
+		if rv == nil {
+			continue
+		}
+		in = append(in, reviewgate.Review{
+			ID:          int64(i),
+			Reviewer:    SafeGetLogin(rv.GetUser()),
+			State:       rv.GetState(),
+			SubmittedAt: rv.GetSubmittedAt().Time,
+		})
+	}
+	out := make(map[string]*gh.PullRequestReview, len(in))
+	for login, rv := range reviewgate.Standing(in) {
+		out[login] = ordered[rv.ID]
+	}
+	return out
+}
+
+// IsChangesRequestedReviewState reports whether a GitHub review state is a
+// change request under reviewgate's normalization, so callers outside
+// pkg/github do not need their own reviewgate dependency.
+func IsChangesRequestedReviewState(state string) bool {
+	return reviewgate.NormalizeState(state, false) == reviewgate.StateChangesRequested
 }

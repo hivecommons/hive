@@ -1,0 +1,1 @@
+- Rewrote the Activity monitor settings modal copy in short plain sentences and explained lane, head, soak, and sentinel on first use (#28843).
