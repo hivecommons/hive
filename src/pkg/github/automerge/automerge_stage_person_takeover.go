@@ -44,6 +44,8 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
+	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -165,30 +167,12 @@ func (c *Engine) personTakeoverStop(obs stageObservation, rec stagelabels.Record
 // The review swarm's and review bots' change requests are work the hive
 // may pick up; a person's means a person is engaged with the PR.
 func (c *Engine) personChangeRequester(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (string, error) {
-	latest := map[string]*gh.PullRequestReview{}
-	opts := &gh.ListOptions{PerPage: 100}
-	for page := 0; page < abandonReadPages; page++ {
-		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, obs.Owner, obs.Repo, obs.Number, opts)
-		if err != nil {
-			return "", fmt.Errorf("listing reviews for %s#%d: %w", obs.Display, obs.Number, err)
-		}
-		for _, rv := range reviews {
-			login := strings.ToLower(strings.TrimSpace(rv.GetUser().GetLogin()))
-			if login == "" {
-				continue
-			}
-			switch strings.ToUpper(strings.TrimSpace(rv.GetState())) {
-			case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
-				latest[login] = rv
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	reviews, err := hgithub.ListPullRequestReviews(ctx, c.gh, obs.Owner, obs.Repo, obs.Number, abandonReadPages)
+	if err != nil {
+		return "", fmt.Errorf("listing reviews for %s#%d: %w", obs.Display, obs.Number, err)
 	}
-	for _, rv := range latest {
-		if !strings.EqualFold(strings.TrimSpace(rv.GetState()), "CHANGES_REQUESTED") || !c.outsideActor(rv.GetUser()) {
+	for _, rv := range hgithub.StandingGitHubReviews(reviews) {
+		if reviewgate.NormalizeState(rv.GetState(), false) != reviewgate.StateChangesRequested || !c.outsideActor(rv.GetUser()) {
 			continue
 		}
 		login := strings.TrimSpace(rv.GetUser().GetLogin())
