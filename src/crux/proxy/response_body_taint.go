@@ -22,9 +22,9 @@ import (
 // The class is the GET routes whose JSON body carries third-party authored
 // text: issue, pull and comment reads (#24004), plus pull-request file (patch
 // text), pull-request commit, commit list and single-commit, and check-run and
-// check-run annotation reads (#28973), and the single-review read (#29307).
-// Sub-routes that carry no body text (for example labels or reactions) stay
-// out of the class.
+// check-run annotation reads (#28973), single-review reads (#29307), and
+// collection, search and release reads (#29347). Sub-routes that carry no body
+// text (for example labels, reactions or release assets) stay out of the class.
 //
 // The same text also reaches agents over GraphQL: gh reads `issue view` and
 // `pr view` through POST /graphql. A successful GraphQL query (not a mutation)
@@ -53,32 +53,32 @@ func (p *GitHubProxy) SetResponseBodyTaint(fn ResponseBodyTaint) {
 }
 
 var (
-	// The read routes whose bodies carry attacker-authored text. Writes are
-	// gated separately (enforceIssueShapeFor); this class is the read side.
-	issueReadRESTPathRE       = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+$`)
-	issueCommentsReadRESTPath = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+/comments$`)
-	issueCommentReadRESTPath  = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/comments/\d+$`)
-	pullReadRESTPathRE        = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+$`)
-	pullCommentsReadRESTPath  = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/comments$`)
-	pullReviewsReadRESTPath   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews$`)
-	pullReviewReadRESTPath    = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+$`)
-	pullReviewCommentPathRE   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+/comments$`)
-	// Pull-request patch text, commit messages and check-run output: authored
-	// by an outside contributor or a CI job they control (#28973).
-	pullFilesReadRESTPath           = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/files$`)
-	pullCommitsReadRESTPath         = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/commits$`)
-	commitListReadRESTPath          = regexp.MustCompile(`^/repos/[^/]+/[^/]+/commits$`)
-	commitReadRESTPath              = regexp.MustCompile(`^/repos/[^/]+/[^/]+/commits/[^/]+$`)
-	commitCheckRunsReadRESTPath     = regexp.MustCompile(`^/repos/[^/]+/[^/]+/commits/[^/]+/check-runs$`)
-	checkRunReadRESTPath            = regexp.MustCompile(`^/repos/[^/]+/[^/]+/check-runs/\d+$`)
-	checkRunAnnotationsReadRESTPath = regexp.MustCompile(`^/repos/[^/]+/[^/]+/check-runs/\d+/annotations$`)
+	// Resource-family patterns for REST reads whose JSON body carries
+	// third-party authored text. Writes are gated separately
+	// (enforceIssueShapeFor); this class is the read side.
+	repoPrefixRESTPathRE  = regexp.MustCompile(`^/(?:repos/[^/]+/[^/]+|repositories/\d+)/(.+)$`)
+	crossRepoIssuesPathRE = regexp.MustCompile(`^/(?:issues|user/issues|orgs/[^/]+/issues)$`)
+	searchUntrustedPathRE = regexp.MustCompile(`^/search/(?:issues|commits|code)$`)
 )
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 // isUntrustedBodyRESTRead reports whether a (method, path) is a GET of a
 // route whose JSON body carries third-party authored text an agent will
-// read: issue, pull, comment, PR-file, commit or check-run text. It is
-// deliberately precise: sub-routes that carry no body text (for example
-// labels or reactions) are not observed.
+// read: issue, pull, comment, review, PR-file, commit, check-run, release,
+// collection or search text. It classifies by resource shape rather than
+// enumerating individual endpoints, while keeping sub-routes that carry no
+// body text (for example labels, reactions or release assets) unobserved.
 func isUntrustedBodyRESTRead(method, path string) bool {
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		path = path[:i]
@@ -86,21 +86,93 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 	if method != "GET" {
 		return false
 	}
-	return issueReadRESTPathRE.MatchString(path) ||
-		issueCommentsReadRESTPath.MatchString(path) ||
-		issueCommentReadRESTPath.MatchString(path) ||
-		pullReadRESTPathRE.MatchString(path) ||
-		pullCommentsReadRESTPath.MatchString(path) ||
-		pullReviewsReadRESTPath.MatchString(path) ||
-		pullReviewReadRESTPath.MatchString(path) ||
-		pullReviewCommentPathRE.MatchString(path) ||
-		pullFilesReadRESTPath.MatchString(path) ||
-		pullCommitsReadRESTPath.MatchString(path) ||
-		commitListReadRESTPath.MatchString(path) ||
-		commitReadRESTPath.MatchString(path) ||
-		commitCheckRunsReadRESTPath.MatchString(path) ||
-		checkRunReadRESTPath.MatchString(path) ||
-		checkRunAnnotationsReadRESTPath.MatchString(path)
+	path = strings.TrimPrefix(path, "/api/v3")
+	if len(path) > 1 {
+		path = strings.TrimRight(path, "/")
+	}
+	if crossRepoIssuesPathRE.MatchString(path) || searchUntrustedPathRE.MatchString(path) {
+		return true
+	}
+	m := repoPrefixRESTPathRE.FindStringSubmatch(path)
+	if m == nil {
+		return false
+	}
+	parts := strings.Split(m[1], "/")
+	switch parts[0] {
+	case "issues":
+		switch len(parts) {
+		case 1:
+			return true
+		case 2:
+			return isDigits(parts[1]) || parts[1] == "comments"
+		case 3:
+			return (isDigits(parts[1]) && parts[2] == "comments") ||
+				(parts[1] == "comments" && isDigits(parts[2]))
+		}
+	case "pulls":
+		switch len(parts) {
+		case 1:
+			return true
+		case 2:
+			return isDigits(parts[1]) || parts[1] == "comments"
+		case 3:
+			if parts[1] == "comments" && isDigits(parts[2]) {
+				return true
+			}
+			if isDigits(parts[1]) {
+				switch parts[2] {
+				case "comments", "reviews", "files", "commits":
+					return true
+				}
+			}
+		case 4:
+			return isDigits(parts[1]) && parts[2] == "reviews" && isDigits(parts[3])
+		case 5:
+			return isDigits(parts[1]) && parts[2] == "reviews" && isDigits(parts[3]) && parts[4] == "comments"
+		}
+	case "commits":
+		switch len(parts) {
+		case 1:
+			return true
+		case 2:
+			return parts[1] != ""
+		case 3:
+			return parts[1] != "" && (parts[2] == "check-runs" || parts[2] == "comments")
+		}
+	case "comments":
+		switch len(parts) {
+		case 1:
+			return true
+		case 2:
+			return isDigits(parts[1])
+		}
+	case "check-runs":
+		switch len(parts) {
+		case 2:
+			return isDigits(parts[1])
+		case 3:
+			return isDigits(parts[1]) && parts[2] == "annotations"
+		}
+	case "releases":
+		switch len(parts) {
+		case 1:
+			return true
+		case 2:
+			return isDigits(parts[1]) || parts[1] == "latest"
+		default:
+			return parts[1] == "tags" && parts[2] != ""
+		}
+	case "discussions":
+		switch len(parts) {
+		case 1:
+			return true
+		case 2:
+			return isDigits(parts[1])
+		case 3:
+			return isDigits(parts[1]) && parts[2] == "comments"
+		}
+	}
+	return false
 }
 
 // isUntrustedBodyGraphQLRead reports whether a (method, path) is a GraphQL

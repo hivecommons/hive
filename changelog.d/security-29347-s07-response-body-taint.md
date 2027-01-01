@@ -1,0 +1,1 @@
+- Response-body taint observation now classifies REST `GET` reads by resource shape, covering issue, pull-request, comment, and release collections, single releases, and search results in addition to single-item reads ([#29347](https://github.com/hivecommons/hive/issues/29347)).
