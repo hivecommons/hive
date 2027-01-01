@@ -640,7 +640,7 @@ func TestObserveLaneHealthReportsParityInFlightSplit(t *testing.T) {
 	s.contributeHub.mu.RLock()
 	for _, c := range s.contributeHub.connections {
 		c.mu.Lock()
-		c.currentTask = &ReadyQueueItem{Repo: "alice/repo", Number: 99, StandbyLane: "quality"}
+		c.currentTask = &WSTaskAssign{Repo: "alice/repo", Number: 99, StandbyLane: "quality"}
 		c.mu.Unlock()
 	}
 	s.contributeHub.mu.RUnlock()

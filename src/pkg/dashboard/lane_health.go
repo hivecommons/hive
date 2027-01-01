@@ -207,7 +207,7 @@ func laneLivenessObservation(
 			continue
 		}
 		livenessKnown = true
-		if proc.NeedsLogin || proc.StartFailureClass == crux.StartFailureLoginRequired {
+		if proc.NeedsLogin || proc.StartFailureClass == string(crux.StartFailureLoginRequired) {
 			needsLogin = true
 			continue
 		}
@@ -224,7 +224,7 @@ func laneLivenessObservation(
 			}
 		}
 	}
-	isRelayRun := ac.ContributorFirst || (cfg != nil && cfg.HubView().IsClankerAgentRole(lane))
+	isRelayRun := ac.ContributorFirst || (cfg != nil && cfg.HubView().ClankerAgentRoleSet()[strings.ToLower(strings.TrimSpace(lane))])
 	if isRelayRun && hasHub {
 		livenessKnown = true
 		if cov, ok := coverage[strings.ToLower(strings.TrimSpace(lane))]; ok && len(cov.Contributors) > 0 {
