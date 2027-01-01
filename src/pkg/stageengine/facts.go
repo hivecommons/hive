@@ -16,7 +16,12 @@ import (
 type Ref struct {
 	Owner, Repo string
 	Number      int
-	Kind        stagelabels.Item // stagelabels.IssueItem | stagelabels.PRItem
+	Kind        stagelabels.Item // stagelabels.IssueItem | stagelabels.PRItem | stagelabels.CandidateItem
+	// Digest is the image digest or tag a candidate record is for, set
+	// when Kind is CandidateItem (hivecommons/hive#28730). A candidate is
+	// not a forge item: it has no number, and its identity is the digest
+	// or tag the registry or the forge names.
+	Digest string
 	// Source names the forge the item lives on. The zero value means
 	// DefaultSource ("github"), so every Ref built today is a GitHub one.
 	Source string
@@ -33,9 +38,17 @@ func (r Ref) IsDefaultSource() bool {
 
 // Key is the stagelabels.Store key for the item. GitHub items keep the
 // existing "owner/repo#n" key unchanged; another forge prefixes its name
-// ("source:owner/repo#n") so items on two forges never collide.
+// ("source:owner/repo#n") so items on two forges never collide. A
+// candidate is keyed by its digest or tag ("owner/repo@digest"), so two
+// candidates of one repository never collide with each other or with a
+// forge item.
 func (r Ref) Key() string {
-	k := stagelabels.Key(r.Owner+"/"+r.Repo, r.Number)
+	var k string
+	if r.Kind == stagelabels.CandidateItem {
+		k = strings.ToLower(strings.TrimSpace(r.Owner+"/"+r.Repo)) + "@" + strings.ToLower(strings.TrimSpace(r.Digest))
+	} else {
+		k = stagelabels.Key(r.Owner+"/"+r.Repo, r.Number)
+	}
 	if r.IsDefaultSource() {
 		return k
 	}
@@ -45,8 +58,14 @@ func (r Ref) Key() string {
 // FullRepo is "owner/repo".
 func (r Ref) FullRepo() string { return r.Owner + "/" + r.Repo }
 
-// String renders "owner/repo#number".
-func (r Ref) String() string { return r.FullRepo() + "#" + strconv.Itoa(r.Number) }
+// String renders "owner/repo#number", or "owner/repo@digest" for a
+// candidate.
+func (r Ref) String() string {
+	if r.Kind == stagelabels.CandidateItem {
+		return r.FullRepo() + "@" + r.Digest
+	}
+	return r.FullRepo() + "#" + strconv.Itoa(r.Number)
+}
 
 // Facts is everything a Deriver may look at. Derivers do no forge I/O.
 // Fields common to both kinds live here once; kind-specific evidence is the
@@ -73,6 +92,9 @@ type Facts struct {
 	// reconciler fills EnteredAt and HeadAt from the hive's own stage
 	// record. A zero time is unknown, and unknown is "not yet".
 	Clock workflowmodel.Clock
+	// Candidate is the release-candidate evidence, set when Ref.Kind is
+	// CandidateItem (hivecommons/hive#28730).
+	Candidate *CandidateFacts
 }
 
 // clock is f.Clock with Now defaulted to ObservedAt.

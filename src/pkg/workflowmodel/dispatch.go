@@ -294,10 +294,11 @@ func (c *compiler) deliverable(grantStates []string, from string) *Deliverable {
 	return nil
 }
 
-// stateKind reports whether st applies to items of kind (no kinds: both).
+// stateKind reports whether st applies to items of kind (no kinds: issues
+// and pull requests).
 func stateKind(st *State, kind ItemKind) bool {
 	if len(st.Lifecycle.Kinds) == 0 {
-		return true
+		return kind == KindIssue || kind == KindPR
 	}
 	for _, k := range st.Lifecycle.Kinds {
 		if k == kind {

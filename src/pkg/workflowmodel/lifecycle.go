@@ -77,11 +77,12 @@ type Column struct {
 // ItemKind is the kind of forge item a state or rule applies to.
 type ItemKind string
 
-// Item kinds. The empty kind means both.
+// Item kinds. The empty kind means both issue and pull request.
 const (
-	KindAny   ItemKind = ""
-	KindIssue ItemKind = "issue"
-	KindPR    ItemKind = "pr"
+	KindAny       ItemKind = ""
+	KindIssue     ItemKind = "issue"
+	KindPR        ItemKind = "pr"
+	KindCandidate ItemKind = "candidate"
 )
 
 // StateLifecycle is the lifecycle data on a State: where it sits on the
@@ -214,6 +215,20 @@ var Facts = map[string]FactType{
 	// test them.
 	FactStateAge:   FactDuration,
 	FactTimeWindow: FactWindow,
+	// candidate.* facts belong to a release candidate record
+	// (hivecommons/hive#28730): one record per image digest or tag, so the
+	// facts are that digest's own by construction — results for one digest
+	// never count for another.
+	//
+	// candidate.tests is the digest's own test results, counted only when
+	// they name it: green | red | running | unknown. candidate.replaced
+	// says a newer candidate replaced this one. candidate.promoted is the
+	// evidence a person promoted this digest (the stable or release tag
+	// points at it); nothing the hive does sets it, which is the ACMM cap:
+	// a promotion waits for a person at every level.
+	"candidate.tests":    FactScalar,
+	"candidate.replaced": FactBool,
+	"candidate.promoted": FactBool,
 }
 
 // Event is something that moves work: a fact the engine observes, named

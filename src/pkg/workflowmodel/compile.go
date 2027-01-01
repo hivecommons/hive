@@ -150,6 +150,9 @@ type Profile struct {
 	// Review holds the workflow's declared review perspectives and focus
 	// text (#28661). Empty means the hive's own setting applies.
 	Review Review `json:"review,omitzero"`
+	// Candidates is the compiled release-candidate declaration
+	// (hivecommons/hive#28730), nil when the model declares none.
+	Candidates *Candidates `json:"candidates,omitempty"`
 	// Diagnostics are the warnings left after a successful compile.
 	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 	// replyEffects maps state id → NormalizeReply(verb) → the transition
@@ -270,6 +273,7 @@ func (c *compiler) run() {
 	c.events()
 	c.timing()
 	c.derivation()
+	c.candidates()
 	c.dispatch()
 	c.review()
 	c.inferred()
