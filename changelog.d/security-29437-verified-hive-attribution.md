@@ -1,1 +1,1 @@
-- Verify hive PR ownership before trusting attribution trailers to waive merge-blocking labels or route fixes, preventing forged attribution from hiding a sentinel block ([#29437](https://github.com/hivecommons/hive/issues/29437)).
+- Verify hive PR ownership before trusting attribution trailers to waive merge-blocking labels, route fixes, or offer a held PR on the clanker CI-repair lane, preventing forged attribution from hiding a sentinel block ([#29437](https://github.com/hivecommons/hive/issues/29437)).

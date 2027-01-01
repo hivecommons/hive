@@ -223,9 +223,13 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 			// lane off it (hivecommons/hive#29094). The hive's own held PRs
 			// stay offered — a hold-gated PR keeps its CI enrichment on Held
 			// precisely so a red held PR can still be repaired
-			// (hivecommons/hive#7438).
+			// (hivecommons/hive#7438). A PR the relay opened on a person's
+			// credentials is recognised by the relay's own record, the same
+			// verified source the ci-failing.json stamp reads; the PR-body
+			// attribution trailer decides nothing here (#29437).
 			repo := ghpkg.ReviewQueueFullRepo(pr.Repo, org)
-			if held && clankerCIQueuePersonAuthored(pr, repo) {
+			relayOpened := held && s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.RelayOpenedPR(repo, pr.Number)
+			if held && clankerCIQueuePersonAuthored(pr, repo, relayOpened) {
 				continue
 			}
 			// A red the hive has already triaged as not fixable by a push
@@ -267,21 +271,27 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 }
 
 // clankerCIQueuePersonAuthored reports whether pr was opened by a person
-// rather than the hive or a bot account: not App-authored, not
-// hive-attributed, not attributed to a hive agent, and not a non-human
-// author, and not adopted in place (stage 074: the hive's fix lane owns that
-// branch). It mirrors the ci-failing.json producer's PersonAuthored stamp
-// (!adopted && !hiveAuthoredPR && !AuthorNonHuman in merge_eligibility.go) so
-// this lane and the FIX-BEFORE-NEW block agree on whose held PR is whose
-// (hivecommons/hive#29094). repo is the canonical owner/name the stage store
-// is keyed by.
-func clankerCIQueuePersonAuthored(pr ghpkg.PullRequest, repo string) bool {
+// rather than the hive or a bot account: not App-authored, not authored by
+// a non-human account (every bot login, this hive's included), not opened
+// by the relay on a person's credentials, and not adopted in place (stage
+// 074: the hive's fix lane owns that branch). It mirrors the ci-failing.json
+// producer's PersonAuthored stamp (!adopted && !hiveAuthoredPR &&
+// !AuthorNonHuman in merge_eligibility.go), whose hive-authorship half is
+// verified — the GitHub author identity or the relay's agent_pr_created
+// audit record, never the PR-body attribution trailer
+// (hivecommons/hive#29437) — so this lane and the FIX-BEFORE-NEW block
+// agree on whose held PR is whose (hivecommons/hive#29094). relayOpened is
+// the relay-record answer for repo#number the caller read through the
+// client's installed lookup; false when no record is installed, which
+// leaves the PR the person's. repo is the canonical owner/name the stage
+// store is keyed by.
+func clankerCIQueuePersonAuthored(pr ghpkg.PullRequest, repo string, relayOpened bool) bool {
 	if store := stagelabels.Shared(); store != nil && repo != "" {
 		if rec, ok := store.Get(stagelabels.Key(repo, pr.Number)); ok && rec.AdoptedInPlace() {
 			return false
 		}
 	}
-	if pr.AppAuthored || pr.HiveAttributed || strings.TrimSpace(pr.HiveAgent) != "" || pr.AuthorNonHuman {
+	if pr.AppAuthored || pr.AuthorNonHuman || relayOpened {
 		return false
 	}
 	return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(pr.Author)), "app/")
