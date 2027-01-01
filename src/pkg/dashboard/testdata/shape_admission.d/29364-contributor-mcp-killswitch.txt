@@ -1,0 +1,9 @@
+methods +2
+root-files +1
+contributor_mcp_killswitch.go adds Server.persistExternalAgentKillSwitch and
+Server.registerExternalAgentKillRoutes in the package root alongside
+contributor_mcp_tools.go and contributor_mcp_join.go (hivecommons/hive#29364,
+refs #29363), reading unexported Server state (s.mux, s.externalAgentJoin,
+s.externalJoinLogger, s.auditFromRequest, requireOwnerRole,
+writeFileAtomicUnique). The switch semantics itself lives in
+pkg/contributortrust.

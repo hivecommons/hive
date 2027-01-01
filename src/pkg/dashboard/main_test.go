@@ -94,6 +94,9 @@ func TestMain(m *testing.M) {
 	}
 	setAuditLogPathForTest(filepath.Join(testDataDir, "audit.jsonl"))
 	contribAuditDirPath = filepath.Join(testDataDir, "contrib-audit")
+	// The contributor MCP kill switches (#29363) are restored from the data
+	// volume by every server; tests that throw one use their own file.
+	setContributorKillSwitchPathForTest(filepath.Join(testDataDir, "contributor-kill-switch.json"))
 	// The first-delivery marker (#23269) lives on the data volume too; a
 	// test delivery must never write the REAL one on a hive host.
 	webhookDeliveredState.path = filepath.Join(testDataDir, "github-webhook-delivered")

@@ -26662,6 +26662,125 @@
         }
       }
     },
+    "/api/contributors/mcp/kill": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "List the contributor MCP kill switches that stand",
+        "description": "Owner-only. Every switch that stands, most recent first, including a fail-closed start-up switch thrown by the hive itself. The set is saved on the hive's data volume and survives a restart.",
+        "responses": {
+          "200": {
+            "description": "Standing switches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "agent": {
+                        "type": "string",
+                        "description": "sponsor-login/agent-name, or empty for every agent"
+                      },
+                      "repo": {
+                        "type": "string",
+                        "description": "owner/name, or empty for every repository"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "by": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          }
+        }
+      }
+    },
+    "/api/contributors/mcp/kill/{decision}": {
+      "post": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Stop or resume external agents on the contributor MCP",
+        "description": "Owner-only. stop throws a switch for an agent, a repository, an agent in a repository, or (both empty) the whole endpoint: every mutating contributor tool except release_task and report_blocked is refused with the switch's reason and scope, while reads keep working. resume lifts exactly the scope named. Both are audit-logged under the acting owner and saved so a restart keeps them.",
+        "parameters": [
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "stop",
+                "resume"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "description": "sponsor-login/agent-name, or empty for every agent"
+                  },
+                  "repo": {
+                    "type": "string",
+                    "description": "owner/name, or empty for every repository"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Required for stop; shown to the stopped agent"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The switch thrown (stop) or the scope lifted (resume)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision or body, or stop without a reason"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "No switch stands for that scope (resume), or external agent enrollment disabled"
+          }
+        }
+      }
+    },
     "/api/contribute/announcement/dismiss": {
       "post": {
         "tags": [

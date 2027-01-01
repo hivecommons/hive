@@ -70,6 +70,8 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `GET` | `/api/contribute/mcp/tools` | Public (404 when off) | Always `405`: the contributor MCP serves no event stream | `pkg/dashboard/contributor_mcp_tools.go` |
 | `GET` | `/api/contributors/mcp/join` | Owner only | List external agent enrollments with `source` address and `started_at` for sponsor-phishing review ([docs](../contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go` |
 | `POST` | `/api/contributors/mcp/join/{id}/{decision}` | Owner only | Approve (`approve`) a pending enrollment or revoke (`revoke`) a pending or issued one; audited ([docs](../contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go` |
+| `GET` | `/api/contributors/mcp/kill` | Owner only | List the contributor MCP kill switches that stand, most recent first ([docs](../contributor-mcp.md#stopping-an-agent)) | `pkg/dashboard/contributor_mcp_killswitch.go` |
+| `POST` | `/api/contributors/mcp/kill/{decision}` | Owner only | Stop (`stop`, body `{agent, repo, reason}`) or resume (`resume`, body `{agent, repo}`) external agents per agent, repository, agent in a repository, or the whole endpoint; audited and saved across restarts ([docs](../contributor-mcp.md#stopping-an-agent)) | `pkg/dashboard/contributor_mcp_killswitch.go` |
 | `PUT` | `/api/contributors/{id}/agent-role-grants` | Owner only | Contributor Agent Role Grants | `pkg/dashboard/api_contribute.go` |
 | `POST` | `/api/contributors/{id}/revoke` | Owner only | Contributor Revoke | `pkg/dashboard/api_contribute.go` |
 | `POST` | `/api/contributors/{id}/requeue` | Dashboard auth/session | Contributor Requeue | `pkg/dashboard/api_contribute.go` |

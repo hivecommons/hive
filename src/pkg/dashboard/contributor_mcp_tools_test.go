@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -110,6 +111,14 @@ const contributorTestToken = "hive_contrib_test"
 
 func newContributorToolRig(t *testing.T) *contributorToolRig {
 	t.Helper()
+	return newContributorToolRigAt(t, filepath.Join(t.TempDir(), "contributor-kill-switch.json"))
+}
+
+// newContributorToolRigAt builds the rig with its kill switches saved at
+// killPath, so a second rig on the same path is the same hive restarted.
+func newContributorToolRigAt(t *testing.T, killPath string) *contributorToolRig {
+	t.Helper()
+	t.Cleanup(setContributorKillSwitchPathForTest(killPath))
 	s, deps, _ := dfServer(t, "complete", "Sponsor")
 	gh := &contributorToolGitHub{repo: map[string]any{"private": false}, comments: map[string][]map[string]any{}, labels: map[string][]string{
 		"1": {"stage/010-actionable", "approved-direction"},
