@@ -2807,13 +2807,18 @@ mkdir -p "$tmp/case27a"
 env HIVE_SCANNER_ROLE=reviewer HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case27a/ledger" \
   HIVE_URL="$rv_url" \
   HIVE_BROKER_GITHUB_API_URL="$rv_url/gh" HIVE_BROKER_GITHUB_GIT_URL="$rv_url/gh" \
-  HIVE_SCANNER_AGENT_CMD="$rv_dir/deliver.sh" RV_MARK="$rv_home/agent" \
+  HIVE_SCANNER_AGENT_CMD="$rv_dir/deliver.sh" RV_MARK="$rv_home/agent" HIVE_REVIEW_MODEL=glm-5.3 \
   "$WORKER" run --once >"$rv_home/out.log" 2>&1 || true
 if grep -q 'review-verdict True' "$rv_home/requests" && grep -q 'role-work/release True completed' "$rv_home/requests" \
   && [[ ! -e "$rv_home/agent.leak" && ! -e "$rv_home/agent.failed" ]]; then
   ok "a lent review turn delivers its verdict, without the worker's token in its environment"
 else
   bad "the lent review turn did not deliver: $(tail -3 "$rv_home/out.log" | tr '\n' ' ') $(tail -2 "$rv_home/agent.out" 2>/dev/null)"
+fi
+if grep -qx 'HIVE_REVIEW_MODEL=glm-5.3' "$rv_home/agent.env"; then
+  ok "a lent review turn is told the worker's model (hivecommons/hive#29378)"
+else
+  bad "the lent review turn was not told the worker's model: $(grep '^HIVE_REVIEW_MODEL' "$rv_home/agent.env" 2>/dev/null)"
 fi
 rv_key="$(cat "$rv_home/agent.told" 2>/dev/null)"
 if [[ ${#rv_key} -ge 32 && "$rv_key" != "test-token" ]] \

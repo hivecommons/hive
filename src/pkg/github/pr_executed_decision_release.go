@@ -7,6 +7,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/reviewgate"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -190,32 +191,20 @@ func (c *Client) clearApprovedDecisionPark(ctx context.Context, repo string, pr 
 	if !ok || parked.At.IsZero() || !c.isHiveAccount(parked.Actor) {
 		return labels
 	}
-	latest := map[string]*gh.PullRequestReview{}
-	opts := &gh.ListOptions{PerPage: 100}
-	for {
-		reviews, resp, err := c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
-		if err != nil {
-			return labels
-		}
-		for _, r := range reviews {
-			switch r.GetState() {
-			case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
-				if c.isHumanAuthor(r.GetUser()) {
-					latest[strings.ToLower(r.GetUser().GetLogin())] = r
-				}
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	reviews, err := ListPullRequestReviews(ctx, c.client, owner, name, number, 0)
+	if err != nil {
+		return labels
 	}
 	approved := false
-	for _, r := range latest {
-		if r.GetState() == "CHANGES_REQUESTED" {
+	for _, r := range StandingGitHubReviews(reviews) {
+		if !c.isHumanAuthor(r.GetUser()) {
+			continue
+		}
+		state := reviewgate.NormalizeState(r.GetState(), false)
+		if state == reviewgate.StateChangesRequested {
 			return labels
 		}
-		if r.GetState() == "APPROVED" && r.GetCommitID() == head &&
+		if state == reviewgate.StateApproved && r.GetCommitID() == head &&
 			r.GetSubmittedAt().Time.After(parked.At) && c.mergeReviewHoldReleaser(r.GetUser().GetLogin()) {
 			approved = true
 		}

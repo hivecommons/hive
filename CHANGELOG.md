@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.531.1)
+
+### Changed
+
+- Rewrote the Activity monitor settings modal copy in short plain sentences and explained lane, head, soak, and sentinel on first use (#28843).
+
+### Fixed
+
+- In the simple workflow, a worker that failed an issue no longer gets it again while another worker is free to take it, and a hand-out the hive itself refused no longer counts as a worker's turn. The question to the owner counts different workers and gives the reason of the last failure ([#29157](https://github.com/hivecommons/hive/issues/29157)).
+
+## 2027-01-01 (v6.531.0)
+
+### Added
+
+- The public `/contribute` join funnel is checked every six hours from outside the hub: when the landing page is unreachable, lists no hives, or a listed hive stops answering, a scheduled canary opens or updates an issue labelled `contribute-canary` with the failing check and its output — including when the run is cancelled by its own timeout — so a join-funnel outage surfaces as an issue instead of a silent red run ([#29135](https://github.com/hivecommons/hive/pull/29135), spec in [#29125](https://github.com/hivecommons/hive/issues/29125)).
+
+## 2027-01-01 (v6.530.6)
+
+### Security
+
+- security: pin the hub API docs Redoc bundle and gate every pin copy (#29384)
+
 ## 2027-01-01 (v6.530.5)
 
 ### Fixed

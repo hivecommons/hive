@@ -34049,7 +34049,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const option = (v, label) => `<option value="${v}"${v === view ? ' selected' : ''}>${label}</option>`;
       return `<section class="overview-settings-section" id="sts-view" aria-labelledby="sts-view-title">
           <div class="overview-settings-card-title" id="sts-view-title">Rows</div>
-          <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list choose for this browser; this is the default for everyone else (dashboard.stage_tracker.view).</p>
+          <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list set this browser. This setting sets the default for everyone else (dashboard.stage_tracker.view).</p>
           <div class="sts-row"><label class="overview-settings-field">Default view <select class="ham-select" id="sts-view-default" data-ux-tier="intermediate" data-change-action="stageTrackerSimpleDefaultChange" data-arg-types="v">${option(STAGE_TRACKER_VIEW_SIMPLE, 'Simple')}${option(STAGE_TRACKER_VIEW_DETAILED, 'Detailed')}</select></label></div>
         </section>`;
     }
@@ -47937,7 +47937,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="overview-settings-section" id="sts-sounds"><div class="overview-settings-card-title">Sounds</div>`
         + `<div class="overview-settings-grid"><label class="overview-settings-row"><input type="checkbox" data-change-action="stageTrackerSetSoundOn" data-arg-types="c"${on ? ' checked' : ''}>Play sounds</label>`
         + `<label class="overview-settings-field">Volume <span class="ham-sound-volume-value" id="activity-monitor-volume-value">${vol}</span><input type="range" min="0" max="${STAGE_TRACKER_VOLUME_MAX}" step="1" value="${vol}" data-input-action="stageTrackerSetVolume" data-arg-types="N" aria-label="Volume"></label></div>`
-        + `<p class="ham-sound-help text-muted">Sounds play for every repo this hive governs when the tab is visible. Replace either with your own WAV (or any audio the browser decodes, up to ${Math.round(STAGE_TRACKER_CLIP_MAX_BYTES / (1024 * 1024))} MB); files stay in this browser.</p>`
+        + `<p class="ham-sound-help text-muted">Sounds play for every repo this hive governs when the tab is visible. Replace either sound with your own WAV or browser-decoded audio up to ${Math.round(STAGE_TRACKER_CLIP_MAX_BYTES / (1024 * 1024))} MB. Uploaded files stay in this browser.</p>`
         + rows
         + `<div class="overview-settings-links"><button type="button" class="hv-btn btn-sm" data-action="stageTrackerPlayTest" data-arg-types="t" data-stop="1">▶ Play both</button></div></div>`
         + (typeof stageTrackerSimpleSettingsHtml === 'function' ? stageTrackerSimpleSettingsHtml(state.view) : '')
@@ -47959,9 +47959,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const soak = Number(t.soakMinutes) >= 1 ? Math.round(Number(t.soakMinutes)) : STAGE_TRACKER_SOAK_DEFAULT_MIN;
       return `<section class="overview-settings-section" id="sts-timing" aria-labelledby="sts-timing-title">
           <div class="overview-settings-card-title" id="sts-timing-title">Toasts &amp; timing</div>
-          <p class="sts-hint">How long the tracker's toasts stay: result and waiting-on-you toasts use the info duration, failed actions the error duration, and the merge banner twice the info duration. ${STAGE_TRACKER_TOAST_MIN_S}–${STAGE_TRACKER_TOAST_MAX_S} s; every toast keeps its × and pauses while hovered. Saved for the whole hive (dashboard.stage_tracker.toast_info_s / toast_error_s).</p>
+          <p class="sts-hint">Set how long tracker toasts stay on screen (${STAGE_TRACKER_TOAST_MIN_S}–${STAGE_TRACKER_TOAST_MAX_S} s). Result and waiting-on-you toasts use the info duration. Failed actions use the error duration, and merge banners use twice the info duration. Every toast keeps its × button and pauses on hover. Saved for the whole hive (dashboard.stage_tracker.toast_info_s / toast_error_s).</p>
           <div class="sts-row">${num('sts-toast-info', 'stageTrackerToastInfoChange', info, STAGE_TRACKER_TOAST_MIN_S, STAGE_TRACKER_TOAST_MAX_S, 's', 'Info toast')}${num('sts-toast-error', 'stageTrackerToastErrorChange', error, STAGE_TRACKER_TOAST_MIN_S, STAGE_TRACKER_TOAST_MAX_S, 's', 'Error toast')}<span class="text-muted" id="sts-toast-note">${t.fallback ? 'Saved in this browser only — the hive refused the write.' : 'Defaults ' + STAGE_TRACKER_TOAST_DEFAULT_S.info + ' s / ' + STAGE_TRACKER_TOAST_DEFAULT_S.error + ' s.'}</span></div>
-          <p class="sts-hint">The contributor lane holds a green head this long before it merges (auto_merge.contributor_lane.soak_minutes, default ${STAGE_TRACKER_SOAK_DEFAULT_MIN}). The lane re-reads it on every pass, so a running soak follows the new window too — a head counts as soaked once it has been green for this long.</p>
+          <p class="sts-hint">The contributor lane (auto-merge path for contributor PRs) waits this long before merging a green PR head (latest commit). This pre-merge soak (waiting period) uses auto_merge.contributor_lane.soak_minutes (default ${STAGE_TRACKER_SOAK_DEFAULT_MIN}). The lane re-reads it on every pass, so a running soak uses the new time. A head counts as soaked once its checks stay green for this long.</p>
           <div class="sts-row">${num('sts-soak', 'stageTrackerSoakChange', soak, 1, 100000, 'minutes', 'Pre-merge soak')}</div>
         </section>`;
     }
@@ -48027,7 +48027,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const opts = Object.keys(STAGE_TRACKER_CELEBRATE_GLYPHS).map(id => `<option value="${esc(id)}"${id === glyphId ? ' selected' : ''}>${esc(STAGE_TRACKER_CELEBRATE_GLYPHS[id])}${id === STAGE_TRACKER_CELEBRATE_GLYPH_DEFAULT ? ' (default)' : ''}</option>`).join('');
       return `<section class="overview-settings-section" id="sts-celebrate" aria-labelledby="sts-celebrate-title">
           <div class="overview-settings-card-title" id="sts-celebrate-title">Merges</div>
-          <p class="sts-hint">When a pull request merges its row stays for a moment, its ✓ cell glows and a glyph (the bee) rises from it towards the top of the window — landing on the "Merged" chip when it is in view, otherwise leaving through the top edge — the count rolls up like an odometer, and a banner at the bottom right names the merge until dismissed (or twice the info toast duration — see Toasts &amp; timing). Under reduced motion the glyph fades in place. The chip's number is the hive's all-time count (kept on the server, so it survives a reload); click it for the recent merges.</p>
+          <p class="sts-hint">When a PR merges, its row stays briefly and its ✓ cell glows. A bee glyph rises toward the "Merged" chip, or off the top edge. The count rolls up, and a bottom-right banner names the merge until dismissed. That banner stays for twice the info toast duration (see Toasts &amp; timing). Under reduced motion, the glyph fades in place. The chip shows the hive's all-time count from the server. Click the chip to see recent merges.</p>
           <div class="sts-row"><label class="overview-settings-row"><input type="checkbox" id="sts-celebrate-on" data-change-action="stageTrackerCelebrateChange" data-arg-types="c"${on ? ' checked' : ''}>Celebrate merges <span class="text-muted">(default on)</span></label><label class="overview-settings-field">Glyph <select class="ham-select" id="sts-celebrate-glyph" data-change-action="stageTrackerCelebrateGlyphChange" data-arg-types="v" aria-label="Celebration glyph">${opts}</select></label><button type="button" class="hv-btn btn-sm" data-action="stageTrackerTestCelebration" data-stop="1" title="Close this dialog and play one celebration on a row in view — the count does not change">Test celebration</button></div>
         </section>`;
     }
@@ -48036,7 +48036,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerNoteTuckSectionHtml(on) {
       return `<section class="overview-settings-section" id="sts-notetuck" aria-labelledby="sts-notetuck-title">
           <div class="overview-settings-card-title" id="sts-notetuck-title">Hive notes</div>
-          <p class="sts-hint">The "Hive: …" line under a row's chevrons shows for ${Math.round(STAGE_TRACKER_CAPTION_SHOW_MS / 1000)} s when it is new, then slides left into a small ⬡ icon so the list stays quiet; the icon's tooltip keeps the whole note and its age, and a click (or Enter / Space) opens it for another ${Math.round(STAGE_TRACKER_CAPTION_SHOW_MS / 1000)} s. A hidden tab pauses the clock. Off, the line stays open and fades out after two minutes as before.</p>
+          <p class="sts-hint">A new "Hive: …" note under a row shows for ${Math.round(STAGE_TRACKER_CAPTION_SHOW_MS / 1000)} s, then tucks into a ⬡ icon. Hover the icon for the full note and age. Click it (or press Enter / Space) to reopen it for ${Math.round(STAGE_TRACKER_CAPTION_SHOW_MS / 1000)} s. A hidden tab pauses the clock. When off, the note stays open and fades after two minutes.</p>
           <div class="sts-row"><label class="overview-settings-row"><input type="checkbox" id="sts-notetuck-on" data-change-action="stageTrackerNoteTuckChange" data-arg-types="c"${on ? ' checked' : ''}>Auto-collapse hive notes <span class="text-muted">(default on)</span></label></div>
         </section>`;
     }
@@ -48079,7 +48079,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const names = skipped.map(id => esc(stageTrackerActionLabel(id))).join(', ');
       return `<section class="overview-settings-section" id="sts-confirms" aria-labelledby="sts-confirms-title">
           <div class="overview-settings-card-title" id="sts-confirms-title">Confirmations</div>
-          <p class="sts-hint">Row actions ask before they run; each dialog has a "${esc(STAGE_TRACKER_CONFIRM_CHECK_LABEL)}" box that skips it in this browser. A skipped dialog's warnings (the sentinel ⚠ line) still arrive in the result toast.</p>
+          <p class="sts-hint">Row actions ask before they run. Each dialog has a "${esc(STAGE_TRACKER_CONFIRM_CHECK_LABEL)}" box to skip it in this browser. Warnings, including the sentinel (suspicious-activity check) ⚠ line, still show in the result toast.</p>
           <div class="sts-row"><span id="sts-confirms-skipped">${skipped.length ? 'Skipped: ' + names : 'Nothing is skipped — every action asks first.'}</span><button type="button" class="hv-btn btn-sm" data-action="stageTrackerResetConfirms" data-stop="1"${skipped.length ? '' : ' disabled'}>Reset confirmations</button></div>
         </section>`;
     }
@@ -48088,7 +48088,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const opts = STAGE_TRACKER_REPO_CHIP_MODES.map(m => `<label class="overview-settings-row"><input type="radio" name="sts-repochip" value="${esc(m.id)}"${m.id === repoChip ? ' checked' : ''} data-change-action="stageTrackerRepoChipChange" data-arg-types="v">${esc(m.label)}${m.id === STAGE_TRACKER_REPO_CHIP_DEFAULT ? ' <span class="text-muted">(default)</span>' : ''}</label>`).join('');
       return `<section class="overview-settings-section" id="sts-repos" aria-labelledby="sts-repos-title">
           <div class="overview-settings-card-title" id="sts-repos-title">Repositories</div>
-          <p class="sts-hint">Each row can carry a small chip naming its repository before the number (the primary repo's chip is muted; hover for owner/repo, click to filter the list to that repo).</p>
+          <p class="sts-hint">Each row can show a repository chip before its number. The primary repo chip is muted. Hover for owner/repo, or click to filter.</p>
           <div class="overview-settings-grid" role="radiogroup" aria-label="Show repo chip">${opts}</div>
           <div class="sts-row"><label class="overview-settings-field">Group rows by <select class="ham-select" id="sts-group" data-change-action="hamGroup" data-arg-types="v"><option value="none"${group === 'repo' || group === 'contributor' ? '' : ' selected'}>None</option><option value="repo"${group === 'repo' ? ' selected' : ''}>Repo</option><option value="contributor"${group === 'contributor' ? ' selected' : ''}>Contributor</option></select></label></div>
         </section>`;
@@ -48280,7 +48280,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </li>`).join('');
       return `<section class="overview-settings-section" id="sts-motion" aria-labelledby="sts-motion-title">
           <div class="overview-settings-card-title" id="sts-motion-title">Movement animation</div>
-          <p class="sts-hint">Plays once on a row when its lit chevron moves to another column between refreshes, forwards or back: the old chevron flashes twice, the chosen effect travels, and the new chevron lands lit. Under reduced motion every choice becomes one soft flash and a plain crossfade.</p>
+          <p class="sts-hint">Plays once when a row's lit chevron moves between columns. The old chevron flashes twice, the effect travels, and the new one lights up. Under reduced motion, every choice becomes one soft flash and a plain crossfade.</p>
           <ol class="sts-motion-list" role="radiogroup" aria-label="Movement animation">${opts}</ol>
           <div class="sts-sample" id="sts-sample" aria-label="Preview row">${stageTrackerSampleRowHtml(STAGE_TRACKER_PREVIEW_STAGES[_stageTrackerPreviewAt], stages)}</div>
           <div class="sts-row"><label><input type="checkbox" id="sts-rm-preview" data-change-action="stageTrackerRmPreview" data-arg-types="c"> Preview the reduced-motion fallback</label></div>

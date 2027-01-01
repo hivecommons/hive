@@ -541,13 +541,17 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 		}
 		return
 	}
+	s.contributor.mu.Lock()
+	model := s.contributor.model
+	s.contributor.mu.Unlock()
 	req := ghpkg.ExternalVerdictRequest{
-		Repo:    offer.Repo,
-		Number:  offer.Number,
-		HeadSHA: offer.HeadSHA,
-		Login:   offer.Login,
-		Body:    msg.ReviewBody,
-		Report:  msg.ReviewReport,
+		Repo:        offer.Repo,
+		Number:      offer.Number,
+		HeadSHA:     offer.HeadSHA,
+		Login:       offer.Login,
+		Body:        msg.ReviewBody,
+		Report:      msg.ReviewReport,
+		ReviewModel: model,
 	}
 	submit := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), clankerReviewSubmitWait)

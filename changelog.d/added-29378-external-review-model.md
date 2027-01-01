@@ -1,0 +1,1 @@
+- Reviews from reviewers outside the hive now record and show the model that wrote them, as the reviewer reports it (`HIVE_REVIEW_MODEL`, or the pinned `ANTHROPIC_MODEL` of a default `claude` reviewer), and a review that names no model is recorded as unknown instead of being credited to the hive's own reviewer model ([#29378](https://github.com/hivecommons/hive/issues/29378)).

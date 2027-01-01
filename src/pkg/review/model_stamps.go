@@ -1,6 +1,10 @@
 package review
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/modelfamily"
+)
 
 // ModelStamp is what the planner knew about one PR head when it dispatched
 // its reviews: the author's model and, per perspective (and per review head
@@ -106,4 +110,12 @@ func (m ModelStamps) apply(report *PerspectiveReport) {
 	if strings.TrimSpace(report.BodyDigest) == "" && !stamp.bodyDigestAmbiguous {
 		report.BodyDigest = stamp.BodyDigest
 	}
+}
+
+// namesReviewModelBetter reports whether a report's model should replace the
+// one the aggregate has so far: when it has none, or has only the "unknown"
+// that an outside review which did not name its model records
+// (hivecommons/hive#29378).
+func namesReviewModelBetter(reported, current string) bool {
+	return current == "" || (current == modelfamily.Unknown && reported != "")
 }
