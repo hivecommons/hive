@@ -1370,7 +1370,12 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    adopts the PR (hivecommons/hive#27329).
    `governor.labels.stage.adoption.ask_wait` gives the question its own
    deadline instead (for example `24h`); `"0"` removes the deadline, so the
-   hive waits until somebody answers (hivecommons/hive#27407). One comment per head
+   hive waits until somebody answers (hivecommons/hive#27407) — while the
+   author's relay is connected. A registered relay that is offline (or
+   push-held from the repository) cannot answer or push, so the question then
+   gets the offline wait, `adoption.after_offline` counted from the question
+   or the relay's last heartbeat, whichever is later; the row shows that
+   countdown and a reconnect removes it again (hivecommons/hive#29304). One comment per head
    (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
    time, if there is one, and how to answer; the clock starts only once that comment is posted.
    Releasing it to the fix queue or rerouting it answers the question for
@@ -1398,9 +1403,11 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    15:10 (in 38m)"), a **hollow ring** when no contributor agent is registered here
    (a human's PR: "no clanker registered — waiting for a human reply", pill
    `waiting on @zoe (human · no clanker)`; another hive's PR: the
-   unregistered clock). A held adoption (`ask` / `never`, or
-   `adoption.enabled: false`) keeps `next: wait` with no `adopt_at`, so the
-   indicator never promises an adoption the pill text denies.
+   unregistered clock). A held adoption (`never`, `adoption.enabled: false`,
+   or `ask` while the question has no deadline — `ask_wait: "0"` with a
+   connected relay) keeps `next: wait` with no `adopt_at`, so the indicator
+   never promises an adoption the pill text denies; once an open `ask`
+   question has a deadline, `next` becomes `adopt` with that `adopt_at`.
    An operator can end the wait early from the activity monitor
    row (hivecommons/hive#15038): **Adopt now** (decision API `adopt` with
    `force: true`) posts `<!-- hive:adoption-requested by=<login>

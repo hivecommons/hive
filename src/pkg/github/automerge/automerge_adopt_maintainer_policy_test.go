@@ -369,7 +369,9 @@ func TestMaintainerPolicyAskDefersOnUnreadablePermission(t *testing.T) {
 }
 
 // adoption.ask_wait replaces the author's waits with its own deadline, and
-// "0" removes the deadline (hivecommons/hive#27407).
+// "0" removes it while the author's relay is connected (hivecommons/hive#27407,
+// #29304: an offline relay gets the offline wait, covered below and in
+// automerge_adopt_ask_offline_relay_test.go).
 func TestMaintainerPolicyAskWait(t *testing.T) {
 	policy := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
 	policy.AdoptAskWait = 24 * time.Hour
@@ -386,7 +388,7 @@ func TestMaintainerPolicyAskWait(t *testing.T) {
 	}
 
 	policy.AdoptAskWait = config.AdoptionAskWaitForever
-	h, pass = askHarness(t, policy, nil)
+	h, pass = askHarness(t, policy, &ContributorPresence{Registered: true, Online: true})
 	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], "waits for your answer") {
 		t.Fatalf("question promises a deadline: %v", asks)
 	}
