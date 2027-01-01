@@ -344,12 +344,16 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 }
 
 func TestTakeBlockedOwnerStepKeepsCloseRedispatchBlocked(t *testing.T) {
+	// A relay may send either the current structured marker or a legacy
+	// wording from a prompt predating the permission argument.
 	for _, tc := range []struct {
 		name, reason string
 		args         map[string]string
 	}{
 		{name: "explicit permission", reason: "redispatch", args: map[string]string{"permission": "close-issue"}},
+		{name: "prompt-taught verdict", reason: "redispatch to a worker with permission to close the issue"},
 		{name: "legacy verdict", reason: "hand the issue to a worker that has the permission to close it"},
+		{name: "reworded verdict", reason: "give this to a worker who is able to close the issue"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &ownerStepServer{}

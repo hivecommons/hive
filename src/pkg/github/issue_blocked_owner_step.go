@@ -329,20 +329,20 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	return true
 }
 
-// closeRedispatchRequested accepts the explicit requirement and the legacy
-// verdict wording emitted before the marker could name a permission.
+// closeRedispatchRequested accepts the explicit requirement and legacy
+// verdict wording from prompt versions before the marker could name a
+// permission. Match the close capability, not one sentence: relays may add
+// articles or rephrase the handoff while the permission remains the blocker.
 func closeRedispatchRequested(reason string, ask *blockedStepAsk) bool {
-	if ask != nil && strings.EqualFold(ask.args["permission"], "close-issue") {
+	if ask != nil && strings.EqualFold(strings.TrimSpace(ask.args["permission"]), "close-issue") {
 		return true
 	}
-	switch strings.ToLower(strings.Join(strings.Fields(reason), " ")) {
-	case "hand the issue to a worker that has the permission to close it",
-		"redispatch to a worker with permission to close the issue",
-		"redispatch to a worker with permission to close":
-		return true
-	default:
-		return false
-	}
+	reason = strings.ToLower(strings.Join(strings.Fields(reason), " "))
+	return strings.Contains(reason, "close") &&
+		strings.Contains(reason, "worker") &&
+		(strings.Contains(reason, "permission") ||
+			strings.Contains(reason, "can close") ||
+			strings.Contains(reason, "able to close"))
 }
 
 // blockedOwnerCoveringPR resolves the issue's covering pull request: the
