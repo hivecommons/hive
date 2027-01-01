@@ -80,7 +80,13 @@ func TestOutsideEventWaitRecheckIsBounded(t *testing.T) {
 	if _, got, ok := ownerClient.outsideEventWait([]*gh.IssueComment{ownerComment}, 0); !ok || !got.Equal(far) {
 		t.Fatalf("owner-authored date = %v, %v, want %v", got, ok, far)
 	}
-	if _, got, ok := (&Client{}).outsideEventWait([]*gh.IssueComment{marker(soon), note(looked)}, 0); !ok || !got.Equal(soon) {
+	// A hive that cannot name an account of its own — nothing configured,
+	// and its GET /user failed within the retry window (#27558) — reads
+	// every author's, so its look-note counts for nothing and the marker's
+	// own date stands. The failed lookup is cached so the bare client never
+	// reaches the network (or a nil inner client) resolving one.
+	noIdentity := &Client{selfLoginFailedAt: time.Now()}
+	if _, got, ok := noIdentity.outsideEventWait([]*gh.IssueComment{marker(soon), note(looked)}, 0); !ok || !got.Equal(soon) {
 		t.Fatalf("no-identity hive wait = %v, %v, want %v (look-note ignored)", got, ok, soon)
 	}
 }
