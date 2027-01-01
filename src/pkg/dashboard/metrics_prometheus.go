@@ -86,6 +86,7 @@ func metricsToken() string {
 //	hive_sse_events_dropped_total{hive_id}                 — contribute SSE events discarded for full buffers (#26075)
 //	hive_sse_streams_ended_total{hive_id,reason}           — contribute SSE streams ended, by close reason (#26075)
 //	hive_admin_mcp_tool_calls_total{hive_id,tool,outcome}  — admin MCP tools/call answered by the HTTP endpoint (#26057)
+//	hive_meetings_companion_turn_hints_total{hive_id,channel,outcome} — companion smart-turn hints answered, per channel and outcome (#29257)
 //	hive_dashboard_requests_total{hive_id,method,route,status_class} — dashboard requests (#28204)
 //	hive_dashboard_request_duration_seconds{hive_id,method,route,status_class} — dashboard request latency histogram (#28204)
 //	hive_forgestate_<series> — forgestate cache counters and gauges (#28531): drift{repo}, stale{repo},
@@ -201,6 +202,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeStackedMetrics(&b, hiveID, writeHeader, ghpkg.DefaultStackCounters(), stackCfg)
 	writeDeliveryHealthMetrics(&b, hiveID, writeHeader, currentDeliveryHealth())
 	writeAdminMCPMetrics(&b, hiveID, writeHeader, adminmcp.DefaultCallCounters())
+	writeCompanionTurnMetrics(&b, hiveID, writeHeader, globalCompanionTurnCounters().snapshot())
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}

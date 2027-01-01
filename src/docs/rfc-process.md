@@ -46,6 +46,10 @@ Accepted means a maintainer has recorded, on the RFC issue, that the direction i
 - Accepted workstreams that become release-line work are listed in [ROADMAP.md](../../ROADMAP.md), with links to the RFC issue or design document.
 - The RFC issue is closed when its implementation has landed: [#18642](https://github.com/hivecommons/hive/issues/18642) was closed as completed after its implementing pull request merged. A merged pull request to `v5` does not close issues on its own, so a maintainer or the hive closes the RFC and cites the pull request.
 
+## Starting an RFC from Hive News
+
+A person can start an RFC from one or several stories in the dashboard's [Hive News](dashboard-sections/overview-and-metrics.md#hive-news) section. The hive words a draft with the problem, the work already done and links to every item; the person writes the proposal, picks the repository and publishes. It is filed through the same publish step as an RFC from a session, under the same setting (`dashboard.sessions.publish`), and follows this page from there. It carries no plan, so no child issues are filed from it.
+
 ## Spek sessions: RFC or feature issue
 
 An Inception (spek) session hands its finished spec to the hive through **Publish spec…**, and the person chooses the output when starting the session (and can change it when publishing): an **RFC**, which follows this page and is worked only after a maintainer decision, or a **feature issue**, which publishing releases immediately to the hive, with no approval step. A multi-task feature issue is filed as ordered child issues with native blocked-by links; a one-task plan is worked as the issue itself. Publishing a feature issue is the release, so it is not shown as an open-for-discussion item and does not wait on a decision. The API shape is in the [sessions API reference](api-reference/sessions.md#publishing-from-a-session).

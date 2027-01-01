@@ -1587,6 +1587,9 @@ type blockedSuccessorFake struct {
 	// commentsStatus maps "owner/repo#N" to the HTTP status its comment
 	// listing answers with instead of the comments.
 	commentsStatus map[string]int
+	// timelines maps "owner/repo#N" to the JSON of its issue timeline; an
+	// issue absent from the map answers 404, as before.
+	timelines map[string]string
 	// graphQLStatus, when set, is the HTTP status the GraphQL endpoint
 	// answers with; graphQLReply, when set, is the body it answers with
 	// instead of the duplicate-of data.
@@ -1599,7 +1602,7 @@ type blockedSuccessorFake struct {
 }
 
 func newBlockedSuccessorFake() *blockedSuccessorFake {
-	return &blockedSuccessorFake{issues: map[string]string{}, comments: map[string][]string{}, duplicateOf: map[string]string{}, moved: map[string]string{}, pulls: map[string]string{}, commentsStatus: map[string]int{}, posts: map[string][]string{}}
+	return &blockedSuccessorFake{issues: map[string]string{}, comments: map[string][]string{}, duplicateOf: map[string]string{}, moved: map[string]string{}, pulls: map[string]string{}, commentsStatus: map[string]int{}, timelines: map[string]string{}, posts: map[string][]string{}}
 }
 
 func (f *blockedSuccessorFake) server(t *testing.T) *httptest.Server {
@@ -1660,6 +1663,14 @@ func (f *blockedSuccessorFake) server(t *testing.T) *httptest.Server {
 				return
 			}
 			_, _ = io.WriteString(w, issue)
+		case len(parts) == 5 && parts[4] == "timeline" && r.Method == http.MethodGet:
+			timeline, ok := f.timelines[ref]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"message":"Not Found"}`)
+				return
+			}
+			_, _ = io.WriteString(w, timeline)
 		case len(parts) == 5 && parts[4] == "comments" && r.Method == http.MethodGet:
 			if status := f.commentsStatus[ref]; status != 0 {
 				w.WriteHeader(status)

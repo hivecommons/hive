@@ -11,6 +11,43 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.522.0)
+
+### Added
+
+- A hive now records companion smart-turn hints without turning the log level to debug: the first hint of a meeting is logged at Info and every hint request is counted per channel and outcome on `/metrics` (`hive_meetings_companion_turn_hints_total`), so the consented real-speech scorecard can read whether hints arrive ([#29257](https://github.com/hivecommons/hive/issues/29257)).
+
+## 2026-12-31 (v6.521.5)
+
+### Fixed
+
+- Contributor workers strip AI credit even when a commit skips verification, and the hub tells outdated relays to upgrade before handing them contributor work ([#28951](https://github.com/hivecommons/hive/issues/28951)).
+
+## 2026-12-31 (v6.521.4)
+
+### Security
+
+- The hub now remembers each GitHub webhook delivery it has dispatched for an hour and drops a replay of it, so a captured delivery can no longer be re-relayed to spokes with a fresh relay signature that outlives the spoke's own replay window; redeliveries the hub never accepted, and any after a hub restart, still process ([#29272](https://github.com/hivecommons/hive/issues/29272)).
+
+## 2026-12-31 (v6.521.3)
+
+### Fixed
+
+- An issue blocked on its own parent no longer stays blocked after the part it needs has merged: the block ends once a pull request that belongs to the parent ("Refs #N", "Part of #N") merges after the block began, and a contributor relay's verdict naming the parent records the issue marker the sweep can end instead of a native "blocked by" link ([#29166](https://github.com/hivecommons/hive/issues/29166)).
+
+## 2026-12-31 (v6.521.2)
+
+### Fixed
+
+- A pull request whose author repaired an unsigned commit with the DCO app's own remediation commit now merges: `no-dco` comes off and every merge lane accepts it, where the repository's DCO config allows that and the DCO check passed. A refused pull request now names the unsigned commit ([#29175](https://github.com/hivecommons/hive/issues/29175)).
+
+## 2026-12-31 (v6.521.1)
+
+### Fixed
+
+- The automerge sweep's open-PR listing (the one behind the fork-pr automation sweep and every lane sharing it) now retries a transient GitHub transport failure — a timeout awaiting headers, a connection reset mid-read, a 5xx — twice with backoff before the pass gives up on the repo, so one slow API answer no longer fails the fork-pr automation sweep for a whole tick; a quota refusal and a spent deadline are still not retried ([#29269](https://github.com/hivecommons/hive/issues/29269)).
+- hive-lite's queue and the contributor MCP now read the `<!-- contributor-claim: -->` ledger marker with one shared parser in `pkg/issueclaim`, so hive-lite no longer counts a marker with a malformed agent identity as a live claim the contributor MCP would never end, and the wire-contract ratchet now fails CI on any hand-copied claim-marker comment literal ([#29271](https://github.com/hivecommons/hive/issues/29271)).
+
 ## 2026-12-31 (v6.521.0)
 
 ### Added

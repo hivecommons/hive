@@ -10,7 +10,11 @@ package github
 // its blocker, the hub records it in a form the hive already lifts on close:
 //
 //   - an open issue becomes a native GitHub "blocked by" link, which
-//     ReconcileHiveHardSuppress lifts once every native blocker is closed;
+//     ReconcileHiveHardSuppress lifts once every native blocker is closed —
+//     except the issue's own parent, which closes only after the issue itself
+//     does: that report gets the issue form of the blocked-on marker instead
+//     (hivecommons/hive#29166), which the blocked sweep ends once a pull
+//     request that belongs to the parent merges;
 //   - an open pull request becomes a `<!-- hive:blocked-on pr=… -->` marker
 //     comment, which ReconcileBlockedIssues lifts once it merges or closes;
 //   - anything else (closed target, unreadable target) records nothing and
@@ -90,7 +94,8 @@ const (
 	VerdictBlockerLinked VerdictBlockerOutcome = "linked"
 	// VerdictBlockerAlreadyLinked: the native link already existed.
 	VerdictBlockerAlreadyLinked VerdictBlockerOutcome = "already_linked"
-	// VerdictBlockerMarked: a blocked-on PR marker comment was posted.
+	// VerdictBlockerMarked: a blocked-on marker comment was posted — the pr=
+	// form for a pull request, the issue= form for the issue's own parent.
 	VerdictBlockerMarked VerdictBlockerOutcome = "marked"
 	// VerdictBlockerAlreadyMarked: the marker comment already existed.
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
@@ -153,6 +158,22 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 			return VerdictBlockerOwnFix, nil
 		}
 		posted, err := c.postBlockedOnPRMarker(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number, verdictBlockerMarkerComment(bOwner+"/"+bRepo, blocker.Number))
+		if err != nil {
+			return "", err
+		}
+		if !posted {
+			return VerdictBlockerAlreadyMarked, nil
+		}
+		return VerdictBlockerMarked, nil
+	}
+	// The issue's own parent is the one open issue a native link can never
+	// release: the parent closes only after this issue does, and this issue is
+	// parked blocked. The marker the blocked sweep can end goes on instead
+	// (hivecommons/hive#29166).
+	if isParent, err := c.blockerIsOwnParent(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number); err != nil {
+		return "", fmt.Errorf("reading the parent of %s/%s#%d: %w", owner, repoName, number, err)
+	} else if isParent {
+		posted, err := c.postBlockedOnMarkerComment(ctx, owner+"/"+repoName, number, blockedOnIssueMarker(bOwner+"/"+bRepo, blocker.Number), verdictBlockerParentMarkerComment(bOwner+"/"+bRepo, blocker.Number))
 		if err != nil {
 			return "", err
 		}
@@ -256,6 +277,13 @@ func verdictBlockerMarkerComment(prRepo string, pr int) string {
 		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, an open pull request. The `%s` label is lifted when it merges or closes.", prRepo, pr, BlockedLabel)
 }
 
+// verdictBlockerParentMarkerComment is the comment that carries the blocked-on
+// marker for the issue's own parent a blocked verdict named.
+func verdictBlockerParentMarkerComment(parentRepo string, parent int) string {
+	return blockedOnIssueMarker(parentRepo, parent) + "\n" +
+		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, this issue's own parent. The `%s` label is lifted when a pull request that belongs to the parent merges, or the parent closes.", parentRepo, parent, BlockedLabel)
+}
+
 // postBlockedOnPRMarker posts comment, which must carry BlockedOnMarker(prRepo,
 // pr), on repo#number unless a comment there already carries that marker.
 // It is shared by a relay's blocked verdict (RecordVerdictBlocker) and a PR's
@@ -265,7 +293,14 @@ func verdictBlockerMarkerComment(prRepo string, pr int) string {
 // whichever wrote it. Callers consult the write-back gate first.
 // Reports whether a comment was posted.
 func (c *Client) postBlockedOnPRMarker(ctx context.Context, repo string, number int, prRepo string, pr int, comment string) (bool, error) {
-	marker := BlockedOnMarker(prRepo, pr)
+	return c.postBlockedOnMarkerComment(ctx, repo, number, BlockedOnMarker(prRepo, pr), comment)
+}
+
+// postBlockedOnMarkerComment posts comment, which must carry marker, on
+// repo#number unless a comment there already carries that marker. It is
+// postBlockedOnPRMarker for either marker form. Reports whether a comment was
+// posted.
+func (c *Client) postBlockedOnMarkerComment(ctx context.Context, repo string, number int, marker, comment string) (bool, error) {
 	if !strings.Contains(comment, marker) {
 		return false, fmt.Errorf("blocked-on comment for %s#%d does not carry its marker", repo, number)
 	}

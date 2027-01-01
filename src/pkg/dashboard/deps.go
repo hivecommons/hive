@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence/proof"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/governor"
@@ -65,6 +66,8 @@ type ChatPoll struct {
 
 type Dependencies struct {
 	Config *config.Config
+	// ForgeForRepo is the adapter of a repository on GitLab, Gitea or Forgejo.
+	ForgeForRepo func(repo string) (forge.Forge, error)
 	// OwnerLogin reports whether a login is one of this hive's owners for the
 	// delegated-decision PR context (Input.OwnerAuthor). The composition root
 	// wires the same grace-aware check the stage-label policy uses, so a login
