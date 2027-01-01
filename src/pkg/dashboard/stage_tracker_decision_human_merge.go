@@ -232,15 +232,20 @@ func pluralCommitsHave(total int) string {
 // choice (hivecommons/hive#15136): the hive re-homes the commits on a
 // hive-owned, signed-off branch and opens a superseding PR. A person's PR
 // is never adopted by the hive, so for a human author the option is
-// shown disabled with the step that does unblock it.
+// shown disabled with the step that does unblock it. A head the hive knows
+// edits a fenced file is never superseded either, so it is disabled with
+// the workflow fence's reason (hivecommons/hive#28704).
 func decisionAdoptSignedOption(it StageTrackerItem, ref string, held bool) StageTrackerDecisionOption {
-	o := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, !held && it.AuthorKind != authorKindHuman, "Release the hold first")
-	if it.AuthorKind == authorKindHuman {
+	o := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, !held && it.AuthorKind != authorKindHuman && !it.AdoptFenced, "Release the hold first")
+	switch {
+	case it.AuthorKind == authorKindHuman:
 		who := "the author"
 		if it.Author != "" {
 			who = "@" + it.Author
 		}
 		o.ReasonIfDisabled = "Hive does not adopt a person's PR; ask " + who + " to sign off and push"
+	case it.AdoptFenced:
+		o.ReasonIfDisabled = takeoverAdoptNowDisabledWorkflowPath
 	}
 	o.Consequence = "Hive reopens " + ref + " as a signed-off hive PR; nothing is merged as-is"
 	return o

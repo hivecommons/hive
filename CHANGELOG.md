@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.537.1)
+
+### Fixed
+
+- Hosted dashboards no longer stall for seconds every few minutes: the hub's auth-check, which runs in front of every hub-proxied dashboard request, used to read the hive's dashboard token with `kubectl` on the request once its 5-minute cache expired (one exec per concurrent request), and now answers with the last good token while a single background read refreshes it; the auth proxy also keeps the slowest requests with their proxy, hop, queue and handler times in `slowest-requests.json` and as warn-level `slow request` log lines ([#28839](https://github.com/hivecommons/hive/issues/28839)).
+
+## 2027-01-01 (v6.537.0)
+
+### Added
+
+- A workflow can declare release candidates, a third kind of work next to issues and pull requests for repositories where the release itself is the work (Bluefin's image): one record per image digest or tag the bundle names, holding the change requests it contains, with its own states, gates and board row; test results belong to the digest so a new digest starts again, a newer digest ends the candidate it replaces, and the hive promotes nothing by itself — a promotion always waits for a person, at every ACMM level ([#28730](https://github.com/hivecommons/hive/issues/28730)).
+
 ## 2027-01-01 (v6.536.0)
 
 ### Added
