@@ -500,7 +500,9 @@ type StageTrackerItem struct {
 	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
 	// AuthorKind is human / clanker / hive ("" = unknown) and
 	// AuthorKindSource says whether it came from an author/<kind> label
-	// ("label"), was inferred from the PR's hive markers ("inferred") or
+	// ("label"), was inferred from the PR's hive markers ("inferred"),
+	// from hub-verified relay evidence in the audit trail ("relay",
+	// which outranks the App login and stale author/* labels) or
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
