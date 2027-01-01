@@ -135,7 +135,7 @@ Every change is logged with from, to and the numbers behind it. When the
 signal cannot be read the count does not change, in either direction; a hive
 that predates the endpoint (HTTP 404/410) instead keeps the lane sizing below.
 When the answer says the hive's adjudicator self-tuning switch is off
-(`self_tuning: "off"`, the `hub.adjudicator_self_tuning` switch of
+(`tuning.mode: "off"`, the `hub.adjudicator_self_tuning` switch of
 [#28821](https://github.com/hivecommons/hive/issues/28821)), the count is held
 where it is. A signal that predates `turn_s` or `working` falls back to
 `ADJUDICATOR_TURN_S` and the roster's busy count for them.
