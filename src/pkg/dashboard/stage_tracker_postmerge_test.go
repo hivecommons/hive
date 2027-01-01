@@ -185,7 +185,11 @@ func TestStageTrackerPostMergeObserveCapsFailedSnapshotReads(t *testing.T) {
 	now := postMergeFollowNow
 	led := s.mergedLedger()
 	for i := 1; i <= stageTrackerPostMergeFollowMax+1; i++ {
-		led.Record(MergedLedgerEntry{Repo: "myorg/repo1", Number: i, MergedAt: now.Add(-time.Hour)}, now)
+		led.Record(MergedLedgerEntry{
+			Repo:     "myorg/repo1",
+			Number:   i,
+			MergedAt: now.Add(-time.Hour - time.Duration(i)*time.Second),
+		}, now)
 	}
 
 	facts := s.stageTrackerPostMergeObserve(context.Background(), now, s.deps, led)
