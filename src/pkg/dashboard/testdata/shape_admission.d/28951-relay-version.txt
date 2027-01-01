@@ -1,0 +1,4 @@
+root-files +1
+contribute_relay_version.go contains the write-hold version check shared by
+contributor selection, dispatch and the fix queue. Its helpers use
+ContributeWSHub and add no Server methods or fields.

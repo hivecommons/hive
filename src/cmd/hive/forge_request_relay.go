@@ -107,7 +107,13 @@ var forgeRelayWriterForRepo = func(cfg *config.Config, repo string) (forgeRelayW
 	}
 	w, ok := l.(forgeRelayWriter)
 	if !ok {
-		return nil, fmt.Errorf("the %s adapter cannot create issues or pull requests", cfg.ForgeKindForRepo(repo))
+		// Say which creation seam the adapter lacks, not that it lacks both:
+		// an adapter can implement one and not the other (GitLab creates
+		// issues but not change requests).
+		if _, ok := l.(forge.IssueCreator); !ok {
+			return nil, fmt.Errorf("the %s adapter cannot create issues or change requests", cfg.ForgeKindForRepo(repo))
+		}
+		return nil, fmt.Errorf("the %s adapter cannot create change requests", cfg.ForgeKindForRepo(repo))
 	}
 	return w, nil
 }

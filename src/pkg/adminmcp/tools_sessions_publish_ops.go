@@ -9,12 +9,15 @@ import (
 // sessions.publish turns dashboard.sessions.publish on or off (#23355): the
 // owner opt-in that lets the creator of an Inception (spek) session ask the
 // hive to file that session's RFC and child issues, and push only its own
-// hive-session/<id> branch, with the hive's GitHub credential. It writes
+// hive-session/<id> branch, with the hive's GitHub credential. The same
+// switch also gates starting an RFC from Hive News (#28900): a signed-in
+// owner or read-write user has the hive file the draft in any managed
+// repository that is not paused. It writes
 // through PUT /api/config/dashboard, the owner-only endpoint Settings →
 // Dashboard saves through, sending only {"sessions":{"publish":...}}, so the
 // endpoint's owner check, audit entry and every other dashboard setting are
 // unchanged. It never widens who may publish or where: those checks live in
-// the publish routes and read the live config.
+// the publish routes and the Hive News RFC routes, and read the live config.
 //
 // HIVE_SESSIONS_PUBLISH overrides the saved value. The preview and the read
 // back report the effective value and its source (settings_read section
@@ -49,7 +52,7 @@ func (st sessionsPublishState) fingerprint() string {
 func (sessionsPublishOp) Name() string { return WriteOpSessionsPublish }
 
 func (sessionsPublishOp) Description() string {
-	return "Turn " + sessionsPublishKey + " on or off through PUT " + sessionsPublishPath + ", the same owner-only endpoint as Settings → Dashboard → Publish specs from sessions. Pass {\"enabled\": true} or {\"enabled\": false}; only sessions.publish is sent. On lets an Inception (spek) session's creator use Publish spec… so the hive files that session's RFC and child issues in the session's own workspace repository and pushes only its own hive-session/<id> branch, with the hive's GitHub credential; the session never receives a credential. Off by default. The preview reads settings_read section dashboard and shows the saved value, the effective value and its source; when " + sessionsPublishEnvVar + " is set it decides, and the preview says the saved change does not take effect until the variable is unset. Turning it on is disclosed as widening. write_confirm refuses if the setting changed after the preview, then reads it back. Applies to the next publish without a restart. This operation publishes, merges, approves and closes nothing itself."
+	return "Turn " + sessionsPublishKey + " on or off through PUT " + sessionsPublishPath + ", the same owner-only endpoint as Settings → Dashboard → Publish specs from sessions. Pass {\"enabled\": true} or {\"enabled\": false}; only sessions.publish is sent. On lets an Inception (spek) session's creator use Publish spec… so the hive files that session's RFC and child issues in the session's own workspace repository and pushes only its own hive-session/<id> branch, with the hive's GitHub credential; the session never receives a credential. On also lets a signed-in owner or read-write user start an RFC from Hive News and have the hive file it in any managed repository that is not paused. Off by default. The preview reads settings_read section dashboard and shows the saved value, the effective value and its source; when " + sessionsPublishEnvVar + " is set it decides, and the preview says the saved change does not take effect until the variable is unset. Turning it on is disclosed as widening. write_confirm refuses if the setting changed after the preview, then reads it back. Applies to the next publish without a restart. This operation publishes, merges, approves and closes nothing itself."
 }
 
 func (sessionsPublishOp) InputSchema() map[string]any {
@@ -142,7 +145,7 @@ func (sessionsPublishOp) PreviewWithProvider(ctx context.Context, args map[strin
 	}
 	effects = append(effects,
 		"Only sessions.publish is sent; every other dashboard setting keeps its value.",
-		"Publish authorization is unchanged: only a session's signed-in creator with a write role may publish, only to that session's own workspace repository and its own hive-session/<id> branch (never forced), and the session never receives a hive credential.",
+		"Publish authorization is unchanged: only a session's signed-in creator with a write role may publish, only to that session's own workspace repository and its own hive-session/<id> branch (never forced), and the session never receives a hive credential. Starting an RFC from Hive News keeps its own rule: a signed-in owner or read-write user, any managed repository that is not paused, audited as hive_news_rfc.",
 		"The owner-only endpoint saves hive.yaml and records a config_dashboard_settings audit entry naming you and the new value. Its refusals come back unchanged. The publish routes read the live setting, so it applies to the next publish without a restart.",
 		"write_confirm refuses if the setting changed after the preview, then reads it back.",
 	)
@@ -168,9 +171,9 @@ func (sessionsPublishOp) PreviewWithProvider(ctx context.Context, args map[strin
 func sessionsPublishDisclosure(enabled bool, current sessionsPublishState) string {
 	const never = "This operation publishes, merges, approves and closes nothing itself."
 	if !enabled {
-		return "No widening: turning session publishing off only removes the Publish spec… action. " + never
+		return "No widening: turning session publishing off removes the Publish spec… action and starting an RFC from Hive News, and grants no action. " + never
 	}
-	const what = "a session's creator can have the hive file issues in the session's own workspace repository and push the session's own hive-session/<id> branch with the hive's GitHub credential."
+	const what = "a session's creator can have the hive file issues in the session's own workspace repository and push the session's own hive-session/<id> branch with the hive's GitHub credential, and a signed-in owner or read-write user can have the hive file an RFC started from Hive News in any managed repository that is not paused (on GitHub with the hive's credential, on another forge through that repository's forge adapter, audited as hive_news_rfc)."
 	if current.envDecides() {
 		return "Deferred widening: " + sessionsPublishEnvVar + " keeps the effective value " + onOff(current.effective) + " for now; once it is unset, " + what + " " + never
 	}

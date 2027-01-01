@@ -1,0 +1,6 @@
+root-files +1
+hive_news_rfc.go. Starting an RFC from Hive News (#28900) files through the
+session publish step (publishSessionIssue, its role, pause and note rules) and
+reads publicRepos, which only the package root can reach. The draft itself is
+worded in pkg/hivenews (rfc.go). It adds no Server field or method; the forge
+adapter comes in through Dependencies.

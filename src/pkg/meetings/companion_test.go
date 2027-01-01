@@ -1,11 +1,13 @@
 package meetings
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -607,6 +609,56 @@ func TestCompanionSpeechReportRelay(t *testing.T) {
 	}
 	if _, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrNotLive) {
 		t.Fatalf("report after end = %v", err)
+	}
+}
+
+// TestCompanionTurnLogsFirstHintPerMeeting covers the hint's one record
+// that survives a default hive (#29257): the first hint of a meeting is
+// logged at Info — the default level, which drops the route's per-hint
+// Debug record — once per meeting, naming the channel, seq and probability;
+// later hints and refused hints add nothing.
+func TestCompanionTurnLogsFirstHintPerMeeting(t *testing.T) {
+	q := newCompanionFake()
+	m := newTestManager(t, q, time.Minute)
+	var buf bytes.Buffer
+	m.log = slog.New(slog.NewTextHandler(&buf, nil))
+	ctx := context.Background()
+	mt, err := m.StartCompanion(ctx, validStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CompanionTurn(mt.ID, "ana", false, CompanionChannelCall, 3, 0.75); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CompanionTurn(mt.ID, "ana", false, CompanionChannelMic, 4, 0.9); err != nil {
+		t.Fatal(err)
+	}
+	logged := buf.String()
+	if n := strings.Count(logged, "companion turn hint"); n != 1 {
+		t.Fatalf("hint log lines = %d, want 1:\n%s", n, logged)
+	}
+	for _, want := range []string{"meeting=" + mt.ID, "channel=call", "seq=3", "probability=0.75"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("hint log missing %q:\n%s", want, logged)
+		}
+	}
+	// A refused hint (someone else's meeting) logs nothing; the next
+	// meeting's first hint logs its own line.
+	if err := m.CompanionTurn(mt.ID, "bob", false, CompanionChannelMic, 5, 0.5); !errors.Is(err, ErrCompanionNotYours) {
+		t.Fatalf("other user = %v", err)
+	}
+	mt2, err := m.StartCompanion(ctx, validStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CompanionTurn(mt2.ID, "ana", false, CompanionChannelMic, 1, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(buf.String(), "companion turn hint"); n != 2 {
+		t.Fatalf("hint log lines after a second meeting = %d, want 2:\n%s", n, buf.String())
+	}
+	if !strings.Contains(buf.String(), "meeting="+mt2.ID) {
+		t.Errorf("second meeting's hint not logged:\n%s", buf.String())
 	}
 }
 

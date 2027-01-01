@@ -35,8 +35,9 @@ For every non-merge, non-exempt commit that carries a `Signed-off-by:`:
    tool cannot certify origin under the DCO. The match list
    (`bin/lib/ai-trailers.sh`, shared with the worker git hooks) names AI coding
    tools and models only, so a hive lane's own bot sign-off beside its owner's
-   is still accepted. The worker `commit-msg` and `pre-push` hooks and the
-   relay's lent fix push remove or refuse the line before it gets here (see
+   is still accepted. The worker strips the line in `prepare-commit-msg` and `commit-msg`.
+   `prepare-commit-msg` still runs with `git commit --no-verify`. The worker
+   `pre-push` hook and the relay's lent fix push refuse it if it remains (see
    [outbound-prose.md](outbound-prose.md#worker-git-hooks)); this check is the
    backstop, and it judges that shape even when the worker-side switches are
    off.
