@@ -1,0 +1,100 @@
+name: Contribute funnel canary
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/scripts/contribute-funnel-canary.sh'
+      - 'src/scripts/test-contribute-funnel-canary.sh'
+      - '.github/workflows/contribute-funnel-canary.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contribute-funnel-canary-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Canary script test (fake curl, no network)
+        run: bash src/scripts/test-contribute-funnel-canary.sh
+
+  # ubuntu-latest on purpose: a self-hosted runner is not a public vantage point.
+  canary:
+    if: github.repository == 'hivecommons/hive' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: [test]
+    runs-on: ubuntu-latest
+    # The script's worst case is ~70s per listed hive (3 x 10s curl + 2 x 20s
+    # retry sleep); 18 hives today is ~21 min and the list grows. The job must
+    # outlive the script so a mass outage ends as a failure with output, not a
+    # cancelled run that reports nothing (the #29135 review's blocking finding).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the public /contribute funnel
+        run: |
+          set -o pipefail
+          bash src/scripts/contribute-funnel-canary.sh 2>&1 | tee "$RUNNER_TEMP/canary.txt"
+      - name: Keep output for the failure report
+        # cancelled() too: a job killed by its own timeout is cancelled, not
+        # failed, and failure() alone would drop the output exactly when the
+        # outage is large enough to matter most.
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-output
+          path: ${{ runner.temp }}/canary.txt
+
+  create-issue-on-failure:
+    # Any non-success canary outcome, not just failure(): a run killed by its
+    # own timeout is cancelled, and a canary skipped because the hermetic test
+    # job failed on schedule (canary needs: [test]) leaves failure() and
+    # cancelled() both false — either way the standing signal would die
+    # silently (#29135). On a schedule run a skipped canary can only mean the
+    # test job failed; the repository guard keeps forks from filing on a
+    # skipped canary. Same shape as create-issue-on-coverage-drop in
+    # coverage-hourly.yml.
+    if: always() && github.repository == 'hivecommons/hive' && github.event_name == 'schedule' && needs.canary.result != 'success'
+    needs: [canary]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: canary-output
+          path: canary-output
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            let out = '(no output captured)';
+            try { out = fs.readFileSync('canary-output/canary.txt', 'utf8').slice(0, 6000); } catch (e) {}
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `Scheduled /contribute funnel canary failed on ${context.sha}.\n\nRun: ${runUrl}\n\n\`\`\`\n${out}\n\`\`\`\n\nPart of #28125 / #29125.`;
+            const prefix = '[Contribute funnel canary]';
+            // Title carries the failure mode, not a hardcoded guess: a landing
+            // outage, an empty listing, a run cut short by the script's own
+            // deadline and a run that never completed (test flake upstream, or
+            // the canary job cancelled) are different triage paths than a
+            // dead hive.
+            const first = out.split('\n').find(l => /^(UNREACHABLE|NOT PROBED|landing unavailable|no hives listed)/.test(l));
+            const reason = !first ? 'canary did not complete (no output captured)'
+              : first.startsWith('UNREACHABLE') ? 'listed hive unreachable'
+              : first.startsWith('NOT PROBED') ? 'probe incomplete (deadline)' : first;
+            const title = `${prefix} ${reason} on ${context.sha.substring(0, 7)}`;
+            const existing = await github.paginate(github.rest.issues.listForRepo, {owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'contribute-canary', per_page: 100});
+            const dup = existing.find(i => i.title.startsWith(prefix));
+            if (dup) await github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: dup.number, body});
+            else await github.rest.issues.create({owner: context.repo.owner, repo: context.repo.repo, title, body, labels: ['contribute-canary','ci-failure','kind/bug']});
