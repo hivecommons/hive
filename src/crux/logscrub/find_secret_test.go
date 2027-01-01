@@ -13,6 +13,7 @@ func TestFindSecretReportsExactShapeCategories(t *testing.T) {
 	}{
 		{"hive-canary", "marker HIVE-CANARY-" + strings.Repeat("0a", 24), "hive-canary"},
 		{"github-token", "token gh" + "p_abcdefghijklmnopqrstuvwxyz", "github-token"},
+		{"gitlab-token", "token " + fakeGitLabToken, "gitlab-token"},
 		{"jwt", "jwt eyJaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccc", "jwt"},
 		{"aws-access-key", "key AKIA" + "IOSFODNN7EXAMPLE", "aws-access-key"},
 		{"slack-webhook-url", "hook " + fakeSlackWebhookURL, "slack-webhook-url"},
@@ -41,6 +42,8 @@ func TestFindSecretSkipsHeuristicShapesAndPlaceholders(t *testing.T) {
 		{"basic-auth is heuristic", `authorization: Basic dXNlcjpwYXNz`},
 		{"slack token without a digit is skipped", "token xox" + "b-abcdefghijklmnop"},
 		{"canary too short", "HIVE-CANARY-" + strings.Repeat("0a", 10)},
+		{"gitlab placeholder glpat-xxx", "token glp" + "at-xxx"},
+		{"gitlab placeholder glpat-not-a-name", "token glp" + "at-not-a-name"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +51,11 @@ func TestFindSecretSkipsHeuristicShapesAndPlaceholders(t *testing.T) {
 				t.Fatalf("FindSecret(%q) = (%q, true), want not found", tc.text, category)
 			}
 		})
+	}
+	for _, untouched := range []string{"token glp" + "at-xxx", "token glp" + "at-not-a-name"} {
+		if got := ScrubString(untouched); got != untouched {
+			t.Fatalf("ScrubString(%q) = %q, want untouched", untouched, got)
+		}
 	}
 }
 

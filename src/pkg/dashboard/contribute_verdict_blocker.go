@@ -17,8 +17,8 @@ import (
 // names its blocker, the hub records it — a native "blocked by" link for an
 // open issue, a blocked-on marker for an open PR — so the existing reconciles
 // lift `blocked` once the blocker closes. A reason with no resolvable
-// reference, a closed blocker or a failed read records nothing: the block
-// stays human-lifted, as before.
+// reference, a closed blocker, the issue's own parent or child, or a failed
+// read leaves the verdict without a recorded blocker.
 
 // verdictBlockerRecordTimeout bounds the detached GitHub work: one blocker
 // read, one blocker-list or comment read, at most one write.
@@ -93,11 +93,11 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 			"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "error", err)
 		return
 	}
-	if outcome != ghpkg.VerdictBlockerClosed {
+	if outcome != ghpkg.VerdictBlockerClosed && outcome != ghpkg.VerdictBlockerRelatedIssue {
 		rec.recorded = true
 		h.noteWaitsOnBlocker(task, reason, blocker)
 	}
-	h.logger.Info("[contribute-ws] blocked verdict: recorded the named blocker",
+	h.logger.Info("[contribute-ws] blocked verdict: checked the named blocker",
 		"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "outcome", string(outcome))
 }
 

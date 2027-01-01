@@ -201,7 +201,8 @@ Structural changes were gated by public
   failures were handled one at a time rather than as a workstream, and
   funnel health gets a standing signal — a scheduled check from outside
   the hub ([#28125](https://github.com/hivecommons/hive/issues/28125),
-  not yet built).
+  built as `.github/workflows/contribute-funnel-canary.yml` in
+  [#29125](https://github.com/hivecommons/hive/issues/29125)).
 - **Backend capacity, model inventory, and placement.** The same
   multi-spoke evidence made provider quota and model availability the
   practical constraint on splitting a hive. The accepted v5 capacity RFC

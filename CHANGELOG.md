@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-01 (v6.530.6)
+
+### Security
+
+- security: pin the hub API docs Redoc bundle and gate every pin copy (#29384)
+
+## 2027-01-01 (v6.530.5)
+
+### Fixed
+
+- Contributor verdicts no longer record a block between a parent issue and its child, and existing parent blocks clear without waiting for a related pull request to merge ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
+## 2027-01-01 (v6.530.4)
+
+### Security
+
+- Scrub and block `glpat-` GitLab personal access tokens (`gitlab-token`) across `logscrub`, `contributor-relay.js`, and `ioscan`, and pin `taskworkflow` credential-shape parity against `logscrub` ([#29369](https://github.com/hivecommons/hive/issues/29369)).
+
+## 2027-01-01 (v6.530.3)
+
+### Changed
+
+- Clarify on Governor › PRs by model and Operations › Most effective models that each model has its own bar for Good based on the other models' results in the repos it worked in, rather than one shared baseline ([#29371](https://github.com/hivecommons/hive/issues/29371)).
+
 ## 2027-01-01 (v6.530.2)
 
 ### Changed

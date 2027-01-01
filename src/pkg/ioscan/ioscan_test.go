@@ -15,6 +15,7 @@ import (
 // into single string literals or the push will be blocked (GH013).
 var (
 	fakeGitHubPAT  = "ghp_" + strings.Repeat("0", 36) + "AA"
+	fakeGitLabPAT  = "glp" + "at-" + strings.Repeat("a", 20)
 	fakeAWSKeyID   = "AKIA" + "EXAMPLE" + strings.Repeat("0", 9) // AKIA + exactly 16 chars
 	fakeSlackToken = "xoxb" + "-0000000000-0000000000-" + "EXAMPLENOTAREALTOKEN0000"
 	fakeGoogleKey  = "AIza" + strings.Repeat("A", 35) // AIza + exactly 35 chars
@@ -103,6 +104,7 @@ func TestPositiveRules(t *testing.T) {
 		{"slack token", "token " + fakeSlackToken, "secret.slack_token", KindSecret, SeverityHigh},
 		{"google key", "gkey " + fakeGoogleKey, "secret.google_api_key", KindSecret, SeverityHigh},
 		{"openai key", "oai " + fakeOpenAIKey, "secret.openai_key", KindSecret, SeverityHigh},
+		{"gitlab pat", "pat " + fakeGitLabPAT, "secret.gitlab_token", KindSecret, SeverityCritical},
 		{"github pat", "pat " + fakeGitHubPAT, "secret.github_or_jwt", KindSecret, SeverityCritical},
 		{"jwt", "jwt " + fakeJWT, "secret.github_or_jwt", KindSecret, SeverityCritical},
 	}

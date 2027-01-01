@@ -1,0 +1,2 @@
+root-files -1
+Remove the parent-only blocked sweep. The shared relationship check already rejects parents and children as blockers.

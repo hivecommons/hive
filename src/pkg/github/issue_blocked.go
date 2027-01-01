@@ -19,10 +19,8 @@ package github
 // tracked PR merges or closes. The issue form, `<!-- hive:blocked-on
 // issue=owner/repo#N -->`, names an issue the block waits on instead (a
 // contributor's blocked verdict on another repository's work); the sweep
-// lifts that label once the issue closes and never as marker-less — unless
-// the blocker is the issue's own parent, which closes only after the issue
-// itself does: that block ends once a pull request that belongs to the parent
-// has merged after it began (issue_blocked_parent.go, hivecommons/hive#29166).
+// lifts that label once the issue closes. An issue's own parent or child
+// holds nothing, and the sweep lifts the stale label on its next pass.
 // A blocker issue closed as a duplicate of, or replaced by, an issue that is
 // still open moves the block to that issue instead (blocked_successor.go).
 //
@@ -1256,20 +1254,9 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 
 // reconcileBlockedOnIssue settles a block whose marker names an issue
 // (`<!-- hive:blocked-on issue=owner/repo#N -->`): once that issue is closed
-// the label comes off with one unblocked note; while it is open the block
-// stays and only `help wanted` is stripped — unless the blocker is the issue's
-// own parent, which closes only after this issue does: that block ends once a
-// pull request that belongs to the parent has merged after it began
-// (liftBlockedOnOwnParent, hivecommons/hive#29166). A contributor's blocked
-// verdict on another repository's work is not a marker-less defect: lifting it
-// sent projectbluefin/utah#10 and #855 back to triage, where contributor after
-// contributor re-verified "still blocked" and re-applied it. A lookup error
-// is counted and leaves the block; an issue that does not exist, or that is the
-// issue's own child, holds nothing (blocksNothing) — the issue's own parent is
-// liftBlockedOnOwnParent's case above, and holds its label until a pull
-// request that belongs to it merges. A transferred issue is not closed
-// either: GitHub redirects the old URL and the client follows it, so the
-// block follows the issue's state in its new repository.
+// the label comes off with one unblocked note. A missing issue or the issue's
+// own parent or child also holds nothing. An unrelated open issue keeps the
+// label, and a lookup error leaves it for the next pass.
 //
 // A closed blocker is first followed to its successor
 // (blockedSuccessorRetargetIssue): closed as a duplicate of an open issue,
@@ -1287,18 +1274,6 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 	}
 	why := " is closed. This issue is actionable again."
 	if !closed {
-		lifted, isParent := c.liftBlockedOnOwnParent(ctx, t, repo, number, res, logger)
-		if lifted {
-			return
-		}
-		if isParent {
-			// The blocker is the issue's own parent and no pull request that
-			// belongs to it has merged since the block began: the label stays
-			// (hivecommons/hive#29166). Whether the issue can be worked is
-			// blockedNow's answer, which a parent never holds.
-			stripBlockedHelpWanted(ctx, c, t, res, logger)
-			return
-		}
 		nothing, err := c.blocksNothing(ctx, t, blockedOnRef{repo: repo, number: number, issue: true})
 		if err != nil {
 			res.Errors++
