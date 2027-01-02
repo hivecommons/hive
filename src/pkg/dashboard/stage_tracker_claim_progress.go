@@ -109,6 +109,11 @@ type StageTrackerClaimProgress struct {
 	// silent: nothing was seen of the holder for claimProgressFacts.quietAfter.
 	// hasPR: a branch or pull request is recorded, so no release is due.
 	silent, hasPR bool
+	// parked: the holder's connection holds the item paused in its task slot
+	// or parked out of it (claimProgressFacts.parked). The relay is frozen, so
+	// it reports nothing and heartbeats nowhere, yet a holder is there: the
+	// pause sweep renews the claim on purpose.
+	parked bool
 }
 
 // claimProgressFacts is what the hub knows about one contributor claim.
@@ -156,7 +161,7 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 	}
 	out.Started = f.hasPR || out.LastSignAt != nil || out.LastSessionActivityAt != nil
 	out.reporting, out.person = out.LastReportAt != nil && f.report.After(f.claimedAt), f.person
-	out.hasPR = f.hasPR
+	out.hasPR, out.parked = f.hasPR, f.parked
 	ago := func(t time.Time) string { return stageTrackerShortDuration(now.Sub(t)) }
 	reported := ""
 	if out.LastReportAt != nil {

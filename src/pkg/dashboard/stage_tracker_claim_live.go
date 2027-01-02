@@ -56,9 +56,14 @@ func stageTrackerClaimShown(it StageTrackerItem) string {
 			// A person has no session: claiming it was their own act, and
 			// they have the window to show more.
 			return ""
-		case (p.reporting || w.heartbeat) && p.silent:
+		// A paused or parked hold (p.parked) has a holder behind it — its
+		// connection holds the item on purpose, and the pause sweep renews
+		// the claim while the relay is frozen — so it places like a
+		// reporting one and never as waiting, whose words say no worker ever
+		// took it (hivecommons/hive#29473).
+		case (p.reporting || w.heartbeat || p.parked) && p.silent:
 			return simpleClaimQuiet
-		case p.reporting || w.heartbeat:
+		case p.reporting || w.heartbeat || p.parked:
 			return simpleClaimStarting
 		}
 		return simpleClaimWaiting
