@@ -772,8 +772,11 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// human lifts it. Like an owner's action the wait is a hold
 			// (hivecommons/hive#29179), and its recheck date — the marker's
 			// own, or the bounded look of hub.blocked_recheck — is when the
-			// hive lifts its hold again.
-			if scanned && c.holdBlockedWait(ctx, t, BlockedKindOutsideEvent, outsideReason, recheckAfter, &res, logger) {
+			// hive lifts its hold again. A maintainer's soak checklist
+			// (ops-tracking) stays blocked, as the date branch below keeps
+			// it: its date ends in evidence, not a lift
+			// (hivecommons/hive#13311).
+			if scanned && !t.opsTracking && c.holdBlockedWait(ctx, t, BlockedKindOutsideEvent, outsideReason, recheckAfter, &res, logger) {
 				verdicts[i] = waitNo
 			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
