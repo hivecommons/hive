@@ -178,15 +178,16 @@ func (c *Engine) preparationIndependent(ctx context.Context, owner, repo string,
 	return err == nil && cmp.GetStatus() == "diverged"
 }
 
-// preparationOnlyAwaitsAdvisoryRun reports whether front is green and approved
+// preparationOnlyAwaitsInFlightRun reports whether front is green and approved
 // and the merge gate (ciAwarenessGate) still waits for a workflow run on its
-// head. CI is green without that run, so it is an advisory one, and the refresh
-// slot does nothing for front until it ends. It also asks that merging
-// candidate leaves front as tested, the rule by which candidate may already
-// merge past it (preparationOwnerHoldsSuccessor). Otherwise every pass would
-// cost front a refresh, which starts the same run again, and it could be
-// passed for ever.
-func (c *Engine) preparationOnlyAwaitsAdvisoryRun(ctx context.Context, owner, repo string, candidate, front *gh.PullRequest, lane string) bool {
+// head. Whether that run is advisory, or one the gate cannot prove advisory
+// (without declared required_checks every run holds as required), does not
+// matter here: the gate, not the refresh slot, waits for it, and the slot does
+// nothing for front until the run ends. It also asks that merging candidate
+// leaves front as tested, the rule by which candidate may already merge past
+// it (preparationOwnerHoldsSuccessor). Otherwise every pass would cost front a
+// refresh, which starts the same run again, and it could be passed for ever.
+func (c *Engine) preparationOnlyAwaitsInFlightRun(ctx context.Context, owner, repo string, candidate, front *gh.PullRequest, lane string) bool {
 	if !c.outsideMergeIsHarmless(owner, repo) {
 		return false
 	}
@@ -214,7 +215,7 @@ func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base strin
 	if !candidateReady || !candidateKnown {
 		return false
 	}
-	if c.preparationOnlyAwaitsAdvisoryRun(ctx, owner, repo, candidate, predecessor, lane) {
+	if c.preparationOnlyAwaitsInFlightRun(ctx, owner, repo, candidate, predecessor, lane) {
 		return true
 	}
 	ready, known := c.preparationReadiness(ctx, owner, repo, predecessor, lane)

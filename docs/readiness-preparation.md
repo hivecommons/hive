@@ -18,11 +18,14 @@ attempts without authoritative base evidence remain exclusive. The former
 owner keeps its ticket, original priority, and head/base attempt deduplication;
 pending CI/review observations do not erase that ticket or trigger another
 refresh. Once ready, it cannot be overtaken by another caller.
-The one exception is a ready owner that only waits for an advisory workflow run,
+The one exception is a ready owner that only waits for a workflow run the merge
+gate still holds on its head (`ci-in-flight:`, advisory or not),
 where `skip_disjoint_refresh` is on and the caller's merge leaves the owner as
 tested ([CI-aware merge gate](../src/docs/hive-merge.md#ci-aware-merge-gate)).
-The caller may already merge past that owner, so the file evidence of that rule
-is enough and the claim and dependency evidence below is not asked for.
+An owner in a lane without a readiness reading, such as the contributor lane,
+keeps the slot. The caller may already merge past that owner, so the file
+evidence of that rule is enough and the claim and dependency evidence below is
+not asked for.
 
 Overtaking requires complete changed-file evidence, including rename sources,
 disjoint closing claims, explicit native issue dependency summaries reporting

@@ -1,8 +1,8 @@
 Engine.methods +1
-preparationOnlyAwaitsAdvisoryRun (automerge_preparation_readiness.go)
+preparationOnlyAwaitsInFlightRun (automerge_preparation_readiness.go)
 composes four existing Engine reads — outsideMergeIsHarmless,
 preparationReadiness, ciAwarenessMergeGate and preparationLeavesFrontAlone —
 into the one rule that lets a ready pull request pass a front which only
-waits for an advisory workflow run. It needs the engine's GitHub client and
-those same methods, so it follows them on Engine rather than a subpackage
-behind a new interface (hivecommons/hive#29535).
+waits for a workflow run the merge gate still holds on its head. It needs the
+engine's GitHub client and those same methods, so it follows them on Engine
+rather than a subpackage behind a new interface (hivecommons/hive#29535).
