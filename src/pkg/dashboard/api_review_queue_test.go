@@ -56,6 +56,7 @@ func TestHandleReviewQueue_RanksAndPages(t *testing.T) {
 	}}}); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
+
 	s := reviewQueueTestServer(t, path)
 
 	// Through the mux, so the route registration is covered too.
@@ -89,6 +90,20 @@ func TestHandleReviewQueue_RanksAndPages(t *testing.T) {
 	}
 	if def := decodeReviewQueue(t, doOwnerGet(s, "/api/review/queue")); def.Limit != reviewQueueDefaultLimit || len(def.Items) != 3 {
 		t.Fatalf("default page = %+v", def)
+	}
+}
+
+func TestReviewQueueAgentBlockedReadsRuntimePause(t *testing.T) {
+	s := covApiServer(t)
+	blocked := reviewQueueAgentBlocked(s.deps.AgentMgr)
+	if blocked == nil || blocked("scanner") {
+		t.Fatal("running scanner unexpectedly blocked")
+	}
+	if err := s.deps.AgentMgr.Pause("scanner", "watchdog-crashloop", "crash loop"); err != nil {
+		t.Fatalf("pause scanner: %v", err)
+	}
+	if !blocked("scanner") {
+		t.Fatal("crash-loop-paused scanner did not invalidate its pending dispatch")
 	}
 }
 

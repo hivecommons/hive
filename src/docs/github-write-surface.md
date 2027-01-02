@@ -734,6 +734,7 @@ the typed `repo` are masked with `[REDACTED]` for:
 
 - GitHub tokens (`ghs_`, `ghp_`, `gho_`, `ghu_`, `ghr_`, `github_pat_`);
 - GitLab tokens (`glpat-`);
+- Google API keys (`AIza…`);
 - JWTs and AWS access keys;
 - private-key blocks;
 - `Bearer` values;

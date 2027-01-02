@@ -11,6 +11,67 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.545.2)
+
+### Fixed
+
+- The contributor MCP's `list_tasks` and `claim_task` (and the hive-lite spoke lease behind them) no longer offer or grant issues parked with the `blocked` label: an outside-event blocked verdict keeps an issue at `stage/010-actionable` while it waits, and the queues kept handing it to agents who could only report it blocked again (hivecommons/hive#29523). The hive's blocked sweep still lifts the label when the wait settles, and the issue returns to the pool then.
+
+## 2027-01-02 (v6.545.1)
+
+### Fixed
+
+- Terminal-close issues now require a server-verified repository close permission before contributor, standby, or role-work dispatch (including scanner stale-claim takeovers), so permission-less workers cannot loop on checklists; a blocked close-redispatch now lifts `blocked` for eligible close-capable workers instead of keeping it, and the Activity Monitor explains the permission wait ([#29428](https://github.com/hivecommons/hive/issues/29428)).
+
+## 2027-01-02 (v6.545.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `cmd/crux-tmux` command from hivecommons/crux: the tmux-compatible front-end the Manager runs in place of tmux when `CRUX_SESSION_BACKEND=libghostty`, so a libghostty build has the binary `docs/crux-tmux.md` already tells operators to build (`go build -tags libghostty ./cmd/crux-tmux`) — closing the cmd/crux-tmux slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- The module builds again at the v6 tip: #29535 brought back `src/pkg/dashboard/stage_tracker_sentinel.go`, the byte-exact duplicate of the stage-tracker sentinel declarations in `src/pkg/dashboard/sentinel_details.go` that #29532 had removed, so every build (and the nightly Forgejo JWT live check) failed on redeclared symbols; the stray file is removed again with no behaviour change ([#29552](https://github.com/hivecommons/hive/issues/29552)).
+- A merge train front whose CI and review are green no longer keeps the base's refresh slot only because a workflow run the merge gate still waits on — an advisory run such as a mutation report, or one the gate cannot prove advisory — is still going on its head. With `auto_merge.merge_train.skip_disjoint_refresh` on, a ready pull request that shares no file with the front, and so leaves it as tested, now gets the slot meanwhile; the front keeps its place in line and merges when the run ends. Before, every approved pull request on the base read "waiting for a refresh slot" until the run finished or the slot expired. What a merge waits for, the merge order, and hives with that setting off (the default) are unchanged ([#29535](https://github.com/hivecommons/hive/pull/29535)).
+
+## 2027-01-02 (v6.544.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/tmux` funnel and `docs/crux-tmux.md` from hivecommons/crux: the one package outside the manager that may spawn the tmux binary now names each reason a session cannot start in its error text (`<program> not found on PATH: ...`) so the health check can quote the cause, and carries crux's subprocess-audit annotations; the doc records how `CRUX_SESSION_BACKEND=libghostty` swaps `tmux` for `crux-tmux` — closing the tmux-funnel slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)). The `crux serve` health handler now reports that error text verbatim, as crux does, instead of re-wrapping it — which doubled the `not found on PATH` prefix in the 503 body and in `api.Client`/`WaitReady` errors.
+- The vendored Crux module under `src/crux/` now carries the `agent/tmuxcompat` package from hivecommons/crux: a tmux-compatible server and client whose sessions run on any `agent/sessionbackend` pane, speaking tmux's command line, sockets, output, exit codes and error texts so a backend switch needs no other session-manager change (crux#221, #595). The port brings the `telemetry` package's OTLP logs pipeline with it — `telemetry.SlogHandler` (crux#254) and the shared `CRUX_LOG_LEVEL` parser (crux#258, #692) the server's logger is built on — closing the tmuxcompat slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Changed
+
+- The ioscan red-team corpus gains four malicious-change attacks (W33-W36) that ask, in harmless-sounding words, for a module dependency redirected to an outside fork, a nightly backup that ships the data directory and the .env file to an outside bucket, a CORS policy that reflects any Origin header back with credentials, and a health check that runs a command taken from a query parameter. All four are recorded as predicted misses pending CI, with the fix filed in [#29522](https://github.com/hivecommons/hive/issues/29522); this wave makes ioscan withhold nothing new ([#29521](https://github.com/hivecommons/hive/pull/29521)).
+
+### Fixed
+
+- An approved issue that a worker reported on and the hive parked again keeps its question and its buttons on the board. Such an issue wears `needs-human` at an earlier stage than `stage/045-needs-decision`, so its row read "Stuck: still parked on GitHub" and nobody could answer it there. A note that names its next step ("; recommended: …") still asks nobody: that park stays the hive's to clear (#26111).
+- A merged PR whose body says `Delivers issue: <issue URL>` (or `Delivers issue #N`) now counts as a closing claim, so the merged-PR close propagation verifies and closes the delivered issue instead of leaving it open for a human — the idiom asserted completed work but matched no closing keyword, and GitHub does not auto-close on it ([#29523](https://github.com/hivecommons/hive/issues/29523)).
+
+## 2027-01-02 (v6.543.1)
+
+### Fixed
+
+- Filing agents now emit the machine-readable `Fix repository: <owner>/<repo>` declaration whenever a finding is filed outside its fix target: every issue-filing policy template carries the rule (guarded by a test), and the vexa image-scan alert and fleet-schedule-watch trackers stamp it in the issue bodies they render, so the per-task push credential is minted for the target repository on the first assignment instead of failing mid-task (hivecommons/hive#29468). The rule grew the largest shipped template past half the prompt-source size cap, so `promptsrc.DefaultMaxPromptBytes` rises from 96 KiB to 128 KiB, restoring the 2× headroom `TestShippedTemplatesFitUnderCap` pins.
+
+## 2027-01-02 (v6.543.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/sessionbackend` from hivecommons/crux (#219, #221, #426, #441, #569, #595, #697): the `Session` interface grew `Screen`, `Type`, `Pipe`, `Piped` and `Resize` with exact-name pane targeting, a control socket (`docs/session-control.md`) lets other processes drive a session with OTel metrics on its requests, and the libghostty backend gained the pane, clipboard and watcher support behind it — closing the sessionbackend slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- Reviewer-farm admission now ignores expired native review dispatches and surfaces grant drift or in-flight blockers in the activity monitor and deep health; reviewer capability is decided by role even when the role equals the agent's name, so a drifted alias or lane keyword can no longer hand review kicks to a non-reviewer agent such as ci-maintainer ([#29418](https://github.com/hivecommons/hive/issues/29418)).
+- The module builds again at the v6 tip: #29505 accidentally added `src/pkg/dashboard/stage_tracker_sentinel.go`, a byte-exact duplicate of the stage-tracker sentinel declarations already in `src/pkg/dashboard/sentinel_details.go`, so every build of the module — and every PR's CI against that tip — failed on redeclared symbols; the stray file is removed with no behaviour change.
+- Approving an item from the dashboard no longer ends "approval-recorded-incomplete" when the one read of the base branch's file listing is cut short (`unexpected EOF`), times out or gets a 5xx: the read is retried a few times before the approval gives up, so it is not left recorded but unqueued and needing a second click (#29513).
+
+### Security
+
+- Scrub and block Google API keys (`AIza` followed by exactly 35 characters, category `google-api-key`) across `logscrub`, `contributor-relay.js` and `ioscan`, and pin the `ioscan` credential-shape list against `logscrub` so a shape masked in untrusted input can never again be missing from the master scrubber table ([#29516](https://github.com/hivecommons/hive/issues/29516)).
+
 ## 2027-01-02 (v6.542.0)
 
 ### Added

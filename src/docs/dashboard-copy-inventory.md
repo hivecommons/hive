@@ -40,6 +40,14 @@ The new hover, verbatim (title line omitted):
 
 ## Server-side builders (Go, `src/pkg/dashboard`)
 
+### `applyStageTrackerCloseCapabilityWait`
+
+- **Reaches** — Activity Monitor wait caption, actor why
+- **Caption** — "Awaiting a close-capable worker"
+- **Actor explanation** — "Close-only work is waiting for a worker with verified permission to close issues in this repository."
+  Several workers checked: "%d workers were checked; none has permission to close issues in this repository".
+- **Held by** — `TestCloseCapabilityWaitAndStageTrackerState`
+
 ### `decisionDCOBlocker` / `decisionDCOConsequence`
 
 - **Reaches** — Details / menu hint

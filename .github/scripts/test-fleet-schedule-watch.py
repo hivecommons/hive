@@ -90,6 +90,10 @@ class ReportTest(unittest.TestCase):
             "quorum-image-cve-scan.yml",
             body,
         )
+        # The fix belongs in the watched repository while the issue lives
+        # here, so the body must carry the machine-readable declaration a
+        # task session's push credential is minted from (#29468).
+        self.assertIn("Fix repository: hivecommons/vexa\n", body)
 
     def test_without_failed_jobs_says_so(self):
         body = watcher.render_report(WATCH, RUNS, [], 52243654360)

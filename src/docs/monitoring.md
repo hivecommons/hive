@@ -169,6 +169,10 @@ alert can fire without `HiveForgeStateSnapshotStale`. Check shared budget
 pressure and the stale-snapshot alert, then follow the component README's
 `HiveForgeStateBudgetDenied` section.
 
+#### HiveNotificationPollStale
+
+A chat bot has not completed a successful inbound poll in over 15 minutes (`time() - hive_notification_last_success_timestamp_seconds{direction="poll"} > 15 * 60`, [#29557](https://github.com/hivecommons/hive/issues/29557)), so chat commands are not getting through. It catches the silent case the other delivery alerts miss: a poll loop that stopped records no 401/403 and no failed send, and `/api/health/deep` keeps reporting the channel as delivering. Check the hive logs for the bot's poll loop and restart the hive pod if the loop has stopped; nothing restarts it in-process. Route the page to a receiver that does not depend on the silent chat channel. Only the poll direction is alerted, because send timestamps advance only with traffic. See the component README's `HiveNotificationPollStale` section for the full runbook.
+
 #### HiveBackupJobFailed
 
 A `hive-hub-backup` Job (the disaster-recovery backup CronJob in `hive-hub`) exited non-zero within the last hour — the backup binary fails the Job on purpose so this alert can fire. Check the Job's pod logs (image pull, spoke exec and OCI upload are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`.

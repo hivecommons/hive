@@ -11118,6 +11118,7 @@ test('#5478 redactTokens matches the Go scrubber credential categories', () => {
     ['API key', 'sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ'],
     ['AKIA access key', 'AKIA1234567890ABCDEF'],
     ['ASIA access key', 'ASIA1234567890ABCDEF'],
+    ['Google API key', `AIza${'A'.repeat(35)}`],
     ['Bearer value', 'Bearer abcdefghijklmnop'],
     ['canary', `HIVE-CANARY-${'0123456789abcdef'.repeat(3)}`],
     ['PEM key', '-----BEGIN RSA PRIVATE KEY-----\nkey-data\n-----END RSA PRIVATE KEY-----'],

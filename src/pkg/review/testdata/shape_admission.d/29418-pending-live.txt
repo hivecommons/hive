@@ -1,0 +1,5 @@
+root-files +1
+dispatch_pending_live.go holds PendingLiveFor, a method on DispatchState, so
+it cannot live in a subpackage; dispatch.go is pinned at its file-size ratchet
+cap, and the predicate wraps the planner's LiveReviews pending-TTL rule the
+reviewer-lane admission fix needs (#29418).

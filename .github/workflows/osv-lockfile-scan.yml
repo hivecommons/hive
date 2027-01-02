@@ -1,0 +1,161 @@
+name: OSV lockfile scan
+
+# Reusable gate: scan every lockfile in the CALLING repository against the
+# OSV database and fail on a known-vulnerable dependency (#29540).
+#
+# WHY THIS EXISTS: the CVE sweep printed "SCANNER none" for seven
+# hivecommons repositories (hivecommons.github.io, homebrew-hive, hotshot,
+# pluk, promptargs, rationguard, benchmarks) — nothing between agent sweeps
+# would catch the next advisory against their lockfiles. Dependabot covers
+# update PRs, not advisories against what is pinned today, and the hive's
+# own govulncheck lane only reaches the Go module of THIS repository. Seven
+# instances is over the three-of-a-class bar, so the gate is one reusable
+# workflow here, not seven one-off scripts — the same shape as the
+# Contributing drift gate (contributing-drift.yml, #19487), which solved the
+# identical cross-repo rollout problem.
+#
+# What it does:
+#   1. checks out the CALLER's repository (read-only, no token persisted);
+#   2. installs the osv-scanner release binary pinned by version AND
+#      sha256 (env below; bump both together, deliberately);
+#   3. runs `osv-scanner scan source --recursive ./` — auto-detecting every
+#      supported lockfile it ships (package-lock.json, go.mod, yarn.lock,
+#      pnpm-lock.yaml, Cargo.lock, poetry.lock, Gemfile.lock, Pipfile.lock,
+#      uv.lock, requirements.txt, ...). Recursive scanning respects the
+#      caller's .gitignore, so vendored and generated trees stay out unless
+#      the caller checks them in on purpose;
+#   4. maps the scanner's exit code to the gate verdict (see the runner
+#      below): 0 passes, 128 ("no packages found") passes with a notice —
+#      the documented "nothing to scan" no-op for repositories such as
+#      homebrew-hive and hotshot whose packaging pins no lockfile — and
+#      everything else, including 1 (vulnerabilities found), FAILS.
+#
+# The gate fails on ANY known vulnerability in a scanned lockfile, not only
+# on fixed ones: osv-scanner has no ignore-unfixed switch, and a finding you
+# cannot act on should be waived deliberately, in the caller's own
+# osv-scanner.toml, with a reason and an expiry — not silently invisible.
+# That file (IgnoredVulns, PackageOverrides) is read automatically from the
+# scanned tree; see google.github.io/osv-scanner/configuration.
+#
+# Inputs: `scan-args` passes extra osv-scanner arguments, ONE PER LINE,
+# appended after the recursive scan. Use it for a lockfile osv-scanner does
+# not auto-detect by name, e.g. benchmarks' requirements-ci.txt:
+#
+#     with:
+#       scan-args: '--lockfile=requirements.txt:requirements-ci.txt'
+#
+# Caller (pin by commit SHA, never by branch; roll out as a non-required job
+# first, and make it required in a repo only once it is green there):
+#
+#     name: OSV lockfile scan
+#     on:
+#       schedule:
+#         - cron: '23 4 * * 1'   # weekly, on the default branch
+#       pull_request:
+#         paths:                 # and on every lockfile change
+#           - '**/package-lock.json'
+#           - '**/go.sum'
+#           - '**/yarn.lock'
+#           - '**/pnpm-lock.yaml'
+#           - '**/Cargo.lock'
+#           - '**/poetry.lock'
+#           - '**/Gemfile.lock'
+#           - '**/requirements*.txt'
+#     permissions:
+#       contents: read
+#     jobs:
+#       osv-lockfile-scan:
+#         uses: hivecommons/hive/.github/workflows/osv-lockfile-scan.yml@<sha> # v6
+#
+# The runner script is inline below between its BEGIN/END markers (the same
+# trick as contributing-drift.yml), so the pinned SHA pins the runner too
+# and the job needs no checkout of this repository. Self-test:
+# .github/scripts/test-osv-lockfile-scan.sh (run by
+# osv-lockfile-scan-test.yml, which also re-downloads and verifies the pin).
+# Reference: src/docs/osv-lockfile-scan-gate.md.
+
+on:
+  workflow_call:
+    inputs:
+      scan-args:
+        description: Extra osv-scanner arguments, one per line, appended after `scan source --recursive ./` (e.g. a --lockfile= mapping for a requirements file osv-scanner does not auto-detect by name).
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  # Bump BOTH together, deliberately: the release tag to download and the
+  # sha256 of its osv-scanner_linux_amd64 asset (from the release's
+  # osv-scanner_SHA256SUMS). The self-test workflow re-verifies the pair on
+  # every change to this file, so a bad pin fails the PR that made it.
+  OSV_SCANNER_VERSION: v2.8.1
+  OSV_SCANNER_SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+
+jobs:
+  osv-lockfile-scan:
+    name: osv-lockfile-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned like every tool this repository's CI downloads (the same
+      # shape as kustomize-render.yml): version tag plus committed checksum,
+      # verified before the binary runs.
+      - name: Install the pinned osv-scanner
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/osv-scanner"
+
+      - name: Scan every lockfile against the OSV database
+        env:
+          OSV_SCANNER_BIN: ${{ runner.temp }}/osv-scanner
+          OSV_SCAN_EXTRA_ARGS: ${{ inputs.scan-args }}
+        run: |
+          bash -s <<'OSV_LOCKFILE_SCAN_SH'
+          # BEGIN osv-lockfile-scan runner
+          set -uo pipefail
+
+          scanner="${OSV_SCANNER_BIN:?OSV_SCANNER_BIN must name the osv-scanner binary to run}"
+          extra=()
+          while IFS= read -r arg; do
+            [ -n "$arg" ] && extra+=("$arg")
+          done <<<"${OSV_SCAN_EXTRA_ARGS:-}"
+
+          # Not -e: the scanner's exit code is the verdict, read and mapped
+          # below instead of aborting the step.
+          set +e
+          "$scanner" scan source --recursive ./ "${extra[@]+"${extra[@]}"}"
+          rc=$?
+
+          case "$rc" in
+            0)
+              echo "osv-lockfile-scan: every scanned lockfile is free of known vulnerabilities"
+              ;;
+            128)
+              # osv-scanner's "no packages found": this repository pins no
+              # lockfile the scanner supports, so there is nothing to scan.
+              # That is the documented no-op from #29540, not a failure —
+              # and the gate starts covering the repository automatically
+              # the moment it gains a supported lockfile.
+              echo "::notice title=osv-lockfile-scan::no supported lockfile found in this repository, so there is nothing to scan (documented no-op, #29540); the scan picks this repository up automatically once it gains a supported lockfile"
+              ;;
+            *)
+              # 1 is osv-scanner's "vulnerabilities found"; anything else is
+              # a scanner failure. Both fail the gate; the scanner's output
+              # above already names the findings or the error.
+              echo "::error title=osv-lockfile-scan::osv-scanner exited ${rc}; its output above names the findings or the failure"
+              exit "$rc"
+              ;;
+          esac
+          # END osv-lockfile-scan runner
+          OSV_LOCKFILE_SCAN_SH

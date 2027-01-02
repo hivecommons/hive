@@ -915,9 +915,18 @@ between. Two mechanisms close that gap
   settlement binds the merge train's same-issue claim gate too, so a pair
   the lanes split (the hive's PR in the self lane, the relay's or a
   person's in another) is not parked `claim-conflict` at 085 for a person
-  to re-decide — the keeper the notice named is admitted, the loser is
-  held out as the sweep's duplicate behind it whatever its gate readiness,
-  and the 07x interrupt guard reads the notice directly (once per head,
+  to re-decide — the keeper the notice named is admitted and the loser is
+  held out as the sweep's duplicate behind it whatever its gate readiness.
+  A loser kept open after the notice — a person reopened it, or it wears
+  `hive/keep-open` — is no longer the sweep's duplicate: the notice
+  settles nothing for the merge queue or the fix dispatch, and a
+  duplicate hold already recorded behind that keeper clears on the next
+  stage pass, taking the remembered settlement with it so the same head
+  is not held again — unless the lane's own reason still names the PR
+  that keeper's duplicate (`merge-train:duplicate-of`), where the train
+  itself re-asserts the hold as its own pick
+  ([#29460](https://github.com/hivecommons/hive/issues/29460)). The
+  07x interrupt guard reads the notice directly (once per head,
   its remembered keeper re-checked against the keeper's live state each
   pass so a settlement voided by its keeper closing lifts on an unchanged
   head) when the loser's lane reason still names an older state such as
@@ -1055,6 +1064,7 @@ that level, the power the write-back exists to govern?
 | Sentinel sweep + webhook (`pkg/github/sentinel_sweep.go`, `pkg/sentinel`) | 15-min reconcile; `pull_request` webhook | `<!-- hive-sentinel -->` "maintainer review required" comment + `sentinel-alert` label | every open PR in `project.repos`, human or bot | `sentinel` → L5 with opt-in label, L6 without; below: dashboard/API finding only |
 | Hold guard (`cmd/hive/main_helpers.go` hold-drift, `maintainHeldPRMergeability`) | each governor eval | "⚠️ Hold-gate mergeability" / drift comment, re-applied `hold` label, **branch push** merging base | every `hold`-labelled PR, incl. human prow-held ones; the base-merge push and conflict notice skip dependency-bot branches (`renovate/*` head, or a Renovate/Dependabot/Mergeraptor author), which the bot rebases itself, and a `dirty` contributor PR (`author/clanker`, not parked with `needs-human` / `do-not-merge*`), which the stage route returns to its contributor (072, nudge and fix queue) instead | `hold_gate_notice` → hive-authored PRs only, L≥4; never foreign PRs |
 | Stage labeler (`pkg/github/stage_labeler.go`, `stage_writer.go`, `pkg/stagelabels`) | stage engine reconcile | `stage/NNN-*` add/remove, `hive:stage-needs-decision` comment, role/author labels | every tracked PR and issue | `stage_label`, `needs_decision_comment` → L5 + opt-in label on foreign PRs; issue stage labels follow the issue filter, not this gate |
+| Workflow follow-up actions (`pkg/stageengine/reconciler.go`, journal in `pkg/stagelabels/workflow_followups.go`, adapter `pkg/github/workflow_followups.go`) | stage engine reconcile, and the out-of-cycle stage facts wire (`cmd/hive/github_client_stage_facts_wire.go`) | a bound model's bookkeeping follow-ups: `add-label` / `remove-label` on model-owned labels, comments, assignments — each journalled in the stage store before the write, once per model-state visit; a write that fails is journalled with its error and retried on a later pass, one the gate refuses is journalled `held` and logged, not run; `workflow.follow_up_actions: false` (or one workflow's `workflow.per_workflow.<name>.follow_up_actions`) journals and logs without writing | every tracked PR and issue whose bound model declares the bookkeeping effect | `stage_label` for label actions, `gate_comment` for comments, `claim_comment` for assignments — the same kinds, levels and defaults as the stage labeler, gate-comment and claim rows above |
 | Supersession sweep (`pr_supersession_sweep.go`, `_autoclose.go`, `_resolve.go`) | hourly sweep | supersession notice comment, `hive/superseded` close, `needs-human` label | contributor PRs overlapping a hive PR | `supersession_notice` → L5 + label; `supersession_close` → L6 + label |
 | Duplicate-fix sweep (`pr_duplicate_fix_sweep.go`, `open_pr_links.go`) | hourly sweep | `hive:duplicate-fix` comment, `has-open-pr` label, `hive/superseded` close | PR pairs fixing one issue | `duplicate_fix_notice` → L5 + label |
 | Reporter-trust reconcile (`pr_reporter_trust.go`, `reporter_trust_wait.go`) | PR watcher | hold comment + `needs-human` | PRs tracing to issues from untrusted reporters | `reporter_trust_hold` → L5 + label. Held issues read **Triage needed** in the Activity Monitor from the moment the gate holds them and carry `needs-triage` (`reporter_trust.awaiting_label`) once the wait notice is posted. |

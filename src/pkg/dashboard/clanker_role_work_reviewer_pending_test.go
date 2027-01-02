@@ -110,6 +110,22 @@ func TestClaimInReviewQueueLaneRefusesHeadWithPendingDispatch(t *testing.T) {
 	}
 }
 
+func TestReviewerLaneOffersHeadAfterConfiguredPendingTTL(t *testing.T) {
+	seedReviewerLanePendingDispatch(t, 3, "h3")
+	s := reviewerLaneJudgedTestServer(t)
+	s.deps.Config.Review.PendingTTL = "2m"
+	resp := decodeReviewerRoleWork(t, s)
+
+	if resp.OfferableTotal != 2 {
+		t.Fatalf("offerable_total = %d, want 2 after the pending row expired", resp.OfferableTotal)
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "reviewer", "repo": "repo1", "number": 3})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("claim after pending TTL = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // A dispatch pending for an OLDER head says nothing about the current one:
 // the head moved, so the review in flight is for code that is gone.
 func TestReviewerLaneOffersHeadWhosePendingDispatchIsForAnOlderHead(t *testing.T) {
