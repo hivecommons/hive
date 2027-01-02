@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # check-go-package-size-ratchet.sh — non-test-file-count ratchet for Go packages.
 #
-# Sibling of check-go-file-size-ratchet.sh (#20019) one level up: that gate
-# blocks "god files", but a package still grows without limit by adding new
-# files under the file limit, so nothing bounded the number of files sharing
-# one package namespace (hivecommons/hive#29576). This gate does:
+# Sibling of check-go-file-size-ratchet.sh (#20019), ratcheting the next
+# unit up, from the file to the package: that gate blocks "god files", but a
+# package still grows without limit by adding new files under the file
+# limit, so nothing bounded the number of files sharing one package
+# namespace (hivecommons/hive#29576). This gate does:
 #
 #   - a package directory listed in the baseline fails the gate when it holds
 #     more non-test .go files than its recorded count;
@@ -16,6 +17,18 @@
 # Subpackages are separate namespaces and counted separately. Like the file
 # ratchet, the find prunes ./crux, which keeps its own ratchet
 # (.github/workflows/crux-file-size-ratchet.yml).
+#
+# Relation to the package-shape admission ratchet
+# (internal/testutil/package_shape_ratchet_test.go, #29366): that gate makes
+# growth review-visible but still admissible, because an entry under the
+# package's testdata/shape_admission.d can raise the admitted root-file
+# count — and the packages this baseline lists kept growing through exactly
+# that path (pkg/dashboard 1044 -> 1092 non-test root files and pkg/github
+# 629 -> 644 since their admission baselines). LIMIT is therefore not a
+# second detection floor, which the shape ratchet already sets at 50 root
+# files; it is the line past which growth stops being admissible at all.
+# The shape entries keep gating everything else: methods, fields, and the
+# root files of every package under LIMIT.
 #
 # Shrinking is always allowed. When a listed package is now smaller than its
 # baseline (or no longer over LIMIT, or gone), the gate still passes and prints
@@ -66,8 +79,23 @@ current="$(
 # not FNR == NR: with a zero-byte baseline NR never advances during it, and the
 # first current entry would be read as a baseline entry and grandfathered.
 # Errors and notices are GitHub annotations, so they also show on the PR diff.
+# Interpolated values are %-escaped for the workflow-command parser, which the
+# file ratchet does not do: a bare % or a CR would corrupt the annotation and
+# a : or , would end the file property.
 status=0
 awk -v limit="$LIMIT" -v baseline="$BASELINE" '
+  function esc(s, cr) {
+    cr = sprintf("%c", 13)
+    gsub(/%/, "%25", s)
+    gsub(cr, "%0D", s)
+    return s
+  }
+  function prop(s) {
+    s = esc(s)
+    gsub(/:/, "%3A", s)
+    gsub(/,/, "%2C", s)
+    return s
+  }
   FILENAME == baseline {
     if ($0 ~ /^[[:space:]]*(#|$)/) next
     base[$2] = $1
@@ -78,22 +106,22 @@ awk -v limit="$LIMIT" -v baseline="$BASELINE" '
     files = $1; path = $2; present[path] = 1
     if (path in base) {
       if (files > base[path]) {
-        printf "::error file=%s::%s holds %d non-test Go files, over its ratchet baseline of %d. Extract a subpackage instead of adding files to this one.\n", path, path, files, base[path]
+        printf "::error file=%s::%s\n", prop(path), esc(sprintf("%s holds %d non-test Go files, over its ratchet baseline of %d. Extract a subpackage instead of adding files to this one.", path, files, base[path]))
         fail = 1
       } else if (files <= limit) {
-        printf "::notice file=%s::%s is down to %d non-test Go files (limit %d). Remove this line from %s: %d %s\n", path, path, files, limit, baseline, base[path], path
+        printf "::notice file=%s::%s\n", prop(path), esc(sprintf("%s is down to %d non-test Go files (limit %d). Remove this line from %s: %d %s", path, files, limit, baseline, base[path], path))
       } else if (files < base[path]) {
-        printf "::notice file=%s::%s shrank to %d non-test Go files. Lower its baseline in %s: change \"%d %s\" to \"%d %s\"\n", path, path, files, baseline, base[path], path, files, path
+        printf "::notice file=%s::%s\n", prop(path), esc(sprintf("%s shrank to %d non-test Go files. Lower its baseline in %s: change \"%d %s\" to \"%d %s\"", path, files, baseline, base[path], path, files, path))
       }
     } else if (files > limit) {
-      printf "::error file=%s::%s holds %d non-test Go files, over the %d-file limit for a Go package. Split it into subpackages; new packages are not added to %s.\n", path, path, files, limit, baseline
+      printf "::error file=%s::%s\n", prop(path), esc(sprintf("%s holds %d non-test Go files, over the %d-file limit for a Go package. Split it into subpackages; new packages are not added to %s.", path, files, limit, baseline))
       fail = 1
     }
   }
   END {
     for (path in base)
       if (!(path in present))
-        printf "::notice::%s no longer exists. Remove this line from %s: %d %s\n", path, baseline, base[path], path
+        printf "::notice::%s\n", esc(sprintf("%s no longer exists. Remove this line from %s: %d %s", path, baseline, base[path], path))
     exit fail
   }
 ' "$BASELINE" - <<<"$current" || status=$?
