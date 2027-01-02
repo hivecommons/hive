@@ -338,7 +338,7 @@ func newFixVerdict(s *Server, now time.Time) fixVerdict {
 // disagreement is reported once per change in report and evaluate alike,
 // and forgotten when it no longer stands.
 func (v fixVerdict) withholds(h *ContributeWSHub, it fixqueue.Item) (stageengine.WorkerOffer, bool) {
-	if v.offers == nil || it.Number <= 0 || it.Cause.Signature == authorDirectionReason || it.RerouteFrom != "" {
+	if v.offers == nil || it.Number <= 0 || it.Cause.Signature == authorDirectionReason || it.Rerouted() {
 		return stageengine.WorkerOffer{}, false
 	}
 	offer, ok := v.offers[workerVerdictKey(it.Repo, it.Number)]
