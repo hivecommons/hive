@@ -33,9 +33,12 @@ type RolePolicySpec struct {
 // agent names and policy names that name a Markdown template. A policy
 // name is resolved by joining it into filesystem paths (the hive's own
 // template lookup), so it must be a plain file name: any directory
-// separator or parent traversal is refused here rather than read from
-// outside the policy roots. It returns every problem it finds, so an
-// editor can show them at once.
+// separator, parent traversal or surrounding whitespace — anything the
+// lookup would join but never resolve, stopping the workflow's
+// repositories at binding time — is refused here rather than read from
+// outside the policy roots or left to fail later. The name is checked as
+// written, so what compiles is what resolves. It returns every problem it
+// finds, so an editor can show them at once.
 func CompileRolePolicies(rs RolePolicySpec) []string {
 	if len(rs.Policies) == 0 {
 		return nil
@@ -50,11 +53,11 @@ func CompileRolePolicies(rs RolePolicySpec) []string {
 			errs = append(errs, fmt.Sprintf("spec.rolePolicies.policies.%s has an empty policy name", agent))
 			continue
 		}
-		if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		if name != strings.TrimSpace(name) || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
 			errs = append(errs, fmt.Sprintf("spec.rolePolicies.policies.%s names %q, which is not a plain policy template file name", agent, name))
 			continue
 		}
-		if !strings.HasSuffix(strings.TrimSpace(name), ".md") {
+		if !strings.HasSuffix(name, ".md") {
 			errs = append(errs, fmt.Sprintf("spec.rolePolicies.policies.%s names %q, which is not a .md policy template", agent, name))
 		}
 	}

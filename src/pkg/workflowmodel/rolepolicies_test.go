@@ -34,6 +34,14 @@ func TestCompileRolePoliciesInvalid(t *testing.T) {
 		"separator":        {Policies: map[string]string{"scanner": "policies/scanner.md"}},
 		"backslash":        {Policies: map[string]string{"scanner": `policies\scanner.md`}},
 		"dot dot":          {Policies: map[string]string{"scanner": "..scanner.md"}},
+		// A padded name is validated here exactly as it is resolved:
+		// the lookup joins the name as written, so a name with
+		// surrounding whitespace compiles only to stop every repository
+		// bound to it at binding time. Refused here, the workflow
+		// author sees it before the workflow runs.
+		"leading space":  {Policies: map[string]string{"scanner": " scanner-advisory.md"}},
+		"trailing space": {Policies: map[string]string{"scanner": "scanner-advisory.md "}},
+		"newline":        {Policies: map[string]string{"scanner": "scanner-advisory.md\n"}},
 	} {
 		if errs := CompileRolePolicies(rs); len(errs) == 0 {
 			t.Fatalf("%s compiled", name)

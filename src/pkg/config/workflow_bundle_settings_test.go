@@ -240,6 +240,68 @@ func TestWorkerLaneResolvers(t *testing.T) {
 	}
 }
 
+// The clocks below a declaration fall back to the hive's raw setting for
+// the field, never to the hive's own coupled resolver for it: the resolver
+// has already composed the clocks above with the workflow's declarations,
+// so a coupled fallback would switch an upstream clock the workflow
+// re-enabled back off.
+func TestWorkerLaneResolverFallbacksReadTheRawSetting(t *testing.T) {
+	// A workflow that re-enables takeovers a detailed hive switched off
+	// keeps the hive's copy and stuck clocks.
+	off := -1
+	two := 2
+	cfg := &Config{Hub: HubConfig{WorkflowMode: "detailed", PRTakeoverLimit: &off, PRCopyAfter: "30m", PRStuckAfter: "90m"}}
+	retake := bundleProfile(workflowmodel.WorkerSpec{PRTakeoverLimit: &two}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
+	if limit, on := cfg.EffectivePRTakeoverLimitFor(retake); !on || limit != 2 {
+		t.Fatalf("takeover limit %d %v", limit, on)
+	}
+	if wait, on := cfg.PRCopyAfterWaitFor(retake); !on || wait != 30*time.Minute {
+		t.Fatalf("copy after %q %v", wait, on)
+	}
+	if wait, on := cfg.PRStuckAfterWaitFor(retake); !on || wait != 90*time.Minute {
+		t.Fatalf("stuck after %q %v", wait, on)
+	}
+	// The hive's own coupled answers stay off: the workflow's
+	// declarations, not the hive's settings, are what changed.
+	if _, on := cfg.HubView().PRCopyAfterWait(); on {
+		t.Fatal("the hive's own copy clock must stay off")
+	}
+
+	// A workflow that switches the copy on where the hive switched it off
+	// keeps the hive's stuck clock.
+	cfg = &Config{Hub: HubConfig{WorkflowMode: "detailed", PRCopyAfter: "off", PRStuckAfter: "90m"}}
+	recopy := bundleProfile(workflowmodel.WorkerSpec{PRCopyAfter: "45m"}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
+	if wait, on := cfg.PRCopyAfterWaitFor(recopy); !on || wait != 45*time.Minute {
+		t.Fatalf("copy after %q %v", wait, on)
+	}
+	if wait, on := cfg.PRStuckAfterWaitFor(recopy); !on || wait != 90*time.Minute {
+		t.Fatalf("stuck after %q %v", wait, on)
+	}
+	if _, on := cfg.HubView().PRCopyAfterWait(); on {
+		t.Fatal("the hive's own copy clock must stay off")
+	}
+
+	// A workflow that switches a detailed hive to simple keeps the hive's
+	// simple_parked_fix rather than losing it to the hive's own mode
+	// coupling.
+	cfg = &Config{Hub: HubConfig{WorkflowMode: "detailed"}}
+	gosimple := bundleProfile(workflowmodel.WorkerSpec{Mode: "simple"}, workflowmodel.CadenceSpec{}, workflowmodel.RolePolicySpec{})
+	if !cfg.SimpleWorkflowFor(gosimple) {
+		t.Fatal("the workflow is simple")
+	}
+	if !cfg.SimpleParkedFixEnabledFor(gosimple) {
+		t.Fatal("a simple workflow on a detailed hive keeps the hive's simple_parked_fix")
+	}
+	no := false
+	cfg = &Config{Hub: HubConfig{WorkflowMode: "simple", SimpleParkedFix: &no}}
+	if cfg.SimpleParkedFixEnabledFor(gosimple) {
+		t.Fatal("the hive's simple_parked_fix: false stands for a workflow that declares none")
+	}
+	if cfg.SimpleParkedFixEnabledFor(nil) {
+		t.Fatal("the hive's own coupling stands with no workflow")
+	}
+}
+
 func TestRolePolicyForModeCap(t *testing.T) {
 	six := 6
 	two := 2

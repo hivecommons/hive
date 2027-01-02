@@ -57,7 +57,12 @@ func (c *Config) SimpleParkedFixEnabledFor(p *workflowmodel.Profile) bool {
 		if c == nil {
 			return DefaultSimpleParkedFix
 		}
-		return c.HubView().SimpleParkedFixEnabled()
+		// The raw setting, not the hive's own SimpleParkedFixEnabled:
+		// that resolver couples the answer to the hive's workflow mode,
+		// which the gate above already resolved for the workflow, so a
+		// workflow that switches a detailed hive to simple keeps the
+		// hive's simple_parked_fix instead of losing it.
+		return c.HubView().rawSimpleParkedFixEnabled()
 	}
 	return *p.Worker.SimpleParkedFix
 }
@@ -132,6 +137,41 @@ func (c *Config) EffectivePRTakeoverLimitFor(p *workflowmodel.Profile) (limit in
 	return c.HubView().EffectivePRTakeoverLimit()
 }
 
+// The bundle resolvers below fall back to the hive's raw setting for a
+// field, never to the hive's own coupled resolver for it: the gate at the
+// top of each resolver has already composed the clocks above that field
+// with the workflow's declarations, so a coupled fallback would switch an
+// upstream clock the workflow re-enabled back off. Each raw helper reads
+// one setting alone — its "off" form and its value — with nothing above
+// it re-checked.
+
+// rawSimpleParkedFixEnabled reads hub.simple_parked_fix alone, without the
+// workflow-mode coupling of SimpleParkedFixEnabled.
+func (h HubConfig) rawSimpleParkedFixEnabled() bool {
+	if h.SimpleParkedFix == nil {
+		return DefaultSimpleParkedFix
+	}
+	return *h.SimpleParkedFix
+}
+
+// rawPRCopyAfterWait reads hub.pr_copy_after alone, without the takeover
+// coupling of PRCopyAfterWait.
+func (h HubConfig) rawPRCopyAfterWait() (wait time.Duration, on bool) {
+	if strings.EqualFold(strings.TrimSpace(h.PRCopyAfter), PRWaitOff) {
+		return 0, false
+	}
+	return parseDurationOr(h.PRCopyAfter, DefaultPRCopyAfter), true
+}
+
+// rawPRStuckAfterWait reads hub.pr_stuck_after alone, without the copy
+// coupling of PRStuckAfterWait.
+func (h HubConfig) rawPRStuckAfterWait() (wait time.Duration, on bool) {
+	if strings.EqualFold(strings.TrimSpace(h.PRStuckAfter), PRWaitOff) {
+		return 0, false
+	}
+	return parseDurationOr(h.PRStuckAfter, DefaultPRStuckAfter), true
+}
+
 // PRCopyAfterWaitFor resolves hub.pr_copy_after for the repository's
 // workflow. on is false when it is "off", or when the effective takeover
 // limit switches every takeover off.
@@ -145,7 +185,12 @@ func (c *Config) PRCopyAfterWaitFor(p *workflowmodel.Profile) (wait time.Duratio
 	if c == nil {
 		return DefaultPRCopyAfter, true
 	}
-	return c.HubView().PRCopyAfterWait()
+	// The raw setting, not the hive's own PRCopyAfterWait: that resolver
+	// couples the copy clock to the hive's takeover limit, which the gate
+	// above already resolved for the workflow, so a workflow that
+	// re-enables takeovers the hive switched off keeps the hive's copy
+	// clock instead of losing it.
+	return c.HubView().rawPRCopyAfterWait()
 }
 
 // PRStuckAfterWaitFor resolves hub.pr_stuck_after for the repository's
@@ -161,7 +206,12 @@ func (c *Config) PRStuckAfterWaitFor(p *workflowmodel.Profile) (wait time.Durati
 	if c == nil {
 		return DefaultPRStuckAfter, true
 	}
-	return c.HubView().PRStuckAfterWait()
+	// The raw setting, not the hive's own PRStuckAfterWait: that resolver
+	// couples the stuck clock to the hive's own copy clock, which the gate
+	// above already resolved for the workflow, so a workflow that switches
+	// the copy on where the hive switched it off keeps the hive's stuck
+	// clock instead of losing it.
+	return c.HubView().rawPRStuckAfterWait()
 }
 
 // EffectivePRRetryPauseMaxFor resolves hub.pr_retry_pause_max for the
