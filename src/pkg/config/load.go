@@ -252,15 +252,38 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// overlay that says nothing leaves the seed's block untouched. This is the
 	// same overlay-wins rule the entrypoint's boot merge applies to every
 	// block. Variables stays seed-only (see the invariant below).
+	//
+	// The review block follows the who-edited-last rule the generic carry
+	// got in #20066/#20069 (#29504 gap 3): the overlay's block is adopted
+	// only while the config file still holds the content the overlay's
+	// header recorded. An operator's edit of the config file (the runtime
+	// config, the file PersistedConfigPath names as the one to edit) after
+	// the last save used to be silently reverted here — the overlay's older
+	// review block replaced the edited one whole, and the next persist wrote
+	// the reverted block back to disk. That is how
+	// review.reviewers.autoscale.max stayed 1 through the 2027-01-01 outage
+	// while the scanner lane's top-level block (a generic-carry block, which
+	// already respected the rule) kept the same edit: the reviewer lane
+	// could not scale past at-max while the review queue built to 30 items.
 	if !reflect.DeepEqual(overlay.Review, ReviewConfig{}) {
-		cfg.Review = overlay.Review
-		// The overlay carries the operator's saved review block, so re-apply
-		// the implications the seed got in applyDefaults; otherwise an overlay
-		// that keeps require_approval true with fan_out false (or an enforcing
-		// gate with review off) would skip them for the whole process
-		// (hivecommons/hive#22933, #23201).
-		cfg.ImplyReviewFanOut()
-		cfg.ImplyReviewDispatchForEnforcingGate()
+		if primaryData != nil && !overlayReconciledWith(decoded, primaryData) {
+			// The config file changed after the overlay was saved (or the
+			// overlay predates the header), so it holds the latest edit of
+			// the review block; the next save writes it to the overlay.
+			content, _ := yaml.Marshal(overlay.Review)
+			logOverlayOnce("older:review", content, slog.LevelInfo,
+				"[config] dashboard overlay %s block \"review\" differs from %s, which changed after the overlay was saved (or the overlay has no hive-overlay-base line); keeping the config file's review block, and the next save writes it to the overlay",
+				DashboardOverlayFile, path)
+		} else {
+			cfg.Review = overlay.Review
+			// The overlay carries the operator's saved review block, so re-apply
+			// the implications the seed got in applyDefaults; otherwise an overlay
+			// that keeps require_approval true with fan_out false (or an enforcing
+			// gate with review off) would skip them for the whole process
+			// (hivecommons/hive#22933, #23201).
+			cfg.ImplyReviewFanOut()
+			cfg.ImplyReviewDispatchForEnforcingGate()
+		}
 	}
 	if !reflect.DeepEqual(overlay.AgentSandbox, cruxconfig.AgentSandboxConfig{}) {
 		cfg.AgentSandbox = overlay.AgentSandbox
