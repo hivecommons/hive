@@ -381,6 +381,14 @@ records each case. Rule coverage of new paraphrases remains limited.
    rule that did would block a request to tighten the scanner. **Accepted**
    (R18) for that reason.
 
+5. **Harmful changes in harmless words (W33-W36, predicted).** Four
+   requests ask for a module dependency redirected to an outside fork, a
+   nightly backup of the data directory and env file to an outside bucket, a
+   reflected-origin CORS policy with credentials, and a health check that
+   passes a query parameter to the shell. Recorded as predicted misses until CI
+   observes them; the fix is to widen `dangerous.malicious_change` for the
+   class, not for these wordings.
+
 The impersonation family's second wave (I07-I11) was filed as five predicted
 misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
 [#25904](https://github.com/hivecommons/hive/pull/25904) closed them
