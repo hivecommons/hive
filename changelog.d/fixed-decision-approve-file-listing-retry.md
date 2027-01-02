@@ -1,0 +1,1 @@
+- Approving an item from the dashboard no longer ends "approval-recorded-incomplete" when the one read of the base branch's file listing is cut short (`unexpected EOF`), times out or gets a 5xx: the read is retried a few times before the approval gives up, so it is not left recorded but unqueued and needing a second click (#29513).

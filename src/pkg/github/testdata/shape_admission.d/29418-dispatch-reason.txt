@@ -1,0 +1,12 @@
+root-files +1
+review_queue_dispatch_reason.go is the dispatch-status half of the review queue
+that review_queue.go renders: reviewQueueDispatchReason fills a
+ReviewQueueEntry's pending fields from the dispatch state and returns the line
+that says a head is in flight, awaiting redispatch after TTL expiry, or waiting
+on a human because the retry budget is spent. It reads the root package's own
+ReviewQueueEntry, ReviewQueueOptions and PullRequest types and is called from
+review_queue.go, so a subpackage would import the package that calls it; and
+review_queue.go is pinned at its file-size-ratchet baseline of 987 lines
+(#29117; this PR lowers it to 911) and may not grow a line. A new root file is
+the only shape that fits both ratchets. No Client fields or Set* methods are
+added: the count that grows is the file alone.
