@@ -33,9 +33,10 @@ import (
 // step — scenarios in the conformance suite for who is offered an item and
 // who is refused, for every shipped workflow, naming the ACMM level and
 // the opener the way #28679's scenario table does (stated on #28659) — is
-// deferred, not
-// delivered here: until they exist, nothing protects this behaviour from
-// an engine change, and `legacy` stays the default. What only the asking
+// delivered: TestWorkerOfferScenariosAtEveryLevelAndOpener
+// (pkg/workflowmodel/conformance/offer_scenarios_test.go) runs them, so an
+// engine change that moves who is offered an item, or who is refused,
+// fails there. What only the asking
 // worker can settle (its capabilities, its repository scope, its quota)
 // stays at the claim.
 //

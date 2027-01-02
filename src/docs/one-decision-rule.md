@@ -685,8 +685,13 @@ The owner's acceptance condition for this step — scenarios in the
 conformance suite for who is offered an item and who is refused, for every
 shipped workflow, naming the ACMM level and the opener the way
 [#28679](https://github.com/hivecommons/hive/issues/28679)'s scenario table
-does — is not delivered with it; until they exist, nothing protects this
-behaviour from an engine change, and `legacy` stays the default.
+does — is delivered: `TestWorkerOfferScenariosAtEveryLevelAndOpener`
+(`src/pkg/workflowmodel/conformance/offer_scenarios_test.go`) runs them at
+every level and for every opener the table names, so an engine change that
+moves who is offered an item, or who is refused, fails there. Switching the
+answer the lanes read remains the owner's step: the offered-set comparison
+the `report` mode logs runs on the owner's hive first, then
+`decisions.worker_verdict: evaluate` takes it.
 
 ## The upgrade sweep
 
