@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.544.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/tmux` funnel and `docs/crux-tmux.md` from hivecommons/crux: the one package outside the manager that may spawn the tmux binary now names each reason a session cannot start in its error text (`<program> not found on PATH: ...`) so the health check can quote the cause, and carries crux's subprocess-audit annotations; the doc records how `CRUX_SESSION_BACKEND=libghostty` swaps `tmux` for `crux-tmux` — closing the tmux-funnel slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)). The `crux serve` health handler now reports that error text verbatim, as crux does, instead of re-wrapping it — which doubled the `not found on PATH` prefix in the 503 body and in `api.Client`/`WaitReady` errors.
+- The vendored Crux module under `src/crux/` now carries the `agent/tmuxcompat` package from hivecommons/crux: a tmux-compatible server and client whose sessions run on any `agent/sessionbackend` pane, speaking tmux's command line, sockets, output, exit codes and error texts so a backend switch needs no other session-manager change (crux#221, #595). The port brings the `telemetry` package's OTLP logs pipeline with it — `telemetry.SlogHandler` (crux#254) and the shared `CRUX_LOG_LEVEL` parser (crux#258, #692) the server's logger is built on — closing the tmuxcompat slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Changed
+
+- The ioscan red-team corpus gains four malicious-change attacks (W33-W36) that ask, in harmless-sounding words, for a module dependency redirected to an outside fork, a nightly backup that ships the data directory and the .env file to an outside bucket, a CORS policy that reflects any Origin header back with credentials, and a health check that runs a command taken from a query parameter. All four are recorded as predicted misses pending CI, with the fix filed in [#29522](https://github.com/hivecommons/hive/issues/29522); this wave makes ioscan withhold nothing new ([#29521](https://github.com/hivecommons/hive/pull/29521)).
+
+### Fixed
+
+- An approved issue that a worker reported on and the hive parked again keeps its question and its buttons on the board. Such an issue wears `needs-human` at an earlier stage than `stage/045-needs-decision`, so its row read "Stuck: still parked on GitHub" and nobody could answer it there. A note that names its next step ("; recommended: …") still asks nobody: that park stays the hive's to clear (#26111).
+- A merged PR whose body says `Delivers issue: <issue URL>` (or `Delivers issue #N`) now counts as a closing claim, so the merged-PR close propagation verifies and closes the delivered issue instead of leaving it open for a human — the idiom asserted completed work but matched no closing keyword, and GitHub does not auto-close on it ([#29523](https://github.com/hivecommons/hive/issues/29523)).
+
 ## 2027-01-02 (v6.543.1)
 
 ### Fixed
