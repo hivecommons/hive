@@ -31,7 +31,12 @@ import (
 // #26367 rework) already measures 203 — the count dropped upstream of this
 // branch while the constant still read 204 there — so the ratchet is
 // lowered here to keep biting.
-const sleepBaseline = 204
+// +7 for the byte-parity port of crux's agent/sessionbackend tests (#29050):
+// control_log_test, control_test, libghostty_test, libghostty_pane_test (x2)
+// and parity_test (x2) wait on tmux/libghostty process state that exposes no
+// signal, and the package is held identical to hivecommons/crux so the drift
+// report counts it identical; rewriting them here would re-open that drift.
+const sleepBaseline = 211
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.
