@@ -1201,6 +1201,16 @@ jobs:
         working-directory: .
         run: bash bin/repo-toolchain.test.sh
 
+      # #29560: the sweep's excepted lookup was exact-case while OSV writes
+      # GHSA ids lowercase and ignore files can write them in any case, so a
+      # reviewed osv-scanner.toml entry never marked its finding EXCEPTED and
+      # sec-check re-filed advisories a repository had already triaged
+      # (pillow GHSA-rr9w-vmjp-9cg9 in hivecommons/vexa). OSV is stubbed, so
+      # the suite is hermetic.
+      - name: cve-sweep exception-matching tests (#29560)
+        working-directory: .
+        run: bash bin/cve-sweep.test.sh
+
       - name: hive-open-issue helper tests
         working-directory: .
         run: bash bin/test_hive_open_issue.sh
