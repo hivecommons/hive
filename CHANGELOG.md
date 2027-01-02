@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.545.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `cmd/crux-tmux` command from hivecommons/crux: the tmux-compatible front-end the Manager runs in place of tmux when `CRUX_SESSION_BACKEND=libghostty`, so a libghostty build has the binary `docs/crux-tmux.md` already tells operators to build (`go build -tags libghostty ./cmd/crux-tmux`) — closing the cmd/crux-tmux slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- The module builds again at the v6 tip: #29535 brought back `src/pkg/dashboard/stage_tracker_sentinel.go`, the byte-exact duplicate of the stage-tracker sentinel declarations in `src/pkg/dashboard/sentinel_details.go` that #29532 had removed, so every build (and the nightly Forgejo JWT live check) failed on redeclared symbols; the stray file is removed again with no behaviour change ([#29552](https://github.com/hivecommons/hive/issues/29552)).
+- A merge train front whose CI and review are green no longer keeps the base's refresh slot only because a workflow run the merge gate still waits on — an advisory run such as a mutation report, or one the gate cannot prove advisory — is still going on its head. With `auto_merge.merge_train.skip_disjoint_refresh` on, a ready pull request that shares no file with the front, and so leaves it as tested, now gets the slot meanwhile; the front keeps its place in line and merges when the run ends. Before, every approved pull request on the base read "waiting for a refresh slot" until the run finished or the slot expired. What a merge waits for, the merge order, and hives with that setting off (the default) are unchanged ([#29535](https://github.com/hivecommons/hive/pull/29535)).
+
 ## 2027-01-02 (v6.544.0)
 
 ### Added

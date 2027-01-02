@@ -547,6 +547,10 @@ taken from the snapshot:
   response, so a holder shows on the next listing and a release frees the row
   on the next listing.
 - `capacity`, the page `limit` and the grant check are the caller's own.
+- close-terminal work is moved between `items` and `withheld` for this
+  caller after the shared snapshot is read. The issue's effective repository
+  permission is server-verified and a caller without close authority receives
+  a `close_permission` withheld row.
 - A claim is decided against the hive's current state for that one item, not
   against the listing: an item that left the lane after `lane_snapshot_at` is
   refused `not_in_lane` even though a page still showed it. A release that
@@ -570,7 +574,10 @@ refusal, e.g. `claimed_by_pr`, `excluded`), `short` ("covered by #152",
 for the refusal it names: `title` and `url` always, and, depending on the
 reason, `claim_url` and `claim_author` (an open pull request),
 `claimed_by` (an issue claim or a task in flight) or `cooldown_until`
-(when a cooldown lapses). The dispatcher still keeps
+(when a cooldown lapses). A close-only item also carries
+`reason: close_permission` and is absent from `items` for a caller whose
+verified repository permission cannot close issues, even though the shared
+anonymous lane snapshot contains it. The dispatcher still keeps
 a few connection-level gates the lane does not count — the connection's
 repo scope and push holds, and the hold an active stacking plan
 (`governor.stacked_prs`) puts on a candidate — so on a stacking-configured
@@ -580,9 +587,11 @@ taken through the
 lane's OWN claim endpoint is the other kind of "live claim": that item stays
 in `items`, marked `claimed_by`/`claim_expires_at`, because the lane
 registry is what a worker renews or releases.
-`offerable_total` is how many items are actually on offer and `lane_total`
-the whole lane (`offerable_total` + every withheld item; the `withheld`
-array itself is one page, capped at 200 rows); `total` equals `lane_total`.
+`offerable_total` is how many items are actually on offer to this caller
+after caller-specific gates, including close permission. `lane_total` is the
+whole shared lane after all items and refusals are counted, so it remains
+stable across callers; the `withheld` array itself is one page, capped at
+200 rows, and `total` equals `lane_total`.
 Scale replicas on `offerable_total`, never on `total` — a lane can be large
 while nothing in it is offerable. On the issue lane `actionable_total` is the
 board's own count (every row of every `repo.ActionableIssues` list): every one
