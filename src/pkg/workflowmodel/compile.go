@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -262,118 +261,6 @@ func (c *compiler) run() {
 	c.review()
 	c.inferred()
 	c.gatesNotEnforced()
-}
-
-func (c *compiler) bookkeeping() {
-	ownedLabels := map[string]bool{}
-	for _, entry := range c.m.Spec.Labels.Entries {
-		ownedLabels[entry.Name] = true
-	}
-	for _, effect := range c.m.Spec.Bookkeeping {
-		allowed := map[string]bool{"source": true}
-		switch effect.Action {
-		case EffectAddLabel, EffectRemoveLabel:
-			allowed["label"] = true
-			label := strings.TrimSpace(effect.Params["label"])
-			if label == "" {
-				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.label", effect.Action)
-			} else if !ownedLabels[label] {
-				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is not owned by this workflow", effect.Action, label)
-			} else if c.guardedLabel(label) {
-				// Mirrors the engine's label guard (stageengine
-				// modelDesired): a GuardedLabels pattern marks a
-				// human-gated event input, so a follow-up must not apply
-				// or lift it with the hive's own credentials.
-				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is human-gated; a follow-up must not change it", effect.Action, label)
-			}
-		case EffectComment:
-			allowed["body"] = true
-			if strings.TrimSpace(effect.Params["body"]) == "" {
-				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.body", effect.Action)
-			}
-		case EffectAssign:
-			allowed["login"] = true
-			if strings.TrimSpace(effect.Params["login"]) == "" {
-				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.login", effect.Action)
-			}
-		default:
-			c.errorf(CodeBadAction, effect.Action, "bookkeeping action %q is not in the safe list", effect.Action)
-		}
-		for key := range effect.Params {
-			if !allowed[key] {
-				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q does not accept params.%s", effect.Action, key)
-			}
-		}
-	}
-}
-
-// guardedLabel reports whether label matches one of the model's
-// GuardedLabels patterns, the same match the engine's label guard
-// (stageengine modelDesired) uses: exact (case-insensitive) or a trailing
-// `*` prefix glob.
-func (c *compiler) guardedLabel(label string) bool {
-	name := strings.ToLower(strings.TrimSpace(label))
-	for _, pattern := range c.p.GuardedLabels {
-		pattern = strings.ToLower(strings.TrimSpace(pattern))
-		if name == pattern || (strings.HasSuffix(pattern, "*") && strings.HasPrefix(name, strings.TrimSuffix(pattern, "*"))) {
-			return true
-		}
-	}
-	return false
-}
-
-// ReviewPerspectives returns the workflow's declared perspective names and
-// focus overrides, and reports whether the workflow declares any.
-func (p *Profile) ReviewPerspectives() (names []string, focus map[string]string, ok bool) {
-	if p == nil || len(p.Review.Perspectives) == 0 {
-		return nil, nil, false
-	}
-	names = make([]string, 0, len(p.Review.Perspectives))
-	focus = make(map[string]string, len(p.Review.Perspectives))
-	for _, rp := range p.Review.Perspectives {
-		names = append(names, rp.Name)
-		if rp.Focus != "" {
-			focus[rp.Name] = rp.Focus
-		}
-	}
-	return names, focus, true
-}
-
-func (c *compiler) review() {
-	ps := c.m.Spec.Review.Perspectives
-	if len(ps) == 0 {
-		return
-	}
-	names := make([]string, 0, len(ps))
-	focus := make(map[string]string, len(ps))
-	seen := make(map[string]bool, len(ps))
-	out := make([]ReviewPerspective, 0, len(ps))
-	for _, rp := range ps {
-		name := strings.ToLower(strings.TrimSpace(rp.Name))
-		if name == "" {
-			c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives entry has an empty name")
-			return
-		}
-		if seen[name] {
-			c.errorf(CodeBadReviewPerspective, name, "duplicate review perspective %q", name)
-			return
-		}
-		seen[name] = true
-		names = append(names, name)
-		if strings.TrimSpace(rp.Focus) != "" {
-			focus[name] = rp.Focus
-		}
-		out = append(out, ReviewPerspective{Name: name, Focus: rp.Focus})
-	}
-	// The perspective rules live in pkg/perspectives (a leaf package) rather
-	// than pkg/review: review imports pkg/config, config imports
-	// pkg/stageengine and stageengine imports this package, so importing
-	// review from here would close an import cycle.
-	if _, err := perspectives.NewPerspectiveSet(names, focus); err != nil {
-		c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives: %v", err)
-		return
-	}
-	c.p.Review = Review{Perspectives: out}
 }
 
 // columns checks every top-level state sits in exactly one column and
