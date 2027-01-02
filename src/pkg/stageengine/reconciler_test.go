@@ -333,7 +333,7 @@ func TestWorkflowFollowUpsRetriedAfterTransientError(t *testing.T) {
 	}
 }
 
-// holdingFollowUps fails while fail is set the way a transient forge error
+// holdingFollowUps records every request and fails while fail is set the way a transient forge error
 // does, and otherwise answers the way the write-back gate does below the
 // repository's level: the action is held, not run.
 type holdingFollowUps struct {
@@ -342,10 +342,10 @@ type holdingFollowUps struct {
 }
 
 func (h *holdingFollowUps) ApplyWorkflowFollowUp(_ context.Context, req FollowUpRequest) (FollowUpResult, error) {
+	h.seen = append(h.seen, req)
 	if h.fail {
 		return FollowUpResult{}, errors.New("transient forge error")
 	}
-	h.seen = append(h.seen, req)
 	return FollowUpResult{Held: true}, nil
 }
 
