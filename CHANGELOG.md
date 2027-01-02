@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.553.0)
+
+### Added
+
+- `decisions.worker_verdict` now covers the fix queue: under `evaluate`, a queued fix whose pull request the one verdict gives to another worker (a bound workflow's own agent profile, the reviewer, the rebase, the person who wrote it) or to nobody is not handed to a relay or offered on the role-work lane, and stays queued until the verdict agrees; `report` logs each such disagreement instead ([#28659](https://github.com/hivecommons/hive/issues/28659)).
+
 ## 2027-01-02 (v6.552.0)
 
 ### Added
