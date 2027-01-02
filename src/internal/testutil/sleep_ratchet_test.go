@@ -31,7 +31,16 @@ import (
 // #26367 rework) already measures 203 — the count dropped upstream of this
 // branch while the constant still read 204 there — so the ratchet is
 // lowered here to keep biting.
-const sleepBaseline = 204
+// +7 for the crux agent/sessionbackend port (#29505, the #29050 slice): the
+// package's test files come over verbatim from hivecommons/crux so the next
+// drift report counts the package identical, and crux — a separate module
+// that cannot import this repo's testutil — polls with its own 20ms
+// eventually loop and holds deliberate negative windows (a cut connection,
+// a flooded retry loop, a stuck app) with fixed sleeps. Rewriting them here
+// would break the byte parity the port exists to establish, so the union
+// carries crux's existing waits the way the v5→v6 union carried v5's
+// (#10738).
+const sleepBaseline = 211
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.
