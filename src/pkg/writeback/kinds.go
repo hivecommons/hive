@@ -136,10 +136,10 @@ const (
 	// label. A label a person set, a `hold` a person set, or a PR with another
 	// hold source is never touched.
 	KindHumanMergePathRelease Kind = "human_merge_path_release"
-	// KindBlockedRepair turns a `blocked` label the hive itself applied, with
-	// nothing naming what the issue waits on, into a needs-human ask: it
-	// adds `needs-human`, removes `blocked` and posts one note saying what
-	// was missing and the two ways out. The caller states that the label is
+	// KindBlockedRepair moves a `blocked` label the hive itself applied onto
+	// the hold its wait is (a date, an outside event, an owner action or a
+	// file, hivecommons/hive#29179), and lifts the hive's own such hold
+	// again on its recheck. The caller states that the label is
 	// the hive's on the item (Item.HiveAppliedBlock); the gate then skips the
 	// backfill guard and the opt-in label for it (ReasonHiveAppliedBlock).
 	// A person's `blocked` is never repaired and never reaches the gate.
@@ -230,8 +230,7 @@ func DefaultKinds() map[Kind]KindPolicy {
 		KindHumanMergePathRelease: {MinLevel: 5, RequireLabel: true},
 		// The label this kind repairs is put on by a contributor relay with
 		// a hub-minted task token: a write no ACMM level and no write-back
-		// kind gates, so a marker-less hive `blocked` can sit on an issue at
-		// any level. The floor is therefore the lowest level there is:
+		// kind gates, so a hive `blocked` can sit on an issue at any level. The floor is therefore the lowest level there is:
 		// wherever the hive's label could land, its repair can follow, and
 		// an unset level still refuses. RequireLabel governs only a call
 		// that does not state Item.HiveAppliedBlock (none does today), so a

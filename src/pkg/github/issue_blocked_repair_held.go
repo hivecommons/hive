@@ -6,9 +6,8 @@ import (
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
-// The blocked sweep asks the write-back gate about every marker-less
-// hive-applied block on every pass, and a refusal that lasts would be logged
-// each time. The gate remembers the reason it last refused each issue for
+// The blocked sweep asks the write-back gate about every wait it moves onto
+// a hold, on every pass, and a refusal that lasts would be logged each time. The gate remembers the reason it last refused each issue for
 // (writeback.Gate.NoteHeld); these helpers keep that memory in step with the
 // sweep, so a hold is reported once per issue and reason and again after the
 // issue stopped being one the repair converts.

@@ -38,7 +38,7 @@ import (
 // instruction outranks the wait the hive recorded. The move onto the hold
 // has the same floor on the block it acts on: only a `blocked` whose newest
 // labeled event names the hive itself is moved, so a person's block stays
-// theirs (blockedLabelActor, as the marker-less repairs read it).
+// theirs (blockedLabelActor).
 
 // blockedWaitHoldLabel is the label the sweep's move puts on: the plain
 // `hold`, which every hold reader already matches (stagelabels.
@@ -181,7 +181,7 @@ func parseHoldSourceKey(key string) (repo string, number int, ok bool) {
 // that did not read the comments must not call it: the newest marker, not
 // the row's reason, says what the item waits on. Only a block whose newest
 // `blocked` labeled event names the hive itself is moved: a person's block
-// is theirs, like the marker-less repairs leave a person's label alone.
+// is theirs.
 func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind, reason string, recheck time.Time, res *BlockedIssueResult, logger *slog.Logger) bool {
 	if c == nil || c.client == nil {
 		return false
@@ -194,8 +194,7 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	// break out of the note), whatever path it arrived by.
 	reason = cleanBlockedOwnerReason(reason)
 	// The write-back gate is asked as blocked_repair, the kind the blocked
-	// sweep's own repairs rest on, but only once the fact is established
-	// the way the marker-less repairs establish it (askHumanBlockedMarkerless):
+	// sweep's own repairs rest on, but only once the fact is established:
 	// the newest `blocked` labeled event names one of the hive's own
 	// accounts, so the hive has already written to the item and the gate
 	// does not hold the move back for the item predating the hive's write
@@ -228,7 +227,7 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	item.HiveAppliedBlock = true
 	gateRepo := c.blockedRepairRepo(t.repo)
 	if d := c.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, blockedWaitHoldNote(kind, reason, recheck)); !d.Allowed {
-		// Like the marker-less repairs: say the hold once per issue and
+		// Say the hold once per issue and
 		// reason, then at debug level, and let the next pass retry.
 		level := slog.LevelDebug
 		if c.WritebackGate().NoteHeld(gateRepo, t.number, writeback.KindBlockedRepair, d.Reason) {

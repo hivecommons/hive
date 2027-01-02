@@ -104,8 +104,7 @@ func TestBlockedRecheckReadsOutsideEventMarker(t *testing.T) {
 
 // A relay applies `blocked` through the hive bot, so the label's actor
 // cannot tell it from a defect; its outside-event marker can. The
-// marker-carrying wait is never lifted as marker-less and never turned into
-// a needs-human ask: a pass that read the comments moves it onto the hold
+// marker-carrying wait is never lifted as marker-less: a pass that read the comments moves it onto the hold
 // label (hivecommons/hive#29179), and the enumeration then reports the
 // reason.
 func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) {
@@ -152,8 +151,8 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 2 || res.Unblocked != 0 || res.Stripped != 1 || res.Held != 1 || res.AskedHuman != 0 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=2 Unblocked=0 Stripped=1 Held=1 AskedHuman=0 Errors=0", res)
+	if res.Items != 2 || res.Unblocked != 0 || res.Stripped != 1 || res.Held != 1 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=2 Unblocked=0 Stripped=1 Held=1 Errors=0", res)
 	}
 	mu.Lock()
 	joined := strings.Join(calls, "\n")
@@ -260,7 +259,7 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 2 || res.Unblocked != 1 || res.Stripped != 0 || res.Held != 1 || res.AskedHuman != 0 || res.Errors != 0 {
+	if res.Items != 2 || res.Unblocked != 1 || res.Stripped != 0 || res.Held != 1 || res.Errors != 0 {
 		t.Fatalf("result = %+v, want Items=2 Unblocked=1 Held=1 Errors=0", res)
 	}
 	mu.Lock()

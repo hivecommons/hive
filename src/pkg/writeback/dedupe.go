@@ -86,9 +86,8 @@ var ContentDedupeKinds = map[Kind]bool{
 	KindClaimComment:         true,
 	KindGateComment:          true,
 	KindWelcomeComment:       true,
-	// The repair's note is one constant body: the burst hold is what keeps
-	// a repo with many marker-less blocks from getting them all in one
-	// sweep, as it did while the note went out under gate_comment.
+	// The burst hold keeps a repo with many hive-applied blocks from
+	// getting all their wait-hold moves in one sweep.
 	KindBlockedRepair: true,
 }
 

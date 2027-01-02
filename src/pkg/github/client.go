@@ -6976,12 +6976,9 @@ type RepoWorkIssue struct {
 	// RecheckDone is set once the soak triage has stamped
 	// `<!-- hive:recheck-done -->` into the body (hivecommons/hive#13311).
 	RecheckDone bool `json:"recheck_done,omitempty"`
-	// ReviewBacklog (the body is a review-backlog item's) and OpenBlockedBy
-	// (GitHub's open "blocked by" count, #9839) decide whether
-	// ReconcileBlockedIssues may lift a marker-less block
-	// (liftBlockedMarkerless).
-	ReviewBacklog bool `json:"review_backlog,omitempty"`
-	OpenBlockedBy int  `json:"open_blocked_by,omitempty"`
+	// OpenBlockedBy is GitHub's open "blocked by" count (#9839), which the
+	// board's blocked sentence names.
+	OpenBlockedBy int `json:"open_blocked_by,omitempty"`
 	// BlockedOn lists every blocker the body's blocked-on markers name
 	// ("owner/repo#N", or "issue owner/repo#N"), set only when there are
 	// several, so ReconcileBlockedIssues keeps the block until all settle.

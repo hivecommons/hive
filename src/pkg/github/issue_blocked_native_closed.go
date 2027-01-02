@@ -24,8 +24,9 @@ import (
 // would only have the next agent re-apply it (projectbluefin/utah#771).
 //
 // It reports whether the block is settled for this pass: lifted, or kept
-// because a blocker is still open or could not be read. False hands the issue
-// to askHumanBlockedMarkerless.
+// because a blocker is still open or could not be read. False leaves a block
+// that names nothing the hive can check, which blocks nothing
+// (hivecommons/hive#29179).
 func liftBlockedNativeClosed(ctx context.Context, client *Client, t blockedIssueTarget, res *BlockedIssueResult, logger *slog.Logger) bool {
 	if t.openBlockedBy > 0 {
 		return false
