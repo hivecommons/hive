@@ -165,6 +165,35 @@ func TestLiveReviewsDropsExpiredAndUndatedRows(t *testing.T) {
 	}
 }
 
+func TestPendingLiveForSkipsBlockedAssignedAgent(t *testing.T) {
+	now := time.Date(2026, 11, 21, 19, 0, 0, 0, time.UTC)
+	state := DispatchState{Pending: []PendingReview{{
+		Repo: "o/r", Number: 1, HeadSHA: "a1", Agent: "r1", Dispatched: now.Add(-time.Minute),
+	}}}
+	blocked := func(agent string) bool { return agent == "r1" }
+	if state.PendingLiveFor("o/r", 1, "a1", time.Hour, now, blocked) {
+		t.Fatal("pending dispatch assigned to a blocked agent remained live")
+	}
+	if !state.PendingLiveFor("o/r", 1, "a1", time.Hour, now, func(string) bool { return false }) {
+		t.Fatal("pending dispatch with a working agent was treated as expired")
+	}
+}
+
+func TestPendingLiveForSkipsRedispatchExhaustedHead(t *testing.T) {
+	now := time.Date(2026, 11, 21, 19, 0, 0, 0, time.UTC)
+	state := DispatchState{
+		Pending: []PendingReview{{
+			Repo: "o/r", Number: 1, HeadSHA: "a1", Agent: "r1", Dispatched: now.Add(-time.Minute),
+		}},
+		Human: []HumanReviewHold{{
+			Repo: "o/r", Number: 1, HeadSHA: "a1", Reason: HoldReasonDispatchExhausted + ": retries spent",
+		}},
+	}
+	if state.PendingLiveFor("o/r", 1, "a1", time.Hour, now) {
+		t.Fatal("redispatch-exhausted head remained live")
+	}
+}
+
 func writeRecordedReport(t *testing.T, dir, name string, r PerspectiveReport) string {
 	t.Helper()
 	raw, err := json.Marshal(r)

@@ -1,0 +1,1 @@
+- The module builds again at the v6 tip: #29505 accidentally added `src/pkg/dashboard/stage_tracker_sentinel.go`, a byte-exact duplicate of the stage-tracker sentinel declarations already in `src/pkg/dashboard/sentinel_details.go`, so every build of the module — and every PR's CI against that tip — failed on redeclared symbols; the stray file is removed with no behaviour change.

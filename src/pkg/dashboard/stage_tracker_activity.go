@@ -1179,7 +1179,13 @@ func trackerAssignedCodeWorker(status *StatusPayload, repo string, number int, h
 	return nil
 }
 
-func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatch review.DispatchState, status *StatusPayload, now time.Time) *StageTrackerActivity {
+// pendingTTL is optional for focused callers that do not have a config;
+// production rows pass the configured review TTL explicitly.
+func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, agg *review.Aggregate, dispatch review.DispatchState, status *StatusPayload, now time.Time, pendingTTL ...time.Duration) *StageTrackerActivity {
+	configuredTTL := time.Duration(0)
+	if len(pendingTTL) > 0 {
+		configuredTTL = pendingTTL[0]
+	}
 	out := trackerUnknownActivity(pr.HeadSHA, stageTrackerReviewNoDataCaption(pr.HeadSHA))
 	unverifiedApproval := false
 	defer func() {
@@ -1284,7 +1290,9 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 	approvalAt := out.Since
 	for _, pending := range dispatch.Pending {
 		if !trackerHeadMatches(pr.Repo, pr.Number, pr.HeadSHA, qualify(pending.Repo), pending.Number, pending.HeadSHA) ||
-			pending.Dispatched.IsZero() || pending.Dispatched.After(now) || now.Sub(pending.Dispatched) > review.DefaultPendingReviewTTL {
+			pending.Dispatched.IsZero() || pending.Dispatched.After(now) ||
+			!dispatch.PendingLiveFor(pending.Repo, pending.Number, pending.HeadSHA, configuredTTL, now,
+				func(agent string) bool { return trackerReviewAgentBlocked(status, agent) }) {
 			continue
 		}
 		if out.State == "human_decision" {
