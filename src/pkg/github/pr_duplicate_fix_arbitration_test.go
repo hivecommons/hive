@@ -67,7 +67,10 @@ func TestDuplicateFixArbitrationBetter(t *testing.T) {
 		{"equal mutants falls to the head", DuplicateFixArbitrationCandidate{Number: 1, Mutants: 3, MutantsAtHead: true, HeadAt: dupT0}, DuplicateFixArbitrationCandidate{Number: 2, Mutants: 3, MutantsAtHead: true, HeadAt: dupT0.Add(time.Hour)}, false},
 		{"newest head wins", DuplicateFixArbitrationCandidate{Number: 1, HeadAt: dupT0.Add(time.Hour)}, DuplicateFixArbitrationCandidate{Number: 2, HeadAt: dupT0}, true},
 		{"one report only does not order the pair", DuplicateFixArbitrationCandidate{Number: 1, Mutants: 0, MutantsAtHead: true, HeadAt: dupT0}, DuplicateFixArbitrationCandidate{Number: 2, HeadAt: dupT0.Add(time.Hour)}, false},
-		{"one undated head falls to creation", DuplicateFixArbitrationCandidate{Number: 1, HeadAt: dupT0.Add(time.Hour), CreatedAt: dupT0.Add(time.Hour)}, DuplicateFixArbitrationCandidate{Number: 2, HeadAt: dupT0, CreatedAt: dupT0}, false},
+		// b's head date could not be read, so a's newer head cannot order the
+		// pair either: the pick falls to creation, where b's earlier opening
+		// wins.
+		{"one undated head falls to creation", DuplicateFixArbitrationCandidate{Number: 1, HeadAt: dupT0.Add(time.Hour), CreatedAt: dupT0.Add(time.Hour)}, DuplicateFixArbitrationCandidate{Number: 2, CreatedAt: dupT0}, false},
 		{"earliest opened wins", DuplicateFixArbitrationCandidate{Number: 1, CreatedAt: dupT0}, DuplicateFixArbitrationCandidate{Number: 2, CreatedAt: dupT0.Add(time.Minute)}, true},
 		{"full tie falls to the number", DuplicateFixArbitrationCandidate{Number: 2}, DuplicateFixArbitrationCandidate{Number: 1}, false},
 	} {
