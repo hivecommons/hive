@@ -56,8 +56,9 @@ func TestEveryDockerfileDownloadIsChecksumVerified(t *testing.T) {
 	}
 	sort.Strings(files)
 
-	fetch := regexp.MustCompile(`\b(curl|wget)\b`)
-	outFlag := regexp.MustCompile(`\s(-o|-O|--output)\s`)
+	// The output flag must sit in the same command as curl/wget (no && ; |
+	// between them), so `install -d -o user` elsewhere in the RUN is ignored.
+	download := regexp.MustCompile(`\b(curl|wget)\s[^&;|]*\s(-o|-O|--output)\s`)
 	verify := regexp.MustCompile(`sha(256|512)sum\s+(-c|--check)\b`)
 
 	swept := 0
@@ -70,7 +71,7 @@ func TestEveryDockerfileDownloadIsChecksumVerified(t *testing.T) {
 		joined := strings.ReplaceAll(string(body), "\\\n", " ")
 		for _, line := range strings.Split(joined, "\n") {
 			line = strings.TrimSpace(line)
-			if !strings.HasPrefix(line, "RUN ") || !fetch.MatchString(line) || !outFlag.MatchString(line) {
+			if !strings.HasPrefix(line, "RUN ") || !download.MatchString(line) {
 				continue
 			}
 			swept++
