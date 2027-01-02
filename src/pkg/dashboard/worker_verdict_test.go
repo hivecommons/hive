@@ -159,6 +159,28 @@ func TestWorkerVerdictDispatcherSkipsWithheldWork(t *testing.T) {
 	assertAssigns(t, hub, 700)
 }
 
+// TestWorkerVerdictSeenKeepsNoTransientHub: the seen map is keyed by the
+// server a hub serves, so the transient hubs a hub-less server builds per
+// lane pass (laneAdmissionHub) must not each leave an entry behind — they
+// share their server's one entry, and the map does not grow per pass.
+func TestWorkerVerdictSeenKeepsNoTransientHub(t *testing.T) {
+	s := newTestServer()
+	workerVerdictSeen.Lock()
+	before := len(workerVerdictSeen.byServer)
+	workerVerdictSeen.Unlock()
+	offer := stageengine.WorkerOffer{Known: true, Reason: "live issue claim"}
+	for i := 0; i < 3; i++ {
+		workerVerdictReport(&ContributeWSHub{server: s}, "acme/repo#1", true, offer, admissionOutcome{})
+	}
+	workerVerdictSeen.Lock()
+	grew := len(workerVerdictSeen.byServer) - before
+	seen := workerVerdictSeen.byServer[s]
+	workerVerdictSeen.Unlock()
+	if grew != 0 || seen == nil || seen["acme/repo#1"] == "" {
+		t.Fatalf("three transient hubs of one server left %d new seen entries; they must share the server's one recorded entry", grew)
+	}
+}
+
 // TestWorkerVerdictWithheldRowsOnTheBoard: the interplay the verdict pass
 // alone does not show — with the board on legacy, the row's own fields stay
 // as built, but the board's withheld rows read the same gated ladder as the

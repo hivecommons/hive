@@ -635,6 +635,13 @@ board on `legacy` a row's own verdict fields stay as built, but the board's
 withheld rows carry the `worker_verdict` reason exactly as the lane's rows
 do.
 
+The owner's acceptance condition for this step — scenarios in the
+conformance suite for who is offered an item and who is refused, for every
+shipped workflow, naming the ACMM level and the opener the way
+[#28679](https://github.com/hivecommons/hive/issues/28679)'s scenario table
+does — is not delivered with it; until they exist, nothing protects this
+behaviour from an engine change, and `legacy` stays the default.
+
 ## The upgrade sweep
 
 Before this rule the hive wrote `needs-human` for dozens of reasons. At start

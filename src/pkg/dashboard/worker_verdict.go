@@ -24,9 +24,15 @@ import (
 // takeover (stalled_claim_lane.go) keep inline twins of the ladder's gates;
 // withholdsOffered below is the verdict gate's twin, so the dispatcher that
 // commits a claim answers what the ladder lists. The fix queue, the
-// scheduler's kicks and the workflow hand-outs do not read it yet (#28659).
-// What only the asking worker can settle (its capabilities, its repository
-// scope, its quota) stays at the claim.
+// scheduler's kicks and the workflow hand-outs do not read it yet (#28659),
+// and the owner's acceptance condition for the step — scenarios in the
+// conformance suite for who is offered an item and who is refused, for
+// every shipped workflow, naming the ACMM level and the opener the way
+// #28679's scenario table does (stated on #28659) — is deferred, not
+// delivered here: until they exist, nothing protects this behaviour from
+// an engine change, and `legacy` stays the default. What only the asking
+// worker can settle (its capabilities, its repository scope, its quota)
+// stays at the claim.
 //
 // decisions.worker_verdict picks the answer:
 //
@@ -45,10 +51,6 @@ import (
 // An item the verdict answered nothing for (it abstained, the board has no
 // row for it, or the board's last build is older than workerVerdictMaxAge)
 // keeps the ladder's answer in every mode.
-
-// withheldReasonVerdict: the one verdict does not hand the issue to a
-// contributor (decisions.worker_verdict: evaluate).
-const withheldReasonVerdict = "worker_verdict"
 
 // workerVerdictMaxAge is how old the board's last build may be before its
 // verdicts are no answer for the lanes: an offer read from facts that old
@@ -198,20 +200,25 @@ func workerVerdictDetail(offer stageengine.WorkerOffer) string {
 	return label
 }
 
-// workerVerdictSeen remembers the last disagreement reported per hub and
-// item, so a pass that finds the same one again logs nothing. Both levels
-// are bounded (workerVerdictSeenCap): a map at the cap starts a fresh epoch,
-// so a long-lived hive re-logs its standing disagreements once per epoch
-// rather than growing forever, and the transient hubs a hub-less server
-// builds per lane pass (laneAdmissionHub) cannot accumulate one map each.
+// workerVerdictSeen remembers the last disagreement reported per server and
+// item, so a pass that finds the same one again logs nothing. It is keyed
+// by the server a hub serves, never by the hub itself: a hub-less server
+// builds a fresh transient hub per lane pass (laneAdmissionHub), and a
+// hub-keyed map would retain every one of those pointers until the cap
+// reset the whole map. Every hub of one server — the live one and the
+// transient ones alike — logs through that server's logger, so they share
+// its one entry, and a server that goes away leaves at most that entry
+// behind. Both levels are bounded (workerVerdictSeenCap): a map at the cap
+// starts a fresh epoch, so a long-lived hive re-logs its standing
+// disagreements once per epoch rather than growing forever.
 var workerVerdictSeen = struct {
 	sync.Mutex
-	byHub map[*ContributeWSHub]map[string]string
-}{byHub: map[*ContributeWSHub]map[string]string{}}
+	byServer map[*Server]map[string]string
+}{byServer: map[*Server]map[string]string{}}
 
 // workerVerdictSeenCap bounds each level of workerVerdictSeen. A live hive
-// has one hub and disagreements that lapse are forgotten, so the cap is a
-// backstop, not a working size.
+// has one server and disagreements that lapse are forgotten, so the cap is
+// a backstop, not a working size.
 const workerVerdictSeenCap = 4096
 
 // workerVerdictReport logs one disagreement between the ladder and the
@@ -226,13 +233,13 @@ func workerVerdictReport(h *ContributeWSHub, key string, legacyOffered bool, off
 	}
 	sig := strconv.FormatBool(legacyOffered) + "|" + legacyWhy + "|" + offer.Worker + "|" + offer.Reason
 	workerVerdictSeen.Lock()
-	if len(workerVerdictSeen.byHub) >= workerVerdictSeenCap {
-		workerVerdictSeen.byHub = map[*ContributeWSHub]map[string]string{}
+	if len(workerVerdictSeen.byServer) >= workerVerdictSeenCap {
+		workerVerdictSeen.byServer = map[*Server]map[string]string{}
 	}
-	seen := workerVerdictSeen.byHub[h]
+	seen := workerVerdictSeen.byServer[h.server]
 	if seen == nil {
 		seen = map[string]string{}
-		workerVerdictSeen.byHub[h] = seen
+		workerVerdictSeen.byServer[h.server] = seen
 	}
 	if seen[key] == sig {
 		workerVerdictSeen.Unlock()
@@ -240,7 +247,7 @@ func workerVerdictReport(h *ContributeWSHub, key string, legacyOffered bool, off
 	}
 	if len(seen) >= workerVerdictSeenCap {
 		seen = map[string]string{}
-		workerVerdictSeen.byHub[h] = seen
+		workerVerdictSeen.byServer[h.server] = seen
 	}
 	seen[key] = sig
 	workerVerdictSeen.Unlock()
@@ -260,7 +267,7 @@ func workerVerdictForget(h *ContributeWSHub, key string) {
 		return
 	}
 	workerVerdictSeen.Lock()
-	delete(workerVerdictSeen.byHub[h], key)
+	delete(workerVerdictSeen.byServer[h.server], key)
 	workerVerdictSeen.Unlock()
 }
 
