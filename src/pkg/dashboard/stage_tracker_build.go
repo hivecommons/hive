@@ -39,6 +39,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.MergedHoldMS = int(s.stageTrackerMergedHold() / time.Millisecond)
 	resp.Merged24h = s.stageTrackerMergedSince(now, stageTrackerMergedDayWindow, qualify)
 	resp.Merged = s.mergedSummaryNow(now)
+	// The post-merge follow fills each merged list entry's post_merge
+	// (hivecommons/hive#28725): what the bound workflows' post-merge runs
+	// say about a merged pull request while the hive keeps looking.
+	postMergeFacts := s.stageTrackerPostMergeFacts(now)
+	stageTrackerAttachPostMerge(resp.RecentlyMerged, postMergeFacts)
+	stageTrackerAttachPostMerge(resp.Merged24h, postMergeFacts)
 	if status == nil {
 		return resp
 	}
@@ -89,6 +95,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if st, err := review.LoadDispatchState(""); err == nil {
 		dispatchState = st
 	}
+	reviewLaneEntries := s.reviewerLaneEntriesFor(reviewerLane)
 	// The reroute policy's read side, resolved per snapshot so a config
 	// reload applies: while it can offer a head an untried fixer agent,
 	// the fixer status below reads fixable instead of exhausted.
@@ -178,6 +185,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.LabelsSuppressed = nonEmpty(rec.LabelsSuppressedReason, "write-back gate")
 		}
 		it.Hold = stageTrackerHoldFrom(rec, hasRec, labels)
+		// The fork takeover rule reads a person's hold, not the row's merge
+		// hold: the hive's own gate label does not block its own takeover
+		// (hivecommons/hive#29441), so the row cannot ask a person to clear
+		// what the engine takes the fork over through.
+		it.forkTakeoverHeld = stageTrackerForkTakeoverHeld(labels, status.HiveID, rec, hasRec)
 		var attempt github.MergeAttempt
 		var hasAttempt bool
 		if it.Kind == "pr" {
@@ -316,6 +328,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if stageTrackerAdoptParkStage(it.Stage) {
 			it.Adoptable = stageTrackerAdoptable(*it, rec, hasRec, adoptionClock, maintainerPolicy)
+			it.AdoptFenced = it.Adoptable && s.stageTrackerAdoptWorkflowFenced(*it, rec, hasRec)
 			// The activity monitor's Adopt reads item.adoption, not
 			// item.adoptable: a parked row whose author lane is dead offers
 			// the same takeover the decision park does, so a maintainer can
@@ -327,7 +340,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// the operator's offer instead of leaving it saying Adopt now
 			// cannot take the head over (hivecommons/hive#24311).
 			forkBlocked := it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused
-			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
+			if it.Adoptable && !it.AdoptFenced && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
 				if offer := stageTrackerAdoptRowOffer(*it, rec, hasRec, presence, adoptionClock, maintainerPolicy, now); offer != nil {
 					it.Adoption = offer
 					it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
@@ -347,6 +360,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.TrustedAuthorMerges = rec.TrustedAuthorMergesOn(it.Head, now)
 		}
 		if stage == stagelabels.ReadyForHumanMerge {
+			// The 090 card's adopt-signed answer rides the same fence as the
+			// parks (hivecommons/hive#28704): a head the hive will not
+			// supersede is offered that answer disabled with the reason, not
+			// enabled. Computed here because the free decision builders have
+			// no server to read the fence evidence with.
+			it.AdoptFenced = s.stageTrackerAdoptWorkflowFenced(*it, rec, hasRec)
 			it.HumanMergeReason, _, it.HumanMergeReasonText = stageTrackerHumanMergeReason(it.Reason)
 			// An untrusted author gets the specific why-and-how-to-fix
 			// instead of the generic trust sentence (hivecommons/hive#15078).
@@ -586,10 +605,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
-		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
+		relayPushed := stageTrackerRelayPushed(pr)
+		it.hiveAuthored = !relayPushed && (pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author)))
 		it.workflowOpened = pr.WorkflowOpened
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
-		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
+		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed, relayPushed)
 		it.attrAgent, it.attrBackend, it.attrModel = pr.HiveAgent, pr.HiveBackend, pr.HiveModel
 		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)
 		if it.AuthorKindSource == authorKindSrcLabel {
@@ -600,7 +620,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Tier = strings.ToLower(strings.TrimSpace(verdict.Tier))
 		}
 		it.Lane = laneContributor
-		if it.AuthorKind == authorKindHive || pr.AppAuthored {
+		if it.AuthorKind == authorKindHive || it.hiveAuthored {
 			it.Lane = laneHive
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
@@ -750,11 +770,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			headReview := recommendationReviewFacts(*currentAggregate)
 			it.headReview = &headReview
 		}
-		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
-		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
-		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
-		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
-		stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(&it, pr, reviewerLane))
+		stageTrackerRowReviewActivity(&it, activityPR, bundle, currentAggregate, dispatchState, status, cfg, reviewerLane, reviewLaneEntries, expectedPerspectives, now)
 		// The decision above was derived before the row knew its CI, its
 		// recorded answer and its review activity, so neither the answered
 		// review question nor the CI-only author park could fire there. Now
@@ -854,11 +870,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				a.Repo = currentPR.Repo
 				currentAggregate = &a
 			}
-			it.ReviewActivity = stageTrackerReviewActivity(currentPR, bundle, currentAggregate, dispatchState, status, now)
-			stageTrackerCountPerspectives(it.ReviewActivity, currentPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
-			stageTrackerReviewPresenceState(it.ReviewActivity, status, currentPR.Repo, it.Number, now)
-			stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
-			stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(it, currentPR, reviewerLane))
+			stageTrackerRowReviewActivity(it, currentPR, bundle, currentAggregate, dispatchState, status, cfg, reviewerLane, reviewLaneEntries, expectedPerspectives, now)
 		}
 		// A review an external reviewer has claimed reads as work in flight
 		// (assigned to the holder), not as an unassigned queue entry: the

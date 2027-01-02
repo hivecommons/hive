@@ -1,0 +1,7 @@
+Engine.methods +1
+forkTakeoverHeld (automerge_fork_takeover_guard.go) reads who applied the
+hive's own gate labels for the fork takeover's held fact, the same
+label-event actor read personParkLabel performs for adoption (#27638); it
+needs the engine's GitHub client, warn log and person check, so it follows
+that method on Engine rather than a subpackage behind a new interface
+(hivecommons/hive#29441).

@@ -14,7 +14,12 @@ const (
 	// GitLabTokenPattern matches GitLab personal access tokens (glpat- plus at
 	// least 20 token characters). Exported so other packages (e.g. pkg/ioscan)
 	// can reuse the exact shape without duplicating it.
-	GitLabTokenPattern       = `glpat-[A-Za-z0-9_-]{20,}` // #nosec G101 -- credential-detection regex, not a credential
+	GitLabTokenPattern = `glpat-[A-Za-z0-9_-]{20,}` // #nosec G101 -- credential-detection regex, not a credential
+	// GoogleAPIKeyPattern matches Google API keys (AIza plus exactly 35 token
+	// characters), the shape pkg/ioscan masks as secret.google_api_key.
+	// Exported so other packages can reuse the exact shape without duplicating
+	// it, like GitLabTokenPattern above.
+	GoogleAPIKeyPattern      = `\bAIza[0-9A-Za-z_-]{35}\b` // #nosec G101 -- credential-detection regex, not a credential
 	jwtPattern               = `eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}`
 	apiKeyPattern            = `(^|[^A-Za-z0-9._-])(sk-[A-Za-z0-9._\-]{6,})`
 	slackWebhookURLPattern   = `https://hooks\.slack\.com/services/[A-Za-z0-9][A-Za-z0-9/_-]+`
@@ -53,6 +58,7 @@ var secretPatterns = []secretPattern{
 	{category: "hive-canary", regexp: regexp.MustCompile(`HIVE-CANARY-[A-Fa-f0-9]{48}`)},
 	{category: "github-token", regexp: regexp.MustCompile(githubTokenPattern)},
 	{category: "gitlab-token", regexp: regexp.MustCompile(GitLabTokenPattern)},
+	{category: "google-api-key", regexp: regexp.MustCompile(GoogleAPIKeyPattern)},
 	{category: "hive-mcp-lease", regexp: leaseTokenRedactor},
 	{category: "jwt", regexp: regexp.MustCompile(jwtPattern)},
 	{category: "api-key", regexp: regexp.MustCompile(apiKeyPattern), heuristic: true},
@@ -180,8 +186,9 @@ func scrubString(s string, counts map[string]int, opts []Option) string {
 }
 
 // FindSecret reports the category of the first exact-shape credential in s:
-// the hive canary marker, GitHub and GitLab tokens, JWTs, AWS access keys,
-// Slack and Discord webhook URLs, Slack tokens and private-key blocks — every
+// the hive canary marker, GitHub and GitLab tokens, Google API keys, JWTs,
+// AWS access keys, Slack and Discord webhook URLs, Slack tokens and
+// private-key blocks — every
 // secretPatterns entry that is not heuristic, in table order, honouring each
 // pattern's skip. It is the gate for text that is about to leave the estate
 // (pushbroker's outgoing diff); ScrubString remains the broader masker for

@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -100,6 +101,8 @@ const (
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
 	// VerdictBlockerClosed: the blocker is already closed; nothing recorded.
 	VerdictBlockerClosed VerdictBlockerOutcome = "closed"
+	// VerdictBlockerMissing: GitHub reports the blocker gone (410); nothing recorded.
+	VerdictBlockerMissing VerdictBlockerOutcome = "missing"
 	// VerdictBlockerRelatedIssue: the blocker is the issue itself, its parent
 	// or its child. No link or marker is written.
 	VerdictBlockerRelatedIssue VerdictBlockerOutcome = "related_issue"
@@ -143,6 +146,13 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 	bOwner, bRepo := c.splitRepo(blocker.Repo)
 	issue, _, err := c.client.Issues.Get(ctx, bOwner, bRepo, blocker.Number)
 	if err != nil {
+		// GitHub deliberately returns 404 for both nonexistent resources and
+		// private repositories the token cannot read. A 404 must remain an
+		// error so the hub does not clear a standing verdict as "missing" when
+		// the blocker may simply be unreadable.
+		if githubStatusError(err, http.StatusGone) {
+			return VerdictBlockerMissing, nil
+		}
 		return "", fmt.Errorf("reading blocker %s/%s#%d: %w", bOwner, bRepo, blocker.Number, err)
 	}
 	if !strings.EqualFold(issue.GetState(), "open") {
@@ -244,12 +254,12 @@ func forgetRefusedVerdictBlocker(repo string, number int) {
 // recordRefusedVerdictBlocker writes the blocker a worker named on an issue
 // the sweep would otherwise ask a person about. The caller has asked the
 // write-back gate. The sweep asks a person when this returns false because
-// the blocker is closed, is the issue's own parent or child, or could not be recorded.
+// the blocker is closed, is missing, is the issue's parent or child, or could not be recorded.
 func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedIssueTarget, blocker VerdictBlocker, logger *slog.Logger) bool {
 	owner, name := client.splitRepo(t.repo)
 	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
 	outcome, err := client.writeVerdictBlocker(ctx, owner, name, t.number, blocker)
-	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerRelatedIssue {
+	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerMissing || outcome == VerdictBlockerRelatedIssue {
 		logger.Info("blocked sweep: the blocker a worker named was not recorded; asking a person", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome), "error", err)
 		return false
 	}

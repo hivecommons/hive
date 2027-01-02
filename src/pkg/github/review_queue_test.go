@@ -605,12 +605,15 @@ func TestBuildReviewQueue_DispatchStatusForUnreviewed(t *testing.T) {
 	if !inFlight.PendingSince.Equal(dispatched) || inFlight.RedispatchCount != 0 {
 		t.Fatalf("in-flight entry = pending_since %v redispatch %d, want %v/0", inFlight.PendingSince, inFlight.RedispatchCount, dispatched)
 	}
+	if inFlight.PendingExpired {
+		t.Fatal("a dispatch inside the pending TTL was marked expired")
+	}
 	if !hasReason(inFlight, "review dispatched 32m ago, no verdict yet") || hasReason(inFlight, "re-dispatched") {
 		t.Fatalf("in-flight reasons = %v", inFlight.Reasons)
 	}
 
 	redispatched := findEntry(t, q, "acme/a", 2)
-	if redispatched.RedispatchCount != 2 || !hasReason(redispatched, "review dispatched 2h ago, no verdict yet (re-dispatched 2x after expiry)") {
+	if redispatched.RedispatchCount != 2 || !redispatched.PendingExpired || !hasReason(redispatched, "review dispatch pending entry expired; awaiting redispatch") {
 		t.Fatalf("re-dispatched entry = %d %v", redispatched.RedispatchCount, redispatched.Reasons)
 	}
 
@@ -624,6 +627,42 @@ func TestBuildReviewQueue_DispatchStatusForUnreviewed(t *testing.T) {
 		if !e.PendingSince.IsZero() || e.RedispatchCount != 0 || hasReason(e, "review dispatched") {
 			t.Fatalf("#%d carries dispatch status it should not: %+v", n, e)
 		}
+	}
+}
+
+func TestBuildReviewQueue_UsesConfiguredPendingTTLForLiveAdmission(t *testing.T) {
+	pr := PullRequest{Repo: "acme/a", Number: 6, HeadSHA: "h6", CIStatus: "success", CreatedAt: reviewQueueTestNow.Add(-time.Hour)}
+	q := BuildReviewQueue([]PullRequest{pr}, ReviewQueueOptions{
+		Now:        reviewQueueTestNow,
+		PendingTTL: 10 * time.Minute,
+		Dispatch: review.DispatchState{Pending: []review.PendingReview{{
+			Repo: "acme/a", Number: 6, HeadSHA: "h6",
+			Perspective: review.PerspectiveCorrectness,
+			Dispatched:  reviewQueueTestNow.Add(-20 * time.Minute),
+		}}},
+	})
+	entry := findEntry(t, q, "acme/a", 6)
+	if !entry.PendingExpired {
+		t.Fatal("a dispatch older than the configured pending TTL remained live")
+	}
+	if !hasReason(entry, "expired; awaiting redispatch") {
+		t.Fatalf("expired dispatch reason = %v", entry.Reasons)
+	}
+}
+
+func TestBuildReviewQueue_NegativePendingTTLDisablesExpiry(t *testing.T) {
+	pr := PullRequest{Repo: "acme/a", Number: 8, HeadSHA: "h8", CIStatus: "success", CreatedAt: reviewQueueTestNow.Add(-25 * time.Hour)}
+	q := BuildReviewQueue([]PullRequest{pr}, ReviewQueueOptions{
+		Now:        reviewQueueTestNow,
+		PendingTTL: -time.Minute,
+		Dispatch: review.DispatchState{Pending: []review.PendingReview{{
+			Repo: "acme/a", Number: 8, HeadSHA: "h8",
+			Perspective: review.PerspectiveCorrectness,
+			Dispatched:  reviewQueueTestNow.Add(-24 * time.Hour),
+		}}},
+	})
+	if entry := findEntry(t, q, "acme/a", 8); entry.PendingExpired {
+		t.Fatal("negative review.pending_ttl did not disable dispatch expiry")
 	}
 }
 
