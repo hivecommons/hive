@@ -84,6 +84,13 @@ func (h HubConfig) EvaluateContributeFiltersFor(repo, title, author string, labe
 	if label, ok := h.MatchContributeSkipLabelFor(labels, authorTrusted); ok {
 		return ContributeFilterDecision{Reason: "skip_label", Scope: "hive", Filter: "label", Mode: FilterModeDeny, Match: label}
 	}
+	return EvaluateContributeFiltersAfterSkip(h, repo, title, author, labels)
+}
+
+// EvaluateContributeFiltersAfterSkip applies title, author and label
+// allow/deny filters after the skip decision; it is a package function, not a
+// HubConfig method, so the package-shape ratchet on HubConfig.methods holds.
+func EvaluateContributeFiltersAfterSkip(h HubConfig, repo, title, author string, labels []string) ContributeFilterDecision {
 	if d := evaluateContributeFilterScope("hive", "", ContributeRepoFilter{
 		TitlesMode:  h.ContributeTitlesMode,
 		AuthorsMode: h.ContributeAuthorsMode,

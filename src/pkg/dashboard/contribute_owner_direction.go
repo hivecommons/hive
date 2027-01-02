@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"regexp"
+	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -85,4 +88,82 @@ func (h *ContributeWSHub) noWorkVerdictPredatesDirection(key string, directionAt
 // pull request is on the issue right now, whenever it was opened.
 func claimPredatesDirection(claim ghpkg.IssueClaim, directionAt time.Time) bool {
 	return claim.MergedPR && claim.PredatesDirection(directionAt)
+}
+
+// Owner directions are free text. Match close instructions at word
+// boundaries, and let explicit instructions to keep working take precedence.
+var (
+	closeDirection    = regexp.MustCompile(`(^|[.!?;] )close([.!?;]|$)|\bplease close\b|\bclose (this|the (issue|checklist)|it|as)\b|\bcan be closed\b`)
+	keepOpenDirection = regexp.MustCompile(`\b(do not|don't|never|not ready to|cannot|can't|should not|shouldn't) close\b|\bkeep (it |this |the issue )?open\b`)
+	noRemainingWork   = regexp.MustCompile(`\bno (other |further |more |additional )?work remains\b`)
+)
+
+// issueRequiresCloseCapability names work whose intended terminal action is an
+// issue close. Ordinary implementation issues remain compatible with the
+// current task token tiers.
+func issueRequiresCloseCapability(labels []string, direction string) bool {
+	decision := strings.ToLower(strings.Join(strings.Fields(direction), " "))
+	if decision != "" {
+		remaining := noRemainingWork.ReplaceAllString(decision, "")
+		return !keepOpenDirection.MatchString(decision) &&
+			!strings.Contains(remaining, "work remains") && closeDirection.MatchString(decision)
+	}
+
+	for _, label := range labels {
+		if hasLabelFold(verifiedDoneLabels, label) {
+			return true
+		}
+	}
+	return false
+}
+
+// issueRequiresCloseCapabilityForDirection preserves a standing owner
+// direction's override. If an older enumeration did not carry the direction
+// text, it fails closed because the terminal action is unknowable.
+func issueRequiresCloseCapabilityForDirection(labels []string, direction string, directionAt time.Time) bool {
+	if strings.TrimSpace(direction) == "" && !directionAt.IsZero() {
+		return true
+	}
+	return issueRequiresCloseCapability(labels, direction)
+}
+
+// issueRequiresCloseCapabilityForHub includes the configured already-done
+// label in the close-terminal classification.
+func issueRequiresCloseCapabilityForHub(hub config.HubConfig, labels []string, direction string, directionAt time.Time) bool {
+	if strings.TrimSpace(direction) != "" || !directionAt.IsZero() {
+		return issueRequiresCloseCapabilityForDirection(labels, direction, directionAt)
+	}
+	alreadyDone := hub.ContributeAlreadyDoneLabelOrDefault()
+	for _, label := range labels {
+		if strings.EqualFold(strings.TrimSpace(label), alreadyDone) {
+			return true
+		}
+	}
+	return issueRequiresCloseCapabilityForDirection(labels, direction, directionAt)
+}
+
+// closeCapabilityRequired classifies with the current hub configuration.
+func (h *ContributeWSHub) closeCapabilityRequired(labels []string, direction string, directionAt time.Time) bool {
+	hub := config.HubConfig{}
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		hub = h.server.deps.Config.HubView()
+	}
+	return issueRequiresCloseCapabilityForHub(hub, labels, direction, directionAt)
+}
+
+// closeCapabilitySkipLabels keeps verified-done work eligible for the
+// close-permission gate instead of treating its label as a skip.
+func closeCapabilitySkipLabels(hub config.HubConfig, subject contributeSkipSubject) []string {
+	labels := subject.labels
+	alreadyDone := hub.ContributeAlreadyDoneLabelOrDefault()
+	if !issueRequiresCloseCapabilityForHub(hub, labels, "", time.Time{}) {
+		return labels
+	}
+	labels = make([]string, 0, len(subject.labels))
+	for _, label := range subject.labels {
+		if !strings.EqualFold(strings.TrimSpace(label), alreadyDone) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
 }

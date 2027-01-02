@@ -7,7 +7,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/convergence"
-	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -92,6 +91,11 @@ const (
 	// withheldReasonAssignedToOther: the issue is assigned to someone else and
 	// the skip-assigned toggle is on.
 	withheldReasonAssignedToOther = "assigned_to_other"
+	// withheldReasonClosePermission: the issue's terminal action is closing,
+	// but this contributor has no verified issue-close permission on the
+	// repository. It waits for a close-capable worker instead of returning to
+	// the ordinary contributor pool.
+	withheldReasonClosePermission = "close_permission"
 	// withheldReasonLiveGate: the live assign gate refused this issue on a
 	// recent forge read (a hold, a lost triage label, a closed issue, a skip
 	// label added since the snapshot, or a failed read) and the remembered
@@ -237,6 +241,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonNoProgress:                    "Clanker turns ended on this head without a push; waiting for a new head or a person",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
+	withheldReasonClosePermission:               "Waiting for a worker with verified permission to close issues in this repository",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
 	filterOperatorHold:                          "On hold: an operator parked it with #queue-hold, and lifting the hold is a person's decision",
 	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
@@ -321,6 +326,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonNoProgress:                    "No progress on this head",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
+	withheldReasonClosePermission:               "Needs close-capable worker",
 	withheldReasonLiveGate:                      "Live check refused",
 	filterOperatorHold:                          "On hold",
 	withheldReasonReviewSettled:                 "Reviewed",
@@ -742,79 +748,18 @@ func withheldFromAdmissionDecision(c withheldCandidate, d contributorAdmissionDe
 	return withheldItemFromDecision(c.repoFull, c.ref, c.title, c.url, d.convergence)
 }
 
-// mergedClaimStaleDetail is the #8003 question put to a maintainer: which PR
-// fixed it, how long ago, and what the two possible answers are. The age is
-// in whole days because the point is "days, not hours" — the hold has already
-// outlasted every automatic bound.
-func mergedClaimStaleDetail(claim ghpkg.IssueClaim, now time.Time) string {
-	days := int(now.Sub(claim.SettledAt()).Hours() / 24)
-	unit := "days"
-	if days == 1 {
-		unit = "day"
-	}
-	return fmt.Sprintf("Fixed by %s %d %s ago; the issue is still open — close it or say what remains", mergedClaimBy(claim), days, unit)
-}
-
-// mergedClaimBy names what a merged claim says fixed the issue, for the
-// merged_pr_claim and merged_claim_stale details: the merged PR, or the
-// verified no_work_needed verdict and the PR it cited.
-func mergedClaimBy(claim ghpkg.IssueClaim) string {
-	// "merged" is said only when the claim records a merge. Only a merged
-	// or settled claim reaches these reasons, and a verdict citing an open
-	// PR is not settled, but the prose must never assert a merge the ledger
-	// lacks.
-	pr := "PR"
-	if claim.MergedPR {
-		pr = "merged PR"
-	}
-	by := "a merged pull request"
-	if claim.PRNumber > 0 {
-		by = fmt.Sprintf("%s #%d", pr, claim.PRNumber)
-	}
-	if claim.Source == ghpkg.ClaimSourceVerdict {
-		by = "a verified no_work_needed verdict"
-		if claim.PRNumber > 0 {
-			by = fmt.Sprintf("a verified no_work_needed verdict citing %s #%d", pr, claim.PRNumber)
-		}
-	}
-	return by
-}
-
-// mergedPRClaimDetail is the merged_pr_claim sentence: what fixed the issue,
-// how long ago it merged, and that the hold waits for the issue to close.
-// The pull request is merged, so it never says "open" or "existing" the way
-// the open_pr_claim detail does. A settled claim also says when a maintainer
-// will be asked (merged_claim_stale); an unsettled one (an external author's
-// merged PR) never reaches that reason, so it does not promise it.
-func mergedPRClaimDetail(claim ghpkg.IssueClaim, now time.Time) string {
-	detail := "Fixed by " + mergedClaimBy(claim)
-	at := claim.MergedAt
-	if at.IsZero() {
-		at = claim.SettledAt()
-	}
-	if !at.IsZero() {
-		switch days := int(now.Sub(at).Hours() / 24); {
-		case days < 1:
-			detail += " less than a day ago"
-		case days == 1:
-			detail += " 1 day ago"
-		default:
-			detail += fmt.Sprintf(" %d days ago", days)
-		}
-	}
-	detail += "; waiting for the issue to be closed"
-	if claim.Settled() {
-		detail += fmt.Sprintf(". After %d days a maintainer is asked to close it or say what remains", int(ghpkg.SettledClaimStaleAfter.Hours()/24))
-	}
-	return detail
-}
-
-// rejectingContributorFilter reports WHICH of the three contributor filters
-// rejects this candidate, or "" when all three pass. Short-circuit order and
-// outcome are identical to the single boolean expression it replaces — the only
-// thing it adds is the name of the filter that said no.
+// rejectingContributorFilter reports which contributor filter rejects this
+// candidate, while allowing close-terminal work past the already-done skip
+// label so the permission gate can make its caller-specific decision.
 func rejectingContributorFilter(hub config.HubConfig, repo, title, author string, labels []string, authorTrusted bool) config.ContributeFilterDecision {
-	return hub.EvaluateContributeFiltersFor(repo, title, author, labels, authorTrusted)
+	subject := contributeSkipSubject{labels: labels, authorTrusted: authorTrusted}
+	if label, skipped := contributeSkipLabelFor(hub, subject); skipped {
+		return config.ContributeFilterDecision{
+			Reason: "skip_label", Scope: "hive", Filter: "label",
+			Mode: config.FilterModeDeny, Match: label,
+		}
+	}
+	return config.EvaluateContributeFiltersAfterSkip(hub, repo, title, author, labels)
 }
 
 // simpleTurnsSpentDetail is what a withheld row says in the simple workflow in

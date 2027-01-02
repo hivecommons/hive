@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -159,5 +160,123 @@ func TestContributorCanPushUsesEffectiveGitHubPermission(t *testing.T) {
 				t.Fatalf("contributorCanPush() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestContributorCanCloseIssueUsesEffectiveGitHubPermission(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		permission string
+		status     int
+		want       bool
+		reads      int
+	}{
+		{name: "admin", permission: "admin", status: http.StatusOK, want: true, reads: 1},
+		{name: "maintain", permission: "maintain", status: http.StatusOK, want: true, reads: 1},
+		{name: "write", permission: "write", status: http.StatusOK, want: true, reads: 1},
+		{name: "triage", permission: "triage", status: http.StatusOK, want: true, reads: 1},
+		{name: "read", permission: "read", status: http.StatusOK, want: false, reads: 1},
+		{name: "lookup failure", status: http.StatusForbidden, want: false, reads: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if r.URL.Path != "/repos/acme/widgets/collaborators/alice/permission" {
+					t.Errorf("permission request path = %q", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusOK {
+					_, _ = w.Write([]byte(`{"permission":"` + tc.permission + `"}`))
+				}
+			}))
+			defer api.Close()
+
+			client := ghpkg.NewClientForTest(api.URL, "acme", []string{"widgets"}, slog.Default())
+			hub := &ContributeWSHub{
+				server: &Server{deps: &Dependencies{Ctx: context.Background(), GHClient: client}},
+				logger: slog.Default(),
+			}
+			got, _ := hub.contributorCanCloseIssue(context.Background(), "acme/widgets", "alice")
+			again, _ := hub.contributorCanCloseIssue(context.Background(), "acme/widgets", "alice")
+			if got != tc.want || again != tc.want {
+				t.Fatalf("contributorCanCloseIssue() = %v, %v; want %v", got, again, tc.want)
+			}
+			if reads != tc.reads {
+				t.Fatalf("permission reads = %d, want %d", reads, tc.reads)
+			}
+			if tc.status != http.StatusOK {
+				if waiting, checked := hub.closeCapabilityWait("acme/widgets"); waiting || checked != 0 {
+					t.Fatalf("lookup failure became a capability observation: waiting=%v checked=%d", waiting, checked)
+				}
+			}
+		})
+	}
+}
+
+func TestIssueRequiresCloseCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name, direction string
+		labels          []string
+		want            bool
+	}{
+		{name: "verified done", labels: []string{ghpkg.AlreadyDoneLabel}, want: true},
+		{name: "likely done", labels: []string{ghpkg.LikelyDoneLabel}, want: true},
+		{name: "explicit close", direction: "Close this issue as completed", want: true},
+		{name: "close duplicate", direction: "close as duplicate", want: true},
+		{name: "close not planned", direction: "close as not planned", want: true},
+		{name: "close it", direction: "close it", want: true},
+		{name: "polite close", direction: "Please close", want: true},
+		{name: "punctuated close", direction: "Close.", want: true},
+		{name: "wontfix", direction: "close as wontfix", want: true},
+		{name: "passive close", direction: "This can be closed", want: true},
+		{name: "no other work remains", direction: "No other work remains; close it", want: true},
+		{name: "close premature", direction: "We're not ready to close it", want: false},
+		{name: "actual work remains", direction: "Work remains; close it after the fix", want: false},
+		{name: "close checklist", direction: "close the checklist", want: true},
+		{name: "no work remains before close", direction: "no work remains; close it", want: true},
+		{name: "work direction supersedes close label", labels: []string{ghpkg.VerifyCloseLabel}, direction: "finish the remaining work", want: false},
+		{name: "work remains", direction: "Do not close this issue; work remains", want: false},
+		{name: "ordinary work", labels: []string{"bug"}, direction: "add a regression test", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := issueRequiresCloseCapability(tc.labels, tc.direction); got != tc.want {
+				t.Fatalf("issueRequiresCloseCapability(%v, %q) = %v, want %v", tc.labels, tc.direction, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIssueRequiresCloseCapabilityForUnreadStandingDirection(t *testing.T) {
+	if !issueRequiresCloseCapabilityForDirection([]string{"bug"}, "", time.Now()) {
+		t.Fatal("a standing direction whose text was not read must fail closed")
+	}
+	if issueRequiresCloseCapabilityForDirection([]string{"bug"}, "finish the remaining work", time.Now()) {
+		t.Fatal("an ordinary direction that was read must remain eligible for ordinary work")
+	}
+}
+
+func TestCloseCapabilityWaitAndStageTrackerState(t *testing.T) {
+	hub := &ContributeWSHub{closeCapabilities: map[string]closeCapabilityObservation{
+		closeCapabilityKey("acme/widgets", "alice"): {verified: time.Now()},
+	}}
+	item := StageTrackerItem{
+		Kind: "issue", Repo: "acme/widgets", Number: 7,
+		Labels:    []string{ghpkg.AlreadyDoneLabel},
+		Ownership: &Ownership{Verb: OwnershipVerbClose},
+	}
+	ordinary := item
+	ordinary.Ownership = nil
+	ordinary.Caption = "Owner gave a direction"
+	applyStageTrackerCloseCapabilityWait(&ordinary, hub, "Add a regression test")
+	if ordinary.Caption != "Owner gave a direction" {
+		t.Fatalf("ordinary direction caption = %q", ordinary.Caption)
+	}
+	applyStageTrackerCloseCapabilityWait(&item, hub, "")
+	if item.Caption != "Awaiting a close-capable worker" {
+		t.Fatalf("caption = %q", item.Caption)
+	}
+	if item.StageActor == nil || item.StageActor.Kind != StageActorNone || !strings.Contains(item.StageActor.Why, "verified permission") {
+		t.Fatalf("actor = %+v", item.StageActor)
 	}
 }

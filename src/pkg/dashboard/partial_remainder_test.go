@@ -177,11 +177,16 @@ func TestPartialRemainderRefusals(t *testing.T) {
 		pr := github.IssuePRRecord{Repo: repo, Issue: n, PRNumber: 9, PRRepo: repo, State: github.PRStateClosed}
 		return github.IssueChurn{Repo: repo, Issue: n, ClosedUnmerged: []github.IssuePRRecord{pr, pr}}, true
 	}
+	// direction is the owner direction text the row carries when the owner
+	// answered the partly done issue: it must name work, because a close
+	// direction is capability-gated elsewhere (issueRequiresCloseCapability)
+	// and an unread direction fails closed, so neither would put the rest of
+	// the issue back on offer.
 	for _, tc := range []struct {
 		name      string
 		labels    []string
 		detailed  bool
-		direction bool
+		direction string
 		churn     func(string, int) (github.IssueChurn, bool)
 		reason    string // "" = on offer
 	}{
@@ -191,18 +196,22 @@ func TestPartialRemainderRefusals(t *testing.T) {
 		{name: "already done", labels: []string{partial, ownershipLabelAlreadyDone}, reason: withheldReasonPartiallyAddressed},
 		{name: "likely done", labels: []string{partial, github.LikelyDoneLabel}, reason: withheldReasonPartiallyAddressed},
 		{name: "verified for closing", labels: []string{partial, github.VerifyCloseLabel}, reason: withheldReasonPartiallyAddressed},
-		{name: "verified for closing, then a direction", labels: []string{partial, github.VerifyCloseLabel}, direction: true},
+		{name: "verified for closing, then a direction", labels: []string{partial, github.VerifyCloseLabel}, direction: "finish the remaining work"},
 		{name: "blocked", labels: []string{partial, "blocked"}, reason: withheldReasonBlocked},
 		{name: "two pull requests closed without merging", labels: []string{partial}, churn: closed, reason: contributorAdmissionReasonIssueChurn},
 		{name: "the same, triaged", labels: []string{partial, churnTriagedMarker}, churn: closed},
 		{name: "detailed workflow", labels: []string{partial}, detailed: true, reason: withheldReasonPartiallyAddressed},
-		{name: "detailed workflow, with a direction", labels: []string{partial}, detailed: true, direction: true},
+		{name: "detailed workflow, with a direction", labels: []string{partial}, detailed: true, direction: "finish the remaining work"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, store := ownerDirectionLaneServer(t, remainderRow(5, tc.labels...))
+			row := remainderRow(5, tc.labels...)
+			if tc.direction != "" {
+				row["unpark_decision"] = tc.direction
+			}
+			s, store := ownerDirectionLaneServer(t, row)
 			simpleMode(s, !tc.detailed)
 			s.deps.IssueChurn = tc.churn
-			if tc.direction {
+			if tc.direction != "" {
 				store.NoteDirection(stagelabels.Key(ownerDirectionRepo, 5), ownerDirectionAt, false)
 			}
 			items, withheld := ownerDirectionLane(t, s)
