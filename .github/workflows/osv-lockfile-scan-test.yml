@@ -1,0 +1,63 @@
+name: OSV lockfile scan self-test
+
+# Offline unit tests for the reusable OSV lockfile scan gate
+# (osv-lockfile-scan.yml, #29540), plus one network step that re-downloads
+# the gate's pinned osv-scanner release and verifies the checksum, so a pin
+# that no longer resolves (or a checksum bumped without the version) fails
+# the PR that made it instead of failing seven sibling repositories' gates
+# at once. Runs only when the gate or its test changes; not a required
+# check in this repo. The gate itself is never run against THIS repository:
+# it vendors third-party package trees under src/deploy/, so its own
+# lockfile verdict would be about other products' dependencies.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/osv-lockfile-scan.yml'
+      - '.github/workflows/osv-lockfile-scan-test.yml'
+      - '.github/scripts/test-osv-lockfile-scan.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: osv-lockfile-scan-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  osv-lockfile-scan-selftest:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Runner unit tests (offline, fake scanner)
+        run: bash .github/scripts/test-osv-lockfile-scan.sh
+
+      # Reads the pin OUT of the gate file, so this verifies the values that
+      # ship rather than a copy of them.
+      - name: Read the gate's pinned version and checksum
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^  OSV_SCANNER_VERSION: //p' .github/workflows/osv-lockfile-scan.yml)"
+          sha256="$(sed -n 's/^  OSV_SCANNER_SHA256: //p' .github/workflows/osv-lockfile-scan.yml)"
+          [ -n "$version" ] || { echo '::error::no OSV_SCANNER_VERSION pin found in the gate'; exit 1; }
+          [ -n "$sha256" ] || { echo '::error::no OSV_SCANNER_SHA256 pin found in the gate'; exit 1; }
+          echo "OSV_SCANNER_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "OSV_SCANNER_SHA256=${sha256}" >> "$GITHUB_ENV"
+
+      - name: The pinned download verifies and runs
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/osv-scanner"
+          # The binary must also self-identify as the pinned version: a tag
+          # republished with a different build fails here, not in a caller.
+          # (cmdlogger writes the version block to stderr, hence 2>&1.)
+          "${RUNNER_TEMP}/osv-scanner" --version 2>&1 | grep -F " ${OSV_SCANNER_VERSION#v}" || {
+            echo "::error::osv-scanner --version does not report the pinned ${OSV_SCANNER_VERSION}"
+            exit 1
+          }
