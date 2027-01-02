@@ -29,12 +29,14 @@ func kickDeliveryFailoverReason(err error) string {
 	return "kick delivery failed: " + err.Error()
 }
 
-// offerFailedKickWork is runEvalCycle's onFailed wiring for kick failover
-// (#29406): one kick the runtime could not deliver, its work offered to
-// standby clankers of the lane's role instead of dying with the delivery —
-// unless the lane is merely occupied, which kickDeliveryFailoverReason keeps
-// out. Gated per lane (agents.<lane>.standby.kick_failover) inside the
-// dashboard; a lane without the switch is silent.
+// offerFailedKickWork is the offer half of runEvalCycle's onFailed wiring for
+// kick failover (#29406), called by failoverUndeliveredKick once the same
+// occupied-lane classification has admitted the kick: one kick the runtime
+// could not deliver, its work offered to standby clankers of the lane's role
+// instead of dying with the delivery — unless the lane is merely occupied,
+// which kickDeliveryFailoverReason keeps out. Gated per lane
+// (agents.<lane>.standby.kick_failover) inside the dashboard; a lane without
+// the switch is silent.
 func offerFailedKickWork(dash *dashboard.Server, msg scheduler.KickMessage, err error) {
 	reason := kickDeliveryFailoverReason(err)
 	if reason == "" {

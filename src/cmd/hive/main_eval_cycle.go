@@ -2044,15 +2044,15 @@ func runEvalCycle(
 				if k, ok := reviewKickByMessage[reviewKickKey(msg)]; ok {
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
-				reviewPlan = releaseWithheldNativeWork(cfg, reviewPlan, []scheduler.KickMessage{msg}, reviewKickByMessage, logger)
 				// Kick failover (#29406): the native agent could not take
 				// this kick (down — crash-looping, needs-login, stopped — or
-				// the send itself failed), so its work is offered to standby
-				// clankers of the lane's role instead of dying with the
-				// delivery — unless the lane is merely occupied, which
-				// kick_failover_note.go keeps out. Gated per lane inside the
-				// dashboard; a healthy lane never reaches this effect.
-				offerFailedKickWork(dashSrv, msg, err)
+				// the send itself failed), so its work is released and
+				// offered to standby clankers of the lane's role instead of
+				// dying with the delivery — unless the lane is merely
+				// occupied, which failoverUndeliveredKick keeps out for both
+				// effects, exactly like a delivered kick. Gated per lane; a
+				// healthy lane never reaches this effect.
+				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, logger)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)

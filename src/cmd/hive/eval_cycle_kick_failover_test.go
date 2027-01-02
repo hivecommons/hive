@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -102,6 +104,28 @@ func TestOfferKickFailoverWorkNilServer(t *testing.T) {
 	offerKickFailoverWork(nil, nil, "")
 }
 
+// kickFailoverLaneConfig opts every named lane into kick failover. reviewer-2
+// is a materialized replica of reviewer, so the shared eligibility derivation
+// (dashboard.KickFailoverLaneEnabled) must collapse it to the base's standby
+// block — the normalization the release path and the dashboard's routing
+// share.
+func kickFailoverLaneConfig(lanes ...string) *config.Config {
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{
+		Agents: map[string]config.AgentConfig{},
+	}}
+	for _, lane := range lanes {
+		switch lane {
+		case "reviewer-2":
+			cfg.Agents[lane] = config.AgentConfig{ReplicaOf: "reviewer"}
+		default:
+			cfg.Agents[lane] = config.AgentConfig{
+				Standby: &config.StandbyConfig{Enabled: true, KickFailover: true},
+			}
+		}
+	}
+	return cfg
+}
+
 func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	redirectReviewPaths(t)
 	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
@@ -115,7 +139,8 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 		}},
 	}
 	msg := scheduler.KickMessage{Agent: kick.Agent, Message: kick.Message, IssueRefs: []string{kick.PRRef}}
-	plan = releaseWithheldNativeWork(&config.Config{}, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, restoreTestLogger())
+	cfg := kickFailoverLaneConfig("reviewer", "reviewer-2")
+	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, restoreTestLogger())
 
 	state, err := review.LoadDispatchState("")
 	if err != nil {
@@ -129,14 +154,101 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	}
 
 	// A later native delivery failure must build on the already released state,
-	// not reintroduce the provider-withheld row from the original plan.
+	// not reintroduce the provider-withheld row from the original plan. The
+	// replica's message resolves its lane through the base agent's switch.
 	keptMsg := scheduler.KickMessage{Agent: kept.Agent, Message: kept.Message, IssueRefs: []string{kept.PRRef}}
-	releaseWithheldNativeWork(&config.Config{}, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, restoreTestLogger())
+	releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, restoreTestLogger())
 	state, err = review.LoadDispatchState("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(state.Pending) != 0 {
 		t.Fatalf("second release reintroduced withheld work: %+v", state.Pending)
+	}
+}
+
+// TestReleaseWithheldNativeWorkRequiresLaneOptIn: the release is an effect of
+// the standby.kick_failover switch, exactly as the dashboard's offer is. A
+// lane that did not opt in keeps today's behavior — the kick dies with the
+// withhold and the end-of-pass confirm drops its planned rows — so nothing is
+// released and nothing persists, on an empty config (no standby block at all)
+// or a standby block without the switch.
+func TestReleaseWithheldNativeWorkRequiresLaneOptIn(t *testing.T) {
+	redirectReviewPaths(t)
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	kick := review.DispatchKick{Kind: "review", Agent: "reviewer", Repo: "alice/repo", Number: 7, HeadSHA: "withheld", Perspective: review.PerspectiveCorrectness, Message: "review withheld"}
+	plan := review.DispatchPlan{
+		ReviewKicks: []review.DispatchKick{kick},
+		State: review.DispatchState{GeneratedAt: now, Pending: []review.PendingReview{
+			{Agent: kick.Agent, Repo: kick.Repo, Number: kick.Number, HeadSHA: kick.HeadSHA, Perspective: kick.Perspective, Dispatched: now},
+		}},
+	}
+	msg := scheduler.KickMessage{Agent: kick.Agent, Message: kick.Message, IssueRefs: []string{kick.PRRef}}
+	byMessage := map[string]review.DispatchKick{reviewKickKey(msg): kick}
+
+	for name, cfg := range map[string]*config.Config{
+		"no standby block":  kickFailoverLaneConfig(),
+		"switch off":        {AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"reviewer": {Standby: &config.StandbyConfig{Enabled: true}}}}},
+		"standby disabled":  {AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"reviewer": {Standby: &config.StandbyConfig{KickFailover: true}}}}},
+		"unknown lane name": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, restoreTestLogger())
+			if len(got.State.Pending) != 1 || got.State.Pending[0].Number != kick.Number {
+				t.Fatalf("pending = %+v, want the withheld row left pending without the switch", got.State.Pending)
+			}
+			if _, err := os.Stat(review.ReviewDispatchStatePath); !os.IsNotExist(err) {
+				t.Fatalf("a lane without the switch persisted a release: %v", err)
+			}
+		})
+	}
+}
+
+// TestFailoverUndeliveredKickOccupiedLaneReleasesNothing is the boundary the
+// review swarm asked for (#29507): the onFailed release and offer run behind
+// the SAME occupied-lane classification, so a healthy-but-occupied lane — a
+// shared-pool busy bounce, a benign start race — releases exactly nothing,
+// like a delivered kick, instead of dropping the in-pod adjudication holds
+// and pending rows a kick of that lane may still be working.
+func TestFailoverUndeliveredKickOccupiedLaneReleasesNothing(t *testing.T) {
+	redirectReviewPaths(t)
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	kick := review.DispatchKick{Kind: "review", Agent: "reviewer", Repo: "alice/repo", Number: 7, HeadSHA: "down", Perspective: review.PerspectiveCorrectness, Message: "review down"}
+	plan := review.DispatchPlan{
+		ReviewKicks: []review.DispatchKick{kick},
+		State: review.DispatchState{GeneratedAt: now, Pending: []review.PendingReview{
+			{Agent: kick.Agent, Repo: kick.Repo, Number: kick.Number, HeadSHA: kick.HeadSHA, Perspective: kick.Perspective, Dispatched: now},
+		}},
+	}
+	msg := scheduler.KickMessage{Agent: kick.Agent, Message: kick.Message, IssueRefs: []string{kick.PRRef}}
+	byMessage := map[string]review.DispatchKick{reviewKickKey(msg): kick}
+	cfg := kickFailoverLaneConfig("reviewer")
+
+	for name, err := range map[string]error{
+		"shared pool busy": errors.New("shared session pool is busy"),
+		"already running":  errors.New("agent already running"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := failoverUndeliveredKick(cfg, plan, nil, msg, err, byMessage, restoreTestLogger())
+			if len(got.State.Pending) != 1 || got.State.Pending[0].Number != kick.Number {
+				t.Fatalf("occupied-lane release dropped pending rows: %+v", got.State.Pending)
+			}
+			if _, statErr := os.Stat(review.ReviewDispatchStatePath); !os.IsNotExist(statErr) {
+				t.Fatalf("occupied-lane release persisted state: %v", statErr)
+			}
+		})
+	}
+
+	// A real delivery failure — the lane is down — releases and offers.
+	got := failoverUndeliveredKick(cfg, plan, nil, msg, errors.New("send failed: pane closed"), byMessage, restoreTestLogger())
+	if len(got.State.Pending) != 0 {
+		t.Fatalf("down-lane release left pending rows: %+v", got.State.Pending)
+	}
+	state, err := review.LoadDispatchState("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Pending) != 0 {
+		t.Fatalf("down-lane release was not persisted: %+v", state.Pending)
 	}
 }

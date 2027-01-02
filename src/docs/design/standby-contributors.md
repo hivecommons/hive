@@ -731,10 +731,14 @@ matched against same-lane admission-queue rows and dispatched through the
 same tail. Since [#29504](https://github.com/hivecommons/hive/issues/29504)
 the trigger also covers provider-error backoff and key-level provider-budget
 suppression; a released native recovery probe is never offered. Reviewer,
-CI-maintainer, adjudicator and cadence work uses its existing direct role-work
-lane instead of the issue admission queue: only the withheld native pending
-rows and adjudication holds are released, while native kicks still awaiting
-delivery stay pending. A delivered kick is not a trigger, and the released
+CI-maintainer and adjudication work uses its existing direct role-work lane
+instead of the issue admission queue: only the withheld native pending rows
+and adjudication holds are released, while native kicks still awaiting
+delivery stay pending. Cadence work is routed the same way — to the cadence
+lane that serves the role's due turns — but nothing is released for it: a
+withheld cadence kick holds no pending row and no adjudication hold, so the
+lane's own turn listing is all a clanker needs. A delivered kick is not a
+trigger, and the released
 probe from either provider hold is never offered. Neither is a
 healthy-but-occupied lane: a shared-pool busy bounce or a benign start race is
 expected backpressure retried next cycle, not a lane being down, so it never

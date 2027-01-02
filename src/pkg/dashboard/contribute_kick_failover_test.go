@@ -272,6 +272,50 @@ func TestKickFailoverNoQualifiedContributor(t *testing.T) {
 	}
 }
 
+// TestKickFailoverLaneEnabledCanonicalizesAgentNames pins the ONE derivation
+// of kick-failover lane eligibility (KickFailoverLaneEnabled): the governor's
+// release path and this package's offer routing both resolve it through the
+// helper, so they cannot disagree about the same kick whatever spelling its
+// target name carries — case and space drift, or a materialized replica
+// (reviewer-2) reading the base agent's standby block.
+func TestKickFailoverLaneEnabledCanonicalizesAgentNames(t *testing.T) {
+	cfg := kickFailoverConfig(true)
+	cfg.Agents["reviewer"] = config.AgentConfig{
+		Enabled: true,
+		Role:    "reviewer",
+		Standby: &config.StandbyConfig{Enabled: true, KickFailover: true},
+	}
+	cfg.Agents["reviewer-2"] = config.AgentConfig{ReplicaOf: "reviewer", Enabled: true, Role: "reviewer"}
+
+	for _, agent := range []string{"scanner", "Scanner", " reviewer ", "reviewer-2", "REVIEWER-2"} {
+		if !KickFailoverLaneEnabled(cfg, agent) {
+			t.Errorf("KickFailoverLaneEnabled(%q) = false, want the lane's opt-in", agent)
+		}
+	}
+	for _, agent := range []string{"quality", "", "   "} {
+		if KickFailoverLaneEnabled(cfg, agent) {
+			t.Errorf("KickFailoverLaneEnabled(%q) = true, want no opt-in for an unconfigured lane", agent)
+		}
+	}
+	if KickFailoverLaneEnabled(nil, "scanner") {
+		t.Error("KickFailoverLaneEnabled(nil, ...) = true, want false with no config")
+	}
+	switchOff := kickFailoverConfig(false)
+	if KickFailoverLaneEnabled(switchOff, "scanner") {
+		t.Error("a lane without kick_failover passed the eligibility check")
+	}
+	standbyOff := kickFailoverConfig(true)
+	standbyOff.Agents["scanner"].Standby.Enabled = false
+	if KickFailoverLaneEnabled(standbyOff, "scanner") {
+		t.Error("a lane without standby.enabled passed the eligibility check")
+	}
+	// The replica routes through the base's opt-in to its direct role-work
+	// lane, the same lane kind its base resolves to.
+	if !kickFailoverUsesDirectRoleWork(cfg, "reviewer-2") {
+		t.Error("reviewer-2 was not routed to its direct role-work lane through the base's switch")
+	}
+}
+
 func TestKickFailoverUsesDirectRoleWorkForPRLanes(t *testing.T) {
 	cfg := kickFailoverConfig(true)
 	for _, role := range []string{"reviewer", "ci-maintainer", "adjudicator"} {

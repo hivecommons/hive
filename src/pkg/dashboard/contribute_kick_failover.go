@@ -78,21 +78,38 @@ func (s *Server) OfferWithheldKickWork(agent string, refs []string, reason strin
 	}
 }
 
+// KickFailoverLaneEnabled is the ONE derivation of kick-failover lane
+// eligibility: whether the lane behind agent — a kick's target — opted in
+// through standby.enabled plus standby.kick_failover. The governor's release
+// path (cmd/hive/eval_cycle_kick_failover.go) and this package's offer
+// routing both resolve it through here, so the layer that releases native
+// work and the layer that classifies where it goes cannot disagree about the
+// same kick. The name is canonicalized once, the way the dashboard names
+// lanes and the way replicas collapse to their base agent: trimmed and
+// lower-cased, then mapped through BaseAgentName so a materialized replica
+// (reviewer-2) reads the standby block of the agent it inherits from.
+func KickFailoverLaneEnabled(cfg *config.Config, agent string) bool {
+	if cfg == nil {
+		return false
+	}
+	lane := cfg.BaseAgentName(strings.ToLower(strings.TrimSpace(agent)))
+	agentCfg, ok := cfg.Agents[lane]
+	if !ok || agentCfg.Standby == nil || !agentCfg.Standby.IsStandbyEnabled() || !agentCfg.Standby.StandbyKickFailover() {
+		return false
+	}
+	return true
+}
+
 // kickFailoverUsesDirectRoleWork reports a kick-failover-enabled lane whose
 // work is served by the role-work protocol rather than issue admission rows.
 // Those workers claim and deliver through their existing reviewer, CI,
 // adjudication or cadence lane; sending them through dispatchStandbyItem would
 // both select the wrong work and package a PR as though it were an issue.
 func kickFailoverUsesDirectRoleWork(cfg *config.Config, agent string) bool {
-	if cfg == nil {
+	if !KickFailoverLaneEnabled(cfg, agent) {
 		return false
 	}
-	lane := strings.ToLower(strings.TrimSpace(agent))
-	agentCfg, ok := cfg.Agents[lane]
-	if !ok || agentCfg.Standby == nil || !agentCfg.Standby.IsStandbyEnabled() || !agentCfg.Standby.StandbyKickFailover() {
-		return false
-	}
-	switch resolveClankerLane(cfg, lane).Kind {
+	switch resolveClankerLane(cfg, strings.ToLower(strings.TrimSpace(agent))).Kind {
 	case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneAdjudication, clankerLaneCadence:
 		return true
 	default:

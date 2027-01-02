@@ -26,7 +26,7 @@ func ReleaseUndelivered(state DispatchState, withheld []DispatchKick) DispatchSt
 			droppedFixes[dispatchKickKey(k)] = true
 		}
 	}
-	pending := state.Pending[:0]
+	pending := make([]PendingReview, 0, len(state.Pending))
 	for _, row := range state.Pending {
 		k := DispatchKick{Kind: "review", Agent: row.Agent, Repo: row.Repo, Number: row.Number, HeadSHA: row.HeadSHA, Perspective: row.Perspective}
 		if !droppedReviews[dispatchKickKey(k)] {
@@ -34,7 +34,7 @@ func ReleaseUndelivered(state DispatchState, withheld []DispatchKick) DispatchSt
 		}
 	}
 	state.Pending = pending
-	fixes := state.Fixes[:0]
+	fixes := make([]PendingFix, 0, len(state.Fixes))
 	for _, row := range state.Fixes {
 		k := DispatchKick{Kind: "fix", Agent: row.Agent, Repo: row.Repo, Number: row.Number, HeadSHA: row.HeadSHA}
 		if !droppedFixes[dispatchKickKey(k)] {

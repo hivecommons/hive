@@ -22,7 +22,12 @@ import (
 //
 // A delivered kick routes nothing: the offers are selected only from
 // withheld messages and wired only into the failure effect, so a healthy
-// native agent keeps its lane — parity, not preference.
+// native agent keeps its lane — parity, not preference. Every effect — the
+// release below and the dashboard's offer — sits behind the lane's own
+// standby.kick_failover switch, resolved through the ONE shared derivation
+// (dashboard.KickFailoverLaneEnabled), and a delivery failure that is merely
+// a busy bounce or a benign start race routes nothing either
+// (kickDeliveryFailoverReason): an occupied lane is backpressure, not down.
 
 // The failover causes use the same words as the governor's own withhold log
 // lines, so an operator grepping one finds the other.
@@ -40,14 +45,16 @@ func gateProviderBudgetKickFailover(messages []scheduler.KickMessage, suppress, 
 	return gate, kickFailoverQuotaOffers(messages, gate.Kept, gate.Withheld)
 }
 
-// kickFailoverQuotaOffers selects the kick messages the per-agent quota hold
-// dropped this cycle: exactly the work a failing native agent must not
-// withhold from clankers of its role. msgs are the pre-gate messages, kept
-// are the messages the gate will deliver, and withheld names the agents whose
-// messages were dropped (an agent appears once per dropped message). For a
-// probing held agent, skip that agent's first kept message before selecting
-// its withheld tail; an agent name alone cannot distinguish its probe from
-// the later messages the hold dropped.
+// kickFailoverQuotaOffers selects the kick messages a provider gate dropped
+// this cycle — the per-agent quota hold at its runEvalCycle call site, and
+// the key-level provider-budget gate through gateProviderBudgetKickFailover:
+// exactly the work a failing native agent must not withhold from clankers of
+// its role. msgs are the pre-gate messages, kept are the messages the gate
+// will deliver, and withheld names the agents whose messages were dropped
+// (an agent appears once per dropped message). For a probing held agent, skip
+// that agent's first kept message before selecting its withheld tail; an
+// agent name alone cannot distinguish its probe from the later messages the
+// gate dropped.
 func kickFailoverQuotaOffers(msgs, kept []scheduler.KickMessage, withheld []string) []scheduler.KickMessage {
 	if len(withheld) == 0 || len(msgs) == 0 {
 		return nil
@@ -76,25 +83,28 @@ func kickFailoverQuotaOffers(msgs, kept []scheduler.KickMessage, withheld []stri
 
 // releaseWithheldNativeWork publishes the dispatch-state release for review
 // and CI-fix kicks before the native dispatch pass, and releases adjudication
-// holds for lanes that opted into kick failover. Their direct role-work lanes
-// can then take exactly the work the provider gates stopped; review rows for
-// native kicks still awaiting delivery remain pending and unconfirmed.
+// holds, for lanes that opted into kick failover — the same per-lane switch,
+// resolved through the ONE shared derivation
+// (dashboard.KickFailoverLaneEnabled), that the dashboard's offer routing
+// checks, so the release and the offer cannot disagree about a lane. A lane
+// without the switch keeps today's behavior: the kick dies with the withhold
+// and the end-of-pass confirm drops its planned rows. An opted-in lane's
+// direct role-work lanes can then take exactly the work the provider gates
+// stopped; review rows for native kicks still awaiting delivery remain
+// pending and unconfirmed.
 func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msgs []scheduler.KickMessage, byMessage map[string]review.DispatchKick, logger *slog.Logger) review.DispatchPlan {
 	if len(msgs) == 0 {
 		return plan
 	}
 	withheld := make([]review.DispatchKick, 0, len(msgs))
 	for _, msg := range msgs {
+		if !dashboard.KickFailoverLaneEnabled(cfg, msg.Agent) {
+			continue
+		}
 		if kick, ok := byMessage[reviewKickKey(msg)]; ok {
 			withheld = append(withheld, kick)
 		}
-		if cfg == nil {
-			continue
-		}
-		agent := cfg.Agents[cfg.BaseAgentName(msg.Agent)]
-		if agent.Standby != nil && agent.Standby.IsStandbyEnabled() && agent.Standby.StandbyKickFailover() {
-			scheduler.ReleaseReviewerLaneKick(msg)
-		}
+		scheduler.ReleaseReviewerLaneKick(msg)
 	}
 	if len(withheld) == 0 {
 		return plan
@@ -103,6 +113,26 @@ func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msg
 	writeReviewDispatchState(plan, func([]review.DispatchKick) review.DispatchState {
 		return plan.State
 	}, logger)
+	return plan
+}
+
+// failoverUndeliveredKick is the governor cycle's onFailed wiring: one kick
+// whose delivery failed, its work released and offered to standby clankers
+// of the lane's role behind the SAME occupied-lane classification
+// (kickDeliveryFailoverReason) — a healthy-but-occupied lane, a shared-pool
+// busy bounce or a benign start race retried next cycle, releases and offers
+// exactly nothing, like a delivered kick, instead of dropping in-pod
+// adjudication holds a delivered kick of the same lane is still working
+// (#26216's mutual exclusion). The release runs before the offer so a direct
+// role-work lane can take the work the dashboard's routing then names; both
+// effects are gated per lane inside releaseWithheldNativeWork and the
+// dashboard.
+func failoverUndeliveredKick(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, msg scheduler.KickMessage, err error, byMessage map[string]review.DispatchKick, logger *slog.Logger) review.DispatchPlan {
+	if kickDeliveryFailoverReason(err) == "" {
+		return plan
+	}
+	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, logger)
+	offerFailedKickWork(dashSrv, msg, err)
 	return plan
 }
 
@@ -127,9 +157,10 @@ func offerKickFailoverWork(dashSrv *dashboard.Server, msgs []scheduler.KickMessa
 // operator grepping a withhold line finds the failover. Called after the
 // status publish, so the admission queue the offers match the kick's refs
 // against is this cycle's enumeration — the same freshness the standby
-// auto-dispatch just served. A lane without the switch is silent; the hub's
-// own log names every other refusal. A released provider-budget probe is in
-// none of the batches: it still belongs to the native lane.
+// auto-dispatch just served. A lane without the switch keeps today's
+// behavior — nothing released, nothing offered; the hub's own log names
+// every other refusal. A released provider-budget probe is in none of the
+// batches: it still belongs to the native lane.
 func releaseAndOfferWithheldKicks(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, byMessage map[string]review.DispatchKick, logger *slog.Logger, backoff, budget, quota []scheduler.KickMessage) review.DispatchPlan {
 	withheld := make([]scheduler.KickMessage, 0, len(backoff)+len(budget)+len(quota))
 	withheld = append(withheld, backoff...)

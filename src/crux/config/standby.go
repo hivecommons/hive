@@ -103,9 +103,12 @@ type StandbyConfig struct {
 	// while clankers of the role sat connected and idle. With this switch the
 	// kick's issue refs are matched against the admission queue and the first
 	// honestly dispatchable one is assigned through the ordinary standby
-	// path. PR-shaped reviewer, CI-maintainer, adjudicator and cadence roles
+	// path. PR-shaped reviewer, CI-maintainer and adjudicator roles
 	// instead release the withheld native rows through their existing direct
-	// role-work lanes (hivecommons/hive#29504).
+	// role-work lanes, and a producer served by the cadence role-work lane
+	// is routed to its due turns there without a release — the scanner's
+	// cadence kick over the actionable band keeps the admission-queue
+	// matching above (hivecommons/hive#29504).
 	//
 	// Default off, like every standby switch, and self-sufficient: it needs
 	// no auto_dispatch (the governor cycle is the trigger, not the standby
