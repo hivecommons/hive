@@ -254,7 +254,7 @@ func TestSelfTuningExamplesFeedFailsClosedWithoutATrialRunner(t *testing.T) {
 	t.Cleanup(func() { selfTuningTrialFunc = old })
 	// The weekly refresh already ran inside the rotation; run one directly
 	// past it, the way the next week's decision would.
-	cases := selfTuningExampleCases(s.adjudicatorTrack().DecidedCases(time.Now().Add(-kindtuning.Window)))
+	cases := s.selfTuningExampleCases(s.adjudicatorTrack().DecidedCases(time.Now().Add(-kindtuning.Window)))
 	promoted, err := s.caseExamples().Evaluate(time.Now().Add(caseexamples.Rotation), cases, selfTuningTargetKind(s), selfTuningTrialFunc)
 	if err != nil {
 		t.Fatalf("evaluate: %v", err)
@@ -300,5 +300,19 @@ func TestSelfTuningFeedOnlyCountsTheOwnersDecisions(t *testing.T) {
 	s.noteSelfTuningDecision()
 	if got := s.kindTuning().Snapshot(); len(got) != 0 {
 		t.Fatalf("an untrusted person's decisions taught %d postures", len(got))
+	}
+	// The same gate holds for past cases: none of anyone's decisions may
+	// become an example, so the owner's page offers no candidate set.
+	rec := doOwnerGet(s, "/api/adjudicator/self-tuning")
+	var body struct {
+		Examples struct {
+			Candidate []caseexamples.Example `json:"candidate"`
+		} `json:"examples"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Examples.Candidate) != 0 {
+		t.Fatalf("an untrusted person's decisions offered %d example candidates", len(body.Examples.Candidate))
 	}
 }

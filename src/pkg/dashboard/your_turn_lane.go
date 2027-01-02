@@ -409,12 +409,17 @@ func adjudicationKind(rec adjudication.Record, row recommendationRow, change for
 			k.Size = size
 		}
 	}
-	if rec.Type != adjudication.TypeChange || change.Head == "" {
-		return k
-	}
+	// The author's trust is set for issues as well as changes: a kind that
+	// carries none would read as trusted downstream (the self-tuning layers'
+	// "not an untrusted author"), so an unread trust fails closed here. For
+	// an issue the caller reads it off the board's row; for a change whose
+	// read failed, trusted is false and the kind says untrusted.
 	k.Author = "untrusted"
 	if trusted {
 		k.Author = "trusted"
+	}
+	if rec.Type != adjudication.TypeChange || change.Head == "" {
+		return k
 	}
 	for _, p := range change.Paths {
 		area := pathArea(p)

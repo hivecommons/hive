@@ -134,8 +134,10 @@ func (s *Server) selfTuningKindCases(cases []adjudication.Case) []kindtuning.Cas
 }
 
 // selfTuningExampleCases maps the track record's decided cases onto
-// caseexamples' cases, with the quoted texts and the fact-check refusals.
-func selfTuningExampleCases(cases []adjudication.Case) []caseexamples.Case {
+// caseexamples' cases, with the quoted texts, the fact-check refusals and
+// the decider rule both learners share: only the owner or a trusted
+// person's decision may become an example.
+func (s *Server) selfTuningExampleCases(cases []adjudication.Case) []caseexamples.Case {
 	out := make([]caseexamples.Case, 0, len(cases))
 	for _, c := range cases {
 		number, _ := strconv.Atoi(c.ID)
@@ -143,6 +145,7 @@ func selfTuningExampleCases(cases []adjudication.Case) []caseexamples.Case {
 			Repo: c.Repo, Number: number, Author: c.Kind.AuthorLogin, Kind: selfTuningKindOf(c.Kind),
 			Recommendation: string(c.Recommendation), Decision: string(c.Outcome.Means),
 			Reason: c.Reason, Note: c.Outcome.Note, DecidedAt: c.Outcome.At,
+			DeciderTrusted:  s.selfTuningDeciderTrusted(c.Outcome.By),
 			RefusedApproval: len(c.Refusals) > 0,
 		})
 	}
@@ -208,7 +211,7 @@ func (s *Server) noteSelfTuningDecision() {
 				"counted", m.Evidence.Counted, "agreed", m.Evidence.Agreed, "low_end", m.Evidence.LowEnd)
 		}
 	}
-	examples := selfTuningExampleCases(decided)
+	examples := s.selfTuningExampleCases(decided)
 	if mode == config.AdjudicatorSelfTuningOn {
 		eval, err := s.caseExamples().Evaluate(now, examples, selfTuningTargetKind(s), selfTuningTrialFunc)
 		if err != nil {
@@ -295,7 +298,7 @@ func (s *Server) handleSelfTuningList(w http.ResponseWriter, r *http.Request) {
 			now := time.Now().UTC()
 			decided := track.DecidedCases(now.Add(-kindtuning.Window))
 			thresholds["pending"] = s.kindTuning().Scan(now, s.selfTuningKindCases(decided))
-			examples["candidate"] = caseexamples.Select(selfTuningExampleCases(decided), selfTuningTargetKind(s), now)
+			examples["candidate"] = caseexamples.Select(s.selfTuningExampleCases(decided), selfTuningTargetKind(s), now)
 		}
 	}
 	jsonResponse(w, map[string]any{

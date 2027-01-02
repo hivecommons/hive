@@ -450,7 +450,15 @@ func (s *Server) adjudicationRecordRecommendation(ctx context.Context, rec *adju
 		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
 		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
 	if track := s.adjudicatorTrack(); track != nil {
-		s.logTrackWrite(track.Recommended(*rec, adjudicationKind(*rec, row, change, facts.AuthorTrusted)))
+		// An issue's author trust is read off the board's row with the lanes'
+		// own rule, the way a change's comes from the change read; the fact
+		// check's own fact (facts.AuthorTrusted) stays untouched and unset
+		// for issues, so it keeps refusing approvals on them.
+		authorTrusted := facts.AuthorTrusted
+		if rec.Type == adjudication.TypeIssue {
+			authorTrusted = s.mergeLaneTrustsAuthor(rec.Repo, row.Author)
+		}
+		s.logTrackWrite(track.Recommended(*rec, adjudicationKind(*rec, row, change, authorTrusted)))
 	}
 	return "", nil
 }

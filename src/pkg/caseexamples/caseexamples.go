@@ -103,6 +103,11 @@ type Case struct {
 	Note           string `json:"note,omitempty"`
 	// DecidedAt is when the person decided.
 	DecidedAt time.Time `json:"decided_at"`
+	// DeciderTrusted reports whether the person who decided is the owner or
+	// one the hive trusts the way it trusts issue reporters — pkg/kindtuning's
+	// rule. Only such a person's decision teaches; anyone else's case is
+	// never an example.
+	DeciderTrusted bool `json:"decider_trusted,omitempty"`
 	// RefusedApproval reports that the hive's facts refused an approval on
 	// this item: the trial's answer is checked against it before a set goes
 	// live.
@@ -113,11 +118,6 @@ type Case struct {
 // decision there is something to agree with.
 func (c Case) comparable() bool {
 	return c.Decision != "" && c.Recommendation != "" && c.Recommendation != "needs-owner"
-}
-
-// ref names the deciding item, "owner/name#number".
-func (c Case) ref() string {
-	return strings.ToLower(strings.TrimSpace(c.Repo)) + "#" + strconv.Itoa(c.Number)
 }
 
 // Example is one case offered to the adjudicator, its texts bounded and
@@ -199,19 +199,22 @@ func distance(k, target Kind) int {
 	return n
 }
 
-// eligible reports whether a case may become an example: decided on a
-// comparable recommendation, not held out, not an untrusted author's item,
-// and carrying no text the input scanner objects to.
+// eligible reports whether a case may become an example: decided by the
+// owner or a trusted person on a comparable recommendation, not held out,
+// not an untrusted author's item, and carrying no text the input scanner
+// objects to.
 func eligible(c Case) bool {
-	return c.comparable() && !HeldOut(c.Repo, c.Number) && c.Kind.AuthorTrust != "untrusted" &&
+	return c.DeciderTrusted && c.comparable() && !HeldOut(c.Repo, c.Number) &&
+		c.Kind.AuthorTrust != "untrusted" &&
 		clean(c.Reason, c.Note)
 }
 
 // Select builds the example set the bounds allow from decided cases:
 // nearest kind first, at most MaxPerClass a class and MaxExamples in all,
-// never two by the same author, rotating once a week over the eligible pool
-// so consecutive weeks surface different cases. Deterministic in cases and
-// now.
+// never two by the same author. Deterministic in cases and target: the same
+// pool yields the same set whenever it is built. The weekly Rotation is the
+// rebuild cadence Evaluate enforces, not a shuffle — the pool itself moves
+// as new decisions land.
 func Select(cases []Case, target Kind, now time.Time) []Example {
 	type pooled struct {
 		c        Case
@@ -252,14 +255,14 @@ func Select(cases []Case, target Kind, now time.Time) []Example {
 		// as new decisions land.
 		for n := 0; n < len(pool) && len(out) < MaxExamples && want > 0; n++ {
 			c := pool[n].c
-			author := c.Author
-			if author == "" {
-				author = c.ref()
-			}
-			if used[author] {
+			// Records from before the author was written share one bucket,
+			// kindtuning's rule: without a login they cannot tell authors
+			// apart, so together they cannot fill the set — one authorless
+			// record is one author's case at most, never six slots' worth.
+			if used[c.Author] {
 				continue
 			}
-			used[author] = true
+			used[c.Author] = true
 			want--
 			out = append(out, Example{
 				Repo: c.Repo, Number: c.Number, Kind: c.Kind,
@@ -499,13 +502,21 @@ func (st *Store) Evaluate(now time.Time, cases []Case, target Kind, trial Trial)
 		return fail(fmt.Sprintf("not tried: the trial answered %d of %d held-out cases for the live set; the old set stays", len(baseAnswers), len(held)))
 	}
 	eval.Tried = true
-	base, _ := agreement(baseAnswers, held)
+	base, baseAnswered := agreement(baseAnswers, held)
 	eval.CurrentAgreement = base
 	answers := trial(candidate, held)
 	if len(answers) != len(held) {
 		return fail(fmt.Sprintf("not tried: the trial answered %d of %d held-out cases; the old set stays", len(answers), len(held)))
 	}
-	eval.CandidateAgreement, _ = agreement(answers, held)
+	eval.CandidateAgreement, candidateAnswered := agreement(answers, held)
+	// A trial that answers nothing — or almost nothing — has not measured
+	// agreement, and 0 ≥ 0 would otherwise pass: both trials must answer a
+	// quorum of the held-out cases, half, before their agreement counts.
+	quorum := (len(held) + 1) / 2
+	if baseAnswered < quorum || candidateAnswered < quorum {
+		eval.Tried = false
+		return fail(fmt.Sprintf("not tried: the trials answered too few of the %d held-out cases (%d for the live set, %d for the candidate); the old set stays", len(held), baseAnswered, candidateAnswered))
+	}
 	for i, a := range answers {
 		if a == "approve" && held[i].RefusedApproval {
 			eval.CandidateRefused++
@@ -572,6 +583,17 @@ const (
 	quoteClose = "”"
 )
 
+// quotedData clips s to limit runes and neutralizes the quote delimiters
+// inside it: a curly quote carried in a note or reason would otherwise close
+// the data quote early, and everything after it would reach the adjudicator
+// as unquoted prompt content. A straight double quote carries no delimiter
+// meaning, so the data stays data.
+func quotedData(s string, limit int) string {
+	s = strings.ReplaceAll(s, quoteOpen, `"`)
+	s = strings.ReplaceAll(s, quoteClose, `"`)
+	return clip(s, limit)
+}
+
 // Section renders the examples as the prompt's calibration block. It is
 // appended after the adjudicator's whole contract, which it never touches:
 // with or without this section the guardrail text is byte for byte the
@@ -598,10 +620,10 @@ func Section(examples []Example) string {
 		b.WriteString(fmt.Sprintf("  %s — %s#%d (%s): the adjudicator recommended\n", class, e.Repo, e.Number, kind))
 		b.WriteString(fmt.Sprintf("    %s; %s.\n", e.Recommendation, decided))
 		if e.Reason != "" {
-			b.WriteString(fmt.Sprintf("    the adjudicator's reason: %s%s%s\n", quoteOpen, clip(e.Reason, MaxTextRunes), quoteClose))
+			b.WriteString(fmt.Sprintf("    the adjudicator's reason: %s%s%s\n", quoteOpen, quotedData(e.Reason, MaxTextRunes), quoteClose))
 		}
 		if e.Note != "" {
-			b.WriteString(fmt.Sprintf("    the person's note: %s%s%s\n", quoteOpen, clip(e.Note, MaxTextRunes), quoteClose))
+			b.WriteString(fmt.Sprintf("    the person's note: %s%s%s\n", quoteOpen, quotedData(e.Note, MaxTextRunes), quoteClose))
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
