@@ -12,6 +12,12 @@ name: Go file-size ratchet
 # It also runs on pushes to v6 so base drift (a PR merged after another one
 # reset the baseline, #29127) shows as a red run on the default branch rather
 # than surfacing only as unrelated failures on every open PR.
+#
+# Since #29576 the same job also enforces the package-size ratchet: packages
+# listed in src/.go-package-size-ratchet.txt (those already holding more than
+# 200 non-test Go files directly inside them) may shrink but not grow, and an
+# unlisted package may not pass that threshold — the file ratchet cannot see a
+# package accreting new under-800-line files.
 on:
   push:
     branches: [v6]
@@ -19,12 +25,16 @@ on:
       - 'src/**/*.go'
       - 'src/.go-file-size-ratchet.txt'
       - 'src/scripts/check-go-file-size-ratchet.sh'
+      - 'src/.go-package-size-ratchet.txt'
+      - 'src/scripts/check-go-package-size-ratchet.sh'
       - '.github/workflows/go-file-size-ratchet.yml'
   pull_request:
     paths:
       - 'src/**/*.go'
       - 'src/.go-file-size-ratchet.txt'
       - 'src/scripts/check-go-file-size-ratchet.sh'
+      - 'src/.go-package-size-ratchet.txt'
+      - 'src/scripts/check-go-package-size-ratchet.sh'
       - '.github/workflows/go-file-size-ratchet.yml'
   workflow_dispatch:
 
@@ -49,3 +59,7 @@ jobs:
       - name: Check non-test Go file sizes against the baseline
         working-directory: src
         run: bash scripts/check-go-file-size-ratchet.sh .go-file-size-ratchet.txt
+
+      - name: Check Go package sizes against the baseline
+        working-directory: src
+        run: bash scripts/check-go-package-size-ratchet.sh .go-package-size-ratchet.txt

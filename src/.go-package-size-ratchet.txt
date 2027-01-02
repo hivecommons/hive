@@ -1,0 +1,12 @@
+# Go package-size ratchet baseline (hivecommons/hive#29576).
+# One "<files> <dir>" entry per package directory outside crux/ holding more
+# than 200 non-test .go files directly inside it, paths relative to src/.
+# Checked by scripts/check-go-package-size-ratchet.sh
+# (.github/workflows/go-file-size-ratchet.yml). A listed package may shrink
+# but not grow: lower or remove its entry in the PR that extracts a
+# subpackage, never raise it.
+339 cmd/hive
+265 pkg/config
+1092 pkg/dashboard
+641 pkg/github
+272 pkg/hub
