@@ -1,1 +1,0 @@
-- GitHub commit-status reads now record response-body taint for attacker-controlled status text, just like other third-party-authored API reads, without changing the relayed response ([#29482](https://github.com/hivecommons/hive/issues/29482)).

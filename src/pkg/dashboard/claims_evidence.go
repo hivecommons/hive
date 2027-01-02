@@ -426,7 +426,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if now.Sub(c.ClaimedAt) < itemWindow {
 			continue
 		}
-		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, itemWindow) {
+		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, itemWindow) || h.recentTaskSessionActivity(c, now, itemWindow) {
 			h.forgetWorkQuestion(c)
 			continue
 		}

@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7967`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7957`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -86,7 +86,7 @@ phase map stays small.
   its own mapping (below).
 - **The relay's configuration report.** `auth_response` already carries
   `cli_backend`, `model`, `reasoning_effort` and, since #7760, `advisor_model`
-  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:870-871`;
+  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:876`;
   sent at `bin/contributor-relay.js:6992`). Those five fields *are* the
   configuration standby matches on. Nothing new needs to be invented to report
   it.
