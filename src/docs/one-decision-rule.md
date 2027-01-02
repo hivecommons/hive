@@ -399,11 +399,11 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Review · changes requested` | One of the review's perspectives asked for changes on this head. While the hive has not taken the verdicts together yet the row keeps the words; once they are taken and the verdict asks for changes, the row moves to `PR in progress · fix owed` and asks nobody ([#28794](https://github.com/hivecommons/hive/issues/28794)). Any other reads their count, `Review · 5/5`. |
 | `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off once the review has passed on this head — on a hive with no reviewer, once nothing else is owed — and not before ([#28794](https://github.com/hivecommons/hive/issues/28794)); while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
-| `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
+| `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, the holder's relay session is writing output while its heartbeat stays fresh, or a person claimed it. |
 | `Open · blocked` | It waits on an item it names that is still open, read from GitHub at every listing and before every claim, not remembered ([#29179](https://github.com/hivecommons/hive/issues/29179)); the label alone keeps no worker off, whoever put it on — to keep workers off an issue whatever it waits on, use `hold`. The line says until when or for what: the marker's date and reason, or the worker's own report. |
 | `Open` | Nobody is on it and nobody is asked. The line under the title, and the hover, say what it waits for: the merged pull request that covers it while the hive checks whether to close it, *Waiting: no worker is offered it:* and the reason, or how long it has been on offer and how many workers gave it back. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
-| `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
+| `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet, and its output is not changing; a heads-down session that is writing reads plain `Claimed`. |
 | `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the item's no-output window (`governor.claims.no_evidence_release_s`, or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label). |
 | `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
 | `PR in progress · fixing` | A worker is on it. |
@@ -582,6 +582,20 @@ the activities, and nothing else may move. The verdict still rides on the row
 and answers readiness. Only where the pipeline asked and the verdict does not
 (one of the disagreements the owner settled before the wiring) do the
 verdict's answer words replace the ask.
+
+The same line covers a row that speaks for another item: an issue's row
+carrying its pull request's ask and track is that pull request's
+presentation, and stands as built — the verdict for the issue is not the
+verdict for the row it shows. Such a row carries no verdict of its own
+(`simple.verdict` stays unset), so the "Let hive decide" dialog and the
+approval gates on it keep the legacy answer, as an abstaining verdict
+keeps; the pull request's own row carries the verdict when it is on the
+board. A row the verdict asks keeps the column the
+pipeline's ask grammar settled when the pipeline asked too (triage asks at
+Open, a held CI run at CI), and carries neither a park nor an answer the
+pipeline left on it. And a wait the hive itself chose — a freeze window, a
+shared CI incident — renders as motion with its reason, never as a blocked
+marker: the deriver and the deferral lane word both as waits.
 
 The old answer's code stays until the new answer has run on the owner's
 hive; the copies in the page follow it out then.

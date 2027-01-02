@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.539.0)
+
+### Added
+
+- A workflow model can declare branch or release streams — which base branches belong to one, and its own merge method and gates — and an item follows the stream of its base branch, with a branch that matches no stream (or two) getting the strictest rules in the workflow and its row saying so; a backport names the item it comes from through the new `pr.backport_of` fact, and a merge method the target forge does not offer is warned about at bind or import time and left to a person ([#28729](https://github.com/hivecommons/hive/issues/28729)).
+
+### Fixed
+
+- With `decisions.board_verdict: evaluate` on, every healthy wait and every row that speaks for another item keeps the presentation the row pipeline settled, so the board renders the same rows in both modes ([#28657](https://github.com/hivecommons/hive/issues/28657), the second soak of 2027-01-01). An issue's row that carries its pull request's ask and track — the row people see — was being re-answered from the issue's own facts as a covered-by-pull-request wait, collapsing the ask it was showing; it now stands as built and the pull request's own row carries its verdict. A row the verdict asks keeps the column the pipeline's ask grammar settled (triage asks at Open, a held CI run at CI) instead of jumping to the verdict's own column, and no longer wears a blocked or hold marker, an answer or a waited-for login beside the verdict's pill. A freeze window and a shared CI incident — waits the hive itself chose, which the deriver and the deferral lane word as waits — no longer map onto the row's blocked marker; a re-answered row carries them as moving with their reason, the way it already did for checks, mergeability, soak and the merge-queue turn.
+- The automatic rehome of a refused fork pull request no longer deadlocks on the hive's own hold-gate label ([#29441](https://github.com/hivecommons/hive/issues/29441)): the takeover guard now reads who applied a `ready-for-review`/`decision-needed` gate, so one the hive's own machinery applied no longer blocks the takeover it re-evaluates every pass (which only opens a copy PR that still goes through review), while a gate a person applied — or one whose events cannot be read — still blocks it. The dashboard's fork-rehome decision row, the delegated-decision glossary's `adopted-push-refused` rule and the maintainer note carry the same person-applied rule, and the note now names the takeover guard beside a base-side workflow change instead of letting the workflow text mask it with a categorical refusal.
+
+### Security
+
+- GitHub commit-status reads now record response-body taint for attacker-controlled status text, just like other third-party-authored API reads, without changing the relayed response ([#29482](https://github.com/hivecommons/hive/issues/29482)).
+
 ## 2027-01-02 (v6.538.0)
 
 ### Added
