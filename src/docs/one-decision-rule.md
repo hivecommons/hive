@@ -606,6 +606,42 @@ marker: the deriver and the deferral lane word both as waits.
 The old answer's code stays until the new answer has run on the owner's
 hive; the copies in the page follow it out then.
 
+## The worker lanes read the one verdict
+
+`decisions.worker_verdict` in `hive.yaml` picks the answer the worker lanes
+read for whether an issue is offered to a contributor, and to whom
+([#28659](https://github.com/hivecommons/hive/issues/28659)). Every surface
+that offers an issue to a contributor reads it: the websocket listing, the
+websocket task selector that hands a relay its task, the Operations
+ready-work queue, the role-work lanes, the claim check, the stale-claim
+takeover and the board's withheld rows. The fix queue, the scheduler's kicks
+and the workflow hand-outs do not read it yet.
+
+| setting | default | meaning |
+|---|---|---|
+| `decisions.worker_verdict` | `legacy` | `legacy`: the admission ladder alone, as before; no verdict is computed for the lanes. `report`: the ladder's answer stands, and each issue the one verdict would offer differently is logged (`worker verdict disagrees with the admission ladder`) once per change, so the offered sets of the old and the new answer can be compared on every pass before switching. `evaluate`: an issue the verdict hands to nobody, or to another worker, is withheld (`worker_verdict`, "The workflow's verdict does not hand it to a contributor"). The setting is the roll back. |
+
+The verdict names a bound workflow's own agent profile when the workflow
+hands the issue's state to it (its `dispatch`), so a contributor's machine is
+no longer offered an issue the workflow gave to its own agent. hive-default
+hands no state to a profile, so its answer does not change. The verdict is
+read from the board's last build; an issue the board has no row for, whose
+verdict abstains, or whose build is older than 15 minutes keeps the ladder's
+answer. The ladder's transient gates (cooldowns, live holds, leases) still
+withhold an issue the verdict would offer, and what only the asking worker
+can settle (its capabilities, its repository scope, its quota) stays at the
+claim. The setting is independent of `decisions.board_verdict`: with the
+board on `legacy` a row's own verdict fields stay as built, but the board's
+withheld rows carry the `worker_verdict` reason exactly as the lane's rows
+do.
+
+The owner's acceptance condition for this step — scenarios in the
+conformance suite for who is offered an item and who is refused, for every
+shipped workflow, naming the ACMM level and the opener the way
+[#28679](https://github.com/hivecommons/hive/issues/28679)'s scenario table
+does — is not delivered with it; until they exist, nothing protects this
+behaviour from an engine change, and `legacy` stays the default.
+
 ## The upgrade sweep
 
 Before this rule the hive wrote `needs-human` for dozens of reasons. At start

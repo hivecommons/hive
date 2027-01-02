@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.550.1)
+
+### Fixed
+
+- A 404 from the stable-tip commit compare (a sha GitHub does not know, such as a locally built commit) is now logged at debug instead of warn, so it is no longer reported as an unclassified error; other compare failures still warn ([#29593](https://github.com/hivecommons/hive/issues/29593)).
+
 ## 2027-01-02 (v6.550.0)
 
 ### Added

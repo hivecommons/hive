@@ -134,11 +134,17 @@ func stageTrackerVerdictWire(v stageengine.Verdict) *StageTrackerVerdict {
 // stageTrackerVerdictPass runs after the one rule settled which rows ask: it
 // states each finished row's facts to the one evaluator and, while
 // decisions.board_verdict picks the new answer, sets the row's ask, buttons,
-// hold, readiness and words from the verdict. In legacy mode nothing is
-// computed and no row changes, so the payload is byte-identical to the one
-// the row pipeline built.
+// hold, readiness and words from the verdict. With both settings legacy
+// nothing is computed and no row changes, so the payload is byte-identical
+// to the one the row pipeline built; with only decisions.worker_verdict set
+// the verdict is computed for the lanes (#28659) and the row is still left
+// as built.
 func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
-	if boardVerdictMode(s) != config.BoardVerdictEvaluate {
+	board := boardVerdictMode(s) == config.BoardVerdictEvaluate
+	// The worker lanes read the same verdict (#28659); the row is left as
+	// built unless the board reads it too.
+	lanes := workerVerdictMode(s) != config.WorkerVerdictLegacy
+	if !board && !lanes {
 		return
 	}
 	cfg := trackerConfig(s)
@@ -179,6 +185,13 @@ func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
 		}
 		facts, vcap := stageTrackerVerdictFacts(*it, cfg)
 		verdict := stageengine.Evaluate(profile, facts, vcap)
+		if lanes {
+			offer := stageengine.WorkerOfferOf(profile, facts.Kind, verdict)
+			it.workerOffer = &offer
+		}
+		if !board {
+			continue
+		}
 		it.Simple.Verdict = stageTrackerVerdictWire(verdict)
 		noun := forge.Kind(cfg.ForgeKindForRepo(it.Repo)).ChangeRequestNoun()
 		stageTrackerRowFromVerdict(it, verdict, vcap, noun)

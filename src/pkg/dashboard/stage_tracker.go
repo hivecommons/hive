@@ -13,6 +13,7 @@ import (
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -413,6 +414,9 @@ type StageTrackerItem struct {
 	// fromSavedBoard: the row is the previous process's, shown until this one
 	// has read it (stage_tracker_saved_board.go).
 	fromSavedBoard bool
+	// workerOffer is who the one verdict offers the row to, set while
+	// decisions.worker_verdict reads it (worker_verdict.go, #28659).
+	workerOffer *stageengine.WorkerOffer
 	// laneTakesAuthor: a merge lane accepted the author of this head
 	// (stagelabels.Record.LaneAcceptsAuthor) or trusts the author by its own
 	// rule (mergeLaneTrustsAuthor), so nobody is asked about who wrote it.
@@ -1456,21 +1460,6 @@ func stageTrackerBaseRedFinisherReason(it StageTrackerItem) string {
 		return sharedCIIncidentWaitReason(strings.TrimSpace(rest))
 	}
 	return ""
-}
-
-// sharedCIIncidentWaitPrefix leads the wait reason of a PR red because of
-// a numbered shared-CI incident.
-const sharedCIIncidentWaitPrefix = "Red because of shared-CI incident #"
-
-// sharedCIIncidentWaitReason says that a PR red because of shared-CI
-// incident number incident ("" when unknown) waits on it. The 050 / 060
-// finisher above and the stalled 070 rule (ownership_hive_fix_stalled.go)
-// share it.
-func sharedCIIncidentWaitReason(incident string) string {
-	if incident == "" {
-		return "Red because of a shared-CI incident; it moves on once the incident closes"
-	}
-	return sharedCIIncidentWaitPrefix + incident + "; it moves on once the incident closes"
 }
 
 // Stage numbers the tracker lays out by. Pinned to stagelabels.Table in
