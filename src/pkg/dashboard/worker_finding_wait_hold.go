@@ -109,6 +109,28 @@ func (s *Server) holdLaneIssueWait(repo string, number int, reason string) bool 
 // one note.
 const laneWaitHoldTimeout = 45 * time.Second
 
+// recordVerdictBlockedOutcome dispatches a blocked verdict's two recordings
+// off the read loop: the blocker its reason names (recordVerdictBlocker,
+// hivecommons/hive#15023) and, beside it, the hold for the wait no open item
+// can settle (recordVerdictWaitHold, hivecommons/hive#29179, order-of-work
+// step 2). Only with no verified pull request beside the report: that pull
+// request is itself what the hive can check (hivecommons/hive#27874), and the
+// beside-PR booking owns the report. Each recording takes its own copy of the
+// assign, as the read loop copied it before: the goroutines must not race the
+// loop's reuse of the task.
+func (h *ContributeWSHub) recordVerdictBlockedOutcome(task *WSTaskAssign, reason string, verifiedPR string) {
+	if h == nil || task == nil {
+		return
+	}
+	blockerTask := *task
+	go h.recordVerdictBlocker(&blockerTask, reason)
+	if verifiedPR != "" {
+		return
+	}
+	holdTask := *task
+	go h.recordVerdictWaitHold(&holdTask, reason)
+}
+
 // recordVerdictWaitHold is the relay path's half of the same recording: a
 // blocked verdict whose wait no open item can settle is held on the task issue
 // at once, beside the booking the verdict already made. Runs detached from the

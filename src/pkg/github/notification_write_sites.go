@@ -85,6 +85,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).fileReviewBacklog":                      {Class: NotificationClassStatus},
 	"github.(*Client).foldSentinelNotice":                     {Class: NotificationClassStatus},
 	"github.(*Client).holdBlockedWait":                        {Class: NotificationClassStatus},
+	"github.(*Client).HoldIssueOnWait":                        {Class: NotificationClassStatus},
 	"github.(*Client).upsertFleetReportSeenLog":               {Class: NotificationClassStatus},
 	"github.(*Client).markInProgressStarted":                  {Class: NotificationClassStatus},
 	"github.(*Client).postUnblockedNote":                      {Class: NotificationClassStatus},

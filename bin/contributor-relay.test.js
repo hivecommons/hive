@@ -23733,20 +23733,25 @@ test('#26504 a blocked verdict on an issue whose comments carry the outside-even
     const before = relay.__commands.length;
     relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
     const cmds = relay.__commands.slice(before);
-    assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments first');
+    // The held-wait note carries no blocked-on marker, so the agent's own
+    // outside-event one still governs (#26504): nothing on this path depends
+    // on the comment thread, and the relay no longer reads it — it posts its
+    // note beside whatever the thread already carries (#29179).
+    assert.strictEqual(cmds.filter(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)).length, 0, 'no comment read: the note carries no marker to keep');
     assert.ok(cmds.some(c => /gh issue edit .*--add-label 'hold'/.test(c)), 'the hold label is applied');
     const comments = cmds.filter(c => /gh issue comment/.test(c));
     assert.strictEqual(comments.length, 1, 'one held-wait note');
     assert.ok(comments[0].includes(relay.HELD_WAIT_MARKER), 'the note carries the held-wait marker');
     assert.ok(!comments[0].includes('hive:blocked-on'), 'no marker over the agent\'s outside-event one');
     assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, 'no sibling follow-up for a wait nobody can work');
-    // A read that fails is best-effort: the held-wait note stands on its own.
+    // An unreadable comment thread is no obstacle: the note stands on its own.
     const failing = loadRelay({ issueComments: new Error('Command failed: gh api') });
     failing.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
     const beforeFail = failing.__commands.length;
     failing.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
     const failCmds = failing.__commands.slice(beforeFail);
-    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes(relay.HELD_WAIT_MARKER)), 'a failed read still leaves the held-wait note');
+    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes(relay.HELD_WAIT_MARKER)), 'an unreadable thread still gets the held-wait note');
+    assert.strictEqual(failCmds.filter(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)).length, 0, 'the note is posted without reading the thread');
     teardown(failing);
   } finally { console.log = log; teardown(relay); }
 });
@@ -24022,7 +24027,9 @@ test('#7924 a label the repository does not define is created once and the add r
     assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 1);
     const cmds = relay.__commands.filter(c => /gh (issue edit|label create)/.test(c));
     assert.deepStrictEqual(cmds.map(c => (/gh label create/.test(c) ? 'create' : 'edit')), ['edit', 'create', 'edit'], JSON.stringify(cmds));
-    assert.ok(cmds[1].includes("--repo 'foo/bar'") && cmds[1].includes("'blocked'"), cmds[1]);
+    // The reason names a wait no open item can settle, so the created label
+    // is the hold (#29179), not `blocked`.
+    assert.ok(cmds[1].includes("--repo 'foo/bar'") && cmds[1].includes("'hold'") && cmds[1].includes('--color'), cmds[1]);
   } finally { console.log = log; console.error = err; teardown(relay); }
 
   // Every add fails: bounded at one create + one retry, and the completion
@@ -24038,7 +24045,7 @@ test('#7924 a label the repository does not define is created once and the add r
     assert.strictEqual(completed.length, 1, 'a refused label never costs the completion');
     assert.strictEqual(completed[0].verdict_blocked, true);
     assert.strictEqual(relay.__commands.filter(c => /gh issue edit/.test(c)).length, 2, 'one add, one retry, never more');
-    assert.ok(errors.some(m => /Could not apply the 'blocked' label to foo\/bar#103/.test(m)), JSON.stringify(errors));
+    assert.ok(errors.some(m => /Could not apply the 'hold' label to foo\/bar#103/.test(m)), JSON.stringify(errors));
   } finally { console.log = log; console.error = err; teardown(relay); }
 });
 
