@@ -160,7 +160,10 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 	}
 	for _, w := range state.Withheld {
 		if w.Number == number && sameRepoLoose(w.Repo, repo) && headMatches(w.HeadSHA) {
-			out.Reason = FixDispatchExcludedNotHiveAuthored
+			out.Reason = w.Excluded
+			if out.Reason == "" { // written before the field existed
+				out.Reason = FixDispatchExcludedNotHiveAuthored
+			}
 			return out
 		}
 	}
@@ -202,6 +205,12 @@ func FixDispatchExclusionText(s FixDispatchStatus) string {
 		return "no fixer agent can push to the PR branch"
 	case FixDispatchExcludedNotHiveAuthored, FixDispatchExcludedNotHiveAuthoredDCO:
 		return "not hive-authored — the hive does not push to it"
+	case FixDispatchExcludedDuplicateHeld:
+		return "held as a duplicate of another pull request"
+	case FixDispatchExcludedSupersededByHive:
+		return "the hive's own copy of this pull request takes the fixes"
+	case FixDispatchExcludedOtherBotAuthor:
+		return "another bot owns the branch and would overwrite a fix"
 	case FixDispatchExcludedPending:
 		return "fix already dispatched"
 	case FixDispatchExcludedDecisionNoChange:

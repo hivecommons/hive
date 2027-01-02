@@ -1176,6 +1176,38 @@ func TestDuplicateFixSupersededBy(t *testing.T) {
 	}
 }
 
+// A PR kept open after the notice is not settled by it, as the announced
+// close is not finished on it: 29460 was reopened on a maintainer's decision
+// and the old notice still held it. A reopen before the notice changes
+// nothing.
+func TestDuplicateFixSupersededByYieldsToAKeptOpenPR(t *testing.T) {
+	noticeAt := dupT0.Add(90 * time.Minute)
+	loser := func(number int, edit func(*dupFixPR)) dupFixPR {
+		pr := dupFixPR{Number: number, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixComment(10, 1, false), CreatedAt: noticeAt}}}
+		edit(&pr)
+		return pr
+	}
+	srv, _ := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		loser(20, func(pr *dupFixPR) { pr.ReopenedAt = noticeAt.Add(time.Minute) }),
+		loser(30, func(pr *dupFixPR) { pr.Labels = []string{SupersessionKeepOpenLabel} }),
+		loser(40, func(pr *dupFixPR) { pr.ReopenedAt = noticeAt.Add(-time.Minute) }),
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	for number, kept := range map[int]bool{20: true, 30: true, 40: false} {
+		keeper, superseded, err := c.DuplicateFixSupersededBy(context.Background(), "o", "r", number)
+		if err != nil || superseded == kept || (keeper == 10) == kept {
+			t.Errorf("#%d: keeper=%d superseded=%v err=%v, want superseded %v", number, keeper, superseded, err, !kept)
+		}
+		overruled, err := c.DuplicateFixOverruledKeeper(context.Background(), "o", "r", number)
+		if err != nil || (overruled == 10) != kept {
+			t.Errorf("#%d: overruled keeper = #%d err=%v, want overruled %v", number, overruled, err, kept)
+		}
+	}
+}
+
 // The refusal the merge-path consumer owes its sibling
 // (finishAnnouncedDuplicateFixClose): when the hive cannot name its own
 // accounts, markerAuthorTrusted's legacy any-author fallback accepts any

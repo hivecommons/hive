@@ -23,9 +23,10 @@ func (c *Engine) trackDuplicateHold(ctx context.Context, store *stagelabels.Stor
 	}
 	hold := rec.DuplicateHold
 	train, isTrain := prstage.ParseMergeTrain(obs.Reason)
+	laneNames := isTrain && train.State == prstage.MergeTrainStateDuplicateOf
 	named := stagelabels.DuplicateHold{}
 	switch {
-	case isTrain && train.State == prstage.MergeTrainStateDuplicateOf:
+	case laneNames:
 		named = stagelabels.DuplicateHold{Winner: train.Front, Issue: train.Position}
 	case isTrain && train.State != prstage.MergeTrainStateClaimConflict:
 		// The queue gave this PR a seat, so it is no longer the loser.
@@ -47,7 +48,7 @@ func (c *Engine) trackDuplicateHold(ctx context.Context, store *stagelabels.Stor
 	if hold.Winner <= 0 {
 		return 0
 	}
-	if !c.duplicateHoldStands(ctx, obs, hold) {
+	if !c.duplicateHoldStands(ctx, obs, hold) || !laneNames && c.duplicateHoldOverruled(ctx, obs, hold) {
 		c.info("stage labels: duplicate hold lifted", "repo", obs.Display, "pr", obs.Number, "winner", hold.Winner, "issue", hold.Issue)
 		store.SetDuplicateHold(key, stagelabels.DuplicateHold{})
 		return 0
@@ -105,4 +106,34 @@ func (c *Engine) duplicateHoldStands(ctx context.Context, obs prstage.Observatio
 		return true
 	}
 	return slices.Contains(mergeTrainClosedIssues(pr, obs.Display), hold.Issue)
+}
+
+// duplicateFixOverruledTransport is the optional transport hook that reads
+// whether a duplicate-fix settlement ended because the PR was kept open
+// (hgithub.Client.DuplicateFixOverruledKeeper).
+type duplicateFixOverruledTransport interface {
+	DuplicateFixOverruledKeeper(ctx context.Context, owner, repo string, number int) (keeper int, err error)
+}
+
+// duplicateHoldOverruled reports whether the sweep notice that made
+// hold.Winner the keeper no longer binds, because the PR was reopened or
+// labelled to stay open after it. The remembered settlement goes with it, so
+// the same head is not held again. A read that fails keeps the hold.
+func (c *Engine) duplicateHoldOverruled(ctx context.Context, obs prstage.Observation, hold stagelabels.DuplicateHold) bool {
+	hook, ok := c.transport.(duplicateFixOverruledTransport)
+	if !ok {
+		return false
+	}
+	keeper, err := hook.DuplicateFixOverruledKeeper(ctx, obs.Owner, obs.Repo, obs.Number)
+	if err != nil {
+		c.debug("duplicate hold: could not read whether the PR was kept open; the hold stands", "repo", obs.Display, "pr", obs.Number, "winner", hold.Winner, "error", err)
+		return false
+	}
+	if keeper <= 0 || keeper != hold.Winner {
+		return false
+	}
+	c.duplicateFixCheckedMu.Lock()
+	delete(c.duplicateFixChecked, stageKey(obs.Owner, obs.Repo, obs.Number))
+	c.duplicateFixCheckedMu.Unlock()
+	return true
 }

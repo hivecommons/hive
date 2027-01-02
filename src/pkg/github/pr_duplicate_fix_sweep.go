@@ -332,7 +332,8 @@ func duplicateFixEscalationKeeper(body string) int {
 // 085 gate), and the keeper is re-read from the forge before its name
 // parks anything — one that closed without merging since the announcement
 // may have been the wrong pick, and the loser may be the issue's only
-// remaining fix. The refusal and void paths log only when the Client carries
+// remaining fix. A PR kept open after the notice (duplicateFixKeptOpen) is
+// not settled either. The refusal and void paths log only when the Client carries
 // a logger: the automerge Engine's transport is built logger-less in tests
 // (newAutoMergeSweepClient passes nil, as every automerge harness does), and
 // a refused settlement must settle nothing without taking the process down.
@@ -340,23 +341,9 @@ func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo strin
 	if c == nil {
 		return 0, false, nil
 	}
-	notice, err := c.findDuplicateFixComment(ctx, owner, repo, number)
-	if err != nil {
+	notice, keeper, err := c.duplicateFixSettledNotice(ctx, owner, repo, number)
+	if err != nil || keeper <= 0 {
 		return 0, false, err
-	}
-	if notice == nil {
-		return 0, false, nil
-	}
-	if !c.knowsOwnAccounts() || !c.isHiveAccount(notice.GetUser()) {
-		if c.logger != nil {
-			c.logger.Info("duplicate-fix settlement: notice authorship not verified against the hive's own accounts, settling nothing",
-				slog.String("repo", owner+"/"+repo), slog.Int("pr", number))
-		}
-		return 0, false, nil
-	}
-	keeper = duplicateFixAnnouncedKeeper(notice.GetBody())
-	if keeper <= 0 {
-		return 0, false, nil
 	}
 	keeperPR, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, keeper)
 	if err != nil {
@@ -372,6 +359,10 @@ func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo strin
 				slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper))
 		}
 		return 0, false, nil
+	}
+	overruled, err := c.duplicateFixNoticeOverruled(ctx, owner, repo, number, notice)
+	if err != nil || overruled {
+		return 0, false, err
 	}
 	return keeper, true, nil
 }
@@ -938,9 +929,6 @@ func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, iss
 	if keeper <= 0 {
 		return DuplicateFixEvent{}, false, nil
 	}
-	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) {
-		return DuplicateFixEvent{}, false, nil
-	}
 	if !c.knowsOwnAccounts() || !c.isHiveAccount(notice.GetUser()) {
 		c.logger.Info("duplicate-fix sweep: notice authorship not verified against the hive's own accounts, leaving the announced close unfinished",
 			slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.Int("keeper", keeper))
@@ -964,12 +952,12 @@ func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, iss
 	}
 	// The hive only closes, never reopens, so a reopened event after the
 	// announcement is a person's doing: the PR is off limits.
-	reopened, err := c.duplicateFixReopenedSince(ctx, owner, repoName, pr.GetNumber(), notice.GetCreatedAt().Time)
+	keptOpen, err := c.duplicateFixKeptOpen(ctx, owner, repoName, pr, notice)
 	if err != nil {
 		return DuplicateFixEvent{}, false, err
 	}
-	if reopened {
-		c.logger.Info("duplicate-fix sweep: a person reopened the announced duplicate, leaving it open",
+	if keptOpen {
+		c.logger.Info("duplicate-fix sweep: a person kept the announced duplicate open, leaving it open",
 			slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.Int("keeper", keeper))
 		return DuplicateFixEvent{}, false, nil
 	}
@@ -1008,28 +996,6 @@ func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, iss
 		Action:    DuplicateFixActionClosed,
 		Reason:    fmt.Sprintf("duplicate-of:%d", keeper),
 	}, true, nil
-}
-
-// duplicateFixReopenedSince reports whether the PR was reopened after
-// since. The hive never reopens what it closes, so any reopened event is a
-// person's.
-func (c *Client) duplicateFixReopenedSince(ctx context.Context, owner, repo string, number int, since time.Time) (bool, error) {
-	opts := &gh.ListOptions{PerPage: 100}
-	for {
-		events, resp, err := c.client.Issues.ListIssueTimeline(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, number, opts)
-		if err != nil {
-			return false, fmt.Errorf("listing timeline for %s/%s#%d: %w", owner, repo, number, err)
-		}
-		for _, ev := range events {
-			if ev != nil && strings.EqualFold(ev.GetEvent(), "reopened") && ev.GetCreatedAt().Time.After(since) {
-				return true, nil
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			return false, nil
-		}
-		opts.Page = resp.NextPage
-	}
 }
 
 // prSupersedesRe matches the "Supersedes #N" line the adoption writes into

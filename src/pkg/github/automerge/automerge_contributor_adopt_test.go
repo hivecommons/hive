@@ -270,6 +270,10 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 		}
 		_ = json.NewEncoder(w).Encode(out)
 		return true
+	case r.Method == http.MethodGet && path == "/repos/acme/widget/issues/15473/timeline":
+		// The duplicate-fix settlement asks whether the PR was reopened.
+		_ = json.NewEncoder(w).Encode([]map[string]any{})
+		return true
 	case r.Method == http.MethodPost && path == "/repos/acme/widget/pulls":
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)

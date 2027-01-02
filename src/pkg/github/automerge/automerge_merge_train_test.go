@@ -217,6 +217,8 @@ type mergeTrainAPI struct {
 	// the gate cannot read fails safe.
 	issueComments map[int][]map[string]any
 	failComments  bool
+	// reopened is the reopened event GET /issues/N/timeline answers.
+	reopened map[int]time.Time
 }
 
 func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
@@ -236,6 +238,15 @@ func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
 				out = []map[string]any{}
 			}
 			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/issues/") && strings.HasSuffix(r.URL.Path, "/timeline") {
+			n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/issues/"), "/timeline"))
+			events := []map[string]any{}
+			if at, ok := api.reopened[n]; ok {
+				events = append(events, map[string]any{"event": "reopened", "created_at": at.UTC().Format(time.RFC3339)})
+			}
+			_ = json.NewEncoder(w).Encode(events)
 			return
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/pulls/")

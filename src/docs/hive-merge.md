@@ -4767,7 +4767,9 @@ and the gate reads it through the same authorship-verified marker read the
 sweep's own announced-close retry uses — a marker anyone else typed is not
 the hive's word, a notice the hive cannot attribute settles nothing, and
 the named keeper is re-read and must still be open before its name parks
-anything. The settled keeper is admitted (the survivor no longer
+anything. A losing PR reopened after the notice, or labelled
+`hive/keep-open`, is no longer settled by it, and a hold already recorded
+behind that keeper clears. The settled keeper is admitted (the survivor no longer
 sits behind its own loser, as #26145 sat behind #26161), and the settled
 loser is held out as the sweep's duplicate behind the keeper the notice
 names — parked with its author exactly like a loser the winner rule

@@ -177,7 +177,7 @@
 1141 pkg/github/issue_unpark_menu.go
 1102 pkg/github/merge_request_watcher.go
 1132 pkg/github/pr_decision_operator.go
-1155 pkg/github/pr_duplicate_fix_sweep.go
+1121 pkg/github/pr_duplicate_fix_sweep.go
 867 pkg/github/pr_issue_link.go
 925 pkg/github/pr_request_claims.go
 1114 pkg/github/pr_request_watcher.go

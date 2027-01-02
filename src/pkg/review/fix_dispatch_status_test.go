@@ -43,6 +43,18 @@ func TestFixDispatchStatusFor(t *testing.T) {
 	if got := FixDispatchStatusFor(state, "hivecommons/hive", 15312, "fff"); !got.Active || got.Agent != "fixer" || got.Excluded() {
 		t.Fatalf("pending fix = %+v, want active", got)
 	}
+	for excluded, want := range map[string]string{
+		FixDispatchExcludedDuplicateHeld:      "held as a duplicate of another pull request",
+		FixDispatchExcludedSupersededByHive:   "the hive's own copy of this pull request takes the fixes",
+		FixDispatchExcludedOtherBotAuthor:     "another bot owns the branch and would overwrite a fix",
+		FixDispatchExcludedNotHiveAuthoredDCO: "not hive-authored — the hive does not push to it",
+		"":                                    "not hive-authored — the hive does not push to it", // a record written before the field existed
+	} {
+		withheld := DispatchState{Withheld: []WithheldFix{{Repo: "hivecommons/hive", Number: 29460, HeadSHA: "c1c", Excluded: excluded}}}
+		if got := FixDispatchStatusFor(withheld, "hivecommons/hive", 29460, "c1c"); !got.Excluded() || FixDispatchExclusionText(got) != want {
+			t.Errorf("withheld as %q = %+v (%q), want %q", excluded, got, FixDispatchExclusionText(got), want)
+		}
+	}
 	if got := FixDispatchStatusFor(DispatchState{}, "hivecommons/hive", 1, "x"); got.Excluded() || got.Active {
 		t.Fatalf("unknown PR = %+v, want zero", got)
 	}
