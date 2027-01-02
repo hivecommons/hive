@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
+	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +24,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/log"
 )
 
 func envOf(m map[string]string) func(string) string {
@@ -28,24 +33,26 @@ func envOf(m map[string]string) func(string) string {
 
 func TestSignalsEnabled(t *testing.T) {
 	cases := []struct {
-		name            string
-		env             map[string]string
-		traces, metrics bool
+		name                  string
+		env                   map[string]string
+		traces, metrics, logs bool
 	}{
-		{"unset", nil, false, false},
-		{"shared endpoint", map[string]string{envEndpoint: "http://collector:4318"}, true, true},
-		{"traces only", map[string]string{envTracesEndpoint: "http://c/v1/traces"}, true, false},
-		{"metrics only", map[string]string{envMetricsEndpoint: "http://c/v1/metrics"}, false, true},
-		{"blank endpoint", map[string]string{envEndpoint: "  "}, false, false},
-		{"sdk disabled", map[string]string{envEndpoint: "http://c", envSDKDisabled: "TRUE"}, false, false},
-		{"traces exporter none", map[string]string{envEndpoint: "http://c", envTracesExporter: "none"}, false, true},
-		{"metrics exporter none", map[string]string{envEndpoint: "http://c", envMetricsExporter: "None"}, true, false},
+		{"unset", nil, false, false, false},
+		{"shared endpoint", map[string]string{envEndpoint: "http://collector:4318"}, true, true, true},
+		{"traces only", map[string]string{envTracesEndpoint: "http://c/v1/traces"}, true, false, false},
+		{"metrics only", map[string]string{envMetricsEndpoint: "http://c/v1/metrics"}, false, true, false},
+		{"logs only", map[string]string{envLogsEndpoint: "http://c/v1/logs"}, false, false, true},
+		{"blank endpoint", map[string]string{envEndpoint: "  "}, false, false, false},
+		{"sdk disabled", map[string]string{envEndpoint: "http://c", envSDKDisabled: "TRUE"}, false, false, false},
+		{"traces exporter none", map[string]string{envEndpoint: "http://c", envTracesExporter: "none"}, false, true, true},
+		{"metrics exporter none", map[string]string{envEndpoint: "http://c", envMetricsExporter: "None"}, true, false, true},
+		{"logs exporter none", map[string]string{envEndpoint: "http://c", envLogsExporter: "none"}, true, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			traces, metrics := signalsEnabled(envOf(tc.env))
-			if traces != tc.traces || metrics != tc.metrics {
-				t.Fatalf("signalsEnabled = (%v, %v), want (%v, %v)", traces, metrics, tc.traces, tc.metrics)
+			traces, metrics, logs := signalsEnabled(envOf(tc.env))
+			if traces != tc.traces || metrics != tc.metrics || logs != tc.logs {
+				t.Fatalf("signalsEnabled = (%v, %v, %v), want (%v, %v, %v)", traces, metrics, logs, tc.traces, tc.metrics, tc.logs)
 			}
 		})
 	}
@@ -135,8 +142,9 @@ func TestInitForDefaultsServiceNameToCaller(t *testing.T) {
 }
 
 // With an endpoint set, Init must actually export: one span and one counter
-// recorded through the OTel API reach the collector as /v1/traces and
-// /v1/metrics POSTs when Shutdown flushes.
+// recorded through the OTel API, and one record through the slog bridge,
+// reach the collector as /v1/traces, /v1/metrics and /v1/logs POSTs when
+// Shutdown flushes — the logs side is hivecommons/crux#254.
 func TestInitExportsToCollectorOnShutdown(t *testing.T) {
 	prevTP, prevMP, prevProp := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
 	t.Cleanup(func() {
@@ -172,12 +180,35 @@ func TestInitExportsToCollectorOnShutdown(t *testing.T) {
 		t.Fatalf("Int64Counter: %v", err)
 	}
 	counter.Add(context.Background(), 1)
+
+	// The bridge wraps the stderr text handler: the record must reach the
+	// collector (below, as /v1/logs) while stderr keeps writing it, and the
+	// wrapped handler's level still decides what is emitted at all — the
+	// Debug record below is filtered off both sinks.
+	var stderr bytes.Buffer
+	logger := slog.New(SlogHandler("crux/telemetry/test",
+		slog.NewTextHandler(&stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	logger.Warn("bridge check", "component", "telemetry")
+	logger.Debug("filtered check")
+	if !strings.Contains(stderr.String(), "bridge check") {
+		t.Fatalf("the bridge must not change the wrapped handler's output: %q", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "filtered check") {
+		t.Fatalf("the bridge must not widen the wrapped handler's level: %q", stderr.String())
+	}
+	// WithAttrs and WithGroup ride along: the group prefix reaches the
+	// wrapped handler exactly as it would without the bridge.
+	grouped := logger.WithGroup("g").With(slog.String("pre", "set"))
+	grouped.Warn("grouped check", "x", 1)
+	if !strings.Contains(stderr.String(), "g.pre=set") || !strings.Contains(stderr.String(), "g.x=1") {
+		t.Fatalf("WithGroup/WithAttrs must pass through unchanged: %q", stderr.String())
+	}
 	flush()
 
 	mu.Lock()
 	defer mu.Unlock()
-	if posts["/v1/traces"] == 0 || posts["/v1/metrics"] == 0 {
-		t.Fatalf("collector POSTs = %v, want /v1/traces and /v1/metrics", posts)
+	if posts["/v1/traces"] == 0 || posts["/v1/metrics"] == 0 || posts["/v1/logs"] == 0 {
+		t.Fatalf("collector POSTs = %v, want /v1/traces, /v1/metrics and /v1/logs", posts)
 	}
 }
 
@@ -254,5 +285,112 @@ func TestInitMetricExporterErrorTearsDownTraces(t *testing.T) {
 	shutdown()
 	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp {
 		t.Fatal("a metric exporter error must not leave the trace provider installed")
+	}
+}
+
+// When the log pipeline fails after the trace and metric pipelines were
+// built, they are shut down, no global is replaced and no slog bridge is
+// left behind (hivecommons/crux#254).
+func TestInitLogExporterErrorInstallsNothing(t *testing.T) {
+	tp, mp := otel.GetTracerProvider(), otel.GetMeterProvider()
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv(envEndpoint, "http://collector:4318")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", caCertPEM(t))
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_INSECURE", "true")
+	shutdown, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
+	if err == nil || !strings.Contains(err.Error(), "log exporter") {
+		t.Fatalf("err = %v, want a log exporter error", err)
+	}
+	shutdown()
+	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp {
+		t.Fatal("a log exporter error must not leave a provider installed")
+	}
+	base := slog.NewTextHandler(io.Discard, nil)
+	if got := SlogHandler("crux", base); got != base {
+		t.Fatal("a log exporter error must not leave a slog bridge behind")
+	}
+}
+
+// Without a logs pipeline SlogHandler hands back the wrapped handler as is:
+// the default (no OTLP environment) is byte-for-byte the pre-bridge slog
+// path, not a bridge over a no-op.
+func TestSlogHandlerWithoutLogsPipelineReturnsBase(t *testing.T) {
+	shutdown, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(nil))
+	if err != nil {
+		t.Fatalf("initFromEnv: %v", err)
+	}
+	shutdown()
+	base := slog.NewTextHandler(io.Discard, nil)
+	if got := SlogHandler("crux", base); got != base {
+		t.Fatal("SlogHandler must return the wrapped handler unchanged when no logs pipeline is registered")
+	}
+}
+
+func TestOtelSeverity(t *testing.T) {
+	cases := []struct {
+		level slog.Level
+		want  log.Severity
+	}{
+		{slog.LevelDebug, log.SeverityDebug1},
+		{slog.LevelInfo, log.SeverityInfo1},
+		{slog.LevelWarn, log.SeverityWarn1},
+		{slog.LevelError, log.SeverityError1},
+		{slog.LevelWarn + 2, log.SeverityWarn1},
+		{slog.LevelError - 1, log.SeverityWarn1},
+		{slog.LevelInfo - 1, log.SeverityDebug1},
+	}
+	for _, tc := range cases {
+		if got := otelSeverity(tc.level); got != tc.want {
+			t.Errorf("otelSeverity(%v) = %v, want %v", tc.level, got, tc.want)
+		}
+	}
+}
+
+// upperString is a fmt.Stringer payload for the KindAny conversion.
+type upperString string
+
+func (u upperString) String() string { return strings.ToUpper(string(u)) }
+
+func TestSlogAttr(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	cases := []struct {
+		name   string
+		attr   slog.Attr
+		prefix string
+		want   []attribute.KeyValue
+	}{
+		{"string", slog.String("k", "v"), "", []attribute.KeyValue{attribute.String("k", "v")}},
+		{"int64", slog.Int64("n", 3), "", []attribute.KeyValue{attribute.Int64("n", 3)}},
+		{"uint64 stringified", slog.Uint64("n", 7), "", []attribute.KeyValue{attribute.String("n", "7")}},
+		{"float64", slog.Float64("f", 1.5), "", []attribute.KeyValue{attribute.Float64("f", 1.5)}},
+		{"bool", slog.Bool("b", true), "", []attribute.KeyValue{attribute.Bool("b", true)}},
+		{"duration", slog.Duration("d", 1500*time.Millisecond), "", []attribute.KeyValue{attribute.String("d", "1.5s")}},
+		{"time", slog.Time("ts", ts), "", []attribute.KeyValue{attribute.String("ts", ts.Format(time.RFC3339Nano))}},
+		{"error", slog.Any("err", errors.New("boom")), "", []attribute.KeyValue{attribute.String("err", "boom")}},
+		{"stringer", slog.Any("s", upperString("x")), "", []attribute.KeyValue{attribute.String("s", "X")}},
+		{"bytes", slog.Any("b", []byte("hi")), "", []attribute.KeyValue{attribute.String("b", "hi")}},
+		{"nil any", slog.Any("n", nil), "", []attribute.KeyValue{attribute.String("n", "<nil>")}},
+		{"other any", slog.Any("m", map[string]int{"a": 1}), "", []attribute.KeyValue{attribute.String("m", "map[a:1]")}},
+		{"zero attr ignored", slog.Attr{}, "", nil},
+		{"group flattened", slog.Attr{Key: "g", Value: slog.GroupValue(slog.String("a", "1"), slog.Int64("b", 2))}, "",
+			[]attribute.KeyValue{attribute.String("g.a", "1"), attribute.Int64("g.b", 2)}},
+		{"prefix", slog.String("k", "v"), "pre", []attribute.KeyValue{attribute.String("pre.k", "v")}},
+		{"group under prefix", slog.Attr{Key: "g", Value: slog.GroupValue(slog.String("a", "1"))}, "pre",
+			[]attribute.KeyValue{attribute.String("pre.g.a", "1")}},
+		{"empty-key group keeps prefix", slog.Attr{Key: "", Value: slog.GroupValue(slog.String("a", "1"))}, "pre",
+			[]attribute.KeyValue{attribute.String("pre.a", "1")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := slogAttr(tc.attr, tc.prefix)
+			if len(got) != len(tc.want) {
+				t.Fatalf("slogAttr = %v, want %v", got, tc.want)
+			}
+			for i, kv := range got {
+				if kv.Key != tc.want[i].Key || kv.Value.Emit() != tc.want[i].Value.Emit() {
+					t.Fatalf("slogAttr[%d] = %v=%v, want %v=%v", i, kv.Key, kv.Value.Emit(), tc.want[i].Key, tc.want[i].Value.Emit())
+				}
+			}
+		})
 	}
 }

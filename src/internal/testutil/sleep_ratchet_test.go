@@ -40,7 +40,17 @@ import (
 // would break the byte parity the port exists to establish, so the union
 // carries crux's existing waits the way the v5→v6 union carried v5's
 // (#10738).
-const sleepBaseline = 211
+// +4 for the crux agent/tmuxcompat port (#29527, the #29050 slice): the
+// package's test files come over verbatim from hivecommons/crux so the next
+// drift report counts the package identical. Three are the package's own
+// 10–20ms poll loops (waitContains, host.eventually, term.wait) — crux is a
+// separate module that cannot import this repo's testutil, so it polls with
+// its own loop — and one holds the deliberate negative window that floods a
+// dead-server retry loop before the listener closes (server_log_test.go).
+// Rewriting them here would break the byte parity the port exists to
+// establish, so the union carries crux's existing waits the way the
+// sessionbackend slice did (#29505).
+const sleepBaseline = 215
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.
