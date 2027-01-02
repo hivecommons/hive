@@ -112,6 +112,12 @@ type Spec struct {
 	Derivation  Derivation   `json:"derivation,omitzero"`
 	Events      []Event      `json:"events,omitempty"`
 	Gates       []Gate       `json:"gates,omitempty"`
+	// Streams are the model's branch or release streams (#28729): which
+	// base branches belong to one, and its own merge method and gates. An
+	// item follows the stream of its base branch; a model that declares
+	// none — every model shipped today — behaves exactly as before, and
+	// the spec hash of such a model does not change.
+	Streams     []Stream     `json:"streams,omitempty"`
 	Roles       []RoleDef    `json:"roles,omitempty"`
 	Agents      []AgentGrant `json:"agents,omitempty"`
 	Checks      []Check      `json:"checks,omitempty"`
@@ -124,6 +130,26 @@ type Spec struct {
 	// Time declares time conditions, schedules and freeze windows
 	// (timing.go). Nil on a workflow that declares none.
 	Time *TimeSpec `json:"time,omitempty"`
+	// Candidates declares release candidates, the third kind of work next
+	// to issues and pull requests (hivecommons/hive#28730). Nil — every
+	// model today — means the workflow declares none of it.
+	Candidates *Candidates `json:"candidates,omitzero"`
+	// Worker declares the workflow's worker lane: simple or detailed mode
+	// and the hold and takeover clocks (worker.go,
+	// hivecommons/hive#28663). Zero on a workflow that declares none, and
+	// each field the bundle leaves out falls back to the hive's setting.
+	Worker WorkerSpec `json:"worker,omitzero"`
+	// Cadences declares the workflow's agent cadences per governor mode
+	// (cadences.go, hivecommons/hive#28663). Zero on a workflow that
+	// declares none; each agent the bundle leaves out falls back to the
+	// hive's governor.modes setting.
+	Cadences CadenceSpec `json:"cadences,omitzero"`
+	// RolePolicies names the role policy each agent runs with
+	// (rolepolicies.go, hivecommons/hive#28663). Zero on a workflow that
+	// declares none; each agent the bundle leaves out falls back to the
+	// hive's own choice. A workflow that names a policy the hive does not
+	// have must not run.
+	RolePolicies RolePolicySpec `json:"rolePolicies,omitzero"`
 }
 
 // Review declares the workflow's review perspectives and their focus text

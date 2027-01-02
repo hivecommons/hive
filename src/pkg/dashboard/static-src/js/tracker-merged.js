@@ -1214,6 +1214,11 @@
           const prior = _stageTrackerTerminalFacts[key] || {};
           _stageTrackerTerminalFacts[key] = Object.assign({}, prior, {
             merged_by: m.merged_by || prior.merged_by || '',
+            // The post-merge follow's fact for the merged pull request
+            // (hivecommons/hive#28725): the followed pipeline.status that
+            // lights the merged row's post-merge columns. Carried, not
+            // computed — absent while the follow has read nothing.
+            post_merge: m.post_merge || prior.post_merge || null,
           });
         }
       }
@@ -1224,6 +1229,7 @@
       return Object.assign({}, item, {
         stage: STAGE_TRACKER_TERMINAL, stage_slug: 'merged', state: 'closed', terminal_merge: true,
         merged_by: fact.merged_by || item.merged_by || '', modifiers: [], deferred_modifiers: [],
+        post_merge: fact.post_merge || item.post_merge || null,
         caption: 'Merged', reason: '', preparation: null, merge_train: null, merge_gate: null,
         decision_needed: null, human_attention: null, decided: null, hold: null, adoption: null,
         manual_merge: false, human_merge_reason: '', human_merge_reason_text: '', human_approver: '',

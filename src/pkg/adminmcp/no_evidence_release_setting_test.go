@@ -27,3 +27,14 @@ func TestFeatureSettingsIdleDraftRelease(t *testing.T) {
 		t.Fatalf("body = %#v, want claimsIdleDraftRelease 90m", body)
 	}
 }
+
+// So is governor.claims.no_evidence_release_large_s.
+func TestFeatureSettingsNoEvidenceReleaseLarge(t *testing.T) {
+	preview, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"claimsNoEvidenceReleaseLarge": "60m"})
+	if err != nil {
+		t.Fatalf("preview of claimsNoEvidenceReleaseLarge was refused: %v", err)
+	}
+	if body := preview.Request.Body.(map[string]any); body["claimsNoEvidenceReleaseLarge"] != "60m" {
+		t.Fatalf("body = %#v, want claimsNoEvidenceReleaseLarge 60m", body)
+	}
+}

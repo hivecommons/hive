@@ -154,7 +154,7 @@
 
     // Reviewer agents pick-list (Settings → Features → Review Gate →
     // Reviewers, #13460). The checked rows become review.reviewer_agents; an
-    // empty selection means "keyword scan", mirroring the server.
+    // empty selection means the server's implicit role-based admission.
     function markDirtyReviewerAgents() {
       const names = Array.from(document.querySelectorAll('#rv-reviewer-agents .rv-reviewer-row'))
         .filter(row => { const cb = row.querySelector('.rv-reviewer-on'); return cb && cb.checked; })
@@ -165,7 +165,7 @@
 
     // reviewerAgentEligibility mirrors dashboardAgentReviewCapable: an
     // available agent is eligible when it is ticked, or when nothing is
-    // ticked and it matches the "review" keyword scan.
+    // ticked and it matches the server's implicit reviewer role rule.
     function reviewerAgentEligibility(rows) {
       const ticked = rows.filter(r => r.checked);
       const eligible = (ticked.length ? ticked : rows.filter(r => r.keyword)).filter(r => r.available);
@@ -188,7 +188,7 @@
       if (summary) {
         const n = eligible.length;
         const e = engines.size;
-        summary.textContent = `${n} review-capable agent${n === 1 ? '' : 's'} ${explicit ? 'selected' : 'by keyword'} on ${e} engine${e === 1 ? '' : 's'}.`;
+        summary.textContent = `${n} review-capable agent${n === 1 ? '' : 's'} ${explicit ? 'selected' : 'by role'} on ${e} engine${e === 1 ? '' : 's'}.`;
       }
       const warn = root.querySelector('#rv-reviewer-engine-warn');
       if (warn) warn.hidden = !(fanOut && eligible.length > 0 && engines.size < 2);
@@ -460,7 +460,7 @@
       // (GET /api/config/review reviewer_autoscale). Hidden while an unsaved
       // edit to the switch or the agent would make it stale.
       const res = (rv && rv.reviewer_autoscale) || {};
-      const laneHelp = settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Scaled agent', 'The agent whose replicas grow and shrink, as saved. With no lane agent named, the hive picks the first agent in the reviewer list, or with no list the first agent the &quot;review&quot; keyword scan admits. It never picks an agent the review gate sends no reviews to.');
+      const laneHelp = settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Scaled agent', 'The agent whose replicas grow and shrink, as saved. With no lane agent named, the hive picks the first agent in the reviewer list, or with no list the first agent the implicit reviewer role rule admits. It never picks an agent the review gate sends no reviews to.');
       const laneLine = !(a.enabled && res.enabled) || (a.agent || '') !== (res.agent || '') ? ''
         : res.effective_agent
           ? `<p class="am-trusted-authors-note" id="review-reviewer-autoscale-lane">Scaling <strong>${esc(res.effective_agent)}</strong>${res.agent ? '' : ' (chosen by the hive)'} ${laneHelp}</p>`
@@ -482,7 +482,7 @@
             <div class="config-field-row mt-3">
               ${num('cpu_per_reviewer', 'review.reviewers.autoscale.cpu_per_reviewer', 'CPU per reviewer (cores)', 'The CPU one reviewer is assumed to need. A scale-up is refused when the pod cgroup has less than this free; unknown limits (no cgroup) never block.', '0.1')}
               ${num('mem_per_reviewer_mb', 'review.reviewers.autoscale.mem_per_reviewer_mb', 'Memory per reviewer (MiB)', 'The memory one reviewer is assumed to need. A scale-up is refused when the pod cgroup has less than this free.')}
-              <div class="config-field"><label>Lane agent ${yamlHint('review.reviewers.autoscale.agent')} ${settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Lane agent', 'The base reviewer agent whose replicas scale. It must be a reviewer the review gate sends reviews to (see Reviewers above); any other agent is refused, because its replicas could not take a waiting PR. Empty picks the first agent in the reviewer list, or with no list the first agent the &quot;review&quot; keyword scan admits. Changing it retires the old agent&#39;s extra replicas and starts the new agent from its own replica count.')}</label>
+              <div class="config-field"><label>Lane agent ${yamlHint('review.reviewers.autoscale.agent')} ${settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Lane agent', 'The base reviewer agent whose replicas scale. It must be a reviewer the review gate sends reviews to (see Reviewers above); any other agent is refused, because its replicas could not take a waiting PR. Empty picks the first agent in the reviewer list, or with no list the first agent the implicit reviewer role rule admits. Changing it retires the old agent&#39;s extra replicas and starts the new agent from its own replica count.')}</label>
                 <input type="text" value="${esc(a.agent || '')}" placeholder="reviewer" data-change-action="markDirtyReviewerAutoscale" data-arg0="agent" data-arg-types="s,w"${dis}></div>
             </div>` : '';
       return `<div id="review-reviewer-autoscale" class="mt-4">

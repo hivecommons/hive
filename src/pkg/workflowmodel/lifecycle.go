@@ -77,11 +77,12 @@ type Column struct {
 // ItemKind is the kind of forge item a state or rule applies to.
 type ItemKind string
 
-// Item kinds. The empty kind means both.
+// Item kinds. The empty kind means both issue and pull request.
 const (
-	KindAny   ItemKind = ""
-	KindIssue ItemKind = "issue"
-	KindPR    ItemKind = "pr"
+	KindAny       ItemKind = ""
+	KindIssue     ItemKind = "issue"
+	KindPR        ItemKind = "pr"
+	KindCandidate ItemKind = "candidate"
 )
 
 // StateLifecycle is the lifecycle data on a State: where it sits on the
@@ -197,6 +198,12 @@ var Facts = map[string]FactType{
 	"pr.dco":               FactScalar,
 	"pr.head_fresh":        FactBool,
 	"pr.base":              FactScalar,
+	// pr.backport_of names the item a backport comes from
+	// (owner/repo#number, #28729); empty when the item is no backport. A
+	// backport follows the stream of its base branch like any item and
+	// names its origin so gates can be read against it once the evaluator
+	// enforces merge rules from the bundle (#28660).
+	"pr.backport_of": FactScalar,
 	// pipeline.status is the latest post-merge run of the pipelines bound
 	// to the item's state: green | red | running | unknown. Post-merge run
 	// observers (githubactions.ObservePostMerge, #18645) resolve it under
@@ -208,6 +215,20 @@ var Facts = map[string]FactType{
 	// test them.
 	FactStateAge:   FactDuration,
 	FactTimeWindow: FactWindow,
+	// candidate.* facts belong to a release candidate record
+	// (hivecommons/hive#28730): one record per image digest or tag, so the
+	// facts are that digest's own by construction — results for one digest
+	// never count for another.
+	//
+	// candidate.tests is the digest's own test results, counted only when
+	// they name it: green | red | running | unknown. candidate.replaced
+	// says a newer candidate replaced this one. candidate.promoted is the
+	// evidence a person promoted this digest (the stable or release tag
+	// points at it); nothing the hive does sets it, which is the ACMM cap:
+	// a promotion waits for a person at every level.
+	"candidate.tests":    FactScalar,
+	"candidate.replaced": FactBool,
+	"candidate.promoted": FactBool,
 }
 
 // Event is something that moves work: a fact the engine observes, named
