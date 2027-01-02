@@ -414,9 +414,9 @@ async function testNoFINError() {
 // access to THIS hive must not open a shell here. We also cover the
 // port-suffixed and trailing-dot Host header variants of the hosted-host match.
 // ---------------------------------------------------------------------------
-const HIVE_B_PROXY_PORT = 19011;
-const HIVE_B_GO_PORT = 19012;
-const HIVE_B_TTYD_PORT = 19013;
+const HIVE_B_PROXY_PORT = 19081;
+const HIVE_B_GO_PORT = 19082;
+const HIVE_B_TTYD_PORT = 19083;
 const HIVE_B_SECRET = 'test-hub-secret-B';
 const HIVE_B_ID = 'hosted-hive-b';
 const HOSTED_HOST = `${HIVE_B_ID}.hive.kubestellar.io`;
@@ -1094,7 +1094,7 @@ function terminalWSOn(port, cookieVal, hostHeader) {
 }
 
 // OpenShift lane: empty allowlist + no ingress authz → deny everything.
-const OS_PROXY_PORT = 19021, OS_API_PORT = 19022, OS_TTYD_PORT = 19023;
+const OS_PROXY_PORT = 19111, OS_API_PORT = 19112, OS_TTYD_PORT = 19113;
 let osTtyd, osProxy;
 
 async function testC3_EmptyAllowlist_OpenShift_ForeignDenied() {
@@ -1119,7 +1119,7 @@ async function testC3_EmptyAllowlist_OpenShift_SameHiveDenied() {
 }
 
 // nginx lane: empty allowlist + ingress authz → proxy defers (allows).
-const NGINX_PROXY_PORT = 19031, NGINX_API_PORT = 19032, NGINX_TTYD_PORT = 19033;
+const NGINX_PROXY_PORT = 19121, NGINX_API_PORT = 19122, NGINX_TTYD_PORT = 19123;
 let nginxTtyd, nginxProxy;
 
 async function testC3_EmptyAllowlist_Nginx_Deferred() {

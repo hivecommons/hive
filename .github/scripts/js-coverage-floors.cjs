@@ -49,6 +49,12 @@ const FLOORS = {
       'csp_token_injection.test.js': { line: 93 }, // 96.64
       'terminal_cookie_verify.test.js': { line: 96 }, // 99.15
       'ttyd_credential_inject.test.js': { line: 95 }, // 98.44
+      // Same fail-closed role, for the port-collision guard itself (#29530):
+      // the floor asserts the guard stays in the coverage table (renaming or
+      // deleting it would otherwise go unnoticed, since the `npm test` chain
+      // entry is the only other wiring). Only its collision branch is
+      // unreachable on a green run, so the body executes well above this.
+      'port_uniqueness.test.js': { line: 80 },
     },
   },
   // The helper and inline steps run the same glob, so they share floors.
