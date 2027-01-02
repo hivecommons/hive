@@ -1,0 +1,1 @@
+- Restored the v6 dashboard build by removing duplicate stage tracker sentinel declarations that prevented the Go test shards from compiling ([#29529](https://github.com/hivecommons/hive/issues/29529)).
