@@ -67,6 +67,16 @@ const (
 	ApprovedDirectionLabel = "approved-direction"
 	// NeedsHumanLabel is the plain park label that derives StageNeedsDecision.
 	NeedsHumanLabel = "needs-human"
+	// BlockedLabel is the workflow park a blocked verdict's relay applies
+	// (bin/contributor-relay.js markIssueBlocked) and the hive's blocked
+	// sweep lifts when what the issue waits on settles — for an outside
+	// event, on the marker's recheck date. An issue carrying it stays
+	// stage/010-actionable (the block does not move the stage), so the
+	// queue must read the label itself or keep offering work no agent can
+	// do (hivecommons/hive#29523). Keep the spelling in sync with
+	// github.BlockedLabel and the dashboard's blockedWorkflowLabel, which
+	// the contribute skip-label default set also always includes.
+	BlockedLabel = "blocked"
 	// HiveLiteActionableLabel pools an issue for hive-lite's own workers. A
 	// claim removes it so hive-lite does not work the item in parallel; a
 	// release, report_blocked without needs_human, or a Reap by the writer

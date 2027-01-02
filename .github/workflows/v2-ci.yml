@@ -1201,6 +1201,16 @@ jobs:
         working-directory: .
         run: bash bin/repo-toolchain.test.sh
 
+      # #29560: the sweep's excepted lookup was exact-case while OSV writes
+      # GHSA ids lowercase and ignore files can write them in any case, so a
+      # reviewed osv-scanner.toml entry never marked its finding EXCEPTED and
+      # sec-check re-filed advisories a repository had already triaged
+      # (pillow GHSA-rr9w-vmjp-9cg9 in hivecommons/vexa). OSV is stubbed, so
+      # the suite is hermetic.
+      - name: cve-sweep exception-matching tests (#29560)
+        working-directory: .
+        run: bash bin/cve-sweep.test.sh
+
       - name: hive-open-issue helper tests
         working-directory: .
         run: bash bin/test_hive_open_issue.sh
@@ -1321,11 +1331,10 @@ jobs:
         # --experimental-test-coverage` (Node 22's built-in runner coverage,
         # #26063; floors are scored below, #28074); the plain `npm test` chain
         # stays the local entry point. node --test runs test files
-        # CONCURRENTLY by default (one per available core), and several
-        # suites bind the same fixed ports (health_probe and
-        # csp_script_src_elem both listen on 19062), so the script pins
-        # --test-concurrency 1 to keep the sequential semantics of the
-        # npm test chain.
+        # CONCURRENTLY by default (one per available core); every suite now
+        # owns a port triple no other suite declares, and
+        # port_uniqueness.test.js fails the run deterministically if a future
+        # suite reuses one (#29530), so no concurrency pin is needed.
         run: |
           set -o pipefail
           cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"

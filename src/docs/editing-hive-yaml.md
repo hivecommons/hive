@@ -92,10 +92,14 @@ per-agent overrides, and `config.env` can pin certain values. See
 2. Change only the intended key in the persisted YAML, preserving permissions
    and any environment references. Update the existing YAML block rather than
    adding a duplicate. On Kubernetes, if `/data/hive.yaml.dashboard` already
-   supplies an overriding block, update the field in that block too. For
-   example, the Go loader can take `review` as a whole from the overlay, so a
-   runtime-only `review.analysis_factcheck` edit can be masked even after a
-   restart. Do not replace the secret-free overlay with the runtime file.
+   supplies an overriding block, update the field in that block too: while
+   the overlay's `# hive-overlay-base` header still matches the config file,
+   the loader takes `review` as a whole from the overlay, so a runtime-only
+   `review.analysis_factcheck` edit is masked until the next save. An edit
+   of the config file made after the last save wins instead — the header no
+   longer matches — and the next save writes it to the overlay (see
+   [configuration layering](config-layering.md)). Do not replace the
+   secret-free overlay with the runtime file.
 3. Validate with the deployed version of `hive`, in the same environment
    and with the same config layers available: `hive validate -config /path/to/hive.yaml`
    (substitute the edited YAML path). This loads and validates the config

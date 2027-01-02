@@ -718,6 +718,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
+| `github.(*Client).ApplyWorkflowFollowUp` | `status` | a bound workflow model's compiled bookkeeping action (label, comment or assignment) on state entry, journalled before it runs and admitted by the write-back gate (#28727) |
 | `github.(*Client).ReleaseFiledForHelpByOperator` | `status` | solicited maintainer release of a filed-for-help issue |
 | `github.(*Client).WithdrawPersonClaimNoting` | `status` | one notice that a person's claim with no activity, or only an idle draft, was released, posted once per released claim |
 | `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |
@@ -748,11 +749,13 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).upsertFleetReportSeenLog` | `status` |  |
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
+| `github.(*Client).holdBlockedWait` | `status` | the one note that moves a blocked wait (a date, an outside event, an owner's action) onto the hold label: names the wait and what releases it ([#29179](https://github.com/hivecommons/hive/issues/29179)) |
 | `github.(*Client).releaseFiledForHelp` | `status` |  |
 | `github.(*Client).retractFiledForHelpReleaseNote` | `status` | correction after a filed-for-help release whose marker removal failed |
 | `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
+| `github.(*Client).recheckHeldWaits` | `status` | the one note that lifts the hive's own hold once a recorded wait's recheck date passed, handing the item to whoever takes it next ([#29179](https://github.com/hivecommons/hive/issues/29179)) |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |
 | `github.SyncIssueStageLabelsWith` | `status` |  |
 | `github.ensureIssueStagePRLink` | `status` |  |

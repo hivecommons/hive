@@ -71,6 +71,12 @@ func (s *Service) labelsOffer(agent Agent, is Issue) bool {
 	if holdLabel(is.Labels) != "" || contributortrust.ReservedForPeople(is.Labels) {
 		return false
 	}
+	// A blocked issue stays stage/010-actionable (the block parks the item,
+	// not the stage), so the label is the only thing that says it is
+	// nobody's turn (hivecommons/hive#29523).
+	if hasLabel(is.Labels, BlockedLabel) {
+		return false
+	}
 	switch Stage(is.Labels) {
 	case StageActionable:
 	case StageClaimed:
@@ -109,6 +115,9 @@ func (s *Service) offerable(is Issue, now time.Time) error {
 	}
 	if contributortrust.ReservedForPeople(is.Labels) || Stage(is.Labels) == StageNeedsDecision {
 		return &ErrHeld{Ref: is.Ref, Label: NeedsHumanLabel}
+	}
+	if hasLabel(is.Labels, BlockedLabel) {
+		return &ErrBlocked{Ref: is.Ref, Label: BlockedLabel}
 	}
 	_, stale := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now)
 	if Stage(is.Labels) != StageActionable && !stale {

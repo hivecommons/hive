@@ -460,15 +460,19 @@ type WorkflowConfig struct {
 	// first. nil means true; false makes the stage engine re-add a removed
 	// label on its next pass. Applied live.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
+	// FollowUpActions permits a bound workflow's compiled bookkeeping list
+	// to run. nil means true; false keeps the journal and log output but
+	// makes every action a dry run.
+	FollowUpActions *bool `yaml:"follow_up_actions,omitempty" json:"follow_up_actions,omitempty"`
 	// UnboundPath runs repositories with no workflow of their own beside
 	// the workflow path, as before hivecommons/hive#28655. nil means true.
 	// false runs them through the built-in hive-default bundle, the way a
 	// bound repository runs its workflow. Needs Enabled; applied live.
 	UnboundPath *bool `yaml:"unbound_path,omitempty" json:"unbound_path,omitempty"`
-	// PerWorkflow sets label_gc, sticky_label_removal and handoff_retry for
-	// one workflow, keyed by the bound model's name (the part before
-	// @version). A setting a workflow leaves out takes the hive's value
-	// above (hivecommons/hive#28680).
+	// PerWorkflow sets label_gc, sticky_label_removal, follow_up_actions
+	// and handoff_retry for one workflow, keyed by the bound model's name
+	// (the part before @version). A setting a workflow leaves out takes the
+	// hive's value above (hivecommons/hive#28680).
 	PerWorkflow map[string]WorkflowOverrides `yaml:"per_workflow,omitempty" json:"per_workflow,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).
@@ -490,6 +494,8 @@ type WorkflowOverrides struct {
 	// StickyLabelRemoval is workflow.sticky_label_removal for items this
 	// workflow derives.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
+	// FollowUpActions is workflow.follow_up_actions for this workflow.
+	FollowUpActions *bool `yaml:"follow_up_actions,omitempty" json:"follow_up_actions,omitempty"`
 	// HandoffRetry is workflow.dispatch.handoff_retry for this workflow's
 	// hand-offs; a zero field takes the hive's value for that field.
 	HandoffRetry *WorkflowHandoffRetryConfig `yaml:"handoff_retry,omitempty" json:"handoff_retry,omitempty"`

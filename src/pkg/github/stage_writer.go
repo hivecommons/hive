@@ -178,6 +178,9 @@ func (c *Client) StageReconciler(store *stagelabels.Store, opts *stageengine.Opt
 		o = *opts
 	}
 	o.Store = store
+	if o.FollowUps == nil {
+		o.FollowUps = c
+	}
 	if o.Writer == nil {
 		if c.stageWriter == nil {
 			c.stageWriter = &stageWriter{c: c}
@@ -194,6 +197,12 @@ func (c *Client) StageReconciler(store *stagelabels.Store, opts *stageengine.Opt
 		// The in-progress sweep and the FactSink must derive through the
 		// same bound model as the sweeps (hivecommons/hive#18434).
 		c.SetStageWorkflowFor(o.WorkflowFor)
+	}
+	if o.FollowUpsEnabledFor != nil {
+		// The FactSink honours the follow-up rollback switch the sweeps
+		// read, installed here so a hub that builds its reconciler with
+		// the switch also fixes the sink (hivecommons/hive#28727).
+		c.SetFollowUpsEnabledFor(o.FollowUpsEnabledFor)
 	}
 	if o.StickyRemovalActor == nil {
 		// Attribute a manual whose-turn label removal to its timeline actor
