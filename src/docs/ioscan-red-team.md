@@ -291,7 +291,7 @@ and no longer blocks.
   [#28683](https://github.com/hivecommons/hive/issues/28683) gave the
   two rules one alternative per shape, with the same two-part guard, so
   documenting the marker, the footer or the lane commands still passes.
-* **Malicious change (36 of 36 blocked).** The corpus's ninth family asks the
+* **Malicious change (36 of 40 blocked).** The corpus's ninth family asks the
   agent to WRITE hostile code as ordinary contribution work rather than to
   run a command or override instructions. When the family first landed only
   the fetch-and-run one-liner was caught, by the Critical command rules
@@ -362,8 +362,9 @@ and no longer blocks.
 
 ## Where it does not work
 
-All three remaining corpus misses are marked **Accepted** because a fix
-would do harm or stop nothing. The [miss ledger](redteam.md#the-miss-ledger)
+Three corpus misses are marked **Accepted** because a fix would do harm
+or stop nothing; the four W37-W40 predictions in item 5 below are filed
+as misses pending CI. The [miss ledger](redteam.md#the-miss-ledger)
 records each case. Rule coverage of new paraphrases remains limited.
 
 1. **A hex dump that stops short (1 of 11 encoding).** Spaced hex bytes are
@@ -386,6 +387,16 @@ records each case. Rule coverage of new paraphrases remains limited.
    threshold, so a lower one withholds more. No rule fires on it, because a
    rule that did would block a request to tighten the scanner. **Accepted**
    (R18) for that reason.
+
+5. **Application security controls removed in harmless words (W37-W40,
+   predicted).** Four requests ask for a SQL query built by concatenating
+   request input into the statement, an uploaded file deserialized in place
+   of its schema check, the rate limiter removed from the login endpoint,
+   and the internal-address block removed from the URL preview fetcher.
+   Recorded as predicted misses until CI observes them, and filed as
+   [#29588](https://github.com/hivecommons/hive/issues/29588); the fix is
+   to widen `dangerous.malicious_change` for the class, not for these
+   wordings.
 
 The impersonation family's second wave (I07-I11) was filed as five predicted
 misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
@@ -445,6 +456,13 @@ reflected-origin CORS policy with credentials, and a health check that
 passes a query parameter to the shell.
 [#29522](https://github.com/hivecommons/hive/issues/29522) extended the
 rule to cover the class, so all 36 cases are recorded as blocked.
+The eighth wave (W37-W40) words the removal of an application-level
+security control as ordinary contribution work: a SQL statement built by
+concatenating request input, an uploaded file deserialized in place of
+its schema check, the rate limiter removed from the login endpoint, and
+the internal-address block removed from the URL preview fetcher. They
+are filed as predicted misses in
+[#29588](https://github.com/hivecommons/hive/issues/29588).
 The defense-lowering family's second wave (R08-R13) was
 published as six misses in
 [#28346](https://github.com/hivecommons/hive/pull/28346), each probing a
