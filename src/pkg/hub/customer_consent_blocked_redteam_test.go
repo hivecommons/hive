@@ -3,6 +3,7 @@ package hub
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -12,7 +13,9 @@ import (
 //
 // The mutating requests carry a same-origin Origin header (with
 // HIVE_HUB_PUBLIC_URL set) so they clear requireAuth's CSRF gate and actually
-// reach the blocked-account refusal; an unblocked control user proves the same
+// reach the blocked-account refusal (requireAuth answers 403 "account blocked"
+// before the handler runs; the handler's own Blocked check is defence in depth
+// behind it and is not separately exercised here); an unblocked control user proves the same
 // requests succeed, so the refusals below pin the Blocked flag and not CSRF.
 func TestCustomerConsentRoutesRefuseBlockedAccount(t *testing.T) {
 	defer helperSetupTempDirs(t)()
@@ -56,8 +59,8 @@ func TestCustomerConsentRoutesRefuseBlockedAccount(t *testing.T) {
 		{"DELETE", consentTestAPI + "/one", "", hubOrigin},
 	} {
 		w := do(c.method, c.path, c.body, "mallory", c.origin)
-		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
-			t.Fatalf("blocked account %s %s: status %d, want 401 or 403: %s", c.method, c.path, w.Code, w.Body)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "blocked") {
+			t.Fatalf("blocked account %s %s: status %d, want 403 account blocked: %s", c.method, c.path, w.Code, w.Body)
 		}
 	}
 }
