@@ -89,8 +89,9 @@ A model can declare:
   required checks or an environment approval.
 - **Follow-up actions.** Bookkeeping a transition runs when it fires: one of four
   compile-checked actions (`add-label`, `remove-label`, `comment`, `assign`) bound to the
-  event, limited to labels the model owns. Each run is journalled before the write — once per
-  state visit, retried when a write fails, held rather than run below the repository's
+  event, limited to labels the model owns and never a stage label. Each run is journalled
+  before the write — once per state visit, retried when a write fails or was interrupted by
+  a restart, held rather than run below the repository's
   write-back level — and `workflow.follow_up_actions: false` rolls the writes back without
   losing the journal.
 - **Roles and human gates.** Named roles (maintainer, approver, reviewer, author) and gates a

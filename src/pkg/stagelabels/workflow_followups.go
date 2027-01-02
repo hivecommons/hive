@@ -26,17 +26,22 @@ type WorkflowRecord struct {
 // ACMM level: journalled and logged, never run (#28727). Failed marks an
 // action whose forge write returned an error: the entry keeps the error and
 // a later pass retries it, so a transient failure neither drops the action
-// nor reads as one that ran.
+// nor reads as one that ran. Pending marks an action journalled but not yet
+// completed: set at journal time and cleared only when the action ran, was
+// held or failed, so a crash between the journal flush and the forge write
+// leaves the entry distinguishable from one that ran and a later pass
+// retries it instead of silently dropping it (#28727).
 type WorkflowFollowUp struct {
-	Key    string            `json:"key"`
-	Event  string            `json:"event,omitempty"`
-	Action string            `json:"action"`
-	Params map[string]string `json:"params,omitempty"`
-	At     time.Time         `json:"at,omitzero"`
-	DryRun bool              `json:"dry_run,omitempty"`
-	Held   bool              `json:"held,omitempty"`
-	Failed bool              `json:"failed,omitempty"`
-	Error  string            `json:"error,omitempty"`
+	Key     string            `json:"key"`
+	Event   string            `json:"event,omitempty"`
+	Action  string            `json:"action"`
+	Params  map[string]string `json:"params,omitempty"`
+	At      time.Time         `json:"at,omitzero"`
+	DryRun  bool              `json:"dry_run,omitempty"`
+	Held    bool              `json:"held,omitempty"`
+	Failed  bool              `json:"failed,omitempty"`
+	Pending bool              `json:"pending,omitempty"`
+	Error   string            `json:"error,omitempty"`
 }
 
 // WorkflowLabelChange identifies a label mutation that one follow-up just
@@ -139,6 +144,10 @@ func (s *Store) BeginWorkflowFollowUps(key string, actions []WorkflowFollowUp) (
 			continue
 		}
 		actions[i].Params = cloneStrings(actions[i].Params)
+		// Admitted and not yet completed: the mark is cleared only by the
+		// completion notes, so an interrupted batch (a crash between this
+		// flush and the forge write) never reads as one that ran (#28727).
+		actions[i].Pending = true
 		rec.FollowUps = append(rec.FollowUps, actions[i])
 		started[i] = true
 	}
@@ -159,6 +168,7 @@ func (s *Store) BeginWorkflowFollowUps(key string, actions []WorkflowFollowUp) (
 				for j := range rec.FollowUps {
 					if rec.FollowUps[j].Key == actions[i].Key {
 						rec.FollowUps[j].Failed = true
+						rec.FollowUps[j].Pending = false
 						rec.FollowUps[j].Error = err.Error()
 					}
 				}
@@ -206,7 +216,8 @@ func (s *Store) NoteWorkflowFollowUpChange(key, action string, params map[string
 
 // NoteWorkflowFollowUpHeld marks one journalled action as held by the
 // write-back gate, so the durable record tells an action that never ran
-// from one that did (#28727).
+// from one that did (#28727). Holding completes the entry: the pending
+// mark set at journal time is cleared.
 func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
 	if s == nil {
 		return nil
@@ -220,6 +231,7 @@ func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
 	for i := range rec.FollowUps {
 		if rec.FollowUps[i].Key == actionKey {
 			rec.FollowUps[i].Held = true
+			rec.FollowUps[i].Pending = false
 		}
 	}
 	s.items[key] = rec
@@ -231,6 +243,8 @@ func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
 // NoteWorkflowFollowUpFailed marks one journalled action as failed: its
 // forge write returned an error, so the entry keeps the message and stays
 // distinguishable from one that ran, and a later pass retries it (#28727).
+// Failing completes the attempt: the pending mark set at journal time is
+// cleared, because Failed is itself the retryable mark.
 func (s *Store) NoteWorkflowFollowUpFailed(key, actionKey string, runErr error) error {
 	if s == nil {
 		return nil
@@ -244,6 +258,7 @@ func (s *Store) NoteWorkflowFollowUpFailed(key, actionKey string, runErr error) 
 	for i := range rec.FollowUps {
 		if rec.FollowUps[i].Key == actionKey {
 			rec.FollowUps[i].Failed = true
+			rec.FollowUps[i].Pending = false
 			rec.FollowUps[i].Error = ""
 			if runErr != nil {
 				rec.FollowUps[i].Error = runErr.Error()
@@ -256,8 +271,10 @@ func (s *Store) NoteWorkflowFollowUpFailed(key, actionKey string, runErr error) 
 	return s.Save()
 }
 
-// NoteWorkflowFollowUpRan clears a failed entry's mark after its retry
-// succeeded, so the action is not retried twice (#28727).
+// NoteWorkflowFollowUpRan completes one journalled action: it clears the
+// entry's failed mark (its retry succeeded) and its pending mark (set at
+// journal time), so the action is neither retried twice nor left reading
+// as one that never completed (#28727).
 func (s *Store) NoteWorkflowFollowUpRan(key, actionKey string) error {
 	if s == nil {
 		return nil
@@ -271,6 +288,7 @@ func (s *Store) NoteWorkflowFollowUpRan(key, actionKey string) error {
 	for i := range rec.FollowUps {
 		if rec.FollowUps[i].Key == actionKey {
 			rec.FollowUps[i].Failed = false
+			rec.FollowUps[i].Pending = false
 			rec.FollowUps[i].Error = ""
 		}
 	}

@@ -62,6 +62,32 @@ func TestCompileBookkeepingRefusesGuardedLabel(t *testing.T) {
 	}
 }
 
+// A bookkeeping label that is a stage label is refused on both sides: the
+// forge adapter's add path already refuses stage labels (AddLabelsFresh),
+// but the remove side had no guard, so a follow-up could strip an item's
+// stage. An item's stage is the stage engine's to write, never a
+// follow-up's (hivecommons/hive#28727).
+func TestCompileBookkeepingRefusesStageLabel(t *testing.T) {
+	for _, action := range []string{EffectAddLabel, EffectRemoveLabel} {
+		m := techdocs(t)
+		m.Spec.Labels.Entries = []LabelEntry{{Name: "stage/020-techdocs-analysis"}}
+		m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: action, Params: map[string]string{"label": "stage/020-techdocs-analysis"}}}
+		p, diags, err := Compile(m)
+		if err == nil || p != nil {
+			t.Fatalf("%s on a stage label compiled; diags %+v", action, diags)
+		}
+		found := false
+		for _, d := range diags {
+			if d.Code == CodeBadAction && d.Severity == DiagError && strings.Contains(d.Detail, "stage label") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: want a bad-action diagnostic naming the stage label, got %+v", action, diags)
+		}
+	}
+}
+
 func loadModel(t *testing.T, path string) *Model {
 	t.Helper()
 	b, err := os.ReadFile(path)

@@ -6,10 +6,11 @@ import (
 )
 
 // WorkflowSettingsStatus is the settings one workflow runs with
-// (hivecommons/hive#28680): label_gc, sticky_label_removal and handoff_retry
-// in effect for it, and which of them its workflow.per_workflow entry sets
-// (the others take the hive's value). GET /api/workflows carries one per
-// bound workflow and per workflow.per_workflow entry, as `per_workflow`.
+// (hivecommons/hive#28680): label_gc, sticky_label_removal,
+// follow_up_actions and handoff_retry in effect for it, and which of them
+// its workflow.per_workflow entry sets (the others take the hive's value).
+// GET /api/workflows carries one per bound workflow and per
+// workflow.per_workflow entry, as `per_workflow`.
 type WorkflowSettingsStatus struct {
 	Workflow           string                        `json:"workflow"`
 	LabelGC            bool                          `json:"label_gc"`

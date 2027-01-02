@@ -252,7 +252,8 @@ A compiled model may bind `bookkeeping` to an event with one of four actions:
 `add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
 that model's `labels.entries`; comments carry `params.body`; assignments carry
 `params.login`. Any other action, a missing parameter, a label the model does
-not own, or a label a guarded event names as human-gated input is a
+not own, a label a guarded event names as human-gated input, or a stage label
+(an item's stage is the stage engine's to write) is a
 `bad-bookkeeping-action` compile error — the same guard the engine's writer
 applies to state-bound labels. The runtime never interprets
 arbitrary commands or offers merge, close, release, or issue-creation operations.
@@ -274,7 +275,12 @@ action: it is journalled and logged as held (`held` on the journal entry), not
 run, so an operator reading the record can tell the two apart. A write that
 returns an error is journalled with its message (`failed` on the entry) and a
 later pass in the same state retries it, so a transient forge error neither
-drops the action nor reads as one that ran. The hive-wide
+drops the action nor reads as one that ran. Every admitted entry is journalled
+`pending` and the mark is cleared only when the action ran, was held or
+failed, so a crash between the journal flush and the forge write is retried
+after a restart instead of silently dropped; execution is serialized per item
+across the sweeps' and the stage-facts reconcilers, so a racing observer
+cannot run one action twice. The hive-wide
 `workflow.follow_up_actions: false` is the rollback switch: actions are still
 journalled and logged but nothing is written, on the sweeps' reconcilers and the
 out-of-cycle stage facts both. The same key can be set below

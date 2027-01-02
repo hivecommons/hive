@@ -469,10 +469,10 @@ type WorkflowConfig struct {
 	// false runs them through the built-in hive-default bundle, the way a
 	// bound repository runs its workflow. Needs Enabled; applied live.
 	UnboundPath *bool `yaml:"unbound_path,omitempty" json:"unbound_path,omitempty"`
-	// PerWorkflow sets label_gc, sticky_label_removal and handoff_retry for
-	// one workflow, keyed by the bound model's name (the part before
-	// @version). A setting a workflow leaves out takes the hive's value
-	// above (hivecommons/hive#28680).
+	// PerWorkflow sets label_gc, sticky_label_removal, follow_up_actions
+	// and handoff_retry for one workflow, keyed by the bound model's name
+	// (the part before @version). A setting a workflow leaves out takes the
+	// hive's value above (hivecommons/hive#28680).
 	PerWorkflow map[string]WorkflowOverrides `yaml:"per_workflow,omitempty" json:"per_workflow,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).

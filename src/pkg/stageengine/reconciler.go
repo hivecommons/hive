@@ -315,6 +315,14 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 	if profile == nil || d.ModelState == "" || len(profile.Bookkeeping) == 0 {
 		return nil
 	}
+	// Follow-up execution is serialized per Ref across every reconciler
+	// instance in the process: the sweep and the out-of-cycle stage-facts
+	// sink share the store but not their own locks, and the journal's
+	// admission dedup does not extend to execution — a racing observer must
+	// not retry an entry another observer is running, nor run an entry it
+	// just journalled, twice (#28727).
+	unlock := followUpLock(f.Ref.Key())
+	defer unlock()
 	visit, changed, base := r.opts.Store.ObserveWorkflowState(
 		f.Ref.Key(), profile.Name, profile.Hash, d.ModelState, previous, f.ObservedAt,
 	)
@@ -387,6 +395,12 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 			}
 			continue
 		}
+		// The action completed: clear the pending mark set at journal time,
+		// so the entry reads as one that ran and no later pass retries it
+		// (#28727).
+		if err := r.opts.Store.NoteWorkflowFollowUpRan(f.Ref.Key(), records[i].Key); err != nil {
+			return fmt.Errorf("workflow follow-up: record ran %s %s: %w", f.Ref, effect.Action, err)
+		}
 		if result.Changed {
 			if err := r.opts.Store.NoteWorkflowFollowUpChange(f.Ref.Key(), effect.Action, effect.Params); err != nil {
 				return fmt.Errorf("workflow follow-up: record %s %s: %w", f.Ref, effect.Action, err)
@@ -396,11 +410,16 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 	return firstErr
 }
 
-// retryFailedFollowUps re-attempts the journal's failed entries for the
-// state the item is still in: a transient forge error must not permanently
-// drop an admitted action (#28727). Held and dry-run entries never retried;
-// a retry that fails again keeps its mark and the pass stays green, so one
-// broken action cannot starve the rest of the sweep.
+// retryFailedFollowUps re-attempts the journal's failed and still-pending
+// entries for the state the item is still in: a transient forge error must
+// not permanently drop an admitted action, and neither may a crash between
+// the journal flush and the forge write — an entry still carrying its
+// pending mark never completed, so a later pass runs it rather than reading
+// it as one that ran (#28727). Held and dry-run entries never retried; a
+// retry that fails again keeps its mark and the pass stays green, so one
+// broken action cannot starve the rest of the sweep. The caller holds the
+// per-Ref follow-up lock, so the read-apply-mark sequence cannot race
+// another reconciler instance's on the same entry.
 func (r *reconciler) retryFailedFollowUps(ctx context.Context, f Facts, profile *workflowmodel.Profile) error {
 	if r.opts.FollowUps == nil {
 		return nil
@@ -414,7 +433,7 @@ func (r *reconciler) retryFailedFollowUps(ctx context.Context, f Facts, profile 
 		return nil
 	}
 	for _, entry := range rec.FollowUps {
-		if !entry.Failed || entry.Held || entry.DryRun {
+		if (!entry.Failed && !entry.Pending) || entry.Held || entry.DryRun {
 			continue
 		}
 		effect := workflowmodel.Effect{On: entry.Event, Action: entry.Action, Params: entry.Params}

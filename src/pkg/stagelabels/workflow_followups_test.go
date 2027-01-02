@@ -262,6 +262,67 @@ func TestBeginWorkflowFollowUpsClonesParams(t *testing.T) {
 	}
 }
 
+// An admitted entry is journalled pending — journalled but not completed —
+// and every completion note clears the mark: ran, held and failed each
+// complete the entry. A crash between the journal flush and the forge write
+// therefore leaves an entry a restarted process retries, not one it reads
+// as already ran (#28727).
+func TestBeginWorkflowFollowUpsMarksEntriesPending(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	st := NewStore(path, nil)
+	now := wfTestNow()
+	prev, _ := st.Get(wfTestKey)
+	st.ObserveWorkflowState(wfTestKey, "triage", "h1", "review", prev, now)
+	if _, err := st.BeginWorkflowFollowUps(wfTestKey, []WorkflowFollowUp{
+		{Key: "k1", Event: "on-review", Action: "comment", At: now},
+		{Key: "k2", Event: "on-review", Action: "add-label", At: now},
+		{Key: "k3", Event: "on-review", Action: "assign", At: now},
+	}); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	rec, _ := st.Get(wfTestKey)
+	for _, e := range rec.FollowUps {
+		if !e.Pending {
+			t.Fatalf("journal entry %+v admitted without its pending mark", e)
+		}
+	}
+
+	// The mark is durable: a restarted process still sees the batch as one
+	// that never completed.
+	reloaded := NewStore(path, nil)
+	if err := reloaded.Load(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	again, _ := reloaded.Get(wfTestKey)
+	if len(again.FollowUps) != 3 {
+		t.Fatalf("reloaded journal holds %d follow-ups, want 3", len(again.FollowUps))
+	}
+	for _, e := range again.FollowUps {
+		if !e.Pending {
+			t.Fatalf("reloaded entry %+v lost its pending mark", e)
+		}
+	}
+
+	if err := reloaded.NoteWorkflowFollowUpRan(wfTestKey, "k1"); err != nil {
+		t.Fatalf("ran: %v", err)
+	}
+	if err := reloaded.NoteWorkflowFollowUpHeld(wfTestKey, "k2"); err != nil {
+		t.Fatalf("held: %v", err)
+	}
+	if err := reloaded.NoteWorkflowFollowUpFailed(wfTestKey, "k3", errors.New("transient forge error")); err != nil {
+		t.Fatalf("failed: %v", err)
+	}
+	after, _ := reloaded.Get(wfTestKey)
+	for _, e := range after.FollowUps {
+		if e.Pending {
+			t.Fatalf("completed entry still pending: %+v", e)
+		}
+	}
+	if after.FollowUps[2].Failed || after.FollowUps[2].Error != "transient forge error" {
+		t.Fatalf("failed entry %+v, want its error kept for the retry", after.FollowUps[2])
+	}
+}
+
 // Label effects fold onto one entry per label (case-insensitively), an
 // assign marks a state change, and an action with no state footprint
 // changes nothing.

@@ -1,6 +1,10 @@
 package workflowmodel
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
 
 func (c *compiler) bookkeeping() {
 	ownedLabels := map[string]bool{}
@@ -23,6 +27,13 @@ func (c *compiler) bookkeeping() {
 				// human-gated event input, so a follow-up must not apply
 				// or lift it with the hive's own credentials.
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is human-gated; a follow-up must not change it", effect.Action, label)
+			} else if stagelabels.IsStageLabel(label) {
+				// Mirrors the forge adapter's label guard (AddLabelsFresh
+				// refuses stage labels): an item's stage is the stage
+				// engine's to write, so a follow-up must neither add nor
+				// strip one — the remove side had no guard at all
+				// (hivecommons/hive#28727).
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is a stage label; a follow-up must not change it", effect.Action, label)
 			}
 		case EffectComment:
 			allowed["body"] = true

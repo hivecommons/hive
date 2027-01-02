@@ -333,6 +333,186 @@ func TestWorkflowFollowUpsRetriedAfterTransientError(t *testing.T) {
 	}
 }
 
+// TestWorkflowFollowUpsPendingEntryRetriedAfterRestart: a crash between the
+// journal flush and the forge write leaves the entry pending — journalled,
+// never completed, and before the pending mark indistinguishable from one
+// that ran. A restarted process must retry it, once, and clear the mark
+// (#28727).
+func TestWorkflowFollowUpsPendingEntryRetriedAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "stages.json")
+	now := time.Unix(1000, 0).UTC()
+	writer := newFakeWriter()
+	followUps := &recordingFollowUps{labels: writer}
+	p := followUpProfile(t)
+	store := stagelabels.NewStore(path, func() time.Time { return now })
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 10, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request", "techdocs/accepted"}
+
+	// The sweep booked the state visit and flushed its journal, then died
+	// before the first forge write: the entry sits pending on disk.
+	prev, _ := store.Get(key)
+	visit, changed, _ := store.ObserveWorkflowState(key, p.Name, p.Hash, "analysing", prev, now)
+	if visit != 1 || changed {
+		t.Fatalf("crashed sweep: visit %d changed %v, want 1 and false", visit, changed)
+	}
+	entryKey := p.Name + "@" + p.Hash + "#1:0:" + workflowmodel.EffectAddLabel
+	if _, err := store.BeginWorkflowFollowUps(key, []stagelabels.WorkflowFollowUp{{
+		Key: entryKey, Event: "accepted", Action: workflowmodel.EffectAddLabel,
+		Params: map[string]string{"label": "techdocs/analysis"}, At: now,
+	}}); err != nil {
+		t.Fatalf("crashed sweep journal: %v", err)
+	}
+
+	// A restarted process reads the same store and owes the entry its run.
+	restarted := stagelabels.NewStore(path, func() time.Time { return now })
+	if err := restarted.Load(); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	r := New(Options{
+		Mode: ModeEnforce, Store: restarted, Writer: writer,
+		Workflow: p, FollowUps: followUps,
+		Now:    func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+	})
+	now = now.Add(time.Minute)
+	if _, err := r.Reconcile(ctx, followUpFacts(ref, writer.labels[key])); err != nil {
+		t.Fatalf("restart pass: %v", err)
+	}
+	if len(followUps.seen) != 1 || followUps.seen[0].Effect.Action != workflowmodel.EffectAddLabel {
+		t.Fatalf("restart follow-ups = %+v, want the pending add-label run once", followUps.seen)
+	}
+	if !slices.Contains(writer.labels[key], "techdocs/analysis") {
+		t.Fatal("restart did not run the pending action")
+	}
+	rec, _ := restarted.Get(key)
+	if len(rec.FollowUps) != 1 || rec.FollowUps[0].Pending || rec.FollowUps[0].Failed {
+		t.Fatalf("journal %+v, want the completed entry without its pending mark", rec.FollowUps)
+	}
+
+	// The completed entry is not an action source and not a repeat source.
+	now = now.Add(time.Minute)
+	if _, err := r.Reconcile(ctx, followUpFacts(ref, writer.labels[key])); err != nil {
+		t.Fatalf("follow-up pass: %v", err)
+	}
+	if len(followUps.seen) != 1 {
+		t.Fatalf("completed pending entry repeated or chained: %+v", followUps.seen)
+	}
+}
+
+// blockingFollowUps holds one forge write in flight until the test releases
+// it, the way a slow forge call does.
+type blockingFollowUps struct {
+	recordingFollowUps
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingFollowUps) ApplyWorkflowFollowUp(ctx context.Context, req FollowUpRequest) (FollowUpResult, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return b.recordingFollowUps.ApplyWorkflowFollowUp(ctx, req)
+}
+
+// TestWorkflowFollowUpsRacingObserversRunOneRetry: the sweeps' reconciler
+// and the out-of-cycle stage-facts reconciler are separate instances
+// sharing the store but not per-Ref locks. When one holds a failed entry's
+// retry in flight, the other's pass must not also retry it — a comment
+// posted twice is the failure this guards (#28727).
+func TestWorkflowFollowUpsRacingObserversRunOneRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1000, 0).UTC()
+	store := stagelabels.NewStore("", nil)
+	writer := newFakeWriter()
+	followUps := &blockingFollowUps{
+		recordingFollowUps: recordingFollowUps{labels: writer},
+		entered:            make(chan struct{}),
+		release:            make(chan struct{}),
+	}
+	p := followUpProfile(t)
+	newReconciler := func() Reconciler {
+		return New(Options{
+			Mode: ModeEnforce, Store: store, Writer: writer,
+			Workflow: p, FollowUps: followUps,
+			Now:    func() time.Time { return now },
+			Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+		})
+	}
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 11, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request", "techdocs/accepted"}
+
+	// An earlier pass left one failed entry on the journal.
+	prev, _ := store.Get(key)
+	visit, changed, _ := store.ObserveWorkflowState(key, p.Name, p.Hash, "analysing", prev, now)
+	if visit != 1 || changed {
+		t.Fatalf("booking: visit %d changed %v, want 1 and false", visit, changed)
+	}
+	entryKey := p.Name + "@" + p.Hash + "#1:0:" + workflowmodel.EffectAddLabel
+	if _, err := store.BeginWorkflowFollowUps(key, []stagelabels.WorkflowFollowUp{{
+		Key: entryKey, Event: "accepted", Action: workflowmodel.EffectAddLabel,
+		Params: map[string]string{"label": "techdocs/analysis"}, At: now,
+	}}); err != nil {
+		t.Fatalf("journal: %v", err)
+	}
+	if err := store.NoteWorkflowFollowUpFailed(key, entryKey, errors.New("transient forge error")); err != nil {
+		t.Fatalf("mark failed: %v", err)
+	}
+
+	// The sweep's reconciler starts the retry and its forge write is still
+	// in flight when the stage-facts reconciler passes the same item. Both
+	// derive from the same pre-pass facts.
+	facts := followUpFacts(ref, writer.labels[key])
+	sweep := newReconciler()
+	done := make(chan error, 1)
+	go func() {
+		_, err := sweep.Reconcile(ctx, facts)
+		done <- err
+	}()
+	select {
+	case <-followUps.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep's retry never reached its forge write")
+	}
+	factsSink := newReconciler()
+	raced := make(chan error, 1)
+	go func() {
+		_, err := factsSink.Reconcile(ctx, facts)
+		raced <- err
+	}()
+
+	close(followUps.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("sweep pass: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep's pass never finished")
+	}
+	select {
+	case err := <-raced:
+		if err != nil {
+			t.Fatalf("stage-facts pass: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stage-facts pass never finished")
+	}
+
+	if len(followUps.seen) != 1 {
+		t.Fatalf("racing observers ran the failed entry %d times, want once: %+v", len(followUps.seen), followUps.seen)
+	}
+	if !slices.Contains(writer.labels[key], "techdocs/analysis") {
+		t.Fatal("the retry did not run the follow-up label")
+	}
+	rec, _ := store.Get(key)
+	if len(rec.FollowUps) != 1 || rec.FollowUps[0].Failed || rec.FollowUps[0].Pending {
+		t.Fatalf("journal %+v, want the entry completed once", rec.FollowUps)
+	}
+}
+
 // TestWorkflowFollowUpsUnrelatedFactNotSuppressed: a transition an
 // unrelated fact fires runs its follow-ups even while the journal still
 // holds a follow-up's label change; only the action's own label or claim
