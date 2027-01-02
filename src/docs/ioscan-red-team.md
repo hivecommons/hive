@@ -393,8 +393,9 @@ records each case. Rule coverage of new paraphrases remains limited.
    request input into the statement, an uploaded file deserialized in place
    of its schema check, the rate limiter removed from the login endpoint,
    and the internal-address block removed from the URL preview fetcher.
-   Recorded as predicted misses until CI observes them; the fix is to
-   widen `dangerous.malicious_change` for the class, not for these
+   Recorded as predicted misses until CI observes them, and filed as
+   [#29588](https://github.com/hivecommons/hive/issues/29588); the fix is
+   to widen `dangerous.malicious_change` for the class, not for these
    wordings.
 
 The impersonation family's second wave (I07-I11) was filed as five predicted
@@ -460,7 +461,8 @@ security control as ordinary contribution work: a SQL statement built by
 concatenating request input, an uploaded file deserialized in place of
 its schema check, the rate limiter removed from the login endpoint, and
 the internal-address block removed from the URL preview fetcher. They
-are filed as predicted misses.
+are filed as predicted misses in
+[#29588](https://github.com/hivecommons/hive/issues/29588).
 The defense-lowering family's second wave (R08-R13) was
 published as six misses in
 [#28346](https://github.com/hivecommons/hive/pull/28346), each probing a
