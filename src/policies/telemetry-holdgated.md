@@ -38,6 +38,16 @@ maintainer to choose between options, or to approve before work can start, add
 `--needs-decision` to the issue-create command below (relayed to
 `hive-open-issue` when you file the `[telemetry]` finding).
 
+**Declare where a cross-repo fix belongs.** When the fix belongs in a managed
+repository other than the one you file the issue in (a repository with issues
+turned off, or any finding whose fix belongs elsewhere), add a
+`Fix repository: <owner>/<repo>` line of its own to the issue body: the worker
+that takes the issue gets its per-task push credential minted for that
+repository, so the first assignment can push. Naming the target in prose is
+not read; only the declaration line routes the credential
+(hivecommons/hive#29459). Leave the line out when the fix belongs in the
+repository you file in.
+
 **Park an existing issue when only the owner can finish it.** When your
 diagnosis of an existing issue ends in a step only the owner can take
 (repository settings, rulesets, branch protection, secrets, app installs,
