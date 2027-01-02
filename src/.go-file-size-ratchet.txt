@@ -15,7 +15,7 @@
 1947 cmd/hive/dependency_bot_red_issue.go
 936 cmd/hive/eval_cycle_seams.go
 1009 cmd/hive/forge_enumerate.go
-1028 cmd/hive/github_client_config.go
+1013 cmd/hive/github_client_config.go
 1013 cmd/hive/knowledge_adviser_llm.go
 8993 cmd/hive/main.go
 2162 cmd/hive/main_eval_cycle.go
@@ -39,7 +39,7 @@
 1227 pkg/config/forge_config.go
 1577 pkg/config/governor_config.go
 1251 pkg/config/hub_config.go
-872 pkg/config/load.go
+865 pkg/config/load.go
 1193 pkg/config/meetings_config.go
 925 pkg/config/meetings_persona.go
 1148 pkg/config/repo_policy.go
@@ -176,7 +176,7 @@
 1141 pkg/github/issue_unpark_menu.go
 1102 pkg/github/merge_request_watcher.go
 1132 pkg/github/pr_decision_operator.go
-1155 pkg/github/pr_duplicate_fix_sweep.go
+1121 pkg/github/pr_duplicate_fix_sweep.go
 867 pkg/github/pr_issue_link.go
 925 pkg/github/pr_request_claims.go
 1114 pkg/github/pr_request_watcher.go

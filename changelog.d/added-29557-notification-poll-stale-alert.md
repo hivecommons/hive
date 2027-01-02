@@ -1,1 +1,0 @@
-- The monitoring component's `PrometheusRule` gains `HiveNotificationPollStale`, a warning that fires when a chat bot has not completed a successful poll in over 15 minutes, so a poll loop that stopped silently (no 401/403, nothing sent or dropped) no longer goes unnoticed by every alert and health check ([#29557](https://github.com/hivecommons/hive/issues/29557)).

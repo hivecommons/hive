@@ -97,12 +97,20 @@ type StandbyConfig struct {
 	// item-shaped work — admission-queue rows — but a lane whose work is
 	// kick-shaped (a rendered turn with a work list, like the scanner's
 	// cadence kick over the actionable band) has no queue rows to hand: when
-	// its kick is withheld by the per-agent provider quota hold, or its
-	// delivery to a down native agent fails, the work died with the kick
+	// its kick is withheld by provider-error backoff, key-level provider-budget
+	// suppression or the per-agent provider quota hold, or its delivery to a
+	// down native agent fails, the work died with the kick
 	// while clankers of the role sat connected and idle. With this switch the
 	// kick's issue refs are matched against the admission queue and the first
 	// honestly dispatchable one is assigned through the ordinary standby
-	// path.
+	// path. PR-shaped reviewer, CI-maintainer and adjudicator roles
+	// instead release the withheld native rows through their existing direct
+	// role-work lanes — an in-pod adjudication hold ends only for the
+	// delivery that created it and only once that delivery's turn is
+	// classified over, never a live turn's — and a producer served by the
+	// cadence role-work lane is routed to its due turns there without a
+	// release — the scanner's cadence kick over the actionable band keeps
+	// the admission-queue matching above (hivecommons/hive#29504).
 	//
 	// Default off, like every standby switch, and self-sufficient: it needs
 	// no auto_dispatch (the governor cycle is the trigger, not the standby
