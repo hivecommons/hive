@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A fix task that reaches a relay while it has other work runs as a parallel
@@ -103,7 +105,14 @@ func runRelayParallelFix(t *testing.T, check string) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	cmd := exec.Command(node, "-e", relayParallelFixScript, relay, check)
+	// The script's only exit is end() after the checked relay path returns, so
+	// a stalled path leaves the node child alive forever and used to hang the
+	// test for the whole 10-minute package budget (hivecommons/hive#29568).
+	// Under HIVE_RELAY_TEST_TIMING=1 the checks finish in about a second; 60s
+	// bounds a hang while leaving huge margin.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "-e", relayParallelFixScript, relay, check)
 	cmd.Env = append(os.Environ(),
 		"HOME="+home,
 		"HIVE_WORKSPACE_DIR="+home,
@@ -125,6 +134,9 @@ func runRelayParallelFix(t *testing.T, check string) {
 		"HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("relay %s check hung, killed after 60s; partial output:\n%s", check, strings.TrimSpace(string(out)))
+		}
 		t.Fatalf("%s", strings.TrimSpace(string(out)))
 	}
 }
