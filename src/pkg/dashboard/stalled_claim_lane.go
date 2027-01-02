@@ -422,7 +422,7 @@ func (s *Server) clankerStaleClaimItems(ctx context.Context, role string) ([]cla
 // same carve-out issueLaneClaimAdmission gives), and a foreign holder is
 // refused by name by the claim store, which is the better answer for a second
 // worker.
-func (s *Server) claimInStaleClaimLane(ctx context.Context, role, repo string, number int) (string, bool) {
+func (s *Server) claimInStaleClaimLane(ctx context.Context, login, role, repo string, number int) (string, bool) {
 	want := normalizeClankerLaneRepo(repo)
 	items, _ := s.clankerStaleClaimItems(ctx, role)
 	for _, it := range items {
@@ -434,18 +434,22 @@ func (s *Server) claimInStaleClaimLane(ctx context.Context, role, repo string, n
 			// registry, not the cache, says the claim is live.
 			return "", false
 		}
+		hub := s.laneAdmissionHub()
+		if hub.closeCapabilityRequired(it.priorityLabels, it.OwnerDirection, hub.standingDirectionAt(it.Repo, number)) {
+			if allowed, _ := hub.contributorCanCloseIssue(ctx, it.Repo, login); !allowed {
+				return "", false
+			}
+		}
 		if _, held := s.clankerLaneClaims().liveClaim(role, it.Repo, number); !held {
-			if hub := s.laneAdmissionHub(); hub != nil {
-				if reason := s.issueLaneCoverRefusal(ctx, hub, it.Repo, number,
-					worksource.Ref{Repo: it.Repo, Number: number}.Key()); reason != "" {
-					// The forge says an open pull request already carries
-					// this issue, or it is held or untriaged: not the lane's
-					// to hand out, whatever the cached board row says.
-					return "", false
-				}
-				if s.issueLaneDraftRefusal(ctx, hub, it.Repo, number) != "" {
-					return "", false
-				}
+			if reason := s.issueLaneCoverRefusal(ctx, hub, it.Repo, number,
+				worksource.Ref{Repo: it.Repo, Number: number}.Key()); reason != "" {
+				// The forge says an open pull request already carries
+				// this issue, or it is held or untriaged: not the lane's
+				// to hand out, whatever the cached board row says.
+				return "", false
+			}
+			if s.issueLaneDraftRefusal(ctx, hub, it.Repo, number) != "" {
+				return "", false
 			}
 		}
 		return it.Repo, true

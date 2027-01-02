@@ -939,8 +939,8 @@ func TestWithheldReasonTag_NamesTheLabel(t *testing.T) {
 	}
 }
 
-// rejectingContributorFilter must agree with the boolean expression it replaced:
-// same outcome, plus the name of the filter that said no.
+// rejectingContributorFilter must agree with the original filter ladder except
+// that a verified-done skip label survives to the close-permission gate.
 func TestRejectingContributorFilter(t *testing.T) {
 	hub := config.HubConfig{
 		ContributeDenyTitles:  []string{"WIP"},
@@ -962,11 +962,50 @@ func TestRejectingContributorFilter(t *testing.T) {
 		{name: "author", title: "fix thing", author: "botty", want: "author"},
 		{name: "label", title: "fix thing", author: "human", labels: []string{"wontfix"}, want: "label"},
 		{name: "repo label", title: "fix thing", author: "human", labels: []string{"2-discussing"}, want: "label"},
+		{name: "verified done reaches permission gate", title: "fix thing", author: "human", labels: []string{config.DefaultContributeAlreadyDoneLabel}, want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := rejectingContributorFilter(hub, "org/repo", tc.title, tc.author, tc.labels, false); got.Filter != tc.want {
 				t.Fatalf("rejectingContributorFilter filter = %q, want %q", got.Filter, tc.want)
+			}
+		})
+	}
+}
+
+func TestRejectingContributorFilterPreservesCloseLabelFilters(t *testing.T) {
+	done := config.DefaultContributeAlreadyDoneLabel
+	for _, tc := range []struct {
+		name string
+		hub  config.HubConfig
+		want bool
+	}{
+		{
+			name: "explicit deny still wins",
+			hub:  config.HubConfig{ContributeDenyLabels: []string{done}},
+		},
+		{
+			name: "explicit allow still sees label",
+			hub: config.HubConfig{
+				ContributeLabelsMode: config.FilterModeAllow,
+				ContributeDenyLabels: []string{done},
+			},
+			want: true,
+		},
+		{
+			name: "custom already-done label reaches permission gate",
+			hub:  config.HubConfig{ContributeAlreadyDoneLabel: "status/done"},
+			want: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			labels := []string{done}
+			if tc.hub.ContributeAlreadyDoneLabel != "" {
+				labels = []string{tc.hub.ContributeAlreadyDoneLabel}
+			}
+			got := rejectingContributorFilter(tc.hub, "org/repo", "fix", "human", labels, false)
+			if got.Admitted() != tc.want {
+				t.Fatalf("decision = %+v, admitted want %v", got, tc.want)
 			}
 		})
 	}

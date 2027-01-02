@@ -380,6 +380,56 @@ workflow that declares them.
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
   abstentions. Settings → Repos has a per-repo Workflow select that PUTs the binding.
 
+### Follow-up actions
+
+A compiled model may bind `bookkeeping` to an event with one of four actions:
+`add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
+that model's `labels.entries`; comments carry `params.body`; assignments carry
+`params.login`. Any other action, a missing parameter, a label the model does
+not own, a merge-control label (`lgtm`, `approved`, `hold`, `do-not-merge/*`,
+`needs-human`, `ready-for-review` and the rest of `stagelabels.IsMergeControl`,
+even when the model lists it), a label a guarded event names as human-gated input, a stage label
+(an item's stage is the stage engine's to write), a comment body over 2000
+bytes or containing an `@` (a follow-up comment cannot ping a user or team),
+or an assignment `params.login` that is not a valid GitHub login is a
+`bad-bookkeeping-action` compile error — the label guards mirror what the
+engine's writer applies to state-bound labels, and the comment and login
+guards keep an ingested model from spending the hive's credentials on
+arbitrary text or assignees. The forge adapter refuses merge-control labels
+again and re-checks the comment guards at write time (capping the body and
+neutralising any `@` as `(at)`), the same defense in depth as its action-name
+check. The runtime never interprets
+arbitrary commands or offers merge, close, release, or issue-creation operations.
+
+The stage reconciler runs the list only for the transition that declares the
+effect's event. Each declaration is journalled in the stage store before the
+forge adapter runs it, keyed to the item's model-state visit: duplicate observations
+and restarts do not repeat it, while leaving the state and entering it again gets
+a new visit. A label change made by a follow-up is remembered so the resulting
+state is not itself an action source: a transition counts as the action's echo
+only when the event that fires it is the label the action changed or the claim
+it left, so a transition an unrelated fact fires still runs its follow-ups, and
+two actions cannot trigger a loop.
+
+Every real write uses the write-back kind for the operation: `stage_label` for
+labels, `gate_comment` for comments and `claim_comment` for assignment, with the
+repository's effective policy and level. Below that level the gate holds the
+action: it is journalled and logged as held (`held` on the journal entry), not
+run, so an operator reading the record can tell the two apart. A write that
+returns an error is journalled with its message (`failed` on the entry) and a
+later pass in the same state retries it, so a transient forge error neither
+drops the action nor reads as one that ran; a retry the gate holds is
+journalled held like a first run, its failure mark cleared. Every admitted entry is journalled
+`pending` and the mark is cleared only when the action ran, was held or
+failed, so a crash between the journal flush and the forge write is retried
+after a restart instead of silently dropped; execution is serialized per item
+across the sweeps' and the stage-facts reconcilers, so a racing observer
+cannot run one action twice. The hive-wide
+`workflow.follow_up_actions: false` is the rollback switch: actions are still
+journalled and logged but nothing is written, on the sweeps' reconcilers and the
+out-of-cycle stage facts both. The same key can be set below
+`workflow.per_workflow.<name>` to stop one workflow only.
+
 ## Ingest → lifecycle (RFC phase 3a)
 
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
@@ -761,7 +811,7 @@ of these inputs produce the byte-identical model as before (`TestLifecyclePipeli
 | `MAINTAINERS`, `MAINTAINERS.md` (root, `.github/`, `docs/`) | `@handle` and `github.com/handle` spellings (plain list, markdown table or prose; names and e-mail addresses are not identities) | The hive-default permission-based `maintainer` role becomes kind `members` listing those handles (`source: path:line`); when no `approver` role exists, the review gate is released by `maintainer`. |
 | `kind/*`, `priority/*`, `type/*`, `area/*`, `severity/*`, `size/*` labels declared in `labels.yml`, `settings.yml`, `labeler.yml`, templates or backticked in `CONTRIBUTING.md` | Classification vocabulary triage applies | Plain `labels.entries` rows (no state), sorted by name, so the triage gate's vocabulary is visible in the editor. |
 | Any `approver` role | | Gate `review` released by `approver` (condition `pr.review is approved`) attached to the hive-default edges from CI / Review into the admitted Merge-queue states (`awaiting-merge-admission`, `ready-for-human-merge`, `pre-merge-soak`, `merge-queue`), so the compiler's "gate with no owner role" refusal is satisfied by a real role. |
-| Branch rules: `GET /repos/{o}/{r}/branches/{b}/protection`, falling back to `GET /repos/{o}/{r}/rules/branches/{b}` (repository and organisation rulesets); or probot `.github/settings.yml` `branches[].protection` when the API gave nothing | required status checks, required approving reviews, code-owner review, dismiss stale reviews, enforce admins, linear history, signed commits | `checks` entries `check-<slug>` of kind `ci`, `required: true`; guard `required-checks` (params `contexts`) on the same merge edges; `review.minApprovals: N`; gate `codeowner-review`; bookkeeping effects on `merged` (`enforce-admins`, `require-linear-history`, `require-signed-commits`, `dismiss-stale-reviews`) with the source in their params. |
+| Branch rules: `GET /repos/{o}/{r}/branches/{b}/protection`, falling back to `GET /repos/{o}/{r}/rules/branches/{b}` (repository and organisation rulesets); or probot `.github/settings.yml` `branches[].protection` when the API gave nothing | required status checks, required approving reviews, code-owner review, dismiss stale reviews, enforce admins, linear history, signed commits | `checks` entries `check-<slug>` of kind `ci`, `required: true`; guard `required-checks` (params `contexts`) on the same merge edges; `review.minApprovals: N`; gate `codeowner-review`; safe `comment` bookkeeping effects on `merged` for the other merge-shape facts, with the source in their params. |
 
 The forge half arrives as a synthetic file at `ingest.BranchRulesPath` (`.hive/branch-rules.json`,
 `ingest.BranchRules`): `cmd/hive`'s `workflowRepoFiles` fills it through `Client.FetchBranchRules`
@@ -935,9 +985,9 @@ bound workflow at once and the built-in engine derives their stages, as before a
 - **Binding writes true.** `SetWorkflowBinding` writes `enabled: true` on a hive with no value, so
   a binding made after the upgrade is not mistaken at the next load for one made while the switch
   was off. It never lifts an explicit `false`: binding under the stop records the binding only.
-- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`
-  and `handoff_retry` for one workflow (keyed by the bound model's name, without `@version`); a
-  setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
+- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`,
+  `follow_up_actions` and `handoff_retry` for one workflow (keyed by the bound model's name, without
+  `@version`); a setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
   /api/workflows` lists what each bound or configured workflow runs with as `per_workflow`.
 - **Roll back.** Setting `workflow.enabled` by hand works as it did: `false` stops, `true` runs.
 

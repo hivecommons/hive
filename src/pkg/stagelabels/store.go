@@ -31,13 +31,13 @@ const StateFile = "stage-labels.json"
 // operator can redirect it.
 var StatePath = filepath.Join(DefaultStateDir, StateFile)
 
-// Record is what the hive remembers about one item's stage: when it entered
-// the stage and when it last saw activity (for stalled detection, kept
-// locally so no GitHub timeline GET is needed), its recent transitions and
-// any unresolved regression (narrated in a comment, no longer a label).
+// Record is what the hive remembers about one item's stage: entry and last
+// activity for stalled detection, recent transitions and unresolved
+// regression (narrated in a comment, no longer a label).
 type Record struct {
 	Stage     Stage     `json:"stage"`
 	EnteredAt time.Time `json:"entered_at"`
+	WorkflowRecord
 	// RegressedFrom is the stage the item fell back from; None when the item
 	// has not regressed or has since recovered.
 	RegressedFrom Stage     `json:"regressed_from,omitempty"`
@@ -803,6 +803,12 @@ type Record struct {
 	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
 	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
 	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
+	// AdoptAskProgressAt is the author's last word on the pull request while
+	// the question stands (a comment, a review or a review-thread comment):
+	// an ask_wait "0" question whose relay is connected but idle counts its
+	// bounded wait from the later of it and the question
+	// (adoption_ask.go, hivecommons/hive#29407).
+	AdoptAskProgressAt time.Time `json:"adopt_ask_progress_at,omitzero"`
 	// DraftTakeoverHead is the head of a contributor's draft the takeover
 	// clock ran out on (draft_takeover.go, hivecommons/hive#27329).
 	// DraftMovedAt is when that draft last moved, and DraftAuthorOnline
@@ -2299,36 +2305,6 @@ func (s *Store) HasHivePushEvidence(repo string) bool {
 	return false
 }
 
-// IntentBaseHead is the head whose PR diff a hive push on an in-place
-// adoption must keep: the contributor's head at adoption, or AdoptedHead for
-// a record written before AdoptedIntentHead existed.
-func (r Record) IntentBaseHead() string {
-	if r.AdoptedIntentHead != "" {
-		return r.AdoptedIntentHead
-	}
-	return r.AdoptedHead
-}
-
-// AdoptionLive reports whether the hive currently owns this PR (stage 074):
-// an in-place adoption that was not yielded, or a superseding adoption of
-// exactly this head. Adoption is an ownership state, not a CI state — it
-// holds across CI going green or a verdict arriving, until the adoption is
-// released (ClearAdoption / MarkYielded) or the PR reaches the merge gate
-// (Stage.YieldsToAdoption; hivecommons/hive#12736).
-func (r Record) AdoptionLive(head string) bool {
-	return r.AdoptedInPlace() || r.Adopted(head)
-}
-
-// AdoptedHeadSince is when the adopted head last moved: the hive's last
-// recorded push under an in-place adoption, else the adoption itself. Zero
-// when the record carries no adoption.
-func (r Record) AdoptedHeadSince() time.Time {
-	if !r.AdoptedHeadAt.IsZero() {
-		return r.AdoptedHeadAt
-	}
-	return r.AdoptedAt
-}
-
 // FixerQueueFreshness is how recently the fixer queue must have listed an
 // adopted row for it to still count as queued; a queue that stopped listing
 // it (CI running, fixer paused or unavailable) stops pausing the dwell.
@@ -3757,14 +3733,14 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	if r.Stage != None {
 		s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
 	}
-	// The answered-direction mark outlives the stage like the lift does:
-	// an issue that derives no stage for a while (likely-done, blocked)
-	// must not come back offering a direction that was already worked.
-	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+	// The answered-direction mark outlives the stage like the lift does, and so
+	// does the workflow journal of a stageless state's visit (#28727): an issue
+	// that derives no stage for a while must not re-offer a worked direction.
+	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() && r.WorkflowState == "" {
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, BlockerClosedAt: r.BlockerClosedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
+		s.items[key] = stagelessRemnant(r, s.now())
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)

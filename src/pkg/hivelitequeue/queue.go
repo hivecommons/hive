@@ -21,7 +21,7 @@
 // Offerable reads the spoke queue the way hive-lite does, from the labels
 // and claim markers on the issues themselves, so list_tasks can show what a
 // claim may actually get. An issue is offerable when it carries
-// `hive-lite/actionable` and no hold, needs-human, claimed-stage or
+// `hive-lite/actionable` and no hold, needs-human, blocked, claimed-stage or
 // claimed-by label, and no live claim marker or assignee. The hive's own
 // `stage/010-actionable` label is the same state in the full hive's
 // vocabulary; where the two disagree on an issue, Offerable reports the
@@ -61,6 +61,14 @@ const (
 	ActionableLabel = "hive-lite/actionable"
 	// NeedsHumanLabel is the plain form of StageNeedsHumanLabel.
 	NeedsHumanLabel = "needs-human"
+	// BlockedLabel is the full hive's workflow park: the label a blocked
+	// verdict's relay applies and the hive's blocked sweep lifts when what
+	// the issue waits on settles. A blocked issue keeps its actionable
+	// label (the block does not move the stage), so the queue must read
+	// this label itself or keep offering work no worker can do
+	// (hivecommons/hive#29523). Keep the spelling in sync with
+	// github.BlockedLabel and contributorqueue's BlockedLabel.
+	BlockedLabel = "blocked"
 	// ClaimedByPrefix opens the hive/claimed-by-<kind> labels.
 	ClaimedByPrefix = "hive/claimed-by-"
 	// StagePrefix opens every stage label.
@@ -117,6 +125,7 @@ const (
 	ExcludeNotPooled    = "not-pooled"     // no hive-lite/actionable label
 	ExcludeHold         = "hold"           // a hold, on-hold, hold/review, do-not-merge/ or hive-pause/ label
 	ExcludeNeedsHuman   = "needs-human"    // needs-human or the stage/090 park (current or retired spelling)
+	ExcludeBlocked      = "blocked-label"  // the full hive's blocked park: the issue waits on something no worker can move
 	ExcludeClaimedLabel = "claimed-label"  // stage/020-claimed or hive/claimed-by-*
 	ExcludeStage        = "stage-advanced" // any stage label other than 010: the state machine moved on
 	ExcludeClaimed      = "claimed"        // a live claim marker or an assignee
@@ -184,9 +193,9 @@ type Queue struct {
 }
 
 // Offerable reads the spoke queue from the issues as hive-lite would offer
-// it: pooled, not held, not parked for a person, not claimed. Tasks keep the
-// caller's order; hive-lite itself offers longest-waiting first, which the
-// labels do not record.
+// it: pooled, not held, not parked for a person, not blocked, not claimed.
+// Tasks keep the caller's order; hive-lite itself offers longest-waiting
+// first, which the labels do not record.
 func Offerable(issues []Issue, now time.Time) Queue {
 	var q Queue
 	for _, is := range issues {
@@ -227,9 +236,10 @@ func Offerable(issues []Issue, now time.Time) Queue {
 }
 
 // labelExclusion applies the label rules in order of how final they are: a
-// hold outranks a park, a park outranks a claim, a claim outranks a stage.
+// hold outranks a park, a park for a person outranks the blocked park, a
+// claim outranks a stage.
 func labelExclusion(labels []string) (reason, detail string) {
-	var needsHuman, claimed, stage string
+	var needsHuman, blocked, claimed, stage string
 	for _, l := range labels {
 		low := strings.ToLower(strings.TrimSpace(l))
 		switch {
@@ -237,6 +247,8 @@ func labelExclusion(labels []string) (reason, detail string) {
 			return ExcludeHold, l
 		case low == NeedsHumanLabel || isStageNeedsHuman(low):
 			needsHuman = l
+		case low == BlockedLabel:
+			blocked = l
 		case low == StageClaimedLabel || strings.HasPrefix(low, ClaimedByPrefix):
 			claimed = l
 		case strings.HasPrefix(low, StagePrefix) && low != StageActionableLabel:
@@ -246,6 +258,8 @@ func labelExclusion(labels []string) (reason, detail string) {
 	switch {
 	case needsHuman != "":
 		return ExcludeNeedsHuman, needsHuman
+	case blocked != "":
+		return ExcludeBlocked, blocked
 	case claimed != "":
 		return ExcludeClaimedLabel, claimed
 	case stage != "":

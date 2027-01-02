@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A fix task that reaches a relay while it has other work runs as a parallel
@@ -51,6 +53,18 @@ Module._load = function (request) {
 const say = process.stdout.write.bind(process.stdout);
 console.log = console.warn = console.error = () => {};
 const relay = require(process.argv[1]);
+// killChildTree (hivecommons/hive#29415) signals the child's pid and walks
+// its /proc tree for real, and the revoke below goes through it. The fake
+// child's pid is not a process this script owns: on a CI runner the signals
+// landed on whatever host process happened to own that pid and silently
+// killed the lane's own test2json/dashboard.test pair, failing the shard
+// with tests that never reported a result (no --- FAIL, no package summary,
+// and the gotestsum rerun aborted because the run's stderr counted as
+// errors). Seam the signal and the tree walk — setAgentProcessSeams exists
+// for exactly this (#29415) — so the kills are recorded against the fake
+// session instead of delivered to a host process.
+const signalled = [];
+relay.setAgentProcessSeams(() => 0, (pid, signal) => signalled.push([pid, signal]), () => []);
 const hub = relay.getHubs()[0];
 const sent = [];
 hub.ws = { readyState: 1, send: payload => sent.push(JSON.parse(payload)) };
@@ -88,6 +102,11 @@ if (check === 'progress') {
   relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fix-1', reason: 'fix lease expired with no progress reported' }), hub);
   if (!children[0].killed || relay.parallelFixes.has('fix-1')) end('the revoked parallel fix session is still running');
   if (sent.some(m => m.type === 'task_failed' && m.task_id === 'fix-1')) end('a revoked session was reported as failed');
+  // The revoke must tree-kill the session: SIGSTOP the root, then SIGKILL it
+  // and every descendant (#29415). The seams above recorded those signals
+  // against the fake session's pid instead of firing them, so assert them
+  // here — the old test could only see the direct child.kill.
+  if (!signalled.some(([pid, signal]) => pid === children[0].pid && signal === 'SIGKILL')) end('the revoked session was not tree-killed: signalled = ' + JSON.stringify(signalled));
   end('');
 }
 `
@@ -103,7 +122,16 @@ func runRelayParallelFix(t *testing.T, check string) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	cmd := exec.Command(node, "-e", relayParallelFixScript, relay, check)
+	// The checks finish in about a second under HIVE_RELAY_TEST_TIMING=1, so a
+	// 60-second bound is generous margin. Without it, a relay child that never
+	// exits hung the whole pkg/dashboard binary for its 10-minute package
+	// timeout with no hint of which check stalled (hivecommons/hive#29568).
+	// WaitDelay keeps CombinedOutput from hanging on a grandchild that still
+	// holds the pipes after the deadline kills the node child.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "-e", relayParallelFixScript, relay, check)
+	cmd.WaitDelay = 10 * time.Second
 	cmd.Env = append(os.Environ(),
 		"HOME="+home,
 		"HIVE_WORKSPACE_DIR="+home,
@@ -125,6 +153,9 @@ func runRelayParallelFix(t *testing.T, check string) {
 		"HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("relay %q check did not exit within 60s; partial output:\n%s", check, strings.TrimSpace(string(out)))
+		}
 		t.Fatalf("%s", strings.TrimSpace(string(out)))
 	}
 }

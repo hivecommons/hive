@@ -15,7 +15,7 @@
 1947 cmd/hive/dependency_bot_red_issue.go
 936 cmd/hive/eval_cycle_seams.go
 1009 cmd/hive/forge_enumerate.go
-1028 cmd/hive/github_client_config.go
+1013 cmd/hive/github_client_config.go
 1013 cmd/hive/knowledge_adviser_llm.go
 8993 cmd/hive/main.go
 2162 cmd/hive/main_eval_cycle.go
@@ -39,7 +39,7 @@
 1227 pkg/config/forge_config.go
 1577 pkg/config/governor_config.go
 1251 pkg/config/hub_config.go
-872 pkg/config/load.go
+865 pkg/config/load.go
 1193 pkg/config/meetings_config.go
 925 pkg/config/meetings_persona.go
 1148 pkg/config/repo_policy.go
@@ -99,12 +99,11 @@
 1065 pkg/dashboard/contribute_profiles.go
 980 pkg/dashboard/contribute_protocol.go
 828 pkg/dashboard/contribute_repo_push_hold.go
-3390 pkg/dashboard/contribute_select.go
-913 pkg/dashboard/contribute_sse.go
+3358 pkg/dashboard/contribute_select.go
+850 pkg/dashboard/contribute_sse.go
 1076 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
-823 pkg/dashboard/contribute_withheld.go
-8674 pkg/dashboard/contribute_ws.go
+8435 pkg/dashboard/contribute_ws.go
 1096 pkg/dashboard/contributor_rotation.go
 985 pkg/dashboard/contributor_rotation_wire.go
 829 pkg/dashboard/cost.go
@@ -117,7 +116,7 @@
 1285 pkg/dashboard/operator_actions.go
 1992 pkg/dashboard/overview_card.go
 1182 pkg/dashboard/overview_export.go
-1775 pkg/dashboard/ownership.go
+1756 pkg/dashboard/ownership.go
 850 pkg/dashboard/ownership_review_holds.go
 6830 pkg/dashboard/server.go
 2345 pkg/dashboard/spek_hub_executor.go
@@ -126,7 +125,7 @@
 1529 pkg/dashboard/stage_tracker_activity.go
 812 pkg/dashboard/stage_tracker_ask_policy.go
 1676 pkg/dashboard/stage_tracker_build.go
-1298 pkg/dashboard/stage_tracker_caption.go
+1202 pkg/dashboard/stage_tracker_caption.go
 1294 pkg/dashboard/stage_tracker_consistency.go
 829 pkg/dashboard/stage_tracker_decision.go
 860 pkg/dashboard/stage_tracker_decision_pr.go
@@ -164,12 +163,12 @@
 824 pkg/github/automerge/automerge_sweep_queued.go
 1519 pkg/github/automerge/automerge_sweep_trusted.go
 1681 pkg/github/automerge/automerge_train_pull_request.go
-7533 pkg/github/client.go
+7472 pkg/github/client.go
 1271 pkg/github/close_on_merge.go
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
 1246 pkg/github/external_verdict.go
-1923 pkg/github/issue_blocked.go
+1806 pkg/github/issue_blocked.go
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
 1434 pkg/github/issue_stage_labels.go
@@ -177,7 +176,7 @@
 1141 pkg/github/issue_unpark_menu.go
 1102 pkg/github/merge_request_watcher.go
 1132 pkg/github/pr_decision_operator.go
-1155 pkg/github/pr_duplicate_fix_sweep.go
+1121 pkg/github/pr_duplicate_fix_sweep.go
 867 pkg/github/pr_issue_link.go
 925 pkg/github/pr_request_claims.go
 1114 pkg/github/pr_request_watcher.go
@@ -234,7 +233,7 @@
 844 pkg/hub/top_repo.go
 810 pkg/hubbackup/backup.go
 819 pkg/inbox/recordings.go
-1507 pkg/ioscan/ioscan.go
+929 pkg/ioscan/ioscan.go
 2297 pkg/knowledge/api.go
 1224 pkg/knowledge/bead_synthesizer.go
 915 pkg/knowledge/codemap.go

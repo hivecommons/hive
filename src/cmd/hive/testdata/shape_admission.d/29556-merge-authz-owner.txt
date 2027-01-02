@@ -1,0 +1,7 @@
+root-files +1
+boot.methods +1
+merge_authz_owner.go isolates the merge relay's F4 owner-binding authorization
+(mergeTargetEligibleIn, splitMergeRepo, splitOwner, bindMergeAuthzForOrg and
+boot.hiveOrg) from merge_eligibility.go, which the #29553 fix grew past its
+.go-file-size-ratchet.txt baseline; the eligibility file keeps the list-writing
+side and the org-less wrappers (hivecommons/hive#29556).

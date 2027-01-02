@@ -343,7 +343,7 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 	}
 }
 
-func TestTakeBlockedOwnerStepKeepsCloseRedispatchBlocked(t *testing.T) {
+func TestTakeBlockedOwnerStepRedispatchesCloseWork(t *testing.T) {
 	// A relay may send either the current structured marker or a legacy
 	// wording from a prompt predating the permission argument.
 	for _, tc := range []struct {
@@ -363,8 +363,11 @@ func TestTakeBlockedOwnerStepKeepsCloseRedispatchBlocked(t *testing.T) {
 			took := c.takeBlockedOwnerStep(context.Background(),
 				blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
 				tc.reason, ask, &res, nil)
-			if took || res.OwnerSteps != 0 || s.joined() != "" {
-				t.Fatalf("close request attempted a generic redispatch: took=%v result=%+v requests=%q", took, res, s.joined())
+			if !took || res.OwnerSteps != 1 {
+				t.Fatalf("close request was not redispatched: took=%v result=%+v", took, res)
+			}
+			if joined := s.joined(); !strings.Contains(joined, "DELETE /repos/org/repo/issues/5/labels/blocked") {
+				t.Fatalf("close redispatch kept the block: requests=%q", joined)
 			}
 		})
 	}
@@ -636,13 +639,23 @@ func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
 		{"a known contributor on such a hive", 9616, []comment{by("worker", "NONE", ownerMarker), by("worker", "NONE", marker)}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			holdTestPath(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
 					_ = json.NewEncoder(w).Encode(tc.comments)
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/timeline"):
+					// No labeled event attributes this block, so the
+					// wait-hold move leaves it alone: this test is about
+					// whose step request the hive acts on.
+					_, _ = io.WriteString(w, `[]`)
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
+					_, _ = io.WriteString(w, `{"name":"hold"}`)
 				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 					_, _ = io.WriteString(w, `{"id":9}`)
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+					_, _ = io.WriteString(w, `[]`)
 				case r.Method == http.MethodDelete:
 					_, _ = io.WriteString(w, `[]`)
 				default:
@@ -771,5 +784,93 @@ func TestOpenPRForPushedBranchAppliesTheRelayGates(t *testing.T) {
 				t.Fatalf("notes = %q, want a level-hold notice: %v", s.notes, tc.held)
 			}
 		})
+	}
+}
+
+// A maintainer's soak checklist (ops-tracking) is never moved onto the hold
+// label by the owner-action wait move (hivecommons/hive#29179): like its
+// recheck date, an owner action a soak checklist names ends in evidence, not
+// a hold (hivecommons/hive#13311). A plain owner-action wait beside it moves.
+func TestReconcileBlockedIssuesOwnerActionSoakChecklistStaysBlocked(t *testing.T) {
+	holdTestPath(t)
+	reason := BlockedOwnerMarker("the owner to rotate the token")
+	var mu sync.Mutex
+	var calls []string
+	comments := map[string][]string{
+		"/repos/o/r/issues/71/comments": {reason},
+		"/repos/o/r/issues/72/comments": {reason},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			out := []map[string]any{}
+			for i, b := range comments[r.URL.Path] {
+				out = append(out, map[string]any{"id": i + 1, "user": map[string]any{"login": testBot}, "body": b})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/timeline"):
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied both of these.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2027-01-01T09:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+			var payload struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			comments[r.URL.Path] = append(comments[r.URL.Path], payload.Body)
+			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == http.MethodDelete:
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	rows := []RepoWorkIssue{
+		// The soak checklist: an ops-tracking row whose newest marker names
+		// an owner action stays blocked, untouched.
+		{Repo: "o/r", Number: 71, Labels: []string{BlockedLabel}, Bucket: workBucketFiltered, Reason: blockedFilterReason(reason), OpsTracking: true},
+		// A plain owner-action wait beside it moves onto the hold label.
+		{Repo: "o/r", Number: 72, Labels: []string{BlockedLabel}, Bucket: workBucketFiltered, Reason: blockedFilterReason(reason)},
+	}
+	res := ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}, nil)
+	if res.Held != 1 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Held=1 Errors=0", res)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	joined := strings.Join(calls, "\n")
+	for _, unwanted := range []string{
+		"POST /repos/o/r/issues/71/labels",
+		"DELETE /repos/o/r/issues/71/labels/blocked",
+		"POST /repos/o/r/issues/71/comments",
+	} {
+		if strings.Contains(joined, unwanted) {
+			t.Errorf("soak checklist touched by the move: %q in:\n%s", unwanted, joined)
+		}
+	}
+	if n := strings.Count(joined, "POST /repos/o/r/issues/72/labels"); n != 1 {
+		t.Errorf("issue 72 held %d times, want 1:\n%s", n, joined)
+	}
+	if n := strings.Count(joined, "DELETE /repos/o/r/issues/72/labels/blocked"); n != 1 {
+		t.Errorf("issue 72 unblocked %d times, want 1:\n%s", n, joined)
+	}
+	note := comments["/repos/o/r/issues/72/comments"]
+	if len(note) != 2 || !strings.Contains(note[1], blockedWaitHoldMarker) {
+		t.Errorf("issue 72 notes = %q, want the held-wait note", note)
+	}
+	if wait, ok := blockedWaitHoldRecordFor("o/r", 71); ok {
+		t.Errorf("soak checklist recorded a wait = %+v, want none", wait)
 	}
 }
