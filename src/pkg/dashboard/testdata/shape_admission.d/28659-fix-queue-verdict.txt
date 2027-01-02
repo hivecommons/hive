@@ -1,0 +1,7 @@
+methods +1
+fixLaneRowWithheld (hivecommons/hive#28659) is the fix queue's read of the
+one verdict in the role-work lane: beside laneNoWorkWithheld it names a
+queued fix the verdict gives another worker, reading Server state
+(contributeHub's tracker cache through newFixVerdict, the lane claim store),
+both unexported package state, so it follows that lane's Server-method
+pattern rather than a subpackage move.
