@@ -343,6 +343,12 @@ type ContributorConnection struct {
 	// tmuxOutputTask. A progress heartbeat alone is presence; changing output
 	// plus a fresh heartbeat is in-flight session activity.
 	tmuxOutputAt time.Time
+	// headlessWrite* is the task_state/last_write_unix piggyback of #29473
+	// (contribute_ws_session_status.go): the task, the unix value the relay
+	// reported, and when the hub saw it advance.
+	headlessWriteTask string
+	headlessWriteUnix int64
+	headlessWriteAt   time.Time
 	// tokenMintedAt is when the scoped GitHub token for currentTask was last
 	// minted. The heartbeat loop uses it to re-mint and push a token_refresh
 	// once wsTokenRefreshPeriod has elapsed, before the token expires. Zero when
@@ -1081,11 +1087,15 @@ type WSMessage struct {
 		Size   int64  `json:"size"`
 		Body   []byte `json:"body"`
 	} `json:"artifact,omitempty"`
-	ContribLabels  []string `json:"contributor_labels,omitempty"`
-	Status         string   `json:"status,omitempty"`
-	Result         string   `json:"result,omitempty"`
-	Summary        string   `json:"summary,omitempty"`
-	TmuxOutput     []string `json:"tmux_output,omitempty"`
+	ContribLabels []string `json:"contributor_labels,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	Result        string   `json:"result,omitempty"`
+	Summary       string   `json:"summary,omitempty"`
+	TmuxOutput    []string `json:"tmux_output,omitempty"`
+	// TaskState / LastWriteUnix are the relay session-status piggyback on
+	// task_progress (hivecommons/hive#29473). Additive.
+	TaskState      string   `json:"task_state,omitempty"`
+	LastWriteUnix  int64    `json:"last_write_unix,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
 	// Model rejection guidance: simple patterns versus readable model names,
 	// an explanation when regexes are hidden, and where to ask for a model.
@@ -6304,7 +6314,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// written before it recorded that time leaves the start unknown.
 			s.contributor.adoptedOnResume = true
 			s.contributor.resumedAssignedAt = lease.assignedAt
-			s.contributor.rememberTmuxOutputLocked(lease.taskID, msg.TmuxOutput, time.Now())
+			s.contributor.rememberTaskProgressLocked(lease.taskID, msg.TmuxOutput, msg.TaskState, msg.LastWriteUnix, time.Now())
 			s.contributor.mu.Unlock()
 			if forgejoResume {
 				h.selectMu.Unlock()
@@ -6414,7 +6424,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			_ = s.contributor.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: msg.TaskID, Reason: "stale task generation; the task was released or reassigned"})
 			return
 		}
-		s.contributor.rememberTmuxOutputLocked(msg.TaskID, msg.TmuxOutput, time.Now())
+		s.contributor.rememberTaskProgressLocked(msg.TaskID, msg.TmuxOutput, msg.TaskState, msg.LastWriteUnix, time.Now())
 		// #4117: the relay re-detects the running model from the CLI's own
 		// session transcript on every progress tick and piggybacks it here, so
 		// a mid-session model switch (claude `/model`) is reflected instead of

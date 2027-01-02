@@ -309,21 +309,75 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 // claimWorkEvidence reports whether the claim carries a sign of work on its
 // item that the hub can read without a forge call: pull-request evidence
 // recorded on the claim itself (an agent start marker naming a branch or pull
-// request, or a PR hold), or an open pull request by the holder that the
-// duplicate-PR ledger records as covering the issue. A branch pushed moments
-// ago or a comment posted with the relay's own scoped token are forge-side and
-// reach this ledger only as the pull request does; the window
-// (no_evidence_release_s, 30 minutes by default) is deliberately wider than
-// that gap so "pushed" and "visible here" cannot release a working holder's
-// claim.
+// request, or a PR hold), an open pull request by the holder that the
+// duplicate-PR ledger records as covering the issue, or — with targets — the
+// task-lent pull request of the assigned task (coveringTaskLentPR). A branch
+// pushed moments ago or a comment posted with the relay's own scoped token
+// are forge-side and reach this ledger only as the pull request does; the
+// window (no_evidence_release_s, 30 minutes by default) is deliberately wider
+// than that gap so "pushed" and "visible here" cannot release a working
+// holder's claim.
 func (h *ContributeWSHub) claimWorkEvidence(c claims.Claim) bool {
+	return h.claimWorkEvidenceFor(c, nil)
+}
+
+// claimWorkEvidenceFor is claimWorkEvidence with the claim holder's live
+// connections working the item, so the task-lent PR join can attribute a
+// bot-authored pull request to the claim through its assigned task. Callers
+// without targets (a person's or an agent's claim — no relay task behind
+// them) get the plain evidence read.
+func (h *ContributeWSHub) claimWorkEvidenceFor(c claims.Claim, targets []evidencelessTarget) bool {
 	if c.PRStarted || c.PRNumber > 0 {
 		return true
 	}
 	if _, covered := h.coveringPRByHolder(c); covered {
 		return true
 	}
+	if _, lent := h.coveringTaskLentPR(c, targets); lent {
+		return true
+	}
 	return false
+}
+
+// coveringTaskLentPR reports the open pull request that covers the claim's
+// item and was opened under the hive's own login with a task-lent credential
+// while the claim's holder was working the item through an assigned task
+// (hivecommons/hive#29473). A relay session pushes with the token the hub
+// minted, so GitHub names the hive's bot as the PR's author and
+// coveringPRByHolder — which matches the holder's login — cannot see the
+// holder's own completed work. The join is the assignment: only a claim whose
+// holder holds a live task on the item adopts the pull request, and only one
+// whose evidence (the PR's open instant, falling back to when the ledger
+// first saw it) postdates the claim was taken, so an older bot PR is never
+// credited to this claim. PRs the hive's own client opened for its agents are
+// excluded the same way the completion path excludes them
+// (acceptRelayAppTokenPR), so a hive lane's PR is never credited to a
+// contributor.
+func (h *ContributeWSHub) coveringTaskLentPR(c claims.Claim, targets []evidencelessTarget) (ghpkg.IssueClaim, bool) {
+	if len(targets) == 0 || c.HolderID == "" {
+		return ghpkg.IssueClaim{}, false
+	}
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return ghpkg.IssueClaim{}, false
+	}
+	name := c.Repo
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	pr, ok := h.issueClaimedByOpenPR(c.Repo, name, c.Issue)
+	if !ok || !pr.CoversOpenIssue() {
+		return ghpkg.IssueClaim{}, false
+	}
+	if !h.server.deps.GHClient.IsHiveAuthorLogin(strings.TrimSpace(pr.PRAuthor)) {
+		return ghpkg.IssueClaim{}, false
+	}
+	if at := pr.EvidenceAt(); at.IsZero() || at.Before(c.ClaimedAt) {
+		return ghpkg.IssueClaim{}, false
+	}
+	if ref, err := ghpkg.ParsePRURL(pr.PRURL); err == nil && h.server.deps.GHClient.RelayOpenedPR(ref.FullName(), ref.Number) {
+		return ghpkg.IssueClaim{}, false
+	}
+	return pr, true
 }
 
 // evidencelessTarget is one connection whose task slot the no-evidence release
@@ -426,7 +480,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if now.Sub(c.ClaimedAt) < itemWindow {
 			continue
 		}
-		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, itemWindow) || h.recentTaskSessionActivity(c, now, itemWindow) {
+		if h.claimWorkEvidenceFor(c, targets) || h.recentWorkSign(c, now, itemWindow) || h.recentTaskSessionActivity(c, now, itemWindow) {
 			h.forgetWorkQuestion(c)
 			continue
 		}

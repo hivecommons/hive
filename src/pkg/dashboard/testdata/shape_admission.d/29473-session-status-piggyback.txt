@@ -1,0 +1,11 @@
+root-files +1
+contribute_ws_session_status.go holds ContributorConnection's relay
+session-status state (rememberTaskProgressLocked /
+rememberSessionStatusLocked, hivecommons/hive#29473): the task_progress
+handlers that record the piggyback (contribute_ws.go) and the quiet-claim
+rules that read it (contribute_ws_tmux_output.go's sessionActivityAt,
+claims_work_seen.go) are root-package code on the same ContributorConnection
+type, and contribute_ws.go is at its go-file-size-ratchet baseline, so the
+helpers follow the established root-package split pattern of
+contribute_ws_tmux_output.go and contribute_ws_presence.go rather than a
+subpackage move.

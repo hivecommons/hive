@@ -45,6 +45,14 @@ func TestClaimProgressOf(t *testing.T) {
 			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), report: ago(time.Minute), sessionActivity: ago(3 * time.Minute), window: claimProgressTestWindow},
 			state: claimProgressWorking, text: "the holder's live session is actively working: its transcript last changed 3m ago. Its relay last reported 1m ago.",
 			release: 27 * time.Minute},
+		{name: "a relay that renewed the claim and then went silent",
+			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), renewed: ago(20 * time.Minute), window: claimProgressTestWindow},
+			state: claimProgressStalled, text: "the holder's relay has not reported since 20m; the claim's own expiry takes it back.",
+			release: -15 * time.Minute},
+		{name: "a live report keeps a renewed claim out of stalled",
+			facts: claimProgressFacts{claimedAt: ago(25 * time.Minute), renewed: ago(time.Minute), report: ago(time.Minute), working: true, window: claimProgressTestWindow},
+			state: claimProgressStarting, text: "no comment, commit or pull request from the holder yet; the hive takes the claim back after 30m without one. Its relay last reported 1m ago.",
+			release: 5 * time.Minute},
 		{name: "a branch or pull request is recorded",
 			facts: claimProgressFacts{claimedAt: ago(3 * time.Hour), hasPR: true, window: claimProgressTestWindow},
 			state: claimProgressWorking, text: "the holder has a branch or pull request under way."},
@@ -112,6 +120,53 @@ func TestClaimProgressSessionActivityIsBounded(t *testing.T) {
 	s.stageTrackerApplyClaimProgress(&it, now)
 	p := it.Work.Claim
 	if p == nil || p.State != claimProgressQuiet || p.LastSessionActivityAt != nil {
+		t.Fatalf("work.claim = %+v", p)
+	}
+}
+
+// A relay that renewed the claim and then vanished — no live connection
+// works the item any more — reads stalled, not quiet: the heartbeat the
+// quiet state assumes is gone, and the claim's own TTL is what takes it back
+// (hivecommons/hive#29473).
+func TestClaimProgressSeesAVanishedRelayAsStalled(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+	hub, s, _, _ := evidenceHub(t, 29473, t0, now)
+	hub.mu.Lock()
+	delete(hub.connections, "conn-a")
+	hub.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressStalled {
+		t.Fatalf("work.claim = %+v", p)
+	}
+	if !strings.Contains(it.Caption, "has not reported") {
+		t.Fatalf("caption = %q", it.Caption)
+	}
+}
+
+// A headless session that reports working while its transcript keeps
+// advancing renders the working state through the same read the release rule
+// makes — the #29473 session-status piggyback beside #29480's pane snapshot.
+func TestClaimProgressSeesHeadlessStatusPiggyback(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	conn.rememberSessionStatusLocked(conn.currentTask.TaskID, sessionStateWorking, 1000, now.Add(-4*time.Minute))
+	conn.rememberSessionStatusLocked(conn.currentTask.TaskID, sessionStateWorking, 2000, now.Add(-2*time.Minute))
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressWorking || !p.Started ||
+		p.LastSessionActivityAt == nil || !p.LastSessionActivityAt.Equal(now.Add(-2*time.Minute)) {
 		t.Fatalf("work.claim = %+v", p)
 	}
 }

@@ -10657,6 +10657,36 @@ function createBoundedOutputCapture(maxBytes) {
   };
 }
 
+// newestTranscriptWriteUnix is the newest mtime of the CLI's own session
+// transcripts, in whole unix seconds — the third signal of the #29473 design
+// and the truest actively-working proof: a heads-down session can stream
+// nothing to stdout while its transcript keeps growing (verified live: a
+// claim rendered quiet while its transcript was written seconds earlier).
+// Best-effort and read-only exactly like the model detection that shares the
+// same file set (#4117): a backend with no known transcripts, or an
+// unreadable transcript directory, reports 0 rather than failing the
+// heartbeat. Overridable only from the admission test block.
+let transcriptWriteUnixOverride = 0;
+function newestTranscriptWriteUnix() {
+  if (transcriptWriteUnixOverride) return transcriptWriteUnixOverride;
+  try {
+    const file = auditTranscriptFile();
+    if (!file) return 0;
+    return Math.floor(fs.statSync(file).mtimeMs / 1000);
+  } catch (_) { return 0; }
+}
+
+// sessionLivenessFields is the headless-status piggyback the #29473 design
+// puts on every claim-renewal heartbeat: the runner's coarse state and the
+// newest session-transcript write. The hub treats a working state paired
+// with an advancing transcript write as in-flight session activity, pausing
+// the no-evidence take-back clock the way #29480's pane-output signal does.
+// Additive: an older hub ignores both fields, and a relay that cannot read
+// its transcripts still reports its state.
+function sessionLivenessFields() {
+  return { task_state: HEADLESS_STATE_WORKING, last_write_unix: newestTranscriptWriteUnix() };
+}
+
 // headlessProgressFrame is the task_progress a headless run sends — once when
 // the child starts, and then on every progress tick while it is alive (#7778).
 // A live child keeps the lease alive; when it streams output, the bounded,
@@ -10671,6 +10701,7 @@ function headlessProgressFrame(task) {
     type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen,
     kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working',
     ...(output.length ? { tmux_output: output } : {}),
+    ...sessionLivenessFields(),
     ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(),
   };
 }
@@ -19274,7 +19305,7 @@ function progressTick() {
     // IS the completion signal (see cliExitIsNormal above).
     if (presence.isShell && !cliExitIsNormal) {
       console.warn(`Pane is at a shell prompt, not ${BACKEND} — awaiting confirmation before judging the task`);
-      send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: captureTmuxLines(TMUX_TAIL_LINES), ...progressModelFields() });
+      send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: captureTmuxLines(TMUX_TAIL_LINES), ...sessionLivenessFields(), ...progressModelFields() });
       return;
     }
   } catch (_) {}
@@ -19298,7 +19329,7 @@ function progressTick() {
   // agent was never prompted with is not forward progress.
   if (CONTRIBUTOR_MODE !== MODE_HEADLESS && !taskPromptDelivered) {
     console.warn(`Task ${currentTask.task_id} has not been typed into the ${BACKEND} pane yet — reporting progress without judging the pane`);
-    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: captureTmuxLines(TMUX_TAIL_LINES), ...progressModelFields() });
+    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: captureTmuxLines(TMUX_TAIL_LINES), ...sessionLivenessFields(), ...progressModelFields() });
     return;
   }
 
@@ -19487,7 +19518,7 @@ function progressTick() {
     // would have earned on a lucky timer phase is lost to an unlucky one.
     lastTickConcernLines = previousConcerns;
     console.log(`Task ${currentTask.task_id}: HIVE_VERDICT: ${completionVerdict.verdict} first seen on this capture — re-capturing after ${VERDICT_SETTLE_MS}ms before judging it, so notes the ${BACKEND} CLI renders at end of turn are on the pane (#7907)`);
-    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...progressModelFields() });
+    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...sessionLivenessFields(), ...progressModelFields() });
     return;
   }
 
@@ -19634,7 +19665,7 @@ function progressTick() {
     // the false completion this change is removing. The grace counter above is
     // the bound here; the stall clock is not.
     console.log(`Task ${currentTask.task_id}: pane looks idle but no HIVE_VERDICT yet — ${chromeIdleTicks}/${chromeIdleLimit} checks before completing on chrome alone`);
-    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...progressModelFields() });
+    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...sessionLivenessFields(), ...progressModelFields() });
   } else if (paneState === PANE_STATE_BLOCKED_ON_HUMAN) {
     // #5281: before reporting a blocked pane to a human who may not be there,
     // see whether this is a question the agent was already told to answer
@@ -19759,7 +19790,7 @@ function progressTick() {
     if (stallConfirmCount > 0) {
       console.warn(`Pane unchanged for ${Math.round(PANE_STALL_TIMEOUT_MS / 60000)}+ minutes — confirming before giving up on ${currentTask.task_id} (${stallConfirmCount}/${PANE_STALL_CONFIRM_TICKS})`);
     }
-    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...progressModelFields() });
+    send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...sessionLivenessFields(), ...progressModelFields() });
   }
 }
 
@@ -21956,6 +21987,10 @@ if (CHECK_ADMISSION) {
     // #7778: the headless lease-renewal tick and whether its timer is armed.
     headlessProgressTick,
     appendHeadlessOutput: chunk => { if (headlessOutputCapture) headlessOutputCapture.append(chunk); },
+    // #29473: the session-status piggyback, with an injectable transcript
+    // write time so the heartbeat test does not depend on a real transcript.
+    sessionLivenessFields,
+    setTranscriptWriteUnixForTest: unix => { transcriptWriteUnixOverride = unix; },
     getProgressIntervalArmed: () => progressInterval !== null,
     // #7841: the verdict fast path and whether its watch is armed.
     verdictWatchTick,

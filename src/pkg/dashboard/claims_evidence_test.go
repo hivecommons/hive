@@ -394,3 +394,121 @@ func TestClaimEvidence_SessionActivityTracksPaneGrowth(t *testing.T) {
 		t.Fatalf("changed output at = %v, want %v", conn.tmuxOutputAt, later)
 	}
 }
+
+// The #29473 session-status piggyback — a working task_state whose transcript
+// write keeps advancing — keeps a claim the same way #29480's pane growth
+// does: it is in-flight session activity, so the no-evidence take-back clock
+// is satisfied while it holds.
+func TestClaimEvidence_HeadlessStatusPiggybackKeepsTheClaim(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	for name, tc := range map[string]struct {
+		state    string
+		writeAgo time.Duration
+		keep     bool
+	}{
+		"a working session whose transcript just advanced": {state: sessionStateWorking, writeAgo: 2 * time.Minute, keep: true},
+		"a session that reports no state":                  {writeAgo: 2 * time.Minute},
+		"a blocked session still writing its transcript":   {state: "blocked", writeAgo: 2 * time.Minute},
+		"a working session whose transcript went quiet":    {state: sessionStateWorking, writeAgo: window + 5*time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + 10*time.Minute)
+			hub, _, l, conn := evidenceHub(t, 29473, t0, now)
+			conn.mu.Lock()
+			conn.lastLeaseRenew = now
+			conn.rememberSessionStatusLocked(conn.currentTask.TaskID, tc.state, 2000, now.Add(-tc.writeAgo))
+			conn.mu.Unlock()
+
+			hub.releaseEvidencelessClaims(now)
+			_, held := l.Lookup("myorg/repo1", 29473)
+			if held != tc.keep {
+				t.Fatalf("held = %v, want %v", held, tc.keep)
+			}
+		})
+	}
+}
+
+// The piggyback is recorded conservatively: only a working state, only a
+// transcript write that ADVANCES for the same task, and the hub's own clock
+// stamps it — the relay's last_write_unix value is never trusted as a time,
+// only as proof the transcript grew.
+func TestClaimEvidence_SessionStatusRecording(t *testing.T) {
+	conn := &ContributorConnection{}
+	at := time.Now().Add(-2 * time.Minute)
+	conn.rememberSessionStatusLocked("task-1", sessionStateWorking, 1000, at)
+	if !conn.headlessWriteAt.Equal(at) || conn.headlessWriteUnix != 1000 {
+		t.Fatalf("first write recorded as (%v, %d), want (%v, 1000)", conn.headlessWriteAt, conn.headlessWriteUnix, at)
+	}
+	// A write that does not advance does not move the timestamp.
+	conn.rememberSessionStatusLocked("task-1", sessionStateWorking, 1000, at.Add(time.Minute))
+	if !conn.headlessWriteAt.Equal(at) {
+		t.Fatal("a non-advancing transcript write moved session activity")
+	}
+	// The relay's clock running backwards is not trusted: only the fact that
+	// the write advanced moves the hub-side timestamp.
+	later := at.Add(30 * time.Second)
+	conn.rememberSessionStatusLocked("task-1", sessionStateWorking, 3000, later)
+	if !conn.headlessWriteAt.Equal(later) || conn.headlessWriteUnix != 3000 {
+		t.Fatalf("advancing write recorded as (%v, %d), want (%v, 3000)", conn.headlessWriteAt, conn.headlessWriteUnix, later)
+	}
+	// A new task resets the tracking, so one task's transcript cannot vouch
+	// for the next assignment.
+	conn.rememberSessionStatusLocked("task-2", sessionStateWorking, 4000, later.Add(time.Minute))
+	if conn.headlessWriteTask != "task-2" || !conn.headlessWriteAt.Equal(later.Add(time.Minute)) {
+		t.Fatalf("task switch recorded as (%q, %v)", conn.headlessWriteTask, conn.headlessWriteAt)
+	}
+}
+
+// The PR-to-claim join (hivecommons/hive#29473): a pull request opened under
+// the hive's own login with the task-lent credential counts as the claim's
+// work while the holder works the item through an assigned task, so shipped
+// is visible at PR-open regardless of the bot authorship — the same
+// attribution the completion path makes (recordCompletionPRClaim), made at
+// the moment the ledger first sees the PR. An older bot PR, a stranger's PR
+// and a claim with no live task behind it are not adopted.
+func TestClaimEvidence_TaskLentBotPRCountsAsClaimWork(t *testing.T) {
+	const bot = "hive-test[bot]"
+	window := config.DefaultClaimNoEvidenceRelease
+	for _, tc := range []struct {
+		name      string
+		author    string
+		openedAgo time.Duration
+		liveTask  bool
+		released  int
+	}{
+		{name: "a task-lent PR opened after the claim", author: bot, openedAgo: window - 5*time.Minute, liveTask: true},
+		{name: "a task-lent PR older than the claim", author: bot, openedAgo: window + time.Hour, liveTask: true, released: 1},
+		{name: "a stranger's PR opened after the claim", author: "bystander", openedAgo: window - 5*time.Minute, liveTask: true, released: 1},
+		// No live task behind the claim: the liveness reaper owns that case,
+		// so the no-evidence rule leaves it alone whatever the ledger says.
+		{name: "a task-lent PR with no live task behind the claim", author: bot, openedAgo: window - 5*time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + time.Minute)
+			hub, s, l, _ := evidenceHub(t, 29473, t0, now)
+			api := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(api.Close)
+			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
+			s.deps.GHClient.SetAppBotLogin(bot)
+			s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+				return ghpkg.IssueClaim{Repo: "myorg/repo1", Issue: 29473, PRNumber: 7, PRRepo: "myorg/repo1",
+					PRURL: "https://github.com/myorg/repo1/pull/7", PRAuthor: tc.author, PRState: ghpkg.PRStateOpen,
+					PROpenedAt: now.Add(-tc.openedAgo), ObservedAt: now, FirstObservedAt: now.Add(-tc.openedAgo)}, true
+			}
+			stubItemActivity(hub) // no comment, commit or cross-reference: only the join can keep the claim
+			if !tc.liveTask {
+				hub.mu.Lock()
+				delete(hub.connections, "conn-a")
+				hub.mu.Unlock()
+			}
+			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
+				t.Errorf("%s: released %d claims, want %d", tc.name, n, tc.released)
+			}
+			if _, held := l.Lookup("myorg/repo1", 29473); held != (tc.released == 0) {
+				t.Errorf("%s: claim held = %v, want %v", tc.name, held, tc.released == 0)
+			}
+		})
+	}
+}
