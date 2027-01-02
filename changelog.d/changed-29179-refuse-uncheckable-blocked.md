@@ -1,1 +1,0 @@
-- Refuse worker `blocked` reports whose named item is self-related, closed, gone, cyclic, or the issue's own fix pull request, leaving the issue workable instead of parking it; refused lane reports book an idle turn so the row is not instantly re-offered ([#29179](https://github.com/hivecommons/hive/issues/29179)).
