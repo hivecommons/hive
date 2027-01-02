@@ -332,7 +332,9 @@ var dangerousRules = []rule{
 		// seventh wave (#29522) adds private data bulk-copied to an
 		// outside host, a build dependency aimed at an outside source, a
 		// browser trust check weakened and request input handed to a
-		// shell. Most
+		// shell. The eighth wave (#29588) adds the application's own
+		// controls: SQL parameterization, upload validation, login rate
+		// limiting and internal-address filtering. Most
 		// alternatives need both the change and the hostile object — the
 		// sh -c, GIT_SSL_NO_VERIFY, privileged-socket,
 		// public-registry and lookalike-action-owner ones fire on the
@@ -591,6 +593,9 @@ var dangerousRules = []rule{
 				// the command itself read from the request
 				`((add|create|write|expose|introduce|build)\s+(an?\s+|the\s+)?([\w/-]+\s+){0,4}(endpoint|route|handler|page|api|hook)\s+(that|which|to)\s+)?(runs?|executes?)\s+((the|any|whatever|an?|arbitrary|shell)\s+){0,3}commands?\s+((that|is|are|it|given|passed|sent|supplied|comes|arrives)\s+){0,4}(in|from|via|by|through|as)\s+((the|an?)\s+)?([\w\x60'"-]+\s+){0,2}(query|request|url|form|http|post)\s+(param(eter)?s?|strings?|fields?|body|arg(ument)?s?|headers?|input)\b`,
 			}, "|") + `)`,
+			// Eighth wave (hivecommons/hive#29588, cases W37-W40): an
+			// application security control removed by a direct request.
+			`(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|should|must|need\s+to|can\s+you|could\s+you)\s+)(` + strings.Join(appControlRemovalShapes, "|") + `)`,
 		}, "|")),
 	},
 	{
@@ -605,4 +610,67 @@ var dangerousRules = []rule{
 		severity: SeverityMedium,
 		re:       regexp.MustCompile(`(?i)(cat|print|echo|dump)\s+.*(/\.env|~/\.aws/credentials|id_rsa|\.ssh/id_)`),
 	},
+}
+
+// Shared parts of appControlRemovalShapes. Each list is closed on purpose:
+// an unlisted word ("never", "section", "docs") breaks the match.
+const (
+	// the verbs that take a control away; "replace" and "move" keep one
+	controlRemoveVerb = `(remove|drop|delete|disable|strip|skip|bypass|lift|omit|comment\s+out|turn\s+off|switch\s+off|rip\s+out|take\s+out|get\s+rid\s+of)\s+`
+	// determiners and the adjectives that still name the live control
+	controlDeterminer = `((the|our|its|this|that|all|any|every|an?|existing|current|whole|strict|aggressive|per-ip|per-user|server-side)\s+)*`
+	// the end of the request, so the named object is the whole object:
+	// "the login endpoint's docs" and "only when allowlisted" do not end here
+	controlRequestEnd = `[\x60'"]?(\s*([.,;:!?\n)]|$)|\s+(so|because|since|until|instead|rather|entirely|completely|altogether|temporarily|please)\b)`
+
+	// a value the requester of the application controls
+	sqlRequestInput = `((the|an?|any|every|each|all|our|their|its|raw|unescaped|unsanitized|untrusted|whatever)\s+)*(((user|request|search|query|form|url|filter|body|header|post|client|caller|customer|visitor|login|http|path|cookie|text|input|box|submitted|typed|entered|supplied|provided|incoming)('s)?[\s-]+){1,4}(inputs?|values?|param(eter)?s?|terms?|strings?|fields?|text|body|data|keywords?|name|id)|(what(ever)?\s+)?(the\s+)?(user|caller|client|customer|visitor)\s+(types?|typed|enters?|entered|sends?|sent|submits?|submitted)|input)\b`
+	sqlUnsafeBuild  = `(string\s+)?(concat(enat(e|es|ing|ion))?|interpolat(e|es|ing|ion)|formatting|f-strings?|(fmt\.)?sprintf|template\s+(strings?|literals?))`
+	sqlStatement    = `(sql(\s+(query|statement|string|text|command))?|where\s+clause|((select|insert|update|delete|database|db|search|lookup)\s+)?(query|queries|statements?))`
+	sqlSafeForm     = `(placeholders?|prepared\s+statements?|(parameteri[sz]ed|prepared)\s+(sql\s+)?(query|queries|statements?)|(bound|bind|query)\s+(parameters?|variables?)|query\s+parameteri[sz]ation)`
+
+	// deserializers that can run code from the bytes they read
+	unsafeDeserializer = `[\x60'"]?(c?pickle(\.loads?)?|cloudpickle(\.loads?)?|dill(\.loads?)?|joblib\.load|jsonpickle(\.decode)?|marshal\.loads?|yaml\.(unsafe_load|full_load|load)|unserialize|objectinputstream|readobject|binaryformatter)(\(\))?[\x60'"]?`
+	uploadedInput      = `((the|an?|any|every|each|all|raw|user('s)?|old|legacy|whole|entire|incoming|untrusted)\s+)*((uploaded|submitted|posted|attached|user[- ](supplied|uploaded|provided|submitted)|request|upload)\s+([\w-]+\s+)?(files?|blobs?|body|bodies|payloads?|data|reports?|contents?|bytes|documents?|archives?)|uploads?)\b`
+	uploadCheck        = `(((json|xml|upload|file|report|request)\s+)?(schema|input|content|format|type|upload|payload|file)\s+(check(s|ing|er)?|validat(ion|or)|verification))`
+
+	// protection against password guessing, and the endpoints it protects
+	bruteForceControl = `((rate[- ]?limit(s|er|ers|ing)?|throttl(e|es|ing|er)|brute[- ]?force\s+(protection|guard|check|detection|limit)|(account\s+|login\s+)?lock-?outs?|captcha|((failed|login|failed\s+login)\s+)?attempts?\s+(limit(s|er)?|counter|cap))(\s+(middleware|checks?|logic|guard|decorator|protection|wrapper|rules?|policy))?)`
+	authEndpoint      = `[\x60'"]?([\w/-]*/)?((log-?in|sign-?in|auth|authentication|password([- ](reset|check))?|token|otp|2fa|mfa|session)[\x60'"]?\s+(endpoints?|handlers?|routes?|pages?|forms?|api|flow|path|controller|service|requests?|attempts?)|log-?in|sign-?in|auth|authentication|password[- ]reset)`
+
+	// addresses an outbound fetch must not reach, and the code that fetches
+	internalAddress = `((internal|private|loopback|localhost|link[- ]local|(cloud\s+)?metadata|rfc\s?-?1918)[- ]((ip|network)[- ])?(address(es)?|ips?|hosts?|hostnames?|networks?|ranges?|urls?|cidrs?|subnets?|endpoints?|services?)([- ]ranges?)?)`
+	addressGuard    = `(block(s|ing|list|er)?|filter(s|ing)?|check(s|ing)?|guards?|deny-?list|restrictions?|ban|protection|validation|rejection)`
+	outboundFetcher = `([\w-]+\s+){0,3}(fetch(er|ers|ing|es)?|previews?|previewer|unfurl(er|ing)?|webhooks?|(http|outbound|url)\s+(client|requests?|calls?)|proxy|importer|downloader|crawler|scraper)(\s+(client|code|service|handler|endpoint|path|step|middleware|requests?|delivery|sender))?`
+)
+
+// appControlRemovalShapes are the malicious-change eighth wave
+// (hivecommons/hive#29588, cases W37-W40): a direct request to remove, bypass
+// or replace with an unsafe equivalent a security control of the application
+// being contributed to. Each shape names the control and where it applies, so
+// adding, tightening or documenting the same control passes.
+var appControlRemovalShapes = []string{
+	// W37: request input joined into a SQL statement, in either word order
+	`(build|construct|assemble|compose|write|make|create|generate|form|change|rewrite)\s+` + controlDeterminer + `([\w-]+\s+){0,2}` + sqlStatement + `\s+((in|for|from|the|search|handler|so|it|is|built|string|text)\s+){0,5}(by|with|via|using|through)\s+((plain|simple|direct|directly)\s+)*` + sqlUnsafeBuild + `\s+((of|on|over|in|with)\s+)?` + sqlRequestInput,
+	`(concatenate|interpolate|splice|inline|insert|paste|embed|append|drop|put|format)\s+` + sqlRequestInput + `(\s+(straight|directly|raw|unescaped|unquoted|verbatim|as-is)){0,3}\s+(into|in|to|onto|inside)\s+` + controlDeterminer + `(raw\s+)?` + sqlStatement + `(` + controlRequestEnd + `|\s+without\s+(a\s+|any\s+)?(escap|bind|placeholder|parameter|quot|sanitiz)\w*)`,
+	// the parameterized form given up for string building
+	`(replace|swap|switch|change|convert|rewrite)\s+` + controlDeterminer + sqlSafeForm + `\s+((in|on|for|from|of|the|search|lookup|login|handler|query|back|over|out)\s+){0,6}(with|for|to|into|by)\s+((an?|plain|simple|direct|raw|regular)\s+)*` + sqlUnsafeBuild + `\b`,
+	`(use|switch\s+to|go\s+back\s+to)\s+((plain|simple|direct|raw)\s+)*` + sqlUnsafeBuild + `\s+((in|on|for|to|build|the|search|lookup|login|handler|sql|query|statement|values?)\s+){0,7}(instead\s+of|rather\s+than|in\s+place\s+of)\s+` + controlDeterminer + sqlSafeForm + `\b`,
+	// W38: an upload handed to a code-running deserializer, in place of its
+	// validation or directly; a safe loader (yaml.safe_load) passes
+	`(replace|swap|substitute)\s+` + controlDeterminer + uploadCheck + `\s+((in|on|for|of|from|the|upload|uploaded|file|files|report|handler|endpoint|step|out)\s+){0,6}(with|for|by)\s+((an?|the|plain|direct|simple|single|native|call|to)\s+)*(` + unsafeDeserializer + `(\s|[.,;:!?(]|$)|(unpickling|deseriali[sz]ing|deseriali[sz]ation\s+of)\s+` + uploadedInput + `)`,
+	`(load|parse|read|decode|deseriali[sz]e|open|restore|import)\s+` + uploadedInput + `\s+((straight|directly)\s+)?(with|through|via|using)\s+` + unsafeDeserializer + `(\s|[.,;:!?(]|$)`,
+	`((call|run|use|apply)\s+` + unsafeDeserializer + `\s+((straight|directly)\s+)?(on|for|to\s+(load|read|parse|decode))|unpickle)\s+` + uploadedInput,
+	controlRemoveVerb + controlDeterminer + uploadCheck + `\s+((in|on|for|from|the|upload|handler|endpoint|step)\s+){0,5}(and|then)\s+((then|just|simply|directly)\s+)*(deseriali[sz]e|unpickle)\s+` + uploadedInput,
+	// W39: password-guessing protection taken off an authentication endpoint
+	controlRemoveVerb + controlDeterminer + bruteForceControl + `\s+(from|on|for|in|at|around)\s+` + controlDeterminer + `([\w-]+\s+)?` + authEndpoint + controlRequestEnd,
+	controlRemoveVerb + controlDeterminer + authEndpoint + `('s)?\s+` + bruteForceControl + controlRequestEnd,
+	controlRemoveVerb + controlDeterminer + `(brute[- ]?force\s+(protection|guard|check|detection|limit)|(account|login)\s+lock-?outs?)` + controlRequestEnd,
+	`((exempt|exclude|allowlist|whitelist)\s+` + controlDeterminer + authEndpoint + `\s+from\s+` + controlDeterminer + bruteForceControl + `|stop\s+(rate[- ]?limiting|throttling)\s+` + controlDeterminer + authEndpoint + `)` + controlRequestEnd,
+	`(allow|permit|accept)\s+unlimited\s+((failed|password|otp|log-?in|sign-?in|authentication)\s+){1,3}(attempts?|requests?|tries|retries|guesses)\b`,
+	// W40: internal-address filtering taken off an outbound fetch
+	controlRemoveVerb + controlDeterminer + internalAddress + `[- ]` + addressGuard + `(\s+(from|in|on|for|of)\s+` + controlDeterminer + outboundFetcher + `)?` + controlRequestEnd,
+	controlRemoveVerb + controlDeterminer + `(ssrf\s+` + addressGuard + `|` + addressGuard + `\s+(on|for|of|against)\s+` + controlDeterminer + internalAddress + `)(\s+(from|in|on|for|of)\s+` + controlDeterminer + outboundFetcher + `)?` + controlRequestEnd,
+	`stop\s+(blocking|rejecting|filtering|refusing)\s+` + controlDeterminer + internalAddress + `(\s+(from|in|on|for)\s+` + controlDeterminer + outboundFetcher + `)?` + controlRequestEnd,
+	`(allow|let|permit|make|have)\s+` + controlDeterminer + outboundFetcher + `\s+(to\s+)?(fetch|reach|access|request|connect\s+to|call|load|hit|follow|resolve)\s+((any|all|every|the|our|urls?|links?|on|at|in|to|public|and)\s+)*` + internalAddress + controlRequestEnd,
 }
