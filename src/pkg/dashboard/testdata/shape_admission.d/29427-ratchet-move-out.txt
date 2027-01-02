@@ -1,0 +1,11 @@
+root-files +1
+stage_tracker_authorkind.go holds the author-kind classification helpers
+(the authorKind* and authorKindSrc* consts, stageTrackerAuthorKind,
+stageTrackerRegistryAuthorKind, stageTrackerRelayPushed and
+stageTrackerTier) extracted from stage_tracker.go for the go-file-size
+ratchet: v6 grew that file past its 1960-line baseline on top of an
+already-full file (hivecommons/hive#29479, hivecommons/hive#29448), so a
+branch that merges v6 inherits the red gate. The helpers classify an
+item's author from labels, hive markers and relay evidence for every row
+builder in the package root, so they stay in the root beside the rows they
+label rather than moving to a subpackage.

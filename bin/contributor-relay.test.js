@@ -4550,6 +4550,27 @@ test('#29473 headless progress reports bounded output growth with secrets redact
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#29473 headless progress carries the session-status piggyback', () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-29473-status', task_gen: 1, kind: 'issue', repo: 'x/y', number: 29473, title: 'liveness' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    let frame = headlessProgressFrames(relay, task.task_id).pop();
+    assert.strictEqual(frame.task_state, 'working', 'the heartbeat must report the runner state');
+    assert.strictEqual(frame.last_write_unix, 0,
+      'a backend with no readable transcript reports no write time rather than a guess');
+
+    relay.setTranscriptWriteUnixForTest(1735730206);
+    relay.headlessProgressTick(task);
+    frame = headlessProgressFrames(relay, task.task_id).pop();
+    assert.strictEqual(frame.task_state, 'working');
+    assert.strictEqual(frame.last_write_unix, 1735730206,
+      'the heartbeat carries the newest session-transcript write, unix seconds');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#7778 the headless progress timer stops when the child exits, and completion is reported once', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};

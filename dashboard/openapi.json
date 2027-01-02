@@ -46061,6 +46061,171 @@
         }
       }
     },
+    "/api/drill/funnel": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Native-outage verification drill funnel",
+        "description": "The five numbers the 2027-01-01 outage audit measured, over one caller-chosen window, so a drill's baseline read and drill-end read are a diff of the same shape: claim lag (kicked to claim, the kick_to_start SLA span), claim-to-PR and PR-to-merge spans, the review queue's priority-split depth, and the needs-decision park count. Everything is derived from state the hive already keeps (the lifecycle timeline, the review queue snapshot, the memoised stage tracker); no GitHub call is made and the readout never becomes a synchronous stage-tracker build. Fresh PR-to-merge conversion is deliberately not restated — /api/pr-throughput over the same window already computes merge_ratio and the median time to merge.",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Look-back window as a Go duration (e.g. 1h, 90m); default 1h, the drill's own length. Bounded to 1m-24h: a shorter span is noise, and a longer one reports journey-store eviction as if it were silence."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Drill funnel readout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the readout was built (RFC3339 UTC)."
+                    },
+                    "window": {
+                      "type": "string",
+                      "description": "The applied window in Go duration form (\"1h0m0s\" for the default)."
+                    },
+                    "window_start": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "The instant the window reaches back to."
+                    },
+                    "spans": {
+                      "type": "object",
+                      "description": "The funnel's latency half: median (p50) and p95 of each span in hours with its sample count, over the window. Derived from the lifecycle timeline exactly as /api/status's SLA windows derive theirs, so a drill figure and a board figure cannot disagree.",
+                      "properties": {
+                        "claim_lag": {
+                          "type": "object",
+                          "description": "Kicked to claim (the kick_to_start SLA span).",
+                          "properties": {
+                            "p50_h": {
+                              "type": "number",
+                              "description": "Median hours."
+                            },
+                            "p95_h": {
+                              "type": "number",
+                              "description": "p95 hours."
+                            },
+                            "n": {
+                              "type": "integer",
+                              "description": "Journeys that closed the span inside the window; a small n makes the p50 noise."
+                            }
+                          },
+                          "required": [
+                            "p50_h",
+                            "p95_h",
+                            "n"
+                          ]
+                        },
+                        "start_to_pr": {
+                          "type": "object",
+                          "description": "Claim to PR.",
+                          "properties": {
+                            "p50_h": {
+                              "type": "number",
+                              "description": "Median hours."
+                            },
+                            "p95_h": {
+                              "type": "number",
+                              "description": "p95 hours."
+                            },
+                            "n": {
+                              "type": "integer",
+                              "description": "Journeys that closed the span inside the window; a small n makes the p50 noise."
+                            }
+                          },
+                          "required": [
+                            "p50_h",
+                            "p95_h",
+                            "n"
+                          ]
+                        },
+                        "pr_to_merge": {
+                          "type": "object",
+                          "description": "PR to merge.",
+                          "properties": {
+                            "p50_h": {
+                              "type": "number",
+                              "description": "Median hours."
+                            },
+                            "p95_h": {
+                              "type": "number",
+                              "description": "p95 hours."
+                            },
+                            "n": {
+                              "type": "integer",
+                              "description": "Journeys that closed the span inside the window; a small n makes the p50 noise."
+                            }
+                          },
+                          "required": [
+                            "p50_h",
+                            "p95_h",
+                            "n"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "claim_lag",
+                        "start_to_pr",
+                        "pr_to_merge"
+                      ]
+                    },
+                    "review_queue": {
+                      "type": "object",
+                      "description": "The funnel's depth gauge: the review queue's current size split by priority, the same split the queue's own history records. Omitted when the review state is unreadable.",
+                      "properties": {
+                        "total": {
+                          "type": "integer"
+                        },
+                        "high": {
+                          "type": "integer"
+                        },
+                        "normal": {
+                          "type": "integer"
+                        },
+                        "low": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "high",
+                        "normal",
+                        "low"
+                      ]
+                    },
+                    "needs_decision_parks": {
+                      "type": "integer",
+                      "description": "Open items parked on a person's decision (the stage tracker's waiting_on_human rows of kind needs-decision). Omitted while the tracker has no payload yet."
+                    }
+                  },
+                  "required": [
+                    "generated_at",
+                    "window",
+                    "window_start",
+                    "spans"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "window is not a Go duration between 1m and 24h"
+          }
+        }
+      }
+    },
     "/api/buzzsaw/panel": {
       "get": {
         "tags": [

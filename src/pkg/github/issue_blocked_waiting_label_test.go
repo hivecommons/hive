@@ -21,6 +21,7 @@ import (
 type waitingLabelFake struct {
 	mu       sync.Mutex
 	author   string
+	blockBy  string // the actor of the newest labeled event of `blocked`
 	bodies   map[int]string
 	labels   map[int][]string
 	comments map[int]string
@@ -31,7 +32,7 @@ type waitingLabelFake struct {
 
 func newWaitingLabelFake(t *testing.T) (*waitingLabelFake, *httptest.Server) {
 	t.Helper()
-	f := &waitingLabelFake{author: "alice", bodies: map[int]string{}, labels: map[int][]string{}, comments: map[int]string{}, prs: map[int]string{}}
+	f := &waitingLabelFake{author: "alice", blockBy: testBot, bodies: map[int]string{}, labels: map[int][]string{}, comments: map[int]string{}, prs: map[int]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -128,7 +129,10 @@ func (f *waitingLabelFake) serve(w http.ResponseWriter, r *http.Request) {
 	case sub == "comments" && r.Method == http.MethodPost:
 		_, _ = w.Write([]byte(`{"id":1}`))
 	case sub == "timeline" && r.Method == http.MethodGet:
-		_, _ = w.Write([]byte(`[]`))
+		// The newest labeled event of `blocked` names blockBy: the
+		// wait-hold move reads it before it claims the label is the
+		// hive's.
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"event": "labeled", "created_at": "2026-12-20T10:00:00Z", "label": map[string]string{"name": BlockedLabel}, "actor": map[string]string{"login": f.blockBy, "type": "Bot"}}})
 	case sub == "labels" && r.Method == http.MethodPost:
 		var add []string
 		_ = json.NewDecoder(r.Body).Decode(&add)
@@ -248,6 +252,7 @@ func TestBlockedSweepWaitingOnPRLabelFollowsTheOpenPR(t *testing.T) {
 // from the body was never recorded, so the PR it names stayed held for the
 // issue waiting on it. An owner-action comment still records nothing.
 func TestBlockedSweepBodyMarkerRecordsItsBlocker(t *testing.T) {
+	holdTestPath(t)
 	f, srv := newWaitingLabelFake(t)
 	f.issue(t, 16, BlockedOnMarker("o/r", 5)+"\nWaits on #5.", BlockedLabel)
 	f.issue(t, 17, BlockedOnMarker("o/r", 5)+"\nWaits on #5.", BlockedLabel)
@@ -268,6 +273,7 @@ func TestBlockedSweepBodyMarkerRecordsItsBlocker(t *testing.T) {
 // asks a person, waits on an owner step, or waits on an issue; a pass that
 // finds one of those takes a stale label off.
 func TestBlockedSweepWaitingOnPRLabelOnlyForAnOpenPRAlone(t *testing.T) {
+	holdTestPath(t)
 	f, srv := newWaitingLabelFake(t)
 	marker := BlockedOnMarker("o/r", 5) + "\nWaits on #5."
 	f.issue(t, 11, marker, BlockedLabel, issueNeedsHumanLabel)
@@ -279,15 +285,22 @@ func TestBlockedSweepWaitingOnPRLabelOnlyForAnOpenPRAlone(t *testing.T) {
 	f.issue(t, 6, "the blocker")
 	f.setPR(5, `{"number":5,"state":"open"}`)
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 
 	sweepWaitingLabel(t, c)
-	for _, n := range []int{11, 12, 13, 14, 15} {
+	for _, n := range []int{11, 12, 13, 14} {
 		if f.has(n, WaitingOnPRLabel) {
 			t.Errorf("#%d carries %s; calls:\n%s", n, WaitingOnPRLabel, f.callLog())
 		}
 		if !f.has(n, BlockedLabel) {
 			t.Errorf("#%d lost blocked", n)
 		}
+	}
+	// #15's newest marker is an owner action: the wait moved onto the hold
+	// label (hivecommons/hive#29179), so `blocked` — and with it the stale
+	// waiting-on-pr label — is gone.
+	if f.has(15, WaitingOnPRLabel) || f.has(15, BlockedLabel) || !f.has(15, "hold") {
+		t.Errorf("#15 labels = %v, want hold alone; calls:\n%s", f.labelsOf(15), f.callLog())
 	}
 	for _, n := range []int{11, 12} {
 		if got := f.count("POST /repos/o/r/issues/" + strconv.Itoa(n) + "/labels"); got != 0 {

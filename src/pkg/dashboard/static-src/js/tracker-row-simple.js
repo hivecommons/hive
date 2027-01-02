@@ -254,7 +254,11 @@
     // updated 4m ago" from the holder's newest comment, commit or pull request,
     // "starting" before any, "quiet for 25m" once the window passed with
     // nothing seen. '' for a payload without work.claim or with a state this
-    // page does not know: the chevron then keeps the claim's age.
+    // page does not know: the chevron then keeps the claim's age. The states
+    // of a claim nobody is live on — waiting, stalled (hivecommons/hive#29473,
+    // the holder's relay lost its heartbeat; the claim's own expiry takes it
+    // back), releasing — are simple.claim itself and stand after the stage
+    // without words from here.
     const STAGE_TRACKER_SIMPLE_CLAIM_STARTING = 'starting';
     const STAGE_TRACKER_SIMPLE_CLAIM_WORKING = 'working';
     const STAGE_TRACKER_SIMPLE_CLAIM_QUIET = 'quiet';

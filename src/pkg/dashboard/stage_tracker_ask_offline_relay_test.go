@@ -39,7 +39,10 @@ func TestStageTrackerAskForeverOfflineRelayShowsTheTakeoverClock(t *testing.T) {
 	}
 }
 
-// A connected relay keeps today's behaviour: the question has no deadline.
+// A connected relay keeps today's behaviour with the idle bound switched off
+// (ask_idle "0", hivecommons/hive#29407): the question has no deadline. With
+// the bound on, a connected relay that pushes nothing shows the countdown —
+// that is stage_tracker_ask_idle_relay_test.go.
 func TestStageTrackerAskForeverConnectedRelayWaits(t *testing.T) {
 	now := time.Date(2026, 12, 31, 19, 0, 0, 0, time.UTC)
 	online := func(login string) (automerge.ContributorPresence, bool) {
@@ -47,6 +50,7 @@ func TestStageTrackerAskForeverConnectedRelayWaits(t *testing.T) {
 	}
 	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAsk, online)
 	s.deps.Config.Governor.Labels.Stage.Adoption.AskWait = "0"
+	s.deps.Config.Governor.Labels.Stage.Adoption.AskIdle = "0"
 	key := stagelabels.Key("hivecommons/hive", 14524)
 	store.NoteAdoptionBlocked(key, "feed", stagelabels.AdoptBlockedAuthorMaintainer, now.Add(-48*time.Hour))
 	store.NoteAdoptionAsked(key, "feed", now.Add(-48*time.Hour))

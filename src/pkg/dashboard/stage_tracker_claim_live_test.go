@@ -145,6 +145,10 @@ func TestClaimedSaysWhatTheClaimHasShown(t *testing.T) {
 			simpleClaimStarting, "Held by sam. Last visible output: none yet. The hive takes it back at 02:36 UTC unless more appears."},
 		{"hive 27827: 32 minutes of silence, relay still reporting", claimProgressFacts{claimedAt: ago(32 * time.Minute), report: ago(time.Minute)},
 			simpleClaimQuiet, "Held by sam. Last visible output: none yet. The hive takes it back at 02:12 UTC unless more appears."},
+		{"hive 29473: the relay renewed the claim and then vanished", claimProgressFacts{claimedAt: ago(32 * time.Minute), renewed: ago(20 * time.Minute), relay: true},
+			simpleClaimStalled, "Held by sam; its relay renewed the claim and then lost its heartbeat, so no live connection works the item. Last visible output: none yet. The claim's own expiry and the liveness reaper take it back."},
+		{"hive 29473: the relay paused its task, so the pause sweep renews the claim", claimProgressFacts{claimedAt: ago(32 * time.Minute), renewed: ago(5 * time.Minute), relay: true, parked: true},
+			simpleClaimQuiet, "Held by sam. Last visible output: none yet. The hive takes it back at 02:12 UTC unless more appears."},
 	} {
 		tc.facts.window, tc.facts.quietAfter = window, quietAfter
 		for _, mode := range []string{config.OneRuleModeOff, config.OneRuleModeReport, config.OneRuleModeEnforce} {
