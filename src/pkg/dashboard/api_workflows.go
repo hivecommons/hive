@@ -267,10 +267,11 @@ func (s *Server) handleWorkflowBindingPut(w http.ResponseWriter, r *http.Request
 	}
 	if body.Name != "" {
 		s.emitBoundWorkflowChecks(r.Context(), body, resp)
-		// The bound model's lineage assumptions are checked against the
-		// repository's forge and warned about, never refused (#28760).
+		// The bound model's lineage assumptions and its streams' merge
+		// methods are checked against the repository's forge and warned
+		// about, never refused (#28760, #28729).
 		if m, _, err := s.deps.WorkflowStore.Get(body.Name, body.Version); err == nil {
-			resp["assumptions"] = workflowLineageWarnings(s.deps.Config, body.Repo, m)
+			resp["assumptions"] = workflowForgeWarnings(s.deps.Config, body.Repo, m)
 		}
 	}
 	jsonResponse(w, resp)

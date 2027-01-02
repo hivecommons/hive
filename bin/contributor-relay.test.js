@@ -4530,6 +4530,26 @@ test('#7778 a headless task arms the progress timer and renews the hub lease whi
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#29473 headless progress reports bounded output growth with secrets redacted', () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-29473-output', task_gen: 1, kind: 'issue', repo: 'x/y', number: 29473, title: 'streaming' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    assert.strictEqual(headlessProgressFrames(relay, task.task_id)[0].tmux_output, undefined,
+      'a child-start heartbeat does not pretend that output grew');
+
+    relay.appendHeadlessOutput(`streamed response\nghp_${'A'.repeat(36)}\n`);
+    relay.headlessProgressTick(task);
+    const frame = headlessProgressFrames(relay, task.task_id).pop();
+    assert.ok(frame.tmux_output.some(line => line.includes('streamed response')),
+      'the progress frame must carry the growing headless output');
+    assert.ok(!frame.tmux_output.some(line => line.includes('ghp_')),
+      'headless progress output must be redacted before it reaches the hub');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#7778 the headless progress timer stops when the child exits, and completion is reported once', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};

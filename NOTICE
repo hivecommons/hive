@@ -694,9 +694,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/x/ansi
-Version:  v0.12.2
+Version:  v0.12.4
 License:  MIT
-Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.2/ansi/LICENSE
+Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.4/ansi/LICENSE
 
 MIT License
 

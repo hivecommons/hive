@@ -19,6 +19,37 @@ import (
 // (testdata/dependency_bot_rules.json) pins the dependency-bot copies to the
 // cmd/hive originals, which stay where they are.
 
+// Author kinds the PR rules tell apart.
+const (
+	cardAuthorHive    = "hive"
+	cardAuthorPerson  = "person"
+	cardAuthorClanker = "clanker"
+	cardAuthorBot     = "bot"
+)
+
+// cardPRAuthorKind classifies a PR's author: the hive's own (an agent role,
+// App-authored or author/hive), a contributor's agent, a non-hive bot, or a
+// person.
+func cardPRAuthorKind(pr github.PullRequest) string {
+	relayPushed := stageTrackerRelayPushed(pr)
+	if !relayPushed && prAgentRole(pr) != "" {
+		return cardAuthorHive
+	}
+	kind, _ := stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed, relayPushed)
+	switch kind {
+	case authorKindHive:
+		return cardAuthorHive
+	case authorKindClanker:
+		return cardAuthorClanker
+	case authorKindHuman:
+		return cardAuthorPerson
+	}
+	if stageTrackerBotAuthor(pr.Author, kind) {
+		return cardAuthorBot
+	}
+	return cardAuthorPerson
+}
+
 // cardLaneReasonBand places an issue the role-work lane withheld for one of
 // its own reasons (laneWithheldReasons). It lives here because only the card's
 // files may name a card band (TestOverviewCardSourceGuard).

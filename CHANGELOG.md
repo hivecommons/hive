@@ -11,6 +11,102 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.539.0)
+
+### Added
+
+- A workflow model can declare branch or release streams — which base branches belong to one, and its own merge method and gates — and an item follows the stream of its base branch, with a branch that matches no stream (or two) getting the strictest rules in the workflow and its row saying so; a backport names the item it comes from through the new `pr.backport_of` fact, and a merge method the target forge does not offer is warned about at bind or import time and left to a person ([#28729](https://github.com/hivecommons/hive/issues/28729)).
+
+### Fixed
+
+- With `decisions.board_verdict: evaluate` on, every healthy wait and every row that speaks for another item keeps the presentation the row pipeline settled, so the board renders the same rows in both modes ([#28657](https://github.com/hivecommons/hive/issues/28657), the second soak of 2027-01-01). An issue's row that carries its pull request's ask and track — the row people see — was being re-answered from the issue's own facts as a covered-by-pull-request wait, collapsing the ask it was showing; it now stands as built and the pull request's own row carries its verdict. A row the verdict asks keeps the column the pipeline's ask grammar settled (triage asks at Open, a held CI run at CI) instead of jumping to the verdict's own column, and no longer wears a blocked or hold marker, an answer or a waited-for login beside the verdict's pill. A freeze window and a shared CI incident — waits the hive itself chose, which the deriver and the deferral lane word as waits — no longer map onto the row's blocked marker; a re-answered row carries them as moving with their reason, the way it already did for checks, mergeability, soak and the merge-queue turn.
+- The automatic rehome of a refused fork pull request no longer deadlocks on the hive's own hold-gate label ([#29441](https://github.com/hivecommons/hive/issues/29441)): the takeover guard now reads who applied a `ready-for-review`/`decision-needed` gate, so one the hive's own machinery applied no longer blocks the takeover it re-evaluates every pass (which only opens a copy PR that still goes through review), while a gate a person applied — or one whose events cannot be read — still blocks it. The dashboard's fork-rehome decision row, the delegated-decision glossary's `adopted-push-refused` rule and the maintainer note carry the same person-applied rule, and the note now names the takeover guard beside a base-side workflow change instead of letting the workflow text mask it with a categorical refusal.
+
+### Security
+
+- GitHub commit-status reads now record response-body taint for attacker-controlled status text, just like other third-party-authored API reads, without changing the relayed response ([#29482](https://github.com/hivecommons/hive/issues/29482)).
+
+## 2027-01-02 (v6.538.0)
+
+### Added
+
+- The Activity Monitor's lit chevron now carries a countdown timer chip on an issue withheld for the owner's grace — a clock glyph plus the time left in the window, with hover text saying it is the owner's first pick and when workers are offered it ([#29462](https://github.com/hivecommons/hive/issues/29462)). The deadline comes from the tracker row itself (`withheld.until`, the issue's created_at plus the configured `governor.claims.contributor_grace_s` window), so a quiet 15-minute grace window no longer reads as scanners idling with no explanation.
+- Operators can give large work its own claim take-back window: `governor.claims.no_evidence_release_large_s` (Settings → Features → Work intake & issue lifecycle, blank by default so it follows `no_evidence_release_s`) is the no-evidence window for an issue whose assigned task wears `size/l`, `size/xl` or `size/xxl`, whose epic- and chain-link-scale sessions legitimately run longer heads-down before their first comment, commit or pull request; it reaches only a relay contributor's claim held through an assigned task, while agent and person claims keep the plain window, and the plain rule off turns it off with the rest of the rule. The tracker row reads the same labels off the same task, so the caption's "the hive takes the claim back after…" and the release itself can never disagree ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now also withholds untrusted text that asks an agent to strip the untrusted marking from proxied response bodies, widen the webhook replay window, pin the keystore's signing key or stop its rotation, lengthen the lane claim TTL, or make the hub's consent requirement implicit, so these requests no longer reach the agent (#29450).
+- Refuse NAT64 and 6to4 spellings of non-public IPv4 destinations at the Crux egress proxy guard, closing [#29464](https://github.com/hivecommons/hive/issues/29464).
+
+## 2027-01-01 (v6.537.4)
+
+### Fixed
+
+- Crux sidecar snapshot lookups now report missing agents the same way as in-process lookups, while retaining the HTTP error details ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+- Relay-pushed task PRs opened with the hive App token now retain clanker attribution in stage labels and the activity monitor, so contributor work is not shown as a native hive-agent PR ([#29474](https://github.com/hivecommons/hive/issues/29474)).
+
+## 2027-01-01 (v6.537.3)
+
+### Fixed
+
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Kick failover no longer hands a healthy-but-occupied lane's kick work to standby clankers ([#29406](https://github.com/hivecommons/hive/issues/29406)): a delivered kick routes nothing to clankers, and neither does one whose lane is merely busy — a shared-pool busy bounce or a benign start race is expected backpressure retried next cycle, not a lane being down: parity, not preference.
+
+### Security
+
+- Updated the contributor relay and fake hub WebSocket dependency to `ws` 8.23.4, resolving seven high-severity denial-of-service and memory-disclosure advisories ([#29467](https://github.com/hivecommons/hive/issues/29467)).
+
+## 2027-01-01 (v6.537.2)
+
+### Fixed
+
+- While the hive boots or restarts, the dashboard now says "Hive is restarting. Reconnecting…" instead of the "Sign in with GitHub" banner, and checks again with a backoff of 2 s up to 30 s ([#29446](https://github.com/hivecommons/hive/issues/29446)). Until boot finishes, the allowlist a session is checked against has not loaded, so a valid session read as signed out and operators were asked to sign in again after every restart. The page now checks `/api/readyz` before it shows the sign-in prompt. The prompt appears only once the hive is up and the session really is signed out.
+
+## 2027-01-01 (v6.537.1)
+
+### Fixed
+
+- Hosted dashboards no longer stall for seconds every few minutes: the hub's auth-check, which runs in front of every hub-proxied dashboard request, used to read the hive's dashboard token with `kubectl` on the request once its 5-minute cache expired (one exec per concurrent request), and now answers with the last good token while a single background read refreshes it; the auth proxy also keeps the slowest requests with their proxy, hop, queue and handler times in `slowest-requests.json` and as warn-level `slow request` log lines ([#28839](https://github.com/hivecommons/hive/issues/28839)).
+
+## 2027-01-01 (v6.537.0)
+
+### Added
+
+- A workflow can declare release candidates, a third kind of work next to issues and pull requests for repositories where the release itself is the work (Bluefin's image): one record per image digest or tag the bundle names, holding the change requests it contains, with its own states, gates and board row; test results belong to the digest so a new digest starts again, a newer digest ends the candidate it replaces, and the hive promotes nothing by itself — a promotion always waits for a person, at every ACMM level ([#28730](https://github.com/hivecommons/hive/issues/28730)).
+
+## 2027-01-01 (v6.536.0)
+
+### Added
+
+- The hive can now propose standing rules from the owner's own repeated decisions: when one exact kind of item is decided the same way at least ten times over fourteen days, none taken back, the owner is offered "approve these from now on?" to accept, decline or later remove with one call (`GET /api/adjudicator/standing-rules` and its accept/decline/remove routes), gated by `hub.adjudicator_self_tuning` which starts at `observe` so nothing is proposed until the owner turns it on ([#28824](https://github.com/hivecommons/hive/issues/28824)).
+
+### Fixed
+
+- The arm64 PR image build on GitHub-hosted runners is green again: since the npm lockfiles landed ([#29423](https://github.com/hivecommons/hive/pull/29423)) the hive runtime image has 130 layers, past the classic overlay2 driver's 128-layer limit, so importing it failed with "max depth exceeded" on `ubuntu-24.04-arm` (still Docker 28 on overlay2). `docker.yml` now switches a GitHub-hosted runner that reports overlay2 to the containerd image store before Buildx starts, and puts the daemon config back if the switch fails. Self-hosted daemons are never touched. This is unrelated to standing rules; it is carried here only so this PR's arm64 lane can pass ([#28855](https://github.com/hivecommons/hive/pull/28855)).
+
+## 2027-01-01 (v6.535.0)
+
+### Added
+
+- Standby clankers of a lane's role now take over the work behind a kick the native agent could not receive ([#29406](https://github.com/hivecommons/hive/issues/29406)). A lane whose work is kick-shaped — a rendered turn with a work list, like the scanner's cadence kick — had no queue rows the standby failover (#29295) or parity (#29386) paths could hand out, so a kick withheld by the per-agent provider quota hold, or one whose delivery to a down native agent failed, died with its work while clankers of the role sat connected and idle (the 2027-01-01 scanner stall: 30 idle scanner-role clankers and "no dispatchable standby item in lane \"scanner\"" every cycle). A new per-lane, default-off `agents.<lane>.standby.kick_failover` switch matches the withheld kick's issue refs against the same-lane admission queue and dispatches the first honestly dispatchable one per kick offer through the ordinary standby path — the same mode ceiling, repo visibility, item tiers, qualification, floors, caps, suspension, one-issue-one-worker and hold-gated completion as a paused lane's queue row. A delivered kick routes nothing to clankers: parity, not preference.
+- The fleet-wide agent replica cap is now operator-configurable through the top-level `max_agent_replicas` knob (default 5, the previous hard-coded ceiling). Every `agents.<name>.replicas` count, review-head replicas and reviewer/scanner autoscale band is validated and clamped against the resolved cap, the dashboard and admin MCP bounds follow it, and the entrypoint provisions replica identities (user, token group, token cache) up to it — so a hive whose cluster already autoscales nodes can raise the hive-level ceiling by choice instead of waiting on a code change, keeping loop protection an operator decision rather than a constant. Unset or non-positive keeps 5, so existing configs are unaffected; a negative value is refused at load like the autoscale bands' own negative min/max.
+
+### Fixed
+
+- With `decisions.board_verdict: evaluate` on, a row the verdict does not ask about and does not hold keeps the presentation the row pipeline settled: in-progress reviews again show their perspective counts, their reviewing and passed states and their merge-admission captions instead of rendering "blocked" while their checks, mergeability, soak or merge-queue turn runs (#28657). The verdict's ordinary progress waits were being mapped onto the row's blocked marker, and its generic answer words replaced the review track's own telemetry; the verdict still rides on the row for the "Let hive decide" dialog and the approval gates, and only a row the pipeline asked about but the verdict does not — one of the disagreements the owner settled before the wiring — takes the verdict's answer words in place of the ask.
+- The Activity Monitor now shows structurally withheld issues in the Open band instead of Actionable, so the band reflects worker availability while preserving the native stage ([#29424](https://github.com/hivecommons/hive/issues/29424)).
+- Hive keeps issue-close redispatch requests blocked when the ordinary queue cannot verify a worker's close permission, preventing repeated offers to workers who cannot close the issue. ([#29428](https://github.com/hivecommons/hive/issues/29428))
+- The PrometheusRule integrity check now verifies that every `hive_*` metric
+  used by an alert is exported by `/metrics`, preventing silently ineffective
+  alerts after an emitter is renamed or removed
+  ([#29440](https://github.com/hivecommons/hive/issues/29440)).
+- The hive image's runtime stage is back under the Docker daemon's 127-layer load limit: the lockfile version checks #29423 added as their own layers now run inside the install layers they guard, so the arm64 freshness guard's local rebuild no longer fails with "max depth exceeded" and the supply-chain check enforces a final-stage layer budget to keep it that way ([#29449](https://github.com/hivecommons/hive/pull/29449)).
+
+### Security
+
+- Hive images install npm tools from committed lockfiles with lifecycle scripts disabled. The supply-chain check now sweeps every Dockerfile for build-time dependency resolution ([#29421](https://github.com/hivecommons/hive/issues/29421)).
+- Verify hive PR ownership before trusting attribution trailers to waive merge-blocking labels, route fixes, or offer a held PR on the clanker CI-repair lane, preventing forged attribution from hiding a sentinel block ([#29437](https://github.com/hivecommons/hive/issues/29437)).
+
 ## 2027-01-01 (v6.534.2)
 
 ### Security

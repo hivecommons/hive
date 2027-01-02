@@ -37,6 +37,19 @@ import (
 // because that presentation is the row's own telemetry, read from the
 // activities, and the issue is plain that nothing else may move. The verdict
 // still rides on the row for the decision endpoint and answers readiness.
+//
+// The second soak of that day set three more lines. A row that speaks for
+// its pull request — an issue's row carrying the pull request's ask and
+// track — is that pull request's presentation on the issue's row and stands
+// as built: the verdict for the issue would re-answer it from the issue's
+// own facts and collapse the ask the row is showing. A row the verdict asks
+// keeps the column the row pipeline's ask grammar settled (triage asks at
+// Open, a held CI run at CI) and carries neither a park nor an answer the
+// pipeline left on it: a pill beside a blocked marker or a stale answer asks
+// two things at once. And a wait the hive itself chose — a freeze window, a
+// shared CI incident — is motion with its reason, never a blocked marker:
+// the deriver and the deferral lanes render both as waits in their own
+// words, and the verdict does not collapse them either.
 
 // StageTrackerVerdict is the one verdict of a row, as the page and the
 // decision endpoint read it. Its words are the evaluator's forge-neutral
@@ -142,6 +155,18 @@ func stageTrackerVerdictPass(s *Server, resp *StageTrackerResponse) {
 			// by facts that may be out of date.
 			continue
 		}
+		if it.Kind != "pr" && it.Simple.PR != 0 && !it.Simple.Own {
+			// A row that speaks for its pull request (stageTrackerRidePR,
+			// hivecommons/hive#27991: "the issue's row is the one people
+			// see") carries the pull request's ask and track on the issue's
+			// row. The verdict for the issue would re-answer that row from
+			// the issue's own facts — a covered-by-pr wait — and collapse
+			// the ask the row is showing, so the row stands as built, the
+			// way a row the verdict does not ask about does. The pull
+			// request's own row, elsewhere in this response, carries its
+			// verdict for the endpoint.
+			continue
+		}
 		profile, cached := byRepo[it.Repo]
 		if !cached {
 			profile = s.workflowProfileForRepo(it.Repo)
@@ -192,6 +217,10 @@ func boardVerdictMode(s *Server) string {
 // The verdict still rides on the row (Simple.Verdict) for the decision
 // endpoint, which reads it directly, and readiness is its answer
 // (Simple.Ready).
+//
+// A row the verdict asks keeps the column the pipeline's ask grammar settled
+// when the pipeline asked too, and carries neither a park nor an answer the
+// pipeline left on it: the ask is the one thing the row then says.
 func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vcap stageengine.Cap, noun string) {
 	row := it.Simple
 	if v.Stage.Abstain {
@@ -224,8 +253,20 @@ func stageTrackerRowFromVerdict(it *StageTrackerItem, v stageengine.Verdict, vca
 			// row goldens pin them).
 			question = askpolicy.ReasonPersonMergesAtLevel(vcap.Level)
 		}
+		// The verdict's ask replaces whatever the pipeline parked or
+		// answered on the row: a pill beside a blocked or hold marker, or
+		// beside an answer's words and actions, asks two things at once,
+		// and the row's own grammar never draws them together.
+		row.Marker, row.Blocked = "", false
+		row.Answer, row.Actions, row.WaitsFor = "", nil, ""
 		row.Why, row.WhyFull = forgeNounWords(question, noun), ""
-		row.Stage = simpleStageFor(v.Stage.Stage.Number(), it.Kind == "pr")
+		if !asked {
+			// A row only the verdict asks takes the verdict's column. A row
+			// the pipeline asked keeps the column its own ask grammar
+			// settled (triage asks at Open, a held CI run at CI), so the
+			// board renders the same column in both modes.
+			row.Stage = simpleStageFor(v.Stage.Stage.Number(), it.Kind == "pr")
+		}
 		row.Surface = verdictSurface(v.Ask, it.Kind == "pr")
 		row.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateAsks), Ask: string(v.Ask.Kind), Line: question}
 		return
@@ -291,15 +332,18 @@ func verdictOutcomeState(v stageengine.Verdict) askpolicy.State {
 
 // verdictWaitIsOutside reports a verdict wait on something outside the item's
 // own progress, in the one rule's sense of waiting-outside (a named blocker,
-// a red base, a shared CI incident, a freeze): a wait for the item's own
-// checks, mergeability, soak or turn in the merge queue is motion, and a row
-// the verdict re-answers renders it as moving, never as blocked.
+// a red base): a wait for the item's own checks, mergeability, soak or turn
+// in the merge queue is motion, and so is a wait the hive itself chose — a
+// freeze window (the deriver pins the stage and waits; the row keeps its
+// words) or a shared CI incident (the deferral lane renders "Waiting on
+// shared CI" as a wait, never a park). A row the verdict re-answers renders
+// all of those as moving with their reason, never as blocked.
 func verdictWaitIsOutside(v stageengine.Verdict) bool {
 	if stageengine.ActionKind(v.Next.Kind) != stageengine.ActionWait || v.Next.WaitFor == "" {
 		return false
 	}
 	switch v.Next.WaitFor {
-	case "blocker", "base-ci", "ci-incident", "freeze":
+	case "blocker", "base-ci":
 		return true
 	}
 	return false
