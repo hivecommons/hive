@@ -31,15 +31,18 @@ var (
 )
 
 // goPipeExceptions names each remaining exception: the file it is in, a
-// substring of the offending literal, and why it is not ours to pin. Each is a
-// third party's own installer, shown for the user to run on their own machine.
-// An entry that no longer matches anything fails the test, so the list cannot
-// rot.
+// substring of the offending literal, and why it is not ours to pin. Two kinds
+// are named: a third party's own installer, shown for the user to run on their
+// own machine, and vocabulary that names the shape in prose without being a
+// command anyone runs. An entry that no longer matches anything fails the
+// test, so the list cannot rot.
 var goPipeExceptions = []struct{ file, needle, why string }{
 	{"pkg/dashboard/contribute_landing.go", "https://pi.dev/install.sh | sh", "third-party agent installer documented upstream; no pin is published"},
 	{"pkg/dashboard/contribute_landing.go", "https://omp.sh/install.sh | sh", "third-party agent installer documented upstream; no pin is published"},
 	{"pkg/dashboard/contribute_landing.go", "https://bob.ibm.com/download/bobshell.sh | bash", "third-party agent installer documented upstream; no pin is published"},
 	{"pkg/dashboard/contribute_landing.go", "https://just.systems/install.sh | bash", "third-party installer documented upstream; no pin is published"},
+	{"pkg/review/security_finding.go", "curl | sh", "detection term for security-relevant review text, not a command anyone runs"},
+	{"pkg/sentinel/sentinel.go", "Adds curl|sh, eval of encoded payloads", "sentinel rule description naming the shape it flags, not a command anyone runs"},
 }
 
 func goStringShapeViolation(s string) bool {
@@ -102,11 +105,19 @@ func TestNoGoStringPipesMovingRefScriptIntoShell(t *testing.T) {
 			if uerr != nil || !goStringShapeViolation(val) {
 				return true
 			}
+			excepted := false
 			for i, ex := range goPipeExceptions {
 				if rel == ex.file && strings.Contains(val, ex.needle) {
+					// One literal can carry several exceptions: the contribute
+					// page's HTML is a single raw string holding every
+					// installer option, so keep scanning and mark them all
+					// instead of stopping at the first hit.
 					used[i] = true
-					return true
+					excepted = true
 				}
+			}
+			if excepted {
+				return true
 			}
 			t.Errorf("%s:%d: a string pipes a downloaded script into a shell or fetches one from a moving ref (main/master/HEAD); fetch it at a commit, verify a digest held here, then run it (#29616), or name the exception in goPipeExceptions: %.160q",
 				rel, fset.Position(lit.Pos()).Line, val)
