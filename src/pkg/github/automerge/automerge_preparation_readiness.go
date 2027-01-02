@@ -12,6 +12,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 const preparationMaxPredecessors = 3
@@ -177,6 +178,27 @@ func (c *Engine) preparationIndependent(ctx context.Context, owner, repo string,
 	return err == nil && cmp.GetStatus() == "diverged"
 }
 
+// preparationOnlyAwaitsInFlightRun reports whether front is green and approved
+// and the merge gate (ciAwarenessGate) still waits for a workflow run on its
+// head. Whether that run is advisory, or one the gate cannot prove advisory
+// (without declared required_checks every run holds as required), does not
+// matter here: the gate, not the refresh slot, waits for it, and the slot does
+// nothing for front until the run ends. It also asks that merging candidate
+// leaves front as tested, the rule by which candidate may already merge past
+// it (preparationOwnerHoldsSuccessor). Otherwise every pass would cost front a
+// refresh, which starts the same run again, and it could be passed for ever.
+func (c *Engine) preparationOnlyAwaitsInFlightRun(ctx context.Context, owner, repo string, candidate, front *gh.PullRequest, lane string) bool {
+	if !c.outsideMergeIsHarmless(owner, repo) {
+		return false
+	}
+	if ready, known := c.preparationReadiness(ctx, owner, repo, front, lane); !ready || !known {
+		return false
+	}
+	reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, front, front.GetHead().GetSHA())
+	return err == nil && strings.HasPrefix(reason, prstage.CIAwarenessReasonInFlight+":") &&
+		c.preparationLeavesFrontAlone(ctx, owner, repo, candidate.GetNumber(), candidate.GetHead().GetSHA(), front)
+}
+
 func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base string, candidate, predecessor *gh.PullRequest, callerLane, lane string) bool {
 	if c.strictBaseObserved(owner + "/" + repo) {
 		// GitHub requires up-to-date branches here: only one head can merge
@@ -192,6 +214,9 @@ func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base strin
 	candidateReady, candidateKnown := c.preparationReadiness(ctx, owner, repo, candidate, callerLane)
 	if !candidateReady || !candidateKnown {
 		return false
+	}
+	if c.preparationOnlyAwaitsInFlightRun(ctx, owner, repo, candidate, predecessor, lane) {
+		return true
 	}
 	ready, known := c.preparationReadiness(ctx, owner, repo, predecessor, lane)
 	if !known || ready || !c.preparationIndependent(ctx, owner, repo, candidate, predecessor) {
