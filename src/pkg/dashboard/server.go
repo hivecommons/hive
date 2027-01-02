@@ -26,7 +26,6 @@ import (
 	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/configdrift"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/dashboard/viewlevel"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
@@ -4975,14 +4974,8 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 	// only here for the same public-endpoint reason; the authenticated
 	// status payload's health summary and config block carry one row per
 	// drifted field naming the layer that carries the winning value.
-	if drifted, unknown := configdrift.Counts(); drifted > 0 || unknown {
-		detail := fmt.Sprintf("live settings diverging from the persisted config: %d", drifted)
-		status := "warn"
-		if drifted == 0 {
-			status = "unknown"
-			detail = "the persisted config could not be read"
-		}
-		checks["config_drift"] = map[string]any{"status": status, "detail": detail}
+	if c := s.configDriftDeepCheck(); c != nil {
+		checks["config_drift"] = c
 	}
 
 	etagInfo := github.ETagCacheInfoSnapshot()
@@ -5399,45 +5392,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	statusJSONResponse(w, r, filterStatusPayload(&payload, r.URL.Query().Get("fields"), r.URL.Query().Get("omit")))
-}
-
-// ConfigHealthStatus is the `config` block of /api/status: what the boot
-// found wrong with the loaded config itself, as opposed to what it says.
-type ConfigHealthStatus struct {
-	// GateRegressions lists the safety gates a previous runtime overlay
-	// carried that the running config lacks or weakens (#16438). Always a
-	// list, empty on a healthy boot, so the dashboard banner needs no
-	// presence check.
-	GateRegressions []config.GateRegression `json:"gate_regressions"`
-	// Drift lists live settings the config-drift reconcile found diverging
-	// from the persisted layers a restart would boot from
-	// (hivecommons/hive#29523, section 3), each naming the persisted layer
-	// that carries the winning value. Absent when the last pass found none.
-	Drift []configdrift.Drift `json:"drift,omitempty"`
-	// DriftUnknown explains why the reconcile could not read the persisted
-	// config at its last pass; absent when it could (whether or not anything
-	// drifted). "We do not know", never clean.
-	DriftUnknown string `json:"drift_unknown,omitempty"`
-}
-
-func (s *Server) configHealthStatus() *ConfigHealthStatus {
-	out := &ConfigHealthStatus{GateRegressions: []config.GateRegression{}}
-	if s.deps != nil && s.deps.Config != nil && len(s.deps.Config.GateRegressions) > 0 {
-		out.GateRegressions = append(out.GateRegressions, s.deps.Config.GateRegressions...)
-	}
-	// The reconcile's process-wide snapshot (the config_drift sweep records
-	// it), read at serve time so a fresh pass shows without waiting for the
-	// next status rebuild.
-	snap := configdrift.Findings()
-	if snap.Unknown {
-		out.DriftUnknown = snap.Detail
-		if out.DriftUnknown == "" {
-			out.DriftUnknown = "the persisted config could not be read"
-		}
-	} else if len(snap.Drifts) > 0 {
-		out.Drift = snap.Drifts
-	}
-	return out
 }
 
 // livePlanning rebuilds the planning block from the live bead stores so a
@@ -6499,21 +6453,10 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		warns++
 	}
 
-	// Config drift (hivecommons/hive#29523, section 3): a live setting that
-	// diverges from the persisted layers a restart would boot from, named
-	// with the layer that carries the winning value — the reconcile that
-	// would have caught the reviewer autoscale running at max=1 all day
-	// while every layer said max=5. One row per drifted field, plus an
-	// "unknown" row when the persisted config could not be read (never
-	// clean, exactly like an unreadable branch protection above).
-	if snap := configdrift.Findings(); snap.Unknown {
-		checks = append(checks, check{Name: "config_drift", Status: "unknown", Detail: snap.Line()})
-	} else {
-		for _, d := range snap.Drifts {
-			checks = append(checks, check{Name: "config_drift:" + d.Field, Status: "warn", Detail: d.Summary()})
-			warns++
-		}
-	}
+	// Config drift (hivecommons/hive#29523, section 3): one row per drifted
+	// field plus an unknown row when the persisted config could not be read
+	// (config_drift_status.go).
+	checks, warns = appendConfigDriftHealth(checks, warns)
 
 	if status != nil && status.RepoTargetMisconfigured {
 		checks = append(checks, check{Name: "repo_target", Status: "warn", Detail: status.RepoTargetIssue, Onboarding: true, GuideStep: GuideStepRepos})
