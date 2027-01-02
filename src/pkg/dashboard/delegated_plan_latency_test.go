@@ -53,6 +53,10 @@ type planLatencyForge struct {
 	calls   atomic.Int64
 	flying  atomic.Int64
 	peak    atomic.Int64
+	// busy sums the time every answered request spent in the forge: the
+	// sequential cost of the reads as this runner actually served them,
+	// not as the test nominalised them.
+	busy    atomic.Int64
 	mu      sync.Mutex
 	paths   []string
 	gated   map[string]chan struct{}
@@ -95,6 +99,7 @@ func (f *planLatencyForge) count(suffix string) int {
 }
 
 func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	f.calls.Add(1)
 	now := f.flying.Add(1)
 	defer f.flying.Add(-1)
@@ -134,6 +139,13 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// What this read cost as the runner served it, recorded before any
+	// answer leaves the forge: summed over every read it is the sequential
+	// cost the latency test compares its wall clock against, so a loaded
+	// runner that stretches each simulated round trip stretches the
+	// baseline with it (hivecommons/hive#29569). A read its caller gave up
+	// on costs nothing.
+	f.busy.Add(int64(time.Since(start)))
 	if f.failAll {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -539,13 +551,18 @@ func TestDelegatedPlanLatencyAtBoardSize(t *testing.T) {
 		t.Fatalf("cold preview code=%d body=%s", cold.Code, cold.Body.String())
 	}
 	calls := forge.calls.Load()
-	sequential := time.Duration(calls) * planLatencyRoundTrip
-	t.Logf("cold preview: %d forge calls, peak %d in flight, %v (one after another: %v)", calls, forge.peak.Load(), coldTook.Round(time.Millisecond), sequential)
+	// The speedup is measured against the round trips the forge actually
+	// served, not the nominal planLatencyRoundTrip: a loaded runner
+	// stretches every simulated round trip, and the ratio must survive
+	// that (hivecommons/hive#29569). The peak check is the structural
+	// parallelism proof; this one says the reads overlapped in wall clock.
+	served := time.Duration(forge.busy.Load())
+	t.Logf("cold preview: %d forge calls, peak %d in flight, %v (one after another: %v)", calls, forge.peak.Load(), coldTook.Round(time.Millisecond), served)
 	if peak := forge.peak.Load(); peak < planLatencyMinParallel {
 		t.Fatalf("the gather had at most %d forge reads in flight, want at least %d", peak, planLatencyMinParallel)
 	}
-	if coldTook >= sequential*3/4 {
-		t.Fatalf("cold preview took %v for %d forge calls of %v: no better than one after another (%v)", coldTook, calls, planLatencyRoundTrip, sequential)
+	if coldTook >= served*3/4 {
+		t.Fatalf("cold preview took %v for %d forge calls the forge served in %v: no better than one after another", coldTook, calls, served)
 	}
 
 	agePlanCache(srv, 2*time.Minute)
