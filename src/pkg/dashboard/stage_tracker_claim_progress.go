@@ -40,6 +40,17 @@ const (
 	// claimProgressQuiet: the window is over with nothing seen; the hive asks
 	// the worker or takes the claim back on its next pass.
 	claimProgressQuiet = "quiet"
+	// claimProgressStalled: the holder's relay renewed the claim and then
+	// lost its heartbeat — no live connection works the item any more. The
+	// claim's own TTL and the liveness reaper release it; the row says so
+	// instead of reading as a quiet worker, whose relay is still heartbeating.
+	// Only a relay-backed claim reads this (claimProgressFacts.relay): an
+	// agent's or an external claim is renewed by work signs, not by a
+	// connection, and a paused or parked hold never does
+	// (claimProgressFacts.parked) — its claim is renewed on purpose, so it
+	// reads starting or quiet, as before the state existed
+	// (hivecommons/hive#29473).
+	claimProgressStalled = "stalled"
 )
 
 // What the holder's newest sign of work was (StageTrackerClaimProgress.LastSign).
@@ -69,7 +80,7 @@ type claimWorkSeen struct {
 
 // StageTrackerClaimProgress is `work.claim` on a claimed issue.
 type StageTrackerClaimProgress struct {
-	// State is starting, working or quiet.
+	// State is starting, working, quiet or stalled.
 	State string `json:"state"`
 	// Started is true once the holder has shown any work on the item: a
 	// comment, a commit, a push or a pull request.
@@ -98,11 +109,27 @@ type StageTrackerClaimProgress struct {
 	// silent: nothing was seen of the holder for claimProgressFacts.quietAfter.
 	// hasPR: a branch or pull request is recorded, so no release is due.
 	silent, hasPR bool
+	// parked: the holder's connection holds the item paused in its task slot
+	// or parked out of it (claimProgressFacts.parked). The relay is frozen, so
+	// it reports nothing and heartbeats nowhere, yet a holder is there: the
+	// pause sweep renews the claim on purpose.
+	parked bool
 }
 
 // claimProgressFacts is what the hub knows about one contributor claim.
 type claimProgressFacts struct {
-	claimedAt, sign, report, sessionActivity time.Time
+	claimedAt, sign, report, sessionActivity, renewed time.Time
+	// working: the holder's relay is connected with a fresh heartbeat and
+	// holds the claim's item as its current task. The stalled state is its
+	// negation (a claim that was renewed, so a relay was there, whose
+	// connection is gone).
+	working bool
+	// parked: the holder's connection holds the item paused in its task slot
+	// or parked out of it (connectionsWorkingClaimItem). Those holds run on
+	// their own clocks — the pause sweep renews the claim while the relay is
+	// frozen — so a fresh renewal with no working connection is a deliberate
+	// hold, not a lost heartbeat, and the stalled state must not fire.
+	parked bool
 	// signKind is what sign was (claimSignComment and the like).
 	signKind string
 	// hasPR: a branch or pull request is recorded for the claim.
@@ -114,6 +141,12 @@ type claimProgressFacts struct {
 	// person: a person holds the claim, not a session. Nobody is asked before
 	// the release.
 	person bool
+	// relay: the holder is a relay contributor (claims.KindContributor), the
+	// only kind whose claim a relay renews by its heartbeat and whose
+	// connection can therefore be lost. An agent's or an external claim is
+	// renewed by signs of work (Claim.LastRenewed), so for one a silent
+	// stretch is quiet, never stalled.
+	relay bool
 }
 
 // claimProgressOf words the facts. Pure.
@@ -128,7 +161,7 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 	}
 	out.Started = f.hasPR || out.LastSignAt != nil || out.LastSessionActivityAt != nil
 	out.reporting, out.person = out.LastReportAt != nil && f.report.After(f.claimedAt), f.person
-	out.hasPR = f.hasPR
+	out.hasPR, out.parked = f.hasPR, f.parked
 	ago := func(t time.Time) string { return stageTrackerShortDuration(now.Sub(t)) }
 	reported := ""
 	if out.LastReportAt != nil {
@@ -158,6 +191,8 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 		out.State, out.Text = claimProgressWorking, "the holder's live session is actively working: its transcript last changed "+ago(f.sessionActivity)+" ago"
 	case out.LastSignAt != nil && (f.window <= 0 || now.Sub(f.sign) < f.window):
 		out.State, out.Text = claimProgressWorking, "the holder is working: its last comment or commit the hive saw was "+ago(f.sign)+" ago"
+	case f.relay && !f.parked && f.renewed.After(f.claimedAt) && !f.working:
+		out.State, out.Text = claimProgressStalled, "the holder's relay has not reported since "+ago(f.renewed)+"; the claim's own expiry takes it back"
 	case f.claimedAt.IsZero() || f.window <= 0 || now.Sub(f.claimedAt) < f.window:
 		out.State, out.Text = claimProgressStarting, "no comment, commit or pull request from the holder yet"
 		if limit != "" {
@@ -257,10 +292,13 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimProgressFacts {
 	// The item's own window, read off the assigned task's labels the same
 	// way the release rule reads them (claims_evidence.go), so the caption
-	// this builds and the release the hive makes cannot disagree.
-	targets, _ := h.connectionsWorkingClaimItem(c, now)
+	// this builds and the release the hive makes cannot disagree. A paused or
+	// parked hold (parked) is judged the same way the release rule judges it:
+	// its own clock governs it, so the row words it as before, not as a relay
+	// that vanished.
+	targets, parked := h.connectionsWorkingClaimItem(c, now)
 	window := h.claimNoEvidenceWindowFor(claimTaskLabels(targets))
-	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: window, quietAfter: h.claimQuietAfterFor(window), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
+	f := claimProgressFacts{claimedAt: c.ClaimedAt, renewed: c.LastRenewed(), working: len(targets) > 0, parked: parked, window: window, quietAfter: h.claimQuietAfterFor(window), hasPR: h.claimWorkEvidenceFor(c, targets), person: c.Kind == claims.KindHuman, relay: c.Kind == claims.KindContributor}
 	if f.person {
 		if !h.personClaimRuleApplies(c) {
 			f.window = 0 // the rule leaves this claim alone, so no release time is promised

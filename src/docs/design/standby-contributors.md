@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7728`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7738`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -86,7 +86,7 @@ phase map stays small.
   its own mapping (below).
 - **The relay's configuration report.** `auth_response` already carries
   `cli_backend`, `model`, `reasoning_effort` and, since #7760, `advisor_model`
-  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:876`;
+  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:882`;
   sent at `bin/contributor-relay.js:6992`). Those five fields *are* the
   configuration standby matches on. Nothing new needs to be invented to report
   it.
@@ -100,7 +100,7 @@ phase map stays small.
   [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
   types through its `default` case
   (`src/pkg/dashboard/contribute_ws.go:4050-4057`) and the relay logs and
-  continues (`bin/contributor-relay.js:20784-20785`).
+  continues (`bin/contributor-relay.js:20849-20850`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend

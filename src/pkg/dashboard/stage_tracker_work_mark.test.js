@@ -665,6 +665,15 @@ test('Simple: a claim whose worker is connected but has shown nothing says so, w
     assert.ok(hoverOf(html).includes(why) && html.includes('ham-claim-who'), html);
   }
 });
+test('Simple: a claim whose relay vanished reads stalled on the chevron, in both modes (#29473)', () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0) };
+  const why = "Held by sam; its relay renewed the claim and then lost its heartbeat, so no live connection works the item. Last visible output: none yet. The claim's own expiry and the liveness reaper take it back.";
+  for (const outcome of [undefined, { state: 'moving', line: why }]) {
+    const html = lit(views.Simple(Object.assign({}, CLAIMED, { claimant, simple: { stage: 'Claimed', claim: 'stalled', why, outcome } })));
+    assert.equal(textOf(html), 'Claimed · stalled');
+    assert.ok(hoverOf(html).includes(why), html);
+  }
+});
 test('Simple: PR in progress always says why, and its hover says the rest in one line', () => {
   const busy = { active: true, kind: 'clanker', login: 'sam' }, idle = { active: false };
   for (const outcome of [undefined, { state: 'moving', line: 'Waiting: a fix is owed' }]) {
@@ -687,7 +696,7 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   const quiet = vm.createContext({});
   vm.runInContext(/const STAGE_TRACKER_QUIET_WORDS = [^;]*;/.exec(src('tracker-health'))[0] + /function stageTrackerQuietLabel\([^]*?\n    \}/.exec(src('tracker-health'))[0], quiet);
   const says = state => quiet.stageTrackerQuietLabel(Object.assign({ outcome: { state: 'moving' } }, state)).words;
-  for (const claim of ['waiting', 'starting', 'quiet']) assert.equal(says({ stage: 'Claimed', claim }), 'Claimed · ' + claim);
+  for (const claim of ['waiting', 'starting', 'quiet', 'stalled']) assert.equal(says({ stage: 'Claimed', claim }), 'Claimed · ' + claim);
   assert.equal(says({ stage: 'Claimed' }), 'Claimed');
   // what an Open row waits for is its line and its hover, never a chevron word (hivecommons/hive#28304)
   const offer = quiet.stageTrackerQuietLabel({ stage: 'Open', why: 'On offer to workers for 3 h.', outcome: { state: 'moving', line: 'On offer to workers for 3 h.' } });

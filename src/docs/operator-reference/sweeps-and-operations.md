@@ -193,7 +193,7 @@ takeover's below, `adopt` + `force: true`, when that offer is live — switched
 off or already spent, the ask's own `adopt` entry is the one that survives),
 and adopts it when the question goes unanswered for as long as the author was
 given (hivecommons/hive#27329; `adoption.ask_wait` sets a separate wait, and `"0"`
-waits for an answer while the author's relay is connected, and an offline or push-held relay still gets `adoption.after_offline` from the question or its last heartbeat, hivecommons/hive#29304; one comment per head on the PR names the time; a release to the fix queue or a reroute
+waits for an answer while the author's relay is connected, and an offline or push-held relay still gets `adoption.after_offline` from the question or its last heartbeat, hivecommons/hive#29304; a connected relay that pushes nothing and whose author says nothing on the PR still gets the idle wait `adoption.ask_idle` from the question or that word, hivecommons/hive#29407; one comment per head on the PR names the time; a release to the fix queue or a reroute
 stops that, and `hold` stops it only while the label is on);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.
@@ -943,13 +943,44 @@ between. Two mechanisms close that gap
   answered on the forge and the supersession release lifts the hive's own
   `needs-human` (with `hive/supersession-pending`) on a later pass, exactly
   as it does for its own escalation
-  ([#25966](https://github.com/hivecommons/hive/issues/25966)). A closed issue is left to the supersession
+  ([#25966](https://github.com/hivecommons/hive/issues/25966)). A settlement
+  is also **sticky**: a PR the sweep's own notice already settled behind
+  another member of the line is demoted from keeper candidacy exactly like
+  one that still owes an announced close
+  ([#29523](https://github.com/hivecommons/hive/issues/29523)), because the
+  readiness pick re-runs every pass on signals that flap — green checks,
+  mergeability — and a settled loser that won a later pick would flip the
+  settlement and leave each of the pair held behind the other. When that
+  has already happened — a mutual hold, each of two or more PRs on the
+  line carrying a notice naming another — the sweep no longer parks the
+  pair for a person: it arbitrates the hold even when another eligible PR
+  has no superseded notice. Announced close retries run before arbitration.
+  The vehicle is the
+  member with the fewest surviving mutation mutants at its latest head
+  (only when every member carries a usable mutation-report count at that
+  head — a missing, stale or incomplete report orders nothing, because
+  untested is not clean), then the newest head, then the earliest-opened
+  PR, the rule the owner applied by hand on 2027-01-01
+  ([#29427](https://github.com/hivecommons/hive/pull/29427) over
+  [#29416](https://github.com/hivecommons/hive/pull/29416), 3 vs 6
+  surviving mutants). The vehicle's notice is rewritten in place to a
+  released flavour that names no keeper — so the settlement read stops
+  holding it and the PR returns to its normal path — and a cycle member
+  whose notice named another loser is re-pointed at the vehicle. Each
+  rewrite is one `duplicate-fix-arbitrated` audit row, passes the same
+  write-back gate the fresh notice does, and only runs when the hive can
+  name its own accounts and every notice in the cycle is verifiably one
+  of them: a forged marker must not steer the release. A maintainer
+  overrides the pick the existing way — parking either PR with a hold
+  label keeps the sweep off both. A closed issue is left to the supersession
   sweep, held / `do-not-merge` PRs are skipped (either one is also kept out
   of keeper candidacy: the pair is not settled around a PR the operator may
   still reject), a PR already carrying one of the sweep's own
-  `<!-- hive:duplicate-fix -->` notices is never re-commented, and at most
-  10 writes are made per pass. A notice that announced a close the later
-  writes failed to finish is retried on later sweeps until it lands —
+  `<!-- hive:duplicate-fix -->` notices is never re-commented (the
+  sweep edits the notice in place when it releases or re-points a cycle
+  member, or when a previously released vehicle loses a later pick), and at most 10 writes are made per pass. A notice that
+  announced a close the later writes failed to finish is retried on later
+  sweeps until it lands —
   with the same write-back gate the announcement itself passed — unless a
   person reopened the PR after the announcement, the keeper the notice
   named is no longer open, or the author has since been re-attributed as a
@@ -1066,7 +1097,7 @@ that level, the power the write-back exists to govern?
 | Stage labeler (`pkg/github/stage_labeler.go`, `stage_writer.go`, `pkg/stagelabels`) | stage engine reconcile | `stage/NNN-*` add/remove, `hive:stage-needs-decision` comment, role/author labels | every tracked PR and issue | `stage_label`, `needs_decision_comment` → L5 + opt-in label on foreign PRs; issue stage labels follow the issue filter, not this gate |
 | Workflow follow-up actions (`pkg/stageengine/reconciler.go`, journal in `pkg/stagelabels/workflow_followups.go`, adapter `pkg/github/workflow_followups.go`) | stage engine reconcile, and the out-of-cycle stage facts wire (`cmd/hive/github_client_stage_facts_wire.go`) | a bound model's bookkeeping follow-ups: `add-label` / `remove-label` on model-owned labels, comments, assignments — each journalled in the stage store before the write, once per model-state visit; a write that fails is journalled with its error and retried on a later pass, one the gate refuses is journalled `held` and logged, not run; `workflow.follow_up_actions: false` (or one workflow's `workflow.per_workflow.<name>.follow_up_actions`) journals and logs without writing | every tracked PR and issue whose bound model declares the bookkeeping effect | `stage_label` for label actions, `gate_comment` for comments, `claim_comment` for assignments — the same kinds, levels and defaults as the stage labeler, gate-comment and claim rows above |
 | Supersession sweep (`pr_supersession_sweep.go`, `_autoclose.go`, `_resolve.go`) | hourly sweep | supersession notice comment, `hive/superseded` close, `needs-human` label | contributor PRs overlapping a hive PR | `supersession_notice` → L5 + label; `supersession_close` → L6 + label |
-| Duplicate-fix sweep (`pr_duplicate_fix_sweep.go`, `open_pr_links.go`) | hourly sweep | `hive:duplicate-fix` comment, `has-open-pr` label, `hive/superseded` close | PR pairs fixing one issue | `duplicate_fix_notice` → L5 + label |
+| Duplicate-fix sweep (`pr_duplicate_fix_sweep.go`, `pr_duplicate_fix_arbitration.go`, `open_pr_links.go`) | hourly sweep | `hive:duplicate-fix` comment, edited in place when mutual-hold arbitration releases or re-points it, `has-open-pr` label, `hive/superseded` close | PR pairs fixing one issue | `duplicate_fix_notice` → L5 + label |
 | Reporter-trust reconcile (`pr_reporter_trust.go`, `reporter_trust_wait.go`) | PR watcher | hold comment + `needs-human` | PRs tracing to issues from untrusted reporters | `reporter_trust_hold` → L5 + label. Held issues read **Triage needed** in the Activity Monitor from the moment the gate holds them and carry `needs-triage` (`reporter_trust.awaiting_label`) once the wait notice is posted. |
 | PR↔issue linker (`pr_issue_link.go`, `pr_contributor_link.go`, `linked_prs.go`) | PR watcher | "covered by PR" label on the issue, link comments | issues referenced by any PR | `covered_by_pr_label` → L5 + label |
 | Verdict / decision labels (`pr_decision_operator.go`, `human_decision_label.go`, `legacy_decision_labels.go`, `contribute_verdict_settle.go`) | review verdicts, dashboard decisions | `hive:verdict-*`, decision labels | reviewed PRs | `verdict_label` → L3 + label; dashboard-triggered decisions are solicited |

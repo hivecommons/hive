@@ -30,10 +30,15 @@ func TestMaintainerPolicyAskForeverTakesOverAnOfflineRelay(t *testing.T) {
 	}
 }
 
-// A connected relay keeps today's behaviour: no deadline, however long.
+// A connected relay keeps the offline transition's behaviour with the idle
+// bound switched off (ask_idle "0"): no deadline however long, and the wait
+// counts from the relay's last heartbeat once it goes away. With the idle
+// bound on (the default, hivecommons/hive#29407) a connected relay that
+// pushes nothing is taken over — that is automerge_adopt_ask_idle_relay_test.go.
 func TestMaintainerPolicyAskForeverWaitsForAConnectedRelay(t *testing.T) {
 	policy := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
 	policy.AdoptAskWait = config.AdoptionAskWaitForever
+	policy.AdoptAskIdle = config.AdoptionAskIdleOff
 	h, pass := askHarness(t, policy, &ContributorPresence{Registered: true, Online: true})
 	if rec := pass(30 * 24 * time.Hour); rec.AdoptedHead != "" {
 		t.Fatalf("adopted a connected relay's PR with no deadline: %+v", rec)
@@ -52,7 +57,7 @@ func TestMaintainerPolicyAskForeverWaitsForAConnectedRelay(t *testing.T) {
 func TestAskTakeoverAtForeverFollowsTheRelay(t *testing.T) {
 	asked := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
 	rec := stagelabels.Record{AdoptAskedHead: "aaa", AdoptAskedAt: asked}
-	clock := AdoptionClock{AskWait: config.AdoptionAskWaitForever, AdoptAfterOffline: 30 * time.Minute}
+	clock := AdoptionClock{AskWait: config.AdoptionAskWaitForever, AdoptAfterOffline: 30 * time.Minute, AskIdle: config.AdoptionAskIdleOff}
 	for name, tc := range map[string]struct {
 		p      ContributorPresence
 		has    bool

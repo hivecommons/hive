@@ -1689,7 +1689,9 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 // the more complete diff, then the older), every other hive PR is closed as
 // duplicate-of:<keeper>, a person's PR gets the comment only, a close the
 // sweep announced but could not finish is retried, and the rare
-// keeper-red-loser-green case is parked for the owner. It follows the
+// keeper-red-loser-green case is parked for the owner. A pair the sweep's
+// own flipped picks left holding each other is arbitrated automatically
+// (hivecommons/hive#29523). It follows the
 // pre-dispatch guard's switch: scanner.skip_issues_with_open_pr off turns
 // this off too, since both exist to keep one issue on one PR.
 func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
@@ -1722,7 +1724,7 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		return
 	}
 	if result.Pairs > 0 {
-		logger.Info("duplicate-fix sweep complete", "pairs", result.Pairs, "closed", len(result.Closed), "commented", len(result.Commented), "escalated", len(result.Escalated), "skipped", result.Skipped)
+		logger.Info("duplicate-fix sweep complete", "pairs", result.Pairs, "closed", len(result.Closed), "commented", len(result.Commented), "escalated", len(result.Escalated), "arbitrated", len(result.Arbitrated), "skipped", result.Skipped)
 	}
 }
 
@@ -1883,8 +1885,8 @@ func runBlockedIssuesSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	res, err := ghClient.SweepBlockedIssues(ctx, github.BlockedSweepOptions{Repos: repos})
 	if err != nil {
 		logger.Warn("blocked issues reconciliation sweep failed", "error", err)
-	} else if res.Unblocked+res.Retargeted+res.Stripped+res.OwnerSteps+res.Errors > 0 {
-		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "owner_steps_taken", res.OwnerSteps, "errors", res.Errors)
+	} else if res.Unblocked+res.Retargeted+res.Stripped+res.OwnerSteps+res.Held+res.Errors > 0 {
+		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "owner_steps_taken", res.OwnerSteps, "held", res.Held, "errors", res.Errors)
 	}
 	// The same sweep holds PRs on the open pull requests their Depends-on
 	// lines name, and optionally waits for builds after they land.

@@ -5,10 +5,10 @@ name: Prune GHCR untagged images (hivecommons)
 # every image push into ghcr.io/hivecommons/{hive,hive-contributor,hive-hub},
 # so that namespace accumulates the same untagged per-arch garbage, orphaned
 # <branch>-latest tags, and aged pure-SHA tags the kubestellar one does, and
-# needs the same pruning. The pruning LOGIC below is a faithful copy of
-# prune-ghcr.yml (read the comments there for the multi-arch child-manifest
-# history — they all still apply); only the target org, the auth, and the
-# safety posture differ, as follows.
+# needs the same pruning. The child-manifest protections below originate in
+# prune-ghcr.yml (read its comments for that history — they still apply), but
+# this workflow intentionally adds a rotated image, an adaptive cut-off, and
+# bounded tagged deletion batches to fit its larger hivecommons backlog.
 #
 # prune-ghcr.yml itself is deliberately left UNTOUCHED: it must keep pruning
 # the OLD kubestellar org for as long as the dual-publish window lasts (its
@@ -39,23 +39,20 @@ name: Prune GHCR untagged images (hivecommons)
 # PAT with delete:packages from a hivecommons owner and store it as
 # GHCR_PRUNE_TOKEN_HC — every job below already prefers it when present.
 #
-# RATE BUDGET (#28459): the untagged prune below runs the retention-policy
-# action ONCE PER IMAGE, not once for all three. The action reads /rate_limit
-# at startup and refuses to keep paginating once the versions it has selected
-# exceed the token's remaining hourly requests — and when that happens it
-# CLEARS its untagged candidates as a safety measure, deleting nothing. One
-# invocation over all three images accumulates every image's untagged backlog
-# against one budget: at ~14.5k accumulated untagged versions against the
-# GITHUB_TOKEN's 15k/hour, every daily run since the backlog crossed that line
-# has logged "Pagination was incomplete due to rate limiting" and selected
-# zero versions — the job was a no-op even in real mode, and the backlog only
-# grows. One image per invocation keeps each selection well under the budget,
-# and each step re-reads /rate_limit, so in real mode the deletions of the
-# earlier steps are what the later steps see — one run can now spend the whole
-# hour productively instead of aborting on the combined total. The three jobs
-# below are also SERIALIZED (needs-chain) for the same reason the kubestellar
-# twin serializes them (#8202): they share one token, and running them in
-# parallel triple-counts the budget the untagged prune needs.
+# RATE BUDGET (#28459): the retention-policy action reserves one remaining API
+# request for every version it selects for deletion. Once that count exceeds
+# the remaining rate-limit budget it stops paginating and CLEARS its untagged
+# candidates as a safety measure, deleting nothing. A 2027-01-01 run after
+# PR #28478 still selected about 12k candidates per image and therefore
+# cleared all three lists. Each daily run now rotates through one image and
+# preflights its package versions. A large backlog raises the action's
+# cut-off only far enough to select at most 2,000 of the oldest candidates;
+# once real deletion has drained the backlog, the normal 3h cut-off resumes
+# automatically. Dry-run observes that calculation without draining anything.
+# The tagged jobs below also process bounded batches, leaving enough requests
+# for enumeration under a classic PAT's 5k hourly budget while still draining
+# the backlog. The three jobs are SERIALIZED (needs-chain) for the same reason
+# the kubestellar twin serializes them (#8202): they share one token.
 on:
   schedule:
     - cron: '43 4 * * *'   # daily, deliberately offset from prune-ghcr.yml's
@@ -83,20 +80,68 @@ env:
 jobs:
   prune:
     if: github.repository_owner == 'hivecommons'
+    outputs:
+      image: ${{ steps.select-image.outputs.image }}
     # Job-level, not workflow-level (see the permissions note above): write,
     # not read, because the GITHUB_TOKEN fallback path needs it to even
     # attempt version deletion.
     permissions:
       packages: write
     runs-on: ubuntu-latest
-    # 60, not 30: once DRY_RUN is flipped, the first real run has a ~14k-version
-    # backlog to delete, and at the action's paced request rate that is close
-    # to an hour of deletes (#28459). Killing the job mid-run would only
-    # re-do the enumeration tomorrow; steady state after the backlog is
-    # cleared is minutes.
+    # 60, not 30: allow the complete package preflight and a bounded 2,000-item
+    # deletion batch enough time without turning one slow API into an
+    # unbounded run. A fresh run still repeats any interrupted enumeration.
     timeout-minutes: 60
     steps:
-      - name: Prune untagged hive images (hive)
+      - name: Select image for this run
+        id: select-image
+        run: |
+          set -euo pipefail
+          images=(hive hive-hub hive-contributor)
+          index=$(( (GITHUB_RUN_NUMBER - 1) % ${#images[@]} ))
+          image="${images[$index]}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "Selected $image (run $GITHUB_RUN_NUMBER)"
+
+      - name: Choose a rate-limit-safe cutoff
+        id: cutoff
+        env:
+          GH_TOKEN: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.select-image.outputs.image }}
+          MIN_AGE_SECONDS: "10800" # 3h
+          MAX_DELETE_CANDIDATES: "2000"
+        run: |
+          set -euo pipefail
+          now=$(date -u +%s)
+          minimum_updated=$((now - MIN_AGE_SECONDS))
+          versions=$(mktemp)
+          eligible_file=$(mktemp)
+          trap 'rm -f "$versions" "$eligible_file"' EXIT
+
+          gh api --paginate \
+            "/orgs/hivecommons/packages/container/$IMAGE/versions?per_page=100" \
+            --jq '.[] | select((.metadata.container.tags | length) == 0) |
+              .updated_at // .created_at | fromdateiso8601' > "$versions"
+
+          sort -n "$versions" |
+            awk -v minimum_updated="$minimum_updated" '$1 < minimum_updated' \
+              > "$eligible_file"
+          mapfile -t eligible < "$eligible_file"
+          count=${#eligible[@]}
+          cutoff=$MIN_AGE_SECONDS
+
+          if (( count > MAX_DELETE_CANDIDATES )); then
+            # Use the oldest 2,000 candidates, with five minutes of slack for
+            # the action's later enumeration and clock drift. An aging
+            # boundary moves toward 3h after each successful real run.
+            boundary=${eligible[$MAX_DELETE_CANDIDATES]}
+            cutoff=$((now - boundary + 300))
+          fi
+
+          echo "cutoff=${cutoff}s" >> "$GITHUB_OUTPUT"
+          echo "$IMAGE: $count eligible; using cutoff ${cutoff}s"
+
+      - name: Prune untagged hive images
         # v3.1.0+ AUTOMATICALLY protects per-architecture child manifests that
         # are referenced by a tagged multi-arch manifest list (fail-closed: if
         # it can't read a tag's manifest it skips deletion entirely). v3.0.0 did
@@ -107,43 +152,15 @@ jobs:
         # child. Cached images kept running, which masked it, but any new node /
         # fresh pull broke daily right after the scheduled prune. Do NOT pin
         # back below v3.1.0. (Same pin, same reason as prune-ghcr.yml.)
-        # ONE image per step — see the RATE BUDGET note in the header (#28459).
+        # ONE rate-limited batch for the image selected above (#28459).
         uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
         with:
           account: hivecommons
           # PAT if present, GITHUB_TOKEN otherwise — see the AUTH header note.
           token: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
-          image-names: hive
+          image-names: ${{ steps.select-image.outputs.image }}
           tag-selection: untagged
-          cut-off: 3h              # untagged digests are unreachable by name; only
-                                  # spare the last few hours so an in-flight build's
-                                  # per-arch children aren't deleted before their
-                                  # manifest list is created. (Belt-and-suspenders
-                                  # on top of the v3.1.0 multi-arch protection.)
-          dry-run: ${{ env.DRY_RUN }}
-
-      - name: Prune untagged hive images (hive-hub)
-        # Same action, same pin, same reason as the hive step above; separate
-        # step so its selection is budgeted alone (header RATE BUDGET note).
-        uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
-        with:
-          account: hivecommons
-          token: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
-          image-names: hive-hub
-          tag-selection: untagged
-          cut-off: 3h
-          dry-run: ${{ env.DRY_RUN }}
-
-      - name: Prune untagged hive images (hive-contributor)
-        # Same action, same pin, same reason as the hive step above; separate
-        # step so its selection is budgeted alone (header RATE BUDGET note).
-        uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
-        with:
-          account: hivecommons
-          token: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
-          image-names: hive-contributor
-          tag-selection: untagged
-          cut-off: 3h
+          cut-off: ${{ steps.cutoff.outputs.cutoff }}
           dry-run: ${{ env.DRY_RUN }}
 
   # Prune <branch>-latest tags whose branch no longer exists — same logic and
@@ -155,7 +172,9 @@ jobs:
     # budget, and running them in parallel is what starves the untagged
     # prune's pagination (see the header's RATE BUDGET note, #28459).
     needs: prune
-    if: ${{ !cancelled() && github.repository_owner == 'hivecommons' }}
+    if: ${{ success() && github.repository_owner == 'hivecommons' }}
+    outputs:
+      image: ${{ needs.prune.outputs.image }}
     # contents: read for the live-branch listing, packages: write for the
     # GITHUB_TOKEN fallback's version deletes; job-level for the zizmor
     # reason given above.
@@ -168,6 +187,8 @@ jobs:
       - name: Delete orphaned <branch>-latest tags
         env:
           GH_TOKEN: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ needs.prune.outputs.image }}
+          MAX_DELETE_CANDIDATES: "250"
         run: |
           set -euo pipefail
           # Live branch names -> their sanitized tag form (/ -> -), the same
@@ -175,52 +196,63 @@ jobs:
           # ${{ github.repository }} rather than a hardcoded slug: after the
           # transfer this repo is hivecommons/hive, and the branch list must
           # come from wherever the repo actually lives.
-          mapfile -t BRANCHES < <(
-            gh api --paginate "/repos/${{ github.repository }}/branches" --jq '.[].name'
-          )
+          branches=$(mktemp)
+          rows=$(mktemp)
+          trap 'rm -f "$branches" "$rows"' EXIT
+          gh api --paginate \
+            "/repos/${{ github.repository }}/branches" \
+            --jq '.[].name' > "$branches"
+          mapfile -t BRANCHES < "$branches"
           declare -A LIVE
           for b in "${BRANCHES[@]}"; do LIVE["${b//\//-}"]=1; done
           echo "Live branches: ${#LIVE[@]}"
 
-          for image in hive hive-hub hive-contributor; do
-            echo "=== image: $image ==="
-            # A <branch>-latest tag and its <sha> tag share ONE version (the
-            # docker workflow tags the manifest with both). GHCR can only delete
-            # a whole version, not an individual tag — so the co-located SHA tag
-            # must NOT block deletion (the PR-branch SHA is itself orphaned once
-            # the branch is squash-merged). The rule:
-            #   * version has >=1 <branch>-latest tag AND every such tag's branch
-            #     is dead  -> DELETE (spares v4-latest etc., whose branches are
-            #     live).
-            #   * version has NO -latest tag (pure SHA) -> KEEP (may be pinned;
-            #     small; untagged pruning handles genuine garbage).
-            gh api --paginate \
-              "/orgs/hivecommons/packages/container/$image/versions?per_page=100" \
-              --jq '.[] | {id: .id, tags: .metadata.container.tags}' \
-            | jq -c '.' | while read -r row; do
-                id=$(echo "$row" | jq -r '.id')
-                tags=$(echo "$row" | jq -r '.tags[]?')
-                [ -z "$tags" ] && continue
-                has_latest=false
-                all_latest_dead=true
-                while IFS= read -r t; do
-                  case "$t" in
-                    *-latest)
-                      has_latest=true
-                      base="${t%-latest}"
-                      [ -n "${LIVE[$base]:-}" ] && all_latest_dead=false ;;
-                  esac
-                done <<< "$tags"
-                if [ "$has_latest" = true ] && [ "$all_latest_dead" = true ]; then
-                  echo "orphan version $id tags=[$(echo "$tags" | tr '\n' ',')]"
-                  if [ "$DRY_RUN" != "true" ]; then
-                    gh api -X DELETE \
-                      "/orgs/hivecommons/packages/container/$image/versions/$id" \
-                      && echo "  deleted $id" || echo "  FAILED $id"
-                  fi
+          echo "=== image: $IMAGE ==="
+          # A <branch>-latest tag and its <sha> tag share ONE version (the
+          # docker workflow tags the manifest with both). GHCR can only delete
+          # a whole version, not an individual tag — so the co-located SHA tag
+          # must NOT block deletion (the PR-branch SHA is itself orphaned once
+          # the branch is squash-merged). The rule:
+          #   * version has >=1 <branch>-latest tag AND every such tag's branch
+          #     is dead  -> DELETE (spares v4-latest etc., whose branches are
+          #     live).
+          #   * version has NO -latest tag (pure SHA) -> KEEP (may be pinned;
+          #     small; untagged pruning handles genuine garbage).
+          gh api --paginate \
+            "/orgs/hivecommons/packages/container/$IMAGE/versions?per_page=100" \
+            --jq '.[] | {id: .id, tags: .metadata.container.tags}' \
+          | jq -c '.' > "$rows"
+          candidates=0
+          while read -r row; do
+              id=$(echo "$row" | jq -r '.id')
+              tags=$(echo "$row" | jq -r '.tags[]?')
+              [ -z "$tags" ] && continue
+              has_latest=false
+              all_latest_dead=true
+              while IFS= read -r t; do
+                case "$t" in
+                  *-latest)
+                    has_latest=true
+                    base="${t%-latest}"
+                    [ -n "${LIVE[$base]:-}" ] && all_latest_dead=false ;;
+                esac
+              done <<< "$tags"
+              if [ "$has_latest" = true ] && [ "$all_latest_dead" = true ]; then
+                if (( candidates >= MAX_DELETE_CANDIDATES )); then
+                  echo "batch limit reached ($MAX_DELETE_CANDIDATES); keeping the rest for a later run"
+                  break
                 fi
-              done
-          done
+                candidates=$((candidates + 1))
+                echo "orphan version $id tags=[$(echo "$tags" | tr '\n' ',')]"
+                if [ "$DRY_RUN" != "true" ]; then
+                  # A DELETE failure aborts this job under set -e; the run retries
+                  # the remaining batch later instead of reporting partial success.
+                  gh api -X DELETE \
+                    "/orgs/hivecommons/packages/container/$IMAGE/versions/$id"
+                  echo "  deleted $id"
+                fi
+              fi
+            done < "$rows"
           [ "$DRY_RUN" = "true" ] && echo "(dry-run: nothing deleted above)" || true
 
   # Bound the immutable short-SHA tag history — same retention rule as
@@ -231,7 +263,7 @@ jobs:
     # Serialized too — same shared-budget reason as the job above (#8202,
     # #28459).
     needs: prune-orphan-branch-tags
-    if: ${{ !cancelled() && github.repository_owner == 'hivecommons' }}
+    if: ${{ success() && github.repository_owner == 'hivecommons' }}
     # Job-level for the zizmor reason given above; this job never reads repo
     # contents, so it takes only the packages scope.
     permissions:
@@ -242,40 +274,51 @@ jobs:
       - name: Delete old pure short-SHA image tags
         env:
           GH_TOKEN: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ needs.prune-orphan-branch-tags.outputs.image }}
           RETENTION_DAYS: "90"
+          MAX_DELETE_CANDIDATES: "1000"
         run: |
           set -euo pipefail
           cutoff=$(date -u -d "$RETENTION_DAYS days ago" +%s)
-          for image in hive hive-hub hive-contributor; do
-            echo "=== image: $image (pure short-SHA tags older than ${RETENTION_DAYS}d) ==="
-            gh api --paginate \
-              "/orgs/hivecommons/packages/container/$image/versions?per_page=100" \
-              --jq '.[] | {id: .id, created_at: .created_at, tags: .metadata.container.tags}' \
-            | jq -c '.' | while read -r row; do
-                id=$(echo "$row" | jq -r '.id')
-                created_at=$(echo "$row" | jq -r '.created_at')
-                mapfile -t tags < <(echo "$row" | jq -r '.tags[]?')
-                [ "${#tags[@]}" -gt 0 ] || continue
+          rows=$(mktemp)
+          trap 'rm -f "$rows"' EXIT
+          echo "=== image: $IMAGE (pure short-SHA tags older than ${RETENTION_DAYS}d) ==="
+          gh api --paginate \
+            "/orgs/hivecommons/packages/container/$IMAGE/versions?per_page=100" \
+            --jq '.[] | {id: .id, created_at: .created_at, tags: .metadata.container.tags}' \
+          | jq -c '.' > "$rows"
+          candidates=0
+          while read -r row; do
+              id=$(echo "$row" | jq -r '.id')
+              created_at=$(echo "$row" | jq -r '.created_at')
+              mapfile -t tags < <(echo "$row" | jq -r '.tags[]?')
+              [ "${#tags[@]}" -gt 0 ] || continue
 
-                all_short_sha=true
-                for t in "${tags[@]}"; do
-                  if ! [[ $t =~ ^[0-9a-f]{7}$ ]]; then
-                    all_short_sha=false
-                    break
-                  fi
-                done
-                [ "$all_short_sha" = true ] || continue
-
-                created_epoch=$(date -u -d "$created_at" +%s)
-                [ "$created_epoch" -lt "$cutoff" ] || continue
-
-                joined=$(printf '%s,' "${tags[@]}")
-                echo "old pure-SHA version $id created=$created_at tags=[${joined%,}]"
-                if [ "$DRY_RUN" != "true" ]; then
-                  gh api -X DELETE \
-                    "/orgs/hivecommons/packages/container/$image/versions/$id" \
-                    && echo "  deleted $id" || echo "  FAILED $id"
+              all_short_sha=true
+              for t in "${tags[@]}"; do
+                if ! [[ $t =~ ^[0-9a-f]{7}$ ]]; then
+                  all_short_sha=false
+                  break
                 fi
               done
-          done
+              [ "$all_short_sha" = true ] || continue
+
+              created_epoch=$(date -u -d "$created_at" +%s)
+              [ "$created_epoch" -lt "$cutoff" ] || continue
+
+              if (( candidates >= MAX_DELETE_CANDIDATES )); then
+                echo "batch limit reached ($MAX_DELETE_CANDIDATES); keeping the rest for a later run"
+                break
+              fi
+              candidates=$((candidates + 1))
+              joined=$(printf '%s,' "${tags[@]}")
+              echo "old pure-SHA version $id created=$created_at tags=[${joined%,}]"
+              if [ "$DRY_RUN" != "true" ]; then
+                # A DELETE failure aborts this job under set -e; the run retries
+                # the remaining batch later instead of reporting partial success.
+                gh api -X DELETE \
+                  "/orgs/hivecommons/packages/container/$IMAGE/versions/$id"
+                echo "  deleted $id"
+              fi
+            done < "$rows"
           [ "$DRY_RUN" = "true" ] && echo "(dry-run: nothing deleted above)" || true

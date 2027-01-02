@@ -776,8 +776,18 @@ type StageAdoptionConfig struct {
 	// before the hive adopts, counted from when it was asked
 	// (hivecommons/hive#27407). Unset or invalid reads as the wait the author
 	// got (after_offline, after_unregistered or contributor_grace_*); "0" sets
-	// no deadline while the author's relay is connected (offline: after_offline, #29304).
+	// no deadline while the author's relay is connected and making progress
+	// (offline: after_offline, #29304; connected but idle: ask_idle, #29407).
 	AskWait string `yaml:"ask_wait,omitempty"`
+	// AskIdle bounds an ask_wait "0" question whose author's relay is
+	// connected but pushes and says nothing (hivecommons/hive#29407: four
+	// returned-to-contributor rows sat claim-pinned for 17h on relays that
+	// heartbeated the whole time). Counted from the question or the author's
+	// last word on the pull request, whichever is later; a push or a comment
+	// from the author moves it. Unset or invalid reads as the online grace
+	// (contributor_grace_online); an explicit "0" waits while the relay is
+	// connected however long it pushes nothing (the pre-#29407 behaviour).
+	AskIdle string `yaml:"ask_idle,omitempty"`
 	// CloseSuperseded says when a supersede adoption closes a clanker- or
 	// hive-authored original once the hive's copy carries its commits
 	// (hivecommons/hive#15526 sat open as "Adopted → #15574 · superseded"
@@ -892,22 +902,6 @@ func (c StageAdoptionConfig) EffectiveAfterOffline() time.Duration {
 // EffectiveAfterUnregistered parses AfterUnregistered (default 15m).
 func (c StageAdoptionConfig) EffectiveAfterUnregistered() time.Duration {
 	return parseDurationOr(c.AfterUnregistered, DefaultAdoptAfterUnregistered)
-}
-
-// AdoptionAskWaitForever is EffectiveAskWait's value for ask_wait "0".
-const AdoptionAskWaitForever time.Duration = -1
-
-// EffectiveAskWait parses AskWait: 0 means the author's own waits,
-// AdoptionAskWaitForever means no deadline while the relay is connected.
-func (c StageAdoptionConfig) EffectiveAskWait() time.Duration {
-	d, err := time.ParseDuration(strings.TrimSpace(c.AskWait))
-	switch {
-	case err != nil || d < 0:
-		return 0
-	case d == 0:
-		return AdoptionAskWaitForever
-	}
-	return d
 }
 
 // DefaultPersonTakeoverGrace is governor.labels.stage.adoption.person_grace's

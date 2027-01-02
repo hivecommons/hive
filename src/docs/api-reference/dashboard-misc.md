@@ -227,6 +227,7 @@ and the last upgrade is longer ago than the minimum interval). See
 | `GET` | `/api/timeline` | Dashboard auth/session | Timeline | `pkg/dashboard/api.go` |
 | `GET` | `/api/lifecycle-timeline` | Dashboard auth/session | Issue→PR lifecycle journeys plus derived stage timeline. Each journey keeps the dense `stages` map and adds a backwards-compatible `details` object for expandable rows: chronological stages with durations, current-stage age, agent, classification attrs, issue/PR links, blocked reason, and kick/run identifiers when recorded. | `pkg/dashboard/api.go` |
 | `GET` | `/api/pr-throughput` | Dashboard auth/session | Throughput: pull/merge requests and issues across tracked forges. Counts hive-created PRs/issues, hive/observed reviews, observed PR merges/closures, and issue closes over `?hours=N` (default 24, capped at audit retention; `hours=0` = all time from durable counters in `/data/pr-throughput-counters.json`) with optional exact case-insensitive `?repo=owner/name` and `?role=created\|reviewed\|merged` for the actor trend. The response keeps legacy `opened`/`merged`/`closed`, `merged_by_path`, `buckets`, velocity metrics, previous-window trends, top agents/repos/reasons, and `recorded_since`, and adds `by_actor` (`pr`/`issue` × `created`/`reviewed`/`merged`/`closed` × `hive`/`human`/`other`) plus `series` points (`t`, `hive`, `human`, `other`) for the selected role. | `pkg/dashboard/api.go` |
+| `GET` | `/api/drill/funnel` | Dashboard auth/session | Native-outage verification drill funnel (#29504): the five numbers the 2027-01-01 outage audit measured over `?window=` (a Go duration, default `1h`, bounded 1m–24h) — claim lag (`kick_to_start`), claim→PR (`start_to_pr`) and PR→merge (`pr_to_merge`) as `{p50_h, p95_h, n}` from the lifecycle timeline, the review queue's priority-split depth, and the needs-decision park count off the memoised stage tracker. See [details](#get-apidrillfunnel) and the [drill runbook](../native-outage-drill.md). | `pkg/dashboard/api.go` |
 | `GET` | `/api/work-flow` | Dashboard auth/session | Throughput's "Where the work went" chart: the issues opened in a window, sorted by source, by outcome and by the last stage reached. See [details](#get-apiwork-flow). | `pkg/dashboard/api_work_flow.go` |
 | `GET` | `/api/work-flow/items` | Dashboard auth/session | The issues behind one band of that chart, newest first, at most 200 with the full `total`. The same query, plus `band` (`all`, `source:<key>`, `outcome:<key>`, `stage:<n>:waiting`, `stage:<n>:closed` or `stage:<n>:entered`) and an optional `source=<key>` that keeps one source's. | `pkg/dashboard/api_work_flow.go` |
 | `GET` | `/api/ci-cost` | Dashboard auth/session | CI cost per repo (#22642, first slice). Requires `?repo=owner/name` See [details](#get-apici-cost). | `pkg/dashboard/api.go` |
@@ -386,6 +387,18 @@ repeatable, at most 20) with `as` (`filed`, `worked`, `merged`; repeatable, defa
 `total`, the sum of `sources[].count` and the sum of `outcomes[].count` are always equal.
 `from`, `to`, `as_of` and `complete` say what the hive's issue record really covers; `notes` lists its other limits.
 Reads the hive's own records and makes no GitHub request.
+
+
+### GET /api/drill/funnel
+
+Native-outage verification drill funnel ([#29504](https://github.com/hivecommons/hive/issues/29504)): the five numbers the 2027-01-01 outage audit measured, over one caller-chosen window, so a drill's baseline read and drill-end read are a diff of the same shape.
+Query `window` (a Go duration, default `1h`, the drill's own length; `400` outside 1m–24h or not a duration).
+`spans` carries the latency half as `{p50_h, p95_h, n}` per span: `claim_lag` (kicked → claim, the `kick_to_start` SLA span), `start_to_pr` (claim → PR) and `pr_to_merge` (PR → merge), derived from the lifecycle timeline exactly as `/api/status`'s SLA windows derive theirs, so a drill figure and a board figure cannot disagree.
+A span's sample count `n` is the journeys that closed it inside the window; a small `n` makes the p50 noise, and the [drill runbook](../native-outage-drill.md) says to widen the window rather than read tea leaves.
+`review_queue` is the depth gauge (`total`, `high`, `normal`, `low`, the same split the queue's own history records), omitted when the review state is unreadable.
+`needs_decision_parks` counts the stage tracker's `waiting_on_human` rows of kind `needs-decision`, omitted while the tracker has no payload yet.
+No GitHub call is made; the readout never becomes a synchronous stage-tracker build (it reads the memoised payload).
+Fresh PR→merge conversion is deliberately not restated here — `/api/pr-throughput` over the same window already computes `merge_ratio` and the median time to merge against the audit log, and the runbook reads both endpoints.
 
 
 ### GET /api/ci-cost

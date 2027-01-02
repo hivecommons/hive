@@ -1,0 +1,9 @@
+root-files +1
+contribute_ws_session_identity.go holds ContributorConnection's identity
+helpers (sanitizeSessionLabel / accountOf / identityOf,
+hivecommons/hive#29542), moved verbatim out of contribute_ws.go when that
+file reached its go-file-size-ratchet baseline: the helpers key the root
+package's own lease, cooldown and selection maps on the same
+ContributorConnection type, so they follow the established root-package
+split pattern of contribute_ws_session_status.go and
+contribute_ws_tmux_output.go rather than a subpackage move.

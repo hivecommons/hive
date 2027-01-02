@@ -105,6 +105,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [DiskPressure recovery runbook](diskpressure-recovery-runbook.md) — diagnose storage eviction, recover safely, and expand or migrate volumes.
 - [Agent backend-auth failure recovery runbook](backend-auth-recovery-runbook.md) — identify affected agents, re-authenticate the backend, and clear recovered fleet reports.
 - [Fork PR stalled on Prow presubmits recovery runbook](fork-pr-presubmit-stall-runbook.md) — start missing presubmits with `/ok-to-test` and apply `/lgtm` and `/approve` as a person when relayed ones are rejected.
+- [Native-outage verification drill](native-outage-drill.md) — **Operator:** the controlled one-hour drill for clanker-only parity (#29504): pre-flight standby switches, degrade the native lanes (exhausted key or stopped agents), and compare the drill funnel (`/api/drill/funnel`) against the native-alive baseline.
 - [Kick refusals](kick-refusals.md) — what `kick_refusal` and "Kick failed" mean in the dashboard: every reason a kick is refused, what to do, and when it is normal.
 - [Troubleshooting](troubleshooting.md) — container logs, config validation, agent tmux sessions, dashboard auth, GitHub credential checks, and GitHub App workflow-permission push rejections.
 - [Admin MCP reference](https://github.com/hivecommons/hive/blob/v6/src/docs/admin-mcp.md) (v6) — diagnostic reads for logs, startup output, request logs, agent terminals and kick logs, and crash/restart/memory evidence via the admin MCP: `log_sources`, `log_read` and its diagnostic read companions, and what still needs a host shell.
@@ -255,6 +256,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Inbox transcription](inbox-transcription.md) — spoke-local Deepgram transcription of recordings without text, with the owner's own key, budget and consent gate.
 - [Recording into the Inbox](inbox-recording.md) — record a meeting or note from the dashboard (● Record): consent notice before every recording, chunked upload, 5-day audio retention, browser support.
 - [Meetings](meetings.md) — send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask questions and run research; consent, setup and settings.
+- [Quorum pod validation](quorum-pod-validation.md) — the repeatable cluster runbook for Quorum's own pod: the disposable test hive, the fake-meeting checks, the real Discord step and its bot-token Secret.
 - [Knowledge curator](knowledge-curator.md) — configure fact extraction, sources, vaults, document imports, code maps, and retention.
 - [Knowledge confidence scoring](knowledge-confidence.md) — interpret confidence badges and score explanations.
 - [Knowledge lifecycle states](knowledge-lifecycle.md) — approve, deprecate, or supersede facts and keep stale knowledge out of prompts.

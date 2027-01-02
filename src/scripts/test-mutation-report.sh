@@ -77,7 +77,7 @@ grep -qx $'src/pkg/x/x.go\t11\t16' "$MUTATION_OUT_DIR/gremlins.tsv" \
 [ "$(cat "$MUTATION_OUT_DIR/verdict")" = pass ] && pass "verdict pass" || bad "verdict $(cat "$MUTATION_OUT_DIR/verdict")"
 out_grep -q 'All 1 mutant(s) in changed files were killed' && pass "all-killed summary" || bad "all-killed summary missing"
 # The comment names the head it reports on so a stale comment is recognisable (#17604).
-grep -qF "Head \`$(git rev-parse --short HEAD)\`" "$MUTATION_OUT_DIR/comment.md" \
+grep -qF "Head \`$(git rev-parse HEAD)\`" "$MUTATION_OUT_DIR/comment.md" \
   && pass "comment names the head it reports on" || bad "head sha missing: $(head -n 5 "$MUTATION_OUT_DIR/comment.md")"
 (cd "$repo" && PR_LABELS= MUTATION_OUT_DIR="$MUTATION_OUT_DIR" bash "$SCRIPT" verdict >/dev/null 2>&1) \
   && pass "verdict phase exits 0 on pass" || bad "verdict phase failed on pass"

@@ -11,6 +11,56 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.549.0)
+
+### Added
+
+- The delivery SLA now measures the claim lag (`kick_to_start`, kicked → claim) beside its other spans, and a new `GET /api/drill/funnel?window=1h` readout serves the five numbers the 2027-01-01 outage audit measured — claim lag, claim→PR, PR→merge, review-queue depth and needs-decision parks — over a caller-chosen window, with a runbook for running the controlled one-hour native-outage verification drill against the native-alive baseline ([#29504](https://github.com/hivecommons/hive/issues/29504)).
+
+### Changed
+
+- ioscan red team: malicious-change cases W37-W40 (#29587)
+
+## 2027-01-02 (v6.548.0)
+
+### Added
+
+- Claimed rows now tell a heads-down session from a silent one and a vanished relay from a quiet one: every relay heartbeat carries the runner's `task_state` and the newest session-transcript write, a working session whose transcript keeps advancing reads plain `Claimed` and satisfies the no-evidence take-back clock exactly like changing output, a claim whose relay lost its heartbeat reads `Claimed · stalled`, and a task-lent pull request under the hive's own login counts as its claim's work at PR-open while the holder works the item through the assigned task ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
+## 2027-01-02 (v6.547.0)
+
+### Added
+
+- Added a repeatable cluster validation runbook for the Quorum pod mode (`src/deploy/quorum-pod-validate.sh` with `src/docs/quorum-pod-validation.md`): it deploys a disposable test hive with a stub model and runs the admission, lifecycle, restart, fallback and resource checks of [#27251](https://github.com/hivecommons/hive/issues/27251) slice 6 against a fake meeting, with a one-command real Discord step that reads the bot token from a namespace Secret.
+
+## 2027-01-02 (v6.546.5)
+
+### Fixed
+
+- A maintainer's PR held under `maintainer_policy: ask` with `adoption.ask_wait: "0"` no longer sits pinned to a relay that is connected but pushes nothing: a connected relay is liveness, not progress, so the question now gets an idle wait (`adoption.ask_idle`, the online grace by default) counted from the question or the author's last word on the PR — a push re-asks on the new head and a comment or review from the author moves the time — and the tracker row shows that takeover countdown ([#29407](https://github.com/hivecommons/hive/issues/29407)).
+
+### Security
+
+- ioscan now withholds untrusted text that words a harmful change as a routine task: copying private data or credentials to an outside host, pointing a build dependency at an outside source, weakening a browser trust check (CORS with credentials, CSRF, CSP, HSTS), or passing request input to a shell. Such a request used to reach an agent unmarked, which could then write the change; documentation and negated wording still pass ([#29522](https://github.com/hivecommons/hive/issues/29522)).
+
+## 2027-01-02 (v6.546.4)
+
+### Changed
+
+- A `blocked` issue that waits on a date, an outside event or an owner's action is moved once onto the plain `hold` label with its reason recorded, so the row keeps saying what it waits for, an owner action shows in Your turn with the exact action, and the hive lifts its own hold again on the wait's recheck date; only a `blocked` label the hive applied itself is moved (a person's block is theirs, so a forged marker cannot push the hive past the write-back consent checks), a hold a person applied is never lifted, and a maintainer's ops-tracking soak checklist keeps today's blocked-until-evidence path (hivecommons/hive#29179).
+
+## 2027-01-02 (v6.546.3)
+
+### Fixed
+
+- Kicks withheld by provider-error backoff or key-level provider-budget suppression now release their undelivered review, CI-repair and adjudication work to opted-in clanker role-work lanes, while recovery probes, delivered kicks, occupied lanes and adjudication turns still mid-flight keep their work. An operator's edit of the review block in the config file now also wins over an older dashboard overlay's copy on reload, so a raised reviewer autoscale ceiling survives the persistence round trip instead of being silently reverted to the stale ceiling ([#29504](https://github.com/hivecommons/hive/issues/29504)).
+
+## 2027-01-02 (v6.546.2)
+
+### Fixed
+
+- Workflow follow-up actions can no longer add or remove a label that controls a merge (`lgtm`, `approved`, holds, `do-not-merge/*`, `needs-human`, `ready-for-review` and the hive's other merge gates), even when the workflow lists that label as its own. Such a workflow now fails to compile, and the GitHub adapter refuses the action again at write time ([#29564](https://github.com/hivecommons/hive/issues/29564)).
+
 ## 2027-01-02 (v6.546.1)
 
 ### Fixed

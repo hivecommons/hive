@@ -40,11 +40,17 @@ package github
 // "Waiting on an outside event", is nobody's turn and is never offered to
 // agents; the optional recheck date lifts the label like a recheck-after
 // deadline so the issue is re-triaged, and without one a human lifts it.
+//
+// A wait on a date, an outside event, an owner's action or a missing file is
+// a hold, not a block (hivecommons/hive#29179): the sweep moves it once onto
+// the plain `hold` label with its reason recorded (blocked_wait_hold.go), so
+// the item follows the hold behaviour — a person releases it by removing the
+// label — while the row still says what it waits for; the hive lifts its own
+// hold again on the wait's recheck date, or the link that ends a file wait.
 
 import (
 	"context"
 	"fmt"
-	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/prstatus"
 	"log/slog"
 	"net/http"
@@ -483,7 +489,11 @@ type BlockedIssueResult struct {
 	// OwnerSteps counts owner-action blocks the hive lifted by taking the
 	// step itself (takeBlockedOwnerStep, hivecommons/hive#27719).
 	OwnerSteps int
-	Errors     int
+	// Held counts the blocks the sweep moved onto the hold label: a date,
+	// an outside event or an owner's action no open item can settle
+	// (hivecommons/hive#29179).
+	Held   int
+	Errors int
 }
 
 // blockedIssueTarget is one blocked issue the sweep looks at.
@@ -587,7 +597,12 @@ func (c *Client) SweepBlockedIssues(ctx context.Context, opts BlockedSweepOption
 		}
 	}
 	c.retainBlockedRepairHeld(repos, targets)
-	return c.reconcileBlockedTargets(ctx, targets, c.logger), nil
+	res := c.reconcileBlockedTargets(ctx, targets, c.logger)
+	// The waits this sweep moved onto holds are looked at again, on their
+	// date or for the link that ends a file wait (hivecommons/hive#29179).
+	c.recheckHeldWaits(ctx, repos, c.logger)
+	c.recheckHeldArtifacts(ctx, repos, c.logger)
+	return res, nil
 }
 
 // blockedTargetOf is one listed `blocked` issue as the sweep looks at it.
@@ -646,7 +661,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// the body's reason or the newest comment marker. recheckAfter is
 		// the deadline that re-triages it: the comment marker's date
 		// overrides the body's.
-		_, outside := ParseBlockedOutsideEventReason(t.reason)
+		outsideReason, outside := ParseBlockedOutsideEventReason(t.reason)
 		recheckAfter := t.recheckAfter
 		// artifact: the block waits on input, a file named artifactName
 		// (hivecommons/hive#22011); landed once a later comment links it.
@@ -682,6 +697,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			if scan.outside {
 				outside = true
+				outsideReason = scan.outsideReason
 				if !scan.outsideRecheck.IsZero() {
 					recheckAfter = scan.outsideRecheck
 					// liftBlockedDeadline and the soak triage read the
@@ -722,7 +738,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 		}
 		if !ok && artifact {
-			reconcileBlockedArtifact(ctx, c, t, artifactName, artifactLanded, &res, logger)
+			c.settleBlockedArtifactWait(ctx, t, artifactName, artifactLanded, scanned, &res, logger)
 			continue
 		}
 		if !ok && owner {
@@ -737,19 +753,45 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			// A person's action holds this block: no PR or issue closing
 			// lifts it, and the marker (not the label's actor, which is the
-			// hive bot for a relay too) says it was applied on purpose.
+			// hive bot for a relay too) says it was applied on purpose. The
+			// wait is a hold, not a block (hivecommons/hive#29179): it moves
+			// onto the hold label with its reason, so the row says whose
+			// turn it is and a person releases it by removing the label;
+			// only a pass that read the comments moves it. A maintainer's
+			// soak checklist (ops-tracking) stays blocked (#13311).
+			if scanned && !t.opsTracking && c.holdBlockedWait(ctx, t, BlockedKindOwnerAction, ownerReason, time.Time{}, &res, logger) {
+				verdicts[i] = waitNo
+			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
 		if !ok && outside {
 			// An outside event holds this block: nobody in the project can
 			// bring it about, so no PR or issue closing and no owner action
-			// lifts it. A recheck date re-triaged it above; without one a
-			// human lifts it.
+			// lifts it. The wait is a hold (hivecommons/hive#29179): the
+			// recheck date — the marker's own, or the bounded look of
+			// hub.blocked_recheck — is when the hive lifts its hold again.
+			// A maintainer's soak checklist (ops-tracking) stays blocked:
+			// its date ends in evidence, not a lift (hivecommons/hive#13311).
+			if scanned && !t.opsTracking && c.holdBlockedWait(ctx, t, BlockedKindOutsideEvent, outsideReason, recheckAfter, &res, logger) {
+				verdicts[i] = waitNo
+			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
 		if !ok {
+			// A deadline still to come is a date the item waits on, and a
+			// date is a hold, not a block (hivecommons/hive#29179): the wait
+			// moves onto the hold label and the hive lifts it on the date.
+			// A maintainer's soak checklist (ops-tracking) stays blocked:
+			// its date ends in evidence, not a lift (hivecommons/hive#13311).
+			if scanned && !t.recheckAfter.IsZero() && !t.opsTracking && now.Before(recheckAfter) {
+				if c.holdBlockedWait(ctx, t, BlockedWaitKindDate, "", recheckAfter, &res, logger) {
+					verdicts[i] = waitNo
+					stripBlockedHelpWanted(ctx, c, t, &res, logger)
+					continue
+				}
+			}
 			// No tracked PR, no deadline, no ops-tracking: a review-backlog
 			// item the hive blocked with no marker is a bug (a blocked
 			// filing folded into an open twin, hivecommons/hive#13364), so
@@ -918,165 +960,6 @@ func stripBlockedHelpWanted(ctx context.Context, client *Client, t blockedIssueT
 func stripHelpWanted(ctx context.Context, client *Client, repo string, number int) error {
 	return client.RemoveLabel(ctx, repo, number, helpWantedLabel)
 }
-
-// liftBlockedMarkerless lifts `blocked` from a review-backlog item with no
-// blocked-on marker, no recheck-after deadline and no ops-tracking marker
-// when the label's most recent application was by this hive
-// (hivecommons/hive#13364): the review backlog always writes the marker with
-// the label, so such a block is a defect and would otherwise never lift.
-// Reports whether the label came off.
-//
-// The actor alone cannot attribute the block: a contributor relay's
-// `blocked` verdict is applied with a hub-minted task token, so its labeled
-// event names the same App bot, and it carries no marker by design — lifting
-// it is a human's (`/hive approve`, hivecommons/hive#7924 and #12376). Lifting
-// those put the issue back in the ready band, the next agent hit the same
-// blocker and the relay re-applied the label, daily. So any other issue, or
-// one GitHub still reports an open "blocked by" dependency on (#9839), is left
-// alone before the timeline is read. A human-applied label, an unreadable
-// timeline, or a client with no hive identity configured leaves the issue
-// alone too, the last with one WARN so the stuck block is at least visible.
-func liftBlockedMarkerless(ctx context.Context, client *Client, t blockedIssueTarget, res *BlockedIssueResult, logger *slog.Logger) bool {
-	if !t.reviewBacklog || t.openBlockedBy > 0 {
-		return false
-	}
-	actor, found, err := client.blockedLabelActor(ctx, t.repo, t.number)
-	if err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: timeline lookup failed; marker-less block left alone", "repo", t.repo, "issue", t.number, "error", err)
-		return false
-	}
-	if !found {
-		return false
-	}
-	if !client.isOwnBotLogin(actor) && !client.IsHiveAuthorLogin(actor) {
-		if len(client.hiveBotLogins()) == 0 {
-			logger.Warn("blocked sweep: marker-less blocked label with no hive identity to compare against; left alone", "repo", t.repo, "issue", t.number, "actor", actor)
-		}
-		return false
-	}
-	if err := client.unblockIssue(ctx, t.repo, t.number); err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-		return false
-	}
-	client.postUnblockedNote(ctx, t.repo, t.number, blockedMarkerlessNote, logger)
-	res.Unblocked++
-	logger.Info("blocked sweep: hive-applied marker-less block lifted", "repo", t.repo, "issue", t.number, "actor", actor)
-	return true
-}
-
-// blockedMarkerlessNote is the note posted when the sweep lifts a
-// hive-applied block that named no PR. Like every unblocked note it says
-// "re-triaging", never "actionable again": an issue project.issue_filter
-// refuses stays out of the agent queue.
-const blockedMarkerlessNote = blockedUnblockedMarker + "\nUnblocked: the `blocked` label was applied by the hive without a blocked-on marker, so nothing could lift it; re-triaging."
-
-// askHumanBlockedMarkerless turns a `blocked` the hive applied with nothing
-// naming what the issue waits on into a needs-human ask. A contributor
-// relay's blocked verdict is applied with a hub-minted task token (so the
-// label's actor is the App bot) and carries no marker when the verdict named
-// no issue or PR (#15023 records one when it does). Lifting such a block put
-// the issue back in the queue and the next relay re-blocked it, daily
-// (projectbluefin/utah#771: 19 label events in 11 days); leaving it made the
-// issue invisible, "labelled blocked — the label records no reason" in no
-// inbox (projectbluefin/testsuite#908, projectbluefin/utah#1002, blocked 30s
-// after a footer-only relay comment). needs-human keeps every agent off it
-// and puts it in the maintainer inbox with the question. Only a hive-applied
-// label with no open native "blocked by" link is converted; a person's
-// marker-less block is theirs. Reports whether the issue was converted.
-//
-// The write-back gate is asked as blocked_repair with the fact established
-// here, that the label is the hive's (Item.HiveAppliedBlock). The hive has
-// already written to such an issue, so the gate does not hold the repair back
-// for the issue predating the hive's write access or lacking the opt-in
-// label; while it was asked as gate_comment both did, every sweep, and the
-// issue stayed in the invisible state above for days. A pause, the repo mode
-// and the kind's minimum level still refuse it.
-//
-// A worker may have named the blocker in a verdict the gate refused to record
-// as gate_comment. Then that blocker is recorded under the same allowance, and
-// nobody is asked.
-func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIssueTarget, res *BlockedIssueResult, logger *slog.Logger) bool {
-	if t.reviewBacklog || t.openBlockedBy > 0 {
-		forgetBlockedRepairHeld(client, t)
-		return false
-	}
-	actor, found, err := client.blockedLabelActor(ctx, t.repo, t.number)
-	if err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: timeline lookup failed; marker-less block left alone", "repo", t.repo, "issue", t.number, "error", err)
-		return false
-	}
-	if !found || (!client.isOwnBotLogin(actor) && !client.IsHiveAuthorLogin(actor)) {
-		forgetBlockedRepairHeld(client, t)
-		return false
-	}
-	item, err := client.WritebackItemForNumber(ctx, t.repo, t.number)
-	if err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: item lookup failed; marker-less block left alone", "repo", t.repo, "issue", t.number, "error", err)
-		return false
-	}
-	item.HiveAppliedBlock = true
-	gateRepo := client.blockedRepairRepo(t.repo)
-	preview := blockedMarkerlessAskNote
-	blocker, named := refusedVerdictBlocker(gateRepo, t.number)
-	if named {
-		preview = "blocked on " + blocker.String()
-	}
-	if d := client.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, preview); !d.Allowed {
-		// The burst hold lets a couple of asks per repo through per sweep,
-		// and a failed write's retry is a duplicate for same_item_ttl; both
-		// clear on a later sweep. Say so rather than fall through silently,
-		// but once per issue and reason: the sweep asks again every few
-		// minutes, and a hold that lasts (a pause, the repo mode, the level)
-		// would repeat the line each time. Repeats go to the debug log.
-		level := slog.LevelDebug
-		if client.WritebackGate().NoteHeld(gateRepo, t.number, writeback.KindBlockedRepair, d.Reason) {
-			level = slog.LevelInfo
-		}
-		logger.Log(ctx, level, "blocked sweep: needs-human ask held by writeback gate", "repo", t.repo, "issue", t.number, "reason", d.Reason, "detail", d.Detail)
-		return false
-	}
-	forgetBlockedRepairHeld(client, t)
-	if named && recordRefusedVerdictBlocker(ctx, client, t, blocker, logger) {
-		return true
-	}
-	// A worker that reported a block without naming one has not asked a
-	// person anything: under the one rule (hivecommons/hive#27691) the block
-	// is lifted and the issue is offered again.
-	parkCtx, _, asks := client.ParkForPerson(ctx, t.repo, t.number, ParkIntent{
-		Producer: "blocked-markerless",
-		Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
-	})
-	if asks && !issueHasLabel(t.labels, issueNeedsHumanLabel) {
-		if err := client.AddLabels(parkCtx, t.repo, t.number, []string{issueNeedsHumanLabel}); err != nil { // writeback:gated
-			res.Errors++
-			logger.Warn("blocked sweep: needs-human not added; marker-less block left alone", "repo", t.repo, "issue", t.number, "error", err)
-			return false
-		}
-	}
-	if err := client.unblockIssue(ctx, t.repo, t.number); err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-		return false
-	}
-	if !asks {
-		logger.Info("blocked sweep: marker-less hive-applied block lifted; the issue is on offer again", "repo", t.repo, "issue", t.number, "actor", actor)
-		return true
-	}
-	client.postUnblockedNote(ctx, t.repo, t.number, blockedMarkerlessAskNote, logger)
-	res.AskedHuman++
-	logger.Info("blocked sweep: marker-less hive-applied block turned into a needs-human ask", "repo", t.repo, "issue", t.number, "actor", actor)
-	return true
-}
-
-// blockedMarkerlessAskNote is the note posted when a marker-less block
-// becomes a needs-human ask. It says what was missing and the two ways out.
-const blockedMarkerlessAskNote = blockedUnblockedMarker + "\n" +
-	"Needs a maintainer: a contributor's agent reported this issue blocked but named no issue or pull request it waits on, so the `blocked` label could never be lifted and the issue showed in no inbox. " +
-	"Hive replaced `blocked` with `needs-human`. Either name the dependency (a GitHub \"blocked by\" link, or re-add `blocked` with a `<!-- hive:blocked-on pr=owner/repo#N -->` comment; Hive lifts it when that closes) or remove `needs-human` to put the issue back in the queue."
 
 // blockedOnSeen remembers the blocker the sweep read from an issue's newest
 // blocked-on comment marker. The enumeration reads only the issue body, so a

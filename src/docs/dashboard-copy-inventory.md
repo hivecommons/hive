@@ -2007,6 +2007,7 @@ The stage and at most one qualifier:
 - *CI · re-running a check*
 - *Claimed · 7m*
 - *Claimed · quiet for 25m*
+- *Claimed · stalled*
 - *Claimed · starting*
 - *Claimed · working · updated 4m ago*
 - *Merge queue*

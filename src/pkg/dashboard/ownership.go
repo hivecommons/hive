@@ -589,17 +589,6 @@ func ownershipActivity(createdAt, updatedAt time.Time) time.Time {
 	return createdAt
 }
 
-// holdSourcesHide reports whether a hold with these sources belongs to a
-// person (their own parking) or to the dashboard's pause: never your turn.
-func holdSourcesHide(sources []string) bool {
-	for _, source := range sources {
-		if source == github.HoldSourcePerson || source == github.HoldSourceDashboardPause {
-			return true
-		}
-	}
-	return false
-}
-
 // issueDecisionGateOnly distinguishes a decision request from a person's
 // separate hold. A dashboard pause always remains a hands-off signal.
 func issueDecisionGateOnly(labels, sources []string) bool {
@@ -622,37 +611,6 @@ func issueDecisionGateOnly(labels, sources []string) bool {
 		}
 	}
 	return person && decision
-}
-
-// holdSourcesOwnership maps a held pull request's hold sources to ownership
-// ("Hold sources" in #11507). No sources reads as `unknown`: the detection
-// lists `unknown` for a hold label nothing explains, so an empty list means
-// they were lost on the way, never a policy with no name ("Held by Hive
-// policy ()").
-func holdSourcesOwnership(sources []string) Ownership {
-	if holdSourcesHide(sources) {
-		return notYourTurn()
-	}
-	unique := uniqueLowerLabels(sources)
-	if len(unique) == 0 {
-		unique = []string{github.HoldSourceUnknown}
-	}
-	if len(unique) == 1 {
-		switch unique[0] {
-		case github.HoldSourceLevelGate:
-			out := yourTurn(OwnershipReasonLevelGateHold, "Held by the ACMM level gate — review it, then release the hold")
-			out.Action = OwnershipActionReleaseHold
-			return out
-		case github.HoldSourceOutreach:
-			return yourTurn(OwnershipReasonOutreachHold, "Held by the outreach lane for human review")
-		}
-	}
-	for _, source := range unique {
-		if source == github.HoldSourceUnknown {
-			return yourTurn(OwnershipReasonHoldSourceUnknown, "Held, and the hold's source is unknown — review it")
-		}
-	}
-	return yourTurn(OwnershipReasonPolicyHold, "Held by Hive policy ("+strings.Join(unique, ", ")+") for human review")
 }
 
 // issueOwnershipInput is one issue row of the status snapshot: an actionable
@@ -714,6 +672,13 @@ type issueOwnershipInput struct {
 	actionable  bool
 	held        bool
 	holdSources []string
+	// holdWaitKind, holdWaitReason and holdWaitRecheck carry the wait a
+	// held issue's blocked_wait hold rests on (hivecommons/hive#29179):
+	// an owner's action, an outside event, a date or a missing file. Empty
+	// on every other hold.
+	holdWaitKind    string
+	holdWaitReason  string
+	holdWaitRecheck time.Time
 	// band is the IssueBand band for actionable and held rows.
 	band string
 	// bucket and bucketReason are the enumeration's record for a
@@ -743,6 +708,15 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	decisionGate := in.held && issueDecisionGateOnly(in.labels, in.holdSources)
 	if in.held && holdSourcesHide(in.holdSources) && !decisionGate {
 		return waitingElsewhere()
+	}
+	// (1b) a hold the hive put on for a wait a blocked report named
+	// (hivecommons/hive#29179): an owner's action is the owner's turn, with
+	// the action; a date, an outside event or a missing file waits, and the
+	// hive looks again on its date or lifts its hold on the file's link.
+	if in.held && in.holdWaitKind != "" {
+		if o, ok := heldWaitOwnership(in); ok {
+			return o
+		}
 	}
 	// (2) sentinel-flagged.
 	if env.sentinelLabel != "" && labels[strings.ToLower(env.sentinelLabel)] {
@@ -1288,11 +1262,15 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				}
 				issue.Repo = nonEmpty(issue.Repo, repoName)
 				var sources []string
+				var waitKind, waitReason string
+				var waitRecheck time.Time
 				switch v := raw.(type) {
 				case github.HoldItem:
-					sources = v.HoldSources
+					sources, waitKind, waitReason, waitRecheck = v.HoldSources, v.HoldWaitKind, v.HoldWaitReason, v.HoldWaitRecheck
 				case *github.HoldItem:
-					sources = v.HoldSources
+					if v != nil {
+						sources, waitKind, waitReason, waitRecheck = v.HoldSources, v.HoldWaitKind, v.HoldWaitReason, v.HoldWaitRecheck
+					}
 				}
 				lane := issue.Lane
 				if lane == "" && !held && env.routeLane != nil {
@@ -1310,19 +1288,22 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 					// entry has no linked PR or claim context beside it: without
 					// it Actionable-now counted work no scanner could take
 					// (hivecommons/pluk#601, #611).
-					acknowledged:   issue.HumanAcknowledged,
-					openLinkedPR:   issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
-					openBlockers:   issue.OpenBlockers(),
-					withheldReason: env.withheldReasonFor(nonEmpty(issue.Repo, repoName), issue.Number),
-					createdAt:      issue.CreatedAt,
-					updatedAt:      issue.UpdatedAt,
-					lane:           lane,
-					liveClaim:      liveClaim,
-					reporterGate:   issue.ReporterConfirmationGate,
-					actionable:     !held,
-					held:           held,
-					holdSources:    sources,
-					band:           IssueBand(issue, held, cfg, env.now, env.selfAuthorizationHoldFor).Band,
+					acknowledged:    issue.HumanAcknowledged,
+					openLinkedPR:    issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
+					openBlockers:    issue.OpenBlockers(),
+					withheldReason:  env.withheldReasonFor(nonEmpty(issue.Repo, repoName), issue.Number),
+					createdAt:       issue.CreatedAt,
+					updatedAt:       issue.UpdatedAt,
+					lane:            lane,
+					liveClaim:       liveClaim,
+					reporterGate:    issue.ReporterConfirmationGate,
+					actionable:      !held,
+					held:            held,
+					holdSources:     sources,
+					holdWaitKind:    waitKind,
+					holdWaitReason:  waitReason,
+					holdWaitRecheck: waitRecheck,
+					band:            IssueBand(issue, held, cfg, env.now, env.selfAuthorizationHoldFor).Band,
 				}
 				decision := withReleaseAction(decideIssueOwnershipGated(in, env), issue.OwnerStep, env.releaseOnApproveFor(issue.Repo))
 				record(ownershipKindIssue, issue.Number, issue.URL, decision, issue.CreatedAt, issue.UpdatedAt)
