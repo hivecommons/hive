@@ -15,8 +15,9 @@ import (
 // admission queue's rows — to standby clankers. A lane whose work is
 // KICK-shaped (a rendered turn with a work list, like the scanner's cadence
 // kick over the actionable band) has no queue rows to hand: when its kick is
-// withheld by the per-agent provider quota hold, or its delivery to a down
-// native agent fails, the work died with the kick while clankers of the role
+// withheld by provider-error backoff, key-level provider-budget suppression
+// or the per-agent provider quota hold, or its delivery to a down native
+// agent fails, the work died with the kick while clankers of the role
 // sat connected and idle (the 2027-01-01 scanner stall: 8 restarts in 24h,
 // "provider quota exhausted: withholding agent kicks" withheld:["scanner"],
 // and "no dispatchable standby item in lane \"scanner\"" every cycle while 30
@@ -52,6 +53,17 @@ func (s *Server) OfferWithheldKickWork(agent string, refs []string, reason strin
 	if s == nil || s.contributeHub == nil {
 		return
 	}
+	if s.deps != nil && kickFailoverUsesDirectRoleWork(s.deps.Config, agent) {
+		// Reviewer, CI-maintainer and adjudicator work is PR-shaped and already
+		// has a direct role-work lane. It is not an issue admission-queue row;
+		// releaseWithheldNativeWork made the withheld native item available to
+		// that lane before this offer (hivecommons/hive#29504).
+		if s.logger != nil {
+			s.logger.Info("[contribute-ws] withheld native kick released to clanker role-work lane",
+				"lane", strings.TrimSpace(agent), "cause", reason)
+		}
+		return
+	}
 	_, err := s.contributeHub.OfferWithheldKick(agent, refs, reason)
 	if err == nil {
 		return
@@ -65,10 +77,32 @@ func (s *Server) OfferWithheldKickWork(agent string, refs []string, reason strin
 	}
 }
 
+// kickFailoverUsesDirectRoleWork reports a kick-failover-enabled lane whose
+// work is served by the role-work protocol rather than issue admission rows.
+// Those workers claim and deliver through their existing reviewer, CI,
+// adjudication or cadence lane; sending them through dispatchStandbyItem would
+// both select the wrong work and package a PR as though it were an issue.
+func kickFailoverUsesDirectRoleWork(cfg *config.Config, agent string) bool {
+	if cfg == nil {
+		return false
+	}
+	lane := strings.ToLower(strings.TrimSpace(agent))
+	agentCfg, ok := cfg.Agents[lane]
+	if !ok || agentCfg.Standby == nil || !agentCfg.Standby.IsStandbyEnabled() || !agentCfg.Standby.StandbyKickFailover() {
+		return false
+	}
+	switch resolveClankerLane(cfg, lane).Kind {
+	case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneAdjudication, clankerLaneCadence:
+		return true
+	default:
+		return false
+	}
+}
+
 // OfferWithheldKick offers one withheld or undeliverable governor kick's work
 // to a qualified standby contributor of the lane's role. Unlike
 // DispatchStandby it needs no paused or degraded lane: the trigger is the
-// kick's own death (withheld by the quota hold, or failed delivery to a down
+// kick's own death (withheld by a provider gate, or failed delivery to a down
 // native agent), which the governor cycle observed and passes in. Every
 // guard a paused lane's queue row passes still applies, because the dispatch
 // tail is the same one.

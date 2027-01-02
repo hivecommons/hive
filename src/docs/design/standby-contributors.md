@@ -728,10 +728,17 @@ Since [#29406](https://github.com/hivecommons/hive/issues/29406), a fourth
 trigger is the governor observing that a kick could not reach its native
 agent. The `kick_failover` switch permits the work list of that kick to be
 matched against same-lane admission-queue rows and dispatched through the
-same tail. A delivered kick is not a trigger, and the released probe from the
-quota hold is never offered. Neither is a healthy-but-occupied lane: a
-shared-pool busy bounce or a benign start race is expected backpressure
-retried next cycle, not a lane being down, so it never fails a lane over.
+same tail. Since [#29504](https://github.com/hivecommons/hive/issues/29504)
+the trigger also covers provider-error backoff and key-level provider-budget
+suppression; a released native recovery probe is never offered. Reviewer,
+CI-maintainer, adjudicator and cadence work uses its existing direct role-work
+lane instead of the issue admission queue: only the withheld native pending
+rows and adjudication holds are released, while native kicks still awaiting
+delivery stay pending. A delivered kick is not a trigger, and the released
+probe from either provider hold is never offered. Neither is a
+healthy-but-occupied lane: a shared-pool busy bounce or a benign start race is
+expected backpressure retried next cycle, not a lane being down, so it never
+fails a lane over.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -799,11 +806,16 @@ completion all behave exactly as the manual path does.
 
 Kick-shaped work has a distinct opt-in trigger rather than pretending the
 lane was paused or degraded. With `kick_failover` enabled, the governor offers
-work only from messages the quota hold actually withheld, plus kicks whose
-delivery to the native agent failed. Matching is constrained to the target
-lane's admission rows; each offer takes at most one row. The shared dispatch
-tail preserves the same qualification and safety controls, while
-`auto_dispatch` remains independent and may stay off.
+work only from messages a provider-error, provider-budget or quota hold
+actually withheld, plus kicks whose delivery to the native agent failed. For
+issue lanes, matching is constrained to the target lane's admission rows and
+each offer takes at most one row. PR-shaped roles use their direct role-work
+lanes instead: review and CI pending rows are released only for the withheld
+kicks, and adjudication holds are released for the work the native kick
+carried, so the existing claim, grant and verdict protocol takes over without
+an issue-shaped task. The shared dispatch tail preserves the same
+qualification and safety controls, while `auto_dispatch` remains independent
+and may stay off.
 
 ## Test plan
 

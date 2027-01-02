@@ -169,6 +169,23 @@ func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
 	holdReviewerLaneYourTurn(msg.reviewerLaneYourTurnItems, deliveredAt)
 }
 
+// ReleaseReviewerLaneKick ends the in-pod holds for the rows a kick carried
+// when a provider gate withholds that kick before native delivery. The direct
+// adjudicator role-work lane may then claim them instead of waiting out the
+// hold window during a native-provider outage (hivecommons/hive#29504).
+// Delivery history is left intact; only the mutual-exclusion hold is released.
+func ReleaseReviewerLaneKick(msg KickMessage) {
+	keys := append([]string(nil), msg.reviewerLaneRows...)
+	for _, item := range msg.reviewerLaneYourTurnItems {
+		keys = append(keys, reviewerLaneRowKey(item.Repo, item.Number))
+	}
+	reviewerLaneInPodOffers.mu.Lock()
+	defer reviewerLaneInPodOffers.mu.Unlock()
+	for _, key := range keys {
+		delete(reviewerLaneInPodOffers.at, key)
+	}
+}
+
 // holdReviewerLaneYourTurn withholds the items that ask a person from farm
 // workers and counts the hand-out on the your-turn lane's track record.
 // Scheduled kicks reach it through RecordReviewerLaneKick once delivered; a

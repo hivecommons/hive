@@ -1,0 +1,5 @@
+root-files +1
+dispatch_failover.go isolates the pending-state release for provider-withheld
+native review and CI-fix kicks from the file-size-pinned dispatch planner,
+without adding planner state or changing delivery confirmation
+(hivecommons/hive#29504).

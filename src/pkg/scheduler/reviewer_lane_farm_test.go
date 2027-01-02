@@ -228,4 +228,8 @@ func TestReviewerLaneHoldStartsAtDelivery(t *testing.T) {
 	if !ReviewerLaneInPodOffered("acme/widget", 1, now) || !ReviewerLaneInPodOffered("acme/widget", 2, now) {
 		t.Fatal("a delivered kick does not hold its rows")
 	}
+	ReleaseReviewerLaneKick(msgs[0])
+	if ReviewerLaneInPodOffered("acme/widget", 1, now) || ReviewerLaneInPodOffered("acme/widget", 2, now) {
+		t.Fatal("a provider-withheld kick kept its rows away from the direct adjudicator lane")
+	}
 }

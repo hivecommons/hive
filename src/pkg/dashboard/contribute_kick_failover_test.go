@@ -271,3 +271,26 @@ func TestKickFailoverNoQualifiedContributor(t *testing.T) {
 		t.Fatalf("no-contributor error = %v, want the no-qualified-contributor refusal", err)
 	}
 }
+
+func TestKickFailoverUsesDirectRoleWorkForPRLanes(t *testing.T) {
+	cfg := kickFailoverConfig(true)
+	for _, role := range []string{"reviewer", "ci-maintainer", "adjudicator"} {
+		cfg.Agents[role] = config.AgentConfig{
+			Enabled: true,
+			Role:    role,
+			Standby: &config.StandbyConfig{Enabled: true, KickFailover: true},
+		}
+	}
+	for _, role := range []string{"reviewer", "ci-maintainer", "adjudicator"} {
+		if !kickFailoverUsesDirectRoleWork(cfg, role) {
+			t.Errorf("%s was sent to the issue admission queue instead of its direct role-work lane", role)
+		}
+	}
+	if kickFailoverUsesDirectRoleWork(cfg, "scanner") {
+		t.Fatal("scanner issue work must keep using the admission queue")
+	}
+	cfg.Agents["reviewer"] = config.AgentConfig{Enabled: true, Role: "reviewer", Standby: &config.StandbyConfig{Enabled: true}}
+	if kickFailoverUsesDirectRoleWork(cfg, "reviewer") {
+		t.Fatal("a lane without kick_failover opted into direct failover")
+	}
+}

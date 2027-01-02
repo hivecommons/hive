@@ -160,6 +160,47 @@ review:
 	}
 }
 
+func TestLoadWithDashboardOverlay_AdoptsReviewerAutoscaleCeiling(t *testing.T) {
+	seed := `
+project:
+  org: testorg
+  repos: [repo1]
+github:
+  token: ghp_test123456789
+agents:
+  reviewer:
+    backend: claude
+    enabled: true
+    role: reviewer
+review:
+  reviewers:
+    autoscale:
+      enabled: true
+      max: 1
+`
+	overlay := `
+project:
+  org: testorg
+  repos: [repo1]
+review:
+  reviewers:
+    autoscale:
+      enabled: true
+      min: 1
+      max: 5
+      target_backlog_per_reviewer: 2
+`
+	seedPath := setupOverlayReviewSandbox(t, seed, overlay)
+	merged, err := LoadWithDashboardOverlay(seedPath)
+	if err != nil {
+		t.Fatalf("LoadWithDashboardOverlay: %v", err)
+	}
+	autoscale := merged.Review.Reviewers.Autoscale
+	if !autoscale.Enabled || autoscale.Max != 5 || autoscale.EffectiveMax() != 5 {
+		t.Fatalf("reviewer autoscale after overlay reload = %+v (effective max %d), want the saved ceiling 5", autoscale, autoscale.EffectiveMax())
+	}
+}
+
 // TestLoadWithDashboardOverlay_SilentOverlayKeepsSeedReviewAndAgentSandbox: an
 // overlay that carries neither block must not blank the seed's.
 func TestLoadWithDashboardOverlay_SilentOverlayKeepsSeedReviewAndAgentSandbox(t *testing.T) {

@@ -1,30 +1,44 @@
 package main
 
 import (
+	"log/slog"
+
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
-// Kick failover wiring (hivecommons/hive#29406): the governor cycle's own
-// withhold and failure points hand a dead kick's work to the dashboard, which
-// offers it to standby clankers of the lane's role
-// (dashboard/contribute_kick_failover.go). The two triggers are the two ways
-// a kick dies today:
+// Kick failover wiring (hivecommons/hive#29406, hivecommons/hive#29504): the
+// governor cycle's own withhold and failure points hand a dead kick's work to
+// the dashboard, which offers it to standby clankers of the lane's role
+// (dashboard/contribute_kick_failover.go). The triggers are every provider
+// gate that drops a kick before dispatch, plus a delivery failure:
 //
-//   - the per-agent provider quota hold drops it before dispatch (the
-//     "provider quota exhausted: withholding agent kicks" log), and
-//   - dispatch itself fails to deliver it (the native agent is down —
-//     crash-looping, needs-login, stopped — or the send errored), reported
-//     through kickDispatchDeps' onFailed.
+//   - the agent's provider-error backoff,
+//   - the key-level provider spending-limit suppression (except its one probe),
+//   - the per-agent provider quota hold (except its probes), and
+//   - dispatch itself failing to reach the native agent.
 //
 // A delivered kick routes nothing: the offers are selected only from
 // withheld messages and wired only into the failure effect, so a healthy
 // native agent keeps its lane — parity, not preference.
 
-// kickFailoverReasonQuota is the cause the quota-withhold offers carry: the
-// same words the governor's own withhold log line uses, so an operator
-// grepping one finds the other.
-const kickFailoverReasonQuota = "provider quota exhausted: withholding agent kicks"
+// The failover causes use the same words as the governor's own withhold log
+// lines, so an operator grepping one finds the other.
+const (
+	kickFailoverReasonProviderBackoff = "provider inference error: withholding agent kick during backoff"
+	kickFailoverReasonProviderBudget  = "provider spending limit: withholding agent kicks"
+	kickFailoverReasonQuota           = "provider quota exhausted: withholding agent kicks"
+)
+
+// gateProviderBudgetKickFailover applies the existing key-level suppression
+// and returns exactly the messages its withheld tail must offer. In
+// particular, the one native probe stays in Kept and is never failed over.
+func gateProviderBudgetKickFailover(messages []scheduler.KickMessage, suppress, latched bool) (providerBudgetKickGate, []scheduler.KickMessage) {
+	gate := gateKickMessagesForProviderBudget(messages, suppress, latched)
+	return gate, kickFailoverQuotaOffers(messages, gate.Kept, gate.Withheld)
+}
 
 // kickFailoverQuotaOffers selects the kick messages the per-agent quota hold
 // dropped this cycle: exactly the work a failing native agent must not
@@ -58,6 +72,38 @@ func kickFailoverQuotaOffers(msgs, kept []scheduler.KickMessage, withheld []stri
 		out = append(out, msg)
 	}
 	return out
+}
+
+// releaseWithheldNativeWork publishes the dispatch-state release for review
+// and CI-fix kicks before the native dispatch pass, and releases adjudication
+// holds for lanes that opted into kick failover. Their direct role-work lanes
+// can then take exactly the work the provider gates stopped; review rows for
+// native kicks still awaiting delivery remain pending and unconfirmed.
+func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msgs []scheduler.KickMessage, byMessage map[string]review.DispatchKick, logger *slog.Logger) review.DispatchPlan {
+	if len(msgs) == 0 {
+		return plan
+	}
+	withheld := make([]review.DispatchKick, 0, len(msgs))
+	for _, msg := range msgs {
+		if kick, ok := byMessage[reviewKickKey(msg)]; ok {
+			withheld = append(withheld, kick)
+		}
+		if cfg == nil {
+			continue
+		}
+		agent := cfg.Agents[cfg.BaseAgentName(msg.Agent)]
+		if agent.Standby != nil && agent.Standby.IsStandbyEnabled() && agent.Standby.StandbyKickFailover() {
+			scheduler.ReleaseReviewerLaneKick(msg)
+		}
+	}
+	if len(withheld) == 0 {
+		return plan
+	}
+	plan.State = review.ReleaseUndelivered(plan.State, withheld)
+	writeReviewDispatchState(plan, func([]review.DispatchKick) review.DispatchState {
+		return plan.State
+	}, logger)
+	return plan
 }
 
 // offerKickFailoverWork hands one batch of dead kicks' work to the

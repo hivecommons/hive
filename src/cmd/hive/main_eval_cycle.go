@@ -1445,15 +1445,19 @@ func runEvalCycle(
 	// only `agentsDue` earlier would still let a CEL match or a review kick fire
 	// into the same clipped key.
 	//
+	var kickFailoverProviderBackoffMsgs []scheduler.KickMessage
 	if len(messages) > 0 {
+		beforeBackoff := append([]scheduler.KickMessage(nil), messages...)
+		backoffWithheld := make([]string, 0, len(messages))
 		filtered := messages[:0]
 		for _, msg := range messages {
 			if remaining, class, line, ok := agentMgr.ProviderErrorBackoffRemaining(msg.Agent); ok {
-				logger.Warn("provider inference error: withholding agent kick during backoff",
+				logger.Warn(kickFailoverReasonProviderBackoff,
 					"agent", msg.Agent,
 					"class", class,
 					"retry_in", remaining.Round(time.Second),
 					"error", line)
+				backoffWithheld = append(backoffWithheld, msg.Agent)
 				kickOutcomeBackoffWithheld(kickOutcomesFor(cfg, logger), msg.Agent, class, remaining, time.Now())
 				gov.RecordKickFailure(msg.Agent, fmt.Errorf("provider inference backoff (%s): %s", class, line), time.Now())
 				continue
@@ -1461,6 +1465,7 @@ func runEvalCycle(
 			filtered = append(filtered, msg)
 		}
 		messages = filtered
+		kickFailoverProviderBackoffMsgs = kickFailoverQuotaOffers(beforeBackoff, messages, backoffWithheld)
 	}
 
 	// Suppression is total rather than per-agent because the limit is on the
@@ -1481,7 +1486,7 @@ func runEvalCycle(
 	// beyond the first spends a run to learn the same answer. Releasing it
 	// re-arms suppression immediately, so the cycles while the probe's run
 	// is still in flight withhold again rather than leaking more kicks.
-	kickGate := gateKickMessagesForProviderBudget(messages, suppressKicks, providerBudgetLatched)
+	kickGate, kickFailoverProviderBudgetMsgs := gateProviderBudgetKickFailover(messages, suppressKicks, providerBudgetLatched)
 	releaseProviderBudgetProbe := kickGate.ReleaseProbe
 	if suppressKicks && len(messages) > 0 {
 		logger.Warn("provider spending limit: withholding agent kicks",
@@ -1658,12 +1663,20 @@ func runEvalCycle(
 	}
 	statusPublished := dashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)
 
-	// Kick failover (#29406): the work behind the quota-withheld kicks goes
-	// to standby clankers of each lane's role. Offered here, after the
-	// publish, so the admission queue the offer matches the kick's refs
-	// against is this cycle's enumeration — the same freshness the standby
-	// auto-dispatch just served. A lane without the switch is silent; the
-	// hub's own log names every other refusal.
+	// Kick failover (#29406, #29504): every provider-withheld kick offers its
+	// work to standby clankers of its lane's role. Offered here, after the
+	// publish, so the admission queue the offer matches the kick's refs against
+	// is this cycle's enumeration — the same freshness the standby auto-dispatch
+	// just served. A lane without the switch is silent; the hub's own log names
+	// every other refusal. A released provider-budget probe is not in these
+	// batches: it still belongs to the native lane.
+	withheldNativeKicks := make([]scheduler.KickMessage, 0, len(kickFailoverProviderBackoffMsgs)+len(kickFailoverProviderBudgetMsgs)+len(kickFailoverQuotaMsgs))
+	withheldNativeKicks = append(withheldNativeKicks, kickFailoverProviderBackoffMsgs...)
+	withheldNativeKicks = append(withheldNativeKicks, kickFailoverProviderBudgetMsgs...)
+	withheldNativeKicks = append(withheldNativeKicks, kickFailoverQuotaMsgs...)
+	reviewPlan = releaseWithheldNativeWork(cfg, reviewPlan, withheldNativeKicks, reviewKickByMessage, logger)
+	offerKickFailoverWork(dashSrv, kickFailoverProviderBackoffMsgs, kickFailoverReasonProviderBackoff)
+	offerKickFailoverWork(dashSrv, kickFailoverProviderBudgetMsgs, kickFailoverReasonProviderBudget)
 	offerKickFailoverWork(dashSrv, kickFailoverQuotaMsgs, kickFailoverReasonQuota)
 
 	// Advisory digest: build from beads (the source of truth).
@@ -2044,6 +2057,7 @@ func runEvalCycle(
 				if k, ok := reviewKickByMessage[reviewKickKey(msg)]; ok {
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
+				reviewPlan = releaseWithheldNativeWork(cfg, reviewPlan, []scheduler.KickMessage{msg}, reviewKickByMessage, logger)
 				// Kick failover (#29406): the native agent could not take
 				// this kick (down — crash-looping, needs-login, stopped — or
 				// the send itself failed), so its work is offered to standby

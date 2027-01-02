@@ -1,0 +1,1 @@
+- Provider-error backoff and key-level provider-budget suppression now release review, CI-repair and adjudication work to opted-in clanker role-work lanes instead of parking it behind native pending state, while recovery probes and delivered native kicks keep their work ([#29504](https://github.com/hivecommons/hive/issues/29504)).

@@ -2,7 +2,10 @@ package main
 
 import (
 	"testing"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
@@ -67,6 +70,28 @@ func TestKickFailoverQuotaOffersNoneWhenNothingWithheld(t *testing.T) {
 	}
 }
 
+func TestGateProviderBudgetKickFailoverIncludesSuppressionAndExcludesProbe(t *testing.T) {
+	msgs := []scheduler.KickMessage{
+		{Agent: "reviewer", IssueRefs: []string{"alice/repo#1"}},
+		{Agent: "ci-maintainer", IssueRefs: []string{"alice/repo#2"}},
+	}
+	gate, offers := gateProviderBudgetKickFailover(msgs, true, true)
+	if len(gate.Kept) != 0 || len(offers) != 2 {
+		t.Fatalf("full suppression: kept=%d offers=%d, want 0 and 2", len(gate.Kept), len(offers))
+	}
+	gate, offers = gateProviderBudgetKickFailover(msgs, false, true)
+	if !gate.ReleaseProbe || len(gate.Kept) != 1 || gate.Kept[0].Agent != "reviewer" {
+		t.Fatalf("probe gate = %+v, want only the native reviewer probe", gate)
+	}
+	if len(offers) != 1 || offers[0].Agent != "ci-maintainer" {
+		t.Fatalf("probe offers = %+v, want only the withheld CI work", offers)
+	}
+	gate, offers = gateProviderBudgetKickFailover(msgs, false, false)
+	if len(gate.Kept) != 2 || len(offers) != 0 {
+		t.Fatalf("healthy gate: kept=%d offers=%d, want 2 and 0", len(gate.Kept), len(offers))
+	}
+}
+
 // TestOfferKickFailoverWorkNilServer: an embedded hive with no dashboard is
 // not a crash — the work simply has nowhere to be offered.
 func TestOfferKickFailoverWorkNilServer(t *testing.T) {
@@ -75,4 +100,43 @@ func TestOfferKickFailoverWorkNilServer(t *testing.T) {
 	// mode this test can catch (#28798).
 	offerKickFailoverWork(nil, []scheduler.KickMessage{{Agent: "scanner", IssueRefs: []string{"alice/repo#1"}}}, "provider quota exhausted")
 	offerKickFailoverWork(nil, nil, "")
+}
+
+func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
+	redirectReviewPaths(t)
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	kick := review.DispatchKick{Kind: "review", Agent: "reviewer", Repo: "alice/repo", Number: 7, HeadSHA: "withheld", Perspective: review.PerspectiveCorrectness, Message: "review withheld"}
+	kept := review.DispatchKick{Kind: "review", Agent: "reviewer-2", Repo: "alice/repo", Number: 8, HeadSHA: "native", Perspective: review.PerspectiveCorrectness, Message: "review native"}
+	plan := review.DispatchPlan{
+		ReviewKicks: []review.DispatchKick{kick, kept},
+		State: review.DispatchState{GeneratedAt: now, Pending: []review.PendingReview{
+			{Agent: kick.Agent, Repo: kick.Repo, Number: kick.Number, HeadSHA: kick.HeadSHA, Perspective: kick.Perspective, Dispatched: now},
+			{Agent: kept.Agent, Repo: kept.Repo, Number: kept.Number, HeadSHA: kept.HeadSHA, Perspective: kept.Perspective, Dispatched: now},
+		}},
+	}
+	msg := scheduler.KickMessage{Agent: kick.Agent, Message: kick.Message, IssueRefs: []string{kick.PRRef}}
+	plan = releaseWithheldNativeWork(&config.Config{}, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, restoreTestLogger())
+
+	state, err := review.LoadDispatchState("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Pending) != 1 || state.Pending[0].Number != kept.Number {
+		t.Fatalf("pending = %+v, want only the native review left for delivery", state.Pending)
+	}
+	if len(state.Recent) != 0 || !state.Pending[0].Delivered.IsZero() {
+		t.Fatalf("native review was confirmed before delivery: %+v", state)
+	}
+
+	// A later native delivery failure must build on the already released state,
+	// not reintroduce the provider-withheld row from the original plan.
+	keptMsg := scheduler.KickMessage{Agent: kept.Agent, Message: kept.Message, IssueRefs: []string{kept.PRRef}}
+	plan = releaseWithheldNativeWork(&config.Config{}, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, restoreTestLogger())
+	state, err = review.LoadDispatchState("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Pending) != 0 {
+		t.Fatalf("second release reintroduced withheld work: %+v", state.Pending)
+	}
 }
