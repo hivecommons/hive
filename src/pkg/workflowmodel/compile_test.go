@@ -7,6 +7,88 @@ import (
 	"testing"
 )
 
+func TestCompileSafeBookkeeping(t *testing.T) {
+	m := techdocs(t)
+	m.Spec.Labels.Entries = []LabelEntry{{Name: "techdocs/owned"}}
+	m.Spec.Bookkeeping = []Effect{
+		{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "techdocs/owned", "source": "spec"}},
+		{On: "accepted", Action: EffectRemoveLabel, Params: map[string]string{"label": "techdocs/owned"}},
+		{On: "accepted", Action: EffectComment, Params: map[string]string{"body": "accepted"}},
+		{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "alice"}},
+		{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "hive-bot[bot]"}},
+	}
+	p, diags, err := Compile(m)
+	if err != nil {
+		t.Fatalf("compile: %v (%+v)", err, diags)
+	}
+	if len(p.Bookkeeping) != len(m.Spec.Bookkeeping) {
+		t.Fatalf("profile bookkeeping = %+v", p.Bookkeeping)
+	}
+}
+
+// A bookkeeping label that matches a GuardedLabels pattern is refused: the
+// pattern marks a human-gated event input, and a workflow's own follow-up
+// must not apply or lift it with the hive's credentials — the same guard
+// the engine's writer applies to state-bound labels (modelDesired).
+func TestCompileBookkeepingRefusesGuardedLabel(t *testing.T) {
+	// The techdocs "accepted" event is labels has techdocs/accepted with an
+	// actor, so that label is guarded even once the workflow owns it.
+	for _, action := range []string{EffectAddLabel, EffectRemoveLabel} {
+		m := techdocs(t)
+		m.Spec.Labels.Entries = []LabelEntry{{Name: "techdocs/accepted"}}
+		m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: action, Params: map[string]string{"label": "techdocs/accepted"}}}
+		p, diags, err := Compile(m)
+		if err == nil || p != nil {
+			t.Fatalf("%s on a guarded label compiled; diags %+v", action, diags)
+		}
+		found := false
+		for _, d := range diags {
+			if d.Code == CodeBadAction && d.Severity == DiagError && strings.Contains(d.Detail, "human-gated") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: want a bad-action diagnostic naming the guard, got %+v", action, diags)
+		}
+	}
+
+	// An owned label no guarded event names still compiles.
+	m := techdocs(t)
+	m.Spec.Labels.Entries = []LabelEntry{{Name: "techdocs/owned"}}
+	m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "techdocs/owned"}}}
+	if p, diags, err := Compile(m); err != nil {
+		t.Fatalf("unguarded owned label: %v (%+v)", err, diags)
+	} else if len(p.Bookkeeping) != 1 {
+		t.Fatalf("profile bookkeeping = %+v", p.Bookkeeping)
+	}
+}
+
+// A bookkeeping label that is a stage label is refused on both sides: the
+// forge adapter's add path already refuses stage labels (AddLabelsFresh),
+// but the remove side had no guard, so a follow-up could strip an item's
+// stage. An item's stage is the stage engine's to write, never a
+// follow-up's (hivecommons/hive#28727).
+func TestCompileBookkeepingRefusesStageLabel(t *testing.T) {
+	for _, action := range []string{EffectAddLabel, EffectRemoveLabel} {
+		m := techdocs(t)
+		m.Spec.Labels.Entries = []LabelEntry{{Name: "stage/020-techdocs-analysis"}}
+		m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: action, Params: map[string]string{"label": "stage/020-techdocs-analysis"}}}
+		p, diags, err := Compile(m)
+		if err == nil || p != nil {
+			t.Fatalf("%s on a stage label compiled; diags %+v", action, diags)
+		}
+		found := false
+		for _, d := range diags {
+			if d.Code == CodeBadAction && d.Severity == DiagError && strings.Contains(d.Detail, "stage label") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: want a bad-action diagnostic naming the stage label, got %+v", action, diags)
+		}
+	}
+}
+
 func loadModel(t *testing.T, path string) *Model {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -131,6 +213,27 @@ func TestCompileRefusals(t *testing.T) {
 		{"bookkeeping on undeclared event", func(m *Model) {
 			m.Spec.Bookkeeping = []Effect{{On: "thunder", Action: "comment"}}
 		}, CodeUnknownEvent},
+		{"bookkeeping action outside safe list", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: "open-issue"}}
+		}, CodeBadAction},
+		{"bookkeeping comment needs a body", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment}}
+		}, CodeBadAction},
+		{"bookkeeping comment body is bounded", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment, Params: map[string]string{"body": strings.Repeat("x", maxFollowUpCommentBody+1)}}}
+		}, CodeBadAction},
+		{"bookkeeping comment body must not mention", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment, Params: map[string]string{"body": "ping @everyone"}}}
+		}, CodeBadAction},
+		{"bookkeeping label is workflow owned", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "someone-elses-label"}}}
+		}, CodeBadAction},
+		{"bookkeeping assignment needs a login", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAssign}}
+		}, CodeBadAction},
+		{"bookkeeping assignment login is a GitHub login", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "not a login!"}}}
+		}, CodeBadAction},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

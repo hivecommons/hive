@@ -2788,7 +2788,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			holdLabel: holdLabel,
 			issueOpen: b.drainGatedIssueOpen(),
 			review:    b.agentMgr.AuthorizeReviewRequest,
-			merge:     bindMergeAuthz(b.agentMgr.AuthorizeMerge),
+			merge:     bindMergeAuthzForOrg(b.agentMgr.AuthorizeMerge, b.hiveOrg),
 			// Lane policy on relayed merges: a contributor PR an agent asks
 			// the relay to land is held to the same contributor-lane gates
 			// (tier, soak, min_head_age, review verdict) the sweep applies;
@@ -2844,7 +2844,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.drainGatedIssueOpen(), b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
-			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
+			withMergeRelay(bindMergeAuthzForOrg(b.agentMgr.AuthorizeMerge, b.hiveOrg), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
 		relay.agentMeta = func(agent string) github.InvocationMeta { return b.ghClient.AttributionMeta(agent) }
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())

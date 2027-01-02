@@ -29,6 +29,39 @@ type stageWorkflowLookup struct {
 	fn func(owner, repo string) *workflowmodel.Profile
 }
 
+// stageFollowUpsSwitch is the per-workflow follow-up rollback switch, held
+// the same way for the same reason.
+type stageFollowUpsSwitch struct {
+	fn func(workflow string) bool
+}
+
+// SetFollowUpsEnabledFor installs the per-workflow follow-up rollback switch
+// (workflow.follow_up_actions) the out-of-cycle stage facts honour; nil (the
+// default) leaves every workflow's compiled bookkeeping actions on. Boot
+// installs it beside SetStageWorkflowFor, and StageReconciler installs it
+// from the options it is first built with, exactly as it does the model
+// lookup.
+func (c *Client) SetFollowUpsEnabledFor(fn func(workflow string) bool) {
+	if c == nil {
+		return
+	}
+	if fn == nil {
+		c.stageFollowUps.Store(nil)
+		return
+	}
+	c.stageFollowUps.Store(&stageFollowUpsSwitch{fn: fn})
+}
+
+// followUpsEnabledFor reports whether workflow's compiled follow-up actions
+// run; nil means on, the same default the engine's options carry.
+func (c *Client) followUpsEnabledFor(workflow string) bool {
+	if c == nil {
+		return true
+	}
+	s := c.stageFollowUps.Load()
+	return s == nil || s.fn == nil || s.fn(workflow)
+}
+
 // SetStageWorkflowFor installs the per-repository workflow model lookup the
 // stage engine uses (stageengine.Options.WorkflowFor). StageReconciler
 // installs it from the options it is first built with, so cmd/hive's boot

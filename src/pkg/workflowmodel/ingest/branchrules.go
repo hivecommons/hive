@@ -159,19 +159,19 @@ func applyBranchRules(m *workflowmodel.Model, r *BranchRules, roles map[string]b
 			Confidence: workflowmodel.ConfidenceInferred, Citations: c("require_code_owner_reviews: true"),
 		})
 	}
-	note := func(action, text string) {
-		m.Spec.Bookkeeping = append(m.Spec.Bookkeeping, workflowmodel.Effect{On: hivedefault.EventMerged, Action: action, Params: map[string]string{"note": text, "source": source}})
+	note := func(text string) {
+		m.Spec.Bookkeeping = append(m.Spec.Bookkeeping, workflowmodel.Effect{On: hivedefault.EventMerged, Action: workflowmodel.EffectComment, Params: map[string]string{"body": text, "source": source}})
 	}
 	if r.EnforceAdmins {
-		note("enforce-admins", "branch rules apply to administrators")
+		note("branch rules apply to administrators")
 	}
 	if r.LinearHistory {
-		note("require-linear-history", "merge commits are refused; squash or rebase")
+		note("merge commits are refused; squash or rebase")
 	}
 	if r.SignedCommits {
-		note("require-signed-commits", "every commit must carry a verified signature")
+		note("every commit must carry a verified signature")
 	}
 	if r.DismissStaleReviews {
-		note("dismiss-stale-reviews", "a new push dismisses earlier approvals")
+		note("a new push dismisses earlier approvals")
 	}
 }
