@@ -621,40 +621,19 @@ const mergeableJSONUnknown = "unknown"
 // relay's SHA pin then fails the merge cleanly if a stale request slips through.
 //
 // merge-eligible.json stores repos as "owner/repo"; a MergeRequest.Repo may be
-// bare ("repo") or fully qualified ("owner/repo"). We match on the bare repo
-// name (the segment after the last "/") plus the number, so both request forms
-// resolve to the same eligible entry without depending on the org prefix.
+// bare ("repo") or fully qualified ("owner/repo"). The authorization key is the
+// full owner/repo (#29553): see mergeTargetEligibleIn for how each form is
+// resolved. This org-less form is kept for readers with no hive org to hand;
+// the merge relay authorizes through mergeTargetEligibleIn with the hive's org.
 func mergeTargetEligible(repo string, number int, expectSHA string) bool {
-	data, err := os.ReadFile(mergeEligiblePath)
-	if err != nil {
-		return false // fail closed: no list ⇒ nothing is eligible
-	}
-	var payload struct {
-		Items []struct {
-			Number  int    `json:"number"`
-			Repo    string `json:"repo"`
-			HeadSHA string `json:"head_sha"`
-		} `json:"merge_eligible"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return false // fail closed: unparseable list ⇒ deny
-	}
-	want := bareRepoName(repo)
-	wantSHA := strings.TrimSpace(expectSHA)
-	for _, it := range payload.Items {
-		if it.Number == number && bareRepoName(it.Repo) == want {
-			// M4: bind authorization to the governor-observed head. An empty
-			// stored SHA cannot be proven to match, so it fails closed rather
-			// than authorizing an unpinned head.
-			return strings.TrimSpace(it.HeadSHA) != "" && strings.TrimSpace(it.HeadSHA) == wantSHA
-		}
-	}
-	return false
+	ok, _ := mergeTargetEligibleIn("", repo, number, expectSHA)
+	return ok
 }
 
 // bareRepoName returns the repo segment after the last "/", so "owner/repo" and
-// "repo" compare equal. Used to match a MergeRequest.Repo against the
-// "owner/repo" entries in merge-eligible.json regardless of prefix.
+// "repo" compare equal. Used where a bare-name match is enough (audit-trail
+// attribution keys); merge authorization binds the owner too (see
+// mergeTargetEligibleIn).
 func bareRepoName(repo string) string {
 	if i := strings.LastIndex(repo, "/"); i >= 0 {
 		return repo[i+1:]
@@ -669,30 +648,7 @@ func bareRepoName(repo string) string {
 // reached. Ordering: run the agent/UID/CanMerge check first (cheapest, and it
 // gives the clearest denial reason), then the SHA + eligible-list binding.
 func bindMergeAuthz(inner func(agent string, fileUID int, repo string) error) github.MergeRequestAuthorizer {
-	return func(agent string, fileUID int, repo string, number int, expectSHA string) error {
-		if err := inner(agent, fileUID, repo); err != nil {
-			return err
-		}
-		// (a) Require a pinned head SHA. An empty expectSHA means "merge whatever
-		// HEAD is now", which is the TOCTOU hole: a PR that was eligible when the
-		// governor last looked could have had a malicious commit pushed since.
-		// MergePR passes expectSHA as the required head SHA, so a moved head fails
-		// cleanly — but only if we insist it is set.
-		if strings.TrimSpace(expectSHA) == "" {
-			return fmt.Errorf("merge target %s#%d has no expected head SHA — refusing to merge an unpinned head (TOCTOU guard)", repo, number)
-		}
-		// (b) Require the target to be in the governor's current merge-eligible
-		// list AT the expected head SHA. This binds authorization to a PR the
-		// hive actually deemed landable this cycle, at the exact commit it
-		// reviewed, so an injected agent cannot request landing an arbitrary
-		// reachable PR (e.g. its own) whose required checks happen to pass, nor
-		// land an eligible PR at a head that moved after review (M4, CWE-367).
-		// Read fresh + fail closed (see mergeTargetEligible).
-		if !mergeTargetEligible(repo, number, expectSHA) {
-			return fmt.Errorf("merge target %s#%d is not in the current merge-eligible list at head %s — only governor-approved PRs may be landed via the merge relay, and only at the reviewed head SHA", repo, number, expectSHA)
-		}
-		return nil
-	}
+	return bindMergeAuthzForOrg(inner, nil)
 }
 
 // relayLanePolicyGate builds the merge-request relay's lane-policy gate on

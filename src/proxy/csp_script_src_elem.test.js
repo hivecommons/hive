@@ -29,9 +29,9 @@ import path from 'path';
 // ours — which test 3 PROVES empirically rather than assumes.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROXY_PORT = 19061;
-const GO_PORT = 19062;
-const TTYD_PORT = 19063;
+const PROXY_PORT = 19041;
+const GO_PORT = 19042;
+const TTYD_PORT = 19043;
 
 // The mock SPA carries two DISTINCT inline scripts (so the hash count is
 // checkable), one external script (which must NOT be hashed — it is covered by

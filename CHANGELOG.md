@@ -11,6 +11,52 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.2)
+
+### Fixed
+
+- Workflow follow-up actions can no longer add or remove a label that controls a merge (`lgtm`, `approved`, holds, `do-not-merge/*`, `needs-human`, `ready-for-review` and the hive's other merge gates), even when the workflow lists that label as its own. Such a workflow now fails to compile, and the GitHub adapter refuses the action again at write time ([#29564](https://github.com/hivecommons/hive/issues/29564)).
+
+## 2027-01-02 (v6.546.1)
+
+### Fixed
+
+- A pull request the duplicate-fix sweep settled that a person then reopened, or one labelled `hive/keep-open`, is no longer held as a duplicate: the merge queue and the fix dispatch yield to the keep-open the sweep itself already read, and a hold already on record clears on the next stage pass. The fix board also says "held as a duplicate of another pull request" for such a held pull request instead of "not hive-authored" ([#29460](https://github.com/hivecommons/hive/issues/29460)).
+
+## 2027-01-02 (v6.546.0)
+
+### Added
+
+- Added workflow follow-up actions for model-owned labels, comments, and assignments, with compile-time allowlisting (a label a guarded event names as human-gated input, or a stage label, is refused; a comment body is capped at 2000 bytes and cannot @-mention, and an assignment login must be a valid GitHub login, with the forge adapter re-checking the comment guards at write time), durable once-per-state journalling that survives stageless states and racing observers, a pending mark cleared only on completion so a crash between the journal flush and the forge write is retried after restart instead of silently dropped, per-item serialization so the sweeps and the out-of-cycle stage-facts reconciler cannot run one action twice, a retry for writes that fail (journalled with their error, and journalled held when the gate holds the retry), and a rollback switch (`workflow.follow_up_actions`, hive-wide, with a `workflow.per_workflow.<name>` override) that journals and logs without writing ([#28727](https://github.com/hivecommons/hive/issues/28727)).
+- The monitoring component's `PrometheusRule` gains `HiveNotificationPollStale`, a warning that fires when a chat bot has not completed a successful poll in over 15 minutes, so a poll loop that stopped silently (no 401/403, nothing sent or dropped) no longer goes unnoticed by every alert and health check ([#29557](https://github.com/hivecommons/hive/issues/29557)).
+
+### Security
+
+- The merge relay's target binding now keys on the full `owner/repo`: a bare request repo resolves against the hive's org, and an eligible PR in one owner no longer authorizes a merge request naming another owner's same-named repo (including nested-slash spellings), which multi-owner hubs could otherwise hit ([#29553](https://github.com/hivecommons/hive/issues/29553)).
+
+## 2027-01-02 (v6.545.2)
+
+### Fixed
+
+- The contributor MCP's `list_tasks` and `claim_task` (and the hive-lite spoke lease behind them) no longer offer or grant issues parked with the `blocked` label: an outside-event blocked verdict keeps an issue at `stage/010-actionable` while it waits, and the queues kept handing it to agents who could only report it blocked again (hivecommons/hive#29523). The hive's blocked sweep still lifts the label when the wait settles, and the issue returns to the pool then.
+
+## 2027-01-02 (v6.545.1)
+
+### Fixed
+
+- Terminal-close issues now require a server-verified repository close permission before contributor, standby, or role-work dispatch (including scanner stale-claim takeovers), so permission-less workers cannot loop on checklists; a blocked close-redispatch now lifts `blocked` for eligible close-capable workers instead of keeping it, and the Activity Monitor explains the permission wait ([#29428](https://github.com/hivecommons/hive/issues/29428)).
+
+## 2027-01-02 (v6.545.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `cmd/crux-tmux` command from hivecommons/crux: the tmux-compatible front-end the Manager runs in place of tmux when `CRUX_SESSION_BACKEND=libghostty`, so a libghostty build has the binary `docs/crux-tmux.md` already tells operators to build (`go build -tags libghostty ./cmd/crux-tmux`) — closing the cmd/crux-tmux slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- The module builds again at the v6 tip: #29535 brought back `src/pkg/dashboard/stage_tracker_sentinel.go`, the byte-exact duplicate of the stage-tracker sentinel declarations in `src/pkg/dashboard/sentinel_details.go` that #29532 had removed, so every build (and the nightly Forgejo JWT live check) failed on redeclared symbols; the stray file is removed again with no behaviour change ([#29552](https://github.com/hivecommons/hive/issues/29552)).
+- A merge train front whose CI and review are green no longer keeps the base's refresh slot only because a workflow run the merge gate still waits on — an advisory run such as a mutation report, or one the gate cannot prove advisory — is still going on its head. With `auto_merge.merge_train.skip_disjoint_refresh` on, a ready pull request that shares no file with the front, and so leaves it as tested, now gets the slot meanwhile; the front keeps its place in line and merges when the run ends. Before, every approved pull request on the base read "waiting for a refresh slot" until the run finished or the slot expired. What a merge waits for, the merge order, and hives with that setting off (the default) are unchanged ([#29535](https://github.com/hivecommons/hive/pull/29535)).
+
 ## 2027-01-02 (v6.544.0)
 
 ### Added

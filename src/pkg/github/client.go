@@ -938,9 +938,9 @@ type Client struct {
 	stageEngineMu sync.Mutex
 	stageWriter   *stageWriter
 	stageEngines  map[*stagelabels.Store]stageengine.Reconciler
-	// stageWorkflow is the per-repository workflow model lookup the stage
-	// engine derives through (stage_model_owned.go, hivecommons/hive#18434).
-	stageWorkflow atomic.Pointer[stageWorkflowLookup]
+	// stageWorkflow derives repository models; stageFollowUps reads the rollback switch used by FactSink and sweeps (#18434, #28727).
+	stageWorkflow  atomic.Pointer[stageWorkflowLookup]
+	stageFollowUps atomic.Pointer[stageFollowUpsSwitch]
 	// baseRefresh is the decision carry's memo (pr_decision_base_refresh.go).
 	baseRefreshOnce sync.Once
 	baseRefresh     *BaseRefreshChecker
@@ -5547,7 +5547,7 @@ func isHeld(labels []string) bool { return HasHoldLabel(labels) }
 // HiveHoldLabelPrefix is the prefix of the per-hive dashboard hold label
 // (CanonicalHiveHoldLabel). Readers that recognise the label by prefix
 // (HasHoldLabelWith, IssueStageFor, the duplicate guard) key off it.
-const HiveHoldLabelPrefix = "hive-pause/"
+const HiveHoldLabelPrefix = stagelabels.HiveHoldLabelPrefix
 
 // githubLabelNameMaxLen is GitHub's cap on a label name: POST
 // /repos/{o}/{r}/labels answers 422 "name is too long (maximum is 50

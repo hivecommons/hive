@@ -309,6 +309,45 @@ tests:
         alertname: HiveForgeStateBudgetDenied
         exp_alerts: []
 
+  # A silent chat channel (#29557): the poll timestamp advances every minute,
+  # then freezes at 600 (t=10m) because the poll loop stopped. 14m of
+  # staleness stays quiet, 19m fires, and the alert clears once polls resume
+  # at t=32m. A healthy poller and a frozen send timestamp (a quiet channel)
+  # must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'hive_notification_last_success_timestamp_seconds{hive_id="h1", path="chat", backend="discord", direction="poll"}'
+        values: '0+60x10 600x20 1920+60x10'
+      - series: 'hive_notification_last_success_timestamp_seconds{hive_id="ok", path="chat", backend="discord", direction="poll"}'
+        values: '0+60x42'
+      - series: 'hive_notification_last_success_timestamp_seconds{hive_id="quiet", path="chat", backend="discord", direction="send"}'
+        values: '0x42'
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: HiveNotificationPollStale
+        exp_alerts: []
+      - eval_time: 29m
+        alertname: HiveNotificationPollStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              path: chat
+              backend: discord
+              direction: poll
+            exp_annotations:
+              summary: A Hive chat bot has not completed a poll in over 15 minutes
+              description: >-
+                The discord bot on Hive h1 has
+                not completed a successful inbound poll in over 15 minutes. Its
+                poll loop has stopped or every poll is failing, so chat commands
+                are not getting through, while /api/health and the other
+                delivery alerts can stay green.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationpollstale
+      - eval_time: 35m
+        alertname: HiveNotificationPollStale
+        exp_alerts: []
+
   # A failed backup Job (#26069): kube-state-metrics flips
   # kube_job_status_failed 0 -> 1. The lookalike series (same job-name
   # shape, wrong namespace) proves the rule is pinned to the real backup.

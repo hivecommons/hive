@@ -2,8 +2,11 @@ package contributortrust
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Action is one contributor MCP tool, as the policy sees it.
@@ -104,10 +107,9 @@ var securityLabels = []string{"security", "kind/security", "area/security"}
 // triage and security markers the claim guardrails key on, and the Prow
 // merge gates. Removing one would let an agent claim what the guardrails
 // refuse or merge its own PR; adding one would let it approve itself.
-var protectedLabels = append([]string{
-	LabelApprovedDirection, LabelNeedsHuman, LabelNeedsTriage,
-	"hold", "lgtm", "approved", "approve",
-}, securityLabels...)
+var protectedLabels = slices.Concat([]string{
+	LabelApprovedDirection, LabelNeedsHuman, LabelNeedsTriage, "hold",
+}, stagelabels.ApprovalLabels, securityLabels)
 
 // protectedLabelPrefixes are label families no agent may touch: the stage
 // state machine (#25286), merge-method and merge-blocking labels belong to

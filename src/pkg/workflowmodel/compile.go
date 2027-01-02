@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -77,6 +76,9 @@ const (
 	// CodeBadTime is a spec.time declaration or time predicate the engine
 	// cannot read.
 	CodeBadTime = "bad-time"
+	// CodeBadAction refuses a follow-up action the executor does not know
+	// how to perform safely, or one missing the bounded parameters it needs.
+	CodeBadAction = "bad-bookkeeping-action"
 	// CodeBadWorker refuses a spec.worker declaration the engine cannot
 	// read: an unknown mode or a clock that is neither a positive
 	// duration nor "off" (#28663).
@@ -131,6 +133,8 @@ type Profile struct {
 	// Events and transitions retain the intake edges of ingested models.
 	Events      []Event      `json:"-"`
 	Transitions []Transition `json:"-"`
+	// Bookkeeping is the safe follow-up list to run on model state entry.
+	Bookkeeping []Effect `json:"-"`
 	// Columns in display order with their states resolved.
 	Columns []Column `json:"columns"`
 	// States by id, flattened (regions included).
@@ -244,7 +248,7 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, Bookkeeping: m.Spec.Bookkeeping, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
 	c.p.Engine = CurrentEngineContract
 	switch m.Spec.Engine {
 	case "", CurrentEngineContract:
@@ -295,6 +299,7 @@ func (c *compiler) run() {
 	c.exits()
 	c.roles()
 	c.events()
+	c.bookkeeping()
 	c.timing()
 	c.worker()
 	c.cadences()
@@ -306,60 +311,6 @@ func (c *compiler) run() {
 	c.inferred()
 	c.gatesNotEnforced()
 	c.streams()
-}
-
-// ReviewPerspectives returns the workflow's declared perspective names and
-// focus overrides, and reports whether the workflow declares any.
-func (p *Profile) ReviewPerspectives() (names []string, focus map[string]string, ok bool) {
-	if p == nil || len(p.Review.Perspectives) == 0 {
-		return nil, nil, false
-	}
-	names = make([]string, 0, len(p.Review.Perspectives))
-	focus = make(map[string]string, len(p.Review.Perspectives))
-	for _, rp := range p.Review.Perspectives {
-		names = append(names, rp.Name)
-		if rp.Focus != "" {
-			focus[rp.Name] = rp.Focus
-		}
-	}
-	return names, focus, true
-}
-
-func (c *compiler) review() {
-	ps := c.m.Spec.Review.Perspectives
-	if len(ps) == 0 {
-		return
-	}
-	names := make([]string, 0, len(ps))
-	focus := make(map[string]string, len(ps))
-	seen := make(map[string]bool, len(ps))
-	out := make([]ReviewPerspective, 0, len(ps))
-	for _, rp := range ps {
-		name := strings.ToLower(strings.TrimSpace(rp.Name))
-		if name == "" {
-			c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives entry has an empty name")
-			return
-		}
-		if seen[name] {
-			c.errorf(CodeBadReviewPerspective, name, "duplicate review perspective %q", name)
-			return
-		}
-		seen[name] = true
-		names = append(names, name)
-		if strings.TrimSpace(rp.Focus) != "" {
-			focus[name] = rp.Focus
-		}
-		out = append(out, ReviewPerspective{Name: name, Focus: rp.Focus})
-	}
-	// The perspective rules live in pkg/perspectives (a leaf package) rather
-	// than pkg/review: review imports pkg/config, config imports
-	// pkg/stageengine and stageengine imports this package, so importing
-	// review from here would close an import cycle.
-	if _, err := perspectives.NewPerspectiveSet(names, focus); err != nil {
-		c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives: %v", err)
-		return
-	}
-	c.p.Review = Review{Perspectives: out}
 }
 
 // columns checks every top-level state sits in exactly one column and

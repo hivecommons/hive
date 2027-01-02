@@ -6,14 +6,16 @@ import (
 )
 
 // WorkflowSettingsStatus is the settings one workflow runs with
-// (hivecommons/hive#28680): label_gc, sticky_label_removal and handoff_retry
-// in effect for it, and which of them its workflow.per_workflow entry sets
-// (the others take the hive's value). GET /api/workflows carries one per
-// bound workflow and per workflow.per_workflow entry, as `per_workflow`.
+// (hivecommons/hive#28680): label_gc, sticky_label_removal,
+// follow_up_actions and handoff_retry in effect for it, and which of them
+// its workflow.per_workflow entry sets (the others take the hive's value).
+// GET /api/workflows carries one per bound workflow and per
+// workflow.per_workflow entry, as `per_workflow`.
 type WorkflowSettingsStatus struct {
 	Workflow           string                        `json:"workflow"`
 	LabelGC            bool                          `json:"label_gc"`
 	StickyLabelRemoval bool                          `json:"sticky_label_removal"`
+	FollowUpActions    bool                          `json:"follow_up_actions"`
 	HandoffRetry       WorkflowHandoffRetryEffective `json:"handoff_retry"`
 	// Overrides names the settings the workflow sets for itself.
 	Overrides []string `json:"overrides"`
@@ -46,6 +48,7 @@ func (s *Server) workflowPerWorkflowStatuses() []WorkflowSettingsStatus {
 			Workflow:           n,
 			LabelGC:            cfg.Workflow.LabelGCEnabledFor(n),
 			StickyLabelRemoval: cfg.Workflow.StickyLabelRemovalEnabledFor(n),
+			FollowUpActions:    cfg.Workflow.FollowUpActionsEnabledFor(n),
 			HandoffRetry:       WorkflowHandoffRetryEffective{MaxAttempts: r.EffectiveMaxAttempts(), CooldownS: handoffRetrySeconds(r.EffectiveCooldown()), MaxCooldownS: handoffRetrySeconds(r.EffectiveMaxCooldown())},
 			Overrides:          []string{},
 		}
@@ -55,6 +58,9 @@ func (s *Server) workflowPerWorkflowStatuses() []WorkflowSettingsStatus {
 		}
 		if o.StickyLabelRemoval != nil {
 			st.Overrides = append(st.Overrides, "sticky_label_removal")
+		}
+		if o.FollowUpActions != nil {
+			st.Overrides = append(st.Overrides, "follow_up_actions")
 		}
 		if o.HandoffRetry != nil {
 			st.Overrides = append(st.Overrides, "handoff_retry")

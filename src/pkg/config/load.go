@@ -251,17 +251,10 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// carries it, BEFORE the fullness guard so a short overlay still wins; an
 	// overlay that says nothing leaves the seed's block untouched. This is the
 	// same overlay-wins rule the entrypoint's boot merge applies to every
-	// block. Variables stays seed-only (see the invariant below).
-	if !reflect.DeepEqual(overlay.Review, ReviewConfig{}) {
-		cfg.Review = overlay.Review
-		// The overlay carries the operator's saved review block, so re-apply
-		// the implications the seed got in applyDefaults; otherwise an overlay
-		// that keeps require_approval true with fan_out false (or an enforcing
-		// gate with review off) would skip them for the whole process
-		// (hivecommons/hive#22933, #23201).
-		cfg.ImplyReviewFanOut()
-		cfg.ImplyReviewDispatchForEnforcingGate()
-	}
+	// block. Variables stays seed-only (see the invariant below). The review
+	// half lives in adoptOverlayReview (overlay_carry.go), which applies the
+	// #20066 who-edited-last rule to it (#29504 gap 3).
+	adoptOverlayReview(cfg, decoded, path, primaryData)
 	if !reflect.DeepEqual(overlay.AgentSandbox, cruxconfig.AgentSandboxConfig{}) {
 		cfg.AgentSandbox = overlay.AgentSandbox
 	}
