@@ -39,6 +39,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.MergedHoldMS = int(s.stageTrackerMergedHold() / time.Millisecond)
 	resp.Merged24h = s.stageTrackerMergedSince(now, stageTrackerMergedDayWindow, qualify)
 	resp.Merged = s.mergedSummaryNow(now)
+	// The post-merge follow fills each merged list entry's post_merge
+	// (hivecommons/hive#28725): what the bound workflows' post-merge runs
+	// say about a merged pull request while the hive keeps looking.
+	postMergeFacts := s.stageTrackerPostMergeFacts(now)
+	stageTrackerAttachPostMerge(resp.RecentlyMerged, postMergeFacts)
+	stageTrackerAttachPostMerge(resp.Merged24h, postMergeFacts)
 	if status == nil {
 		return resp
 	}
