@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 func holdTestPath(t *testing.T) {
@@ -126,7 +128,7 @@ func TestHoldBlockedWaitMovesTheWaitOntoHold(t *testing.T) {
 	}
 	notes := f.notes()
 	if len(notes) != 1 || !strings.Contains(notes[0], blockedWaitHoldMarker) ||
-		!strings.Contains(notes[0], "an outside event — the first outside usage report") ||
+		!strings.Contains(notes[0], "an outside event (the first outside usage report)") ||
 		!strings.Contains(notes[0], "the hive looks again on 2027-03-01") {
 		t.Fatalf("note = %q", notes)
 	}
@@ -159,6 +161,34 @@ func TestHoldBlockedWaitIsIdempotent(t *testing.T) {
 	}
 }
 
+// The move asks the write-back gate as blocked_repair before it writes: a
+// paused repository leaves the block exactly as it was, so the next pass
+// retries, and nothing is recorded.
+func TestHoldBlockedWaitAsksTheWritebackGate(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	c := testClient(t, srv.URL)
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
+		RepoPause: func(string) (writeback.RepoPauseInfo, bool) {
+			return writeback.RepoPauseInfo{By: "owner", Reason: "freeze"}, true
+		},
+	}, ""))
+	res := BlockedIssueResult{}
+	if c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel}},
+		BlockedWaitKindDate, "", time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC), &res, nil) {
+		t.Fatal("move reported success under a refusing gate")
+	}
+	if res.Held != 0 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want neither held nor errors", res)
+	}
+	if got := f.joined(); strings.Contains(got, "POST /repos/o/r/issues/30/labels") || strings.Contains(got, "DELETE /repos/o/r/issues/30/labels/blocked") {
+		t.Fatalf("gate-refused move wrote to GitHub:\n%s", got)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait recorded under a refusing gate")
+	}
+}
+
 // A due recheck lifts the hive's own hold and answers the report; a person's
 // hold is never lifted, and a wait whose date has not come does nothing.
 func TestRecheckHeldWaitsLiftsDueHolds(t *testing.T) {
@@ -188,6 +218,39 @@ func TestRecheckHeldWaitsLiftsDueHolds(t *testing.T) {
 	notes := f.notes()
 	if len(notes) != 1 || !strings.Contains(notes[0], "the hive lifted its hold") || !strings.Contains(notes[0], blockedRecheckAsk) {
 		t.Fatalf("note = %q", notes)
+	}
+}
+
+// The recheck asks the same gate before it lifts the hive's own hold: a
+// paused repository keeps the hold, and the record stays for the next pass.
+func TestRecheckHeldWaitsAsksTheWritebackGate(t *testing.T) {
+	holdTestPath(t)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
+		RepoPause: func(string) (writeback.RepoPauseInfo, bool) {
+			return writeback.RepoPauseInfo{By: "owner", Reason: "freeze"}, true
+		},
+	}, ""))
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindOutsideEvent, Reason: "an upstream release", Recheck: now.Add(-time.Hour), HeldAt: now.Add(-48 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldWaits(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("a due hold was lifted under a refusing gate")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+		t.Fatal("wait record dropped under a refusing gate")
 	}
 }
 
@@ -299,11 +362,11 @@ func TestParseHoldSourceKey(t *testing.T) {
 func TestBlockedWaitHoldNote(t *testing.T) {
 	recheck := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	owner := blockedWaitHoldNote(BlockedKindOwnerAction, "rotate the token", time.Time{})
-	if !strings.Contains(owner, "an owner's action — rotate the token") || !strings.Contains(owner, "It is the owner's turn") || strings.Contains(owner, "looks again") {
+	if !strings.Contains(owner, "an owner's action (rotate the token)") || !strings.Contains(owner, "It is the owner's turn") || strings.Contains(owner, "looks again") {
 		t.Fatalf("owner note = %q", owner)
 	}
 	outside := blockedWaitHoldNote(BlockedKindOutsideEvent, "an upstream release", recheck)
-	if !strings.Contains(outside, "an outside event — an upstream release") || !strings.Contains(outside, "the hive looks again on 2027-03-01") {
+	if !strings.Contains(outside, "an outside event (an upstream release)") || !strings.Contains(outside, "the hive looks again on 2027-03-01") {
 		t.Fatalf("outside note = %q", outside)
 	}
 	date := blockedWaitHoldNote(BlockedWaitKindDate, "", recheck)

@@ -524,8 +524,8 @@ func TestOwnershipFixedSets11565(t *testing.T) {
 			t.Fatalf("reason code %s maps to unknown verb %q", code, verb)
 		}
 	}
-	if len(github.HoldSources) != 11 {
-		t.Fatalf("hold sources = %v, want the 11 of #11507", github.HoldSources)
+	if len(github.HoldSources) != 12 {
+		t.Fatalf("hold sources = %v, want the 11 of #11507 plus #29179's blocked_wait", github.HoldSources)
 	}
 }
 

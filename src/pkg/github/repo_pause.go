@@ -39,7 +39,7 @@ func (c *Client) RepoIsPaused(repo string) bool {
 // RepoPausedReason is the operator-facing explanation written into a relay
 // request's result file when the target repo is paused.
 func RepoPausedReason(repo string) string {
-	return "repository " + repo + " is paused by the operator — the hive is deliberately quiet on it. Resume the repo to allow agent writes again."
+	return "repository " + repo + " is paused by the operator, so the hive is deliberately quiet on it. Resume the repo to allow agent writes again."
 }
 
 // activeRepos is getRepos() minus the operator-paused repos: the set this

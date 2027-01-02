@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // Holds for the waits no open item can settle (hivecommons/hive#29179).
@@ -165,13 +167,39 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	}
 	logger = c.nonNilLogger(logger)
 	full := t.repo
+	// The write-back gate is asked as blocked_repair, the kind the blocked
+	// sweep's own repairs rest on: the block this move acts on carries the
+	// hive's blocked-on marker (the pass read it, or it would not be here),
+	// so the hive has already written to the item and the gate does not
+	// hold the move back for the item predating the hive's write access or
+	// lacking the opt-in label (Item.HiveAppliedBlock). A pause, the repo
+	// mode and the kind's level still refuse it.
+	item, err := c.WritebackItemForNumber(ctx, full, t.number)
+	if err != nil {
+		res.Errors++
+		logger.Warn("blocked sweep: could not read a wait-hold target", "repo", t.repo, "issue", t.number, "error", err)
+		return false
+	}
+	item.HiveAppliedBlock = true
+	gateRepo := c.blockedRepairRepo(t.repo)
+	if d := c.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, blockedWaitHoldNote(kind, reason, recheck)); !d.Allowed {
+		// Like the marker-less repairs: say the hold once per issue and
+		// reason, then at debug level, and let the next pass retry.
+		level := slog.LevelDebug
+		if c.WritebackGate().NoteHeld(gateRepo, t.number, writeback.KindBlockedRepair, d.Reason) {
+			level = slog.LevelInfo
+		}
+		logger.Log(ctx, level, "blocked sweep: wait hold held by the write-back gate", "repo", t.repo, "issue", t.number, "reason", d.Reason, "detail", d.Detail)
+		return false
+	}
+	c.WritebackGate().ForgetHeld(gateRepo, t.number, writeback.KindBlockedRepair)
 	if !labelPresent(t.labels, blockedWaitHoldLabel) {
 		if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, "8250df", "Hive hold: agents will not act on this item until a person removes this label."); err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: could not ensure the hold label for a wait", "repo", t.repo, "issue", t.number, "error", err)
 			return false
 		}
-		if err := c.AddLabels(ctx, full, t.number, []string{blockedWaitHoldLabel}); err != nil {
+		if err := c.AddLabels(ctx, full, t.number, []string{blockedWaitHoldLabel}); err != nil { // writeback:gated
 			res.Errors++
 			logger.Warn("blocked sweep: could not hold a wait", "repo", t.repo, "issue", t.number, "error", err)
 			return false
@@ -193,6 +221,9 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 		return false
 	}
 	forgetBlockedRepairHeld(c, t)
+	// The note opens with blockedWaitHoldMarker, so a person reading the
+	// thread can tell the hive's hold note from any other comment; one note
+	// per move, never re-posted by a later pass.
 	if err := c.CreateIssueCommentBudgeted(ctx, full, t.number, blockedWaitHoldNote(kind, reason, recheck)); err != nil {
 		logger.Warn("blocked sweep: held-wait note not posted", "repo", t.repo, "issue", t.number, "error", err)
 	}
@@ -212,12 +243,12 @@ func blockedWaitHoldNote(kind, reason string, recheck time.Time) string {
 	case BlockedKindOwnerAction:
 		wait = "an owner's action"
 		if r := strings.TrimSpace(reason); r != "" {
-			wait += " — " + r
+			wait += " (" + r + ")"
 		}
 	case BlockedKindOutsideEvent:
 		wait = "an outside event"
 		if r := strings.TrimSpace(reason); r != "" {
-			wait += " — " + r
+			wait += " (" + r + ")"
 		}
 	case BlockedWaitKindDate:
 		if !recheck.IsZero() {
@@ -278,7 +309,28 @@ func (c *Client) recheckHeldWaits(ctx context.Context, repos []string, logger *s
 			forgetBlockedWaitHold(due.Repo, due.Number)
 			continue
 		}
-		if err := c.RemoveLabel(ctx, due.Repo, due.Number, blockedWaitHoldLabel); err != nil {
+		// The hold about to lift is the hive's own (holdLabelHiveApplied
+		// above) and the wait record is the move's, so the gate is asked as
+		// blocked_repair with the item stating the hive applied the label:
+		// the same floor the move that put the hold on rests on.
+		item := c.WritebackItemForIssue(Issue{
+			Number:    due.Number,
+			Author:    safeGetLogin(issue.GetUser()),
+			Labels:    extractLabels(issue.Labels),
+			CreatedAt: issue.GetCreatedAt().Time,
+		})
+		item.HiveAppliedBlock = true
+		gateRepo := c.blockedRepairRepo(due.Repo)
+		if d := c.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, blockedWaitRecheckNote(due.Record)); !d.Allowed {
+			level := slog.LevelDebug
+			if c.WritebackGate().NoteHeld(gateRepo, due.Number, writeback.KindBlockedRepair, d.Reason) {
+				level = slog.LevelInfo
+			}
+			logger.Log(ctx, level, "blocked sweep: due held wait not lifted; the write-back gate held it", "repo", due.Repo, "issue", due.Number, "reason", d.Reason, "detail", d.Detail)
+			continue
+		}
+		c.WritebackGate().ForgetHeld(gateRepo, due.Number, writeback.KindBlockedRepair)
+		if err := c.RemoveLabel(ctx, due.Repo, due.Number, blockedWaitHoldLabel); err != nil { // writeback:gated
 			logger.Warn("blocked sweep: could not lift a due held wait", "repo", due.Repo, "issue", due.Number, "error", err)
 			continue
 		}
@@ -288,6 +340,9 @@ func (c *Client) recheckHeldWaits(ctx context.Context, repos []string, logger *s
 		c.noteBlockerClosedAt(due.Repo, due.Number, due.Record.Recheck)
 		forgetBlockedWaitHold(due.Repo, due.Number)
 		notifyItemRefresh(due.Repo, due.Number, false)
+		// The note opens with blockedUnblockedMarker and hands the wait to
+		// whoever takes the item next: one note per lift, never re-posted by
+		// a later pass.
 		if err := c.CreateIssueCommentBudgeted(ctx, due.Repo, due.Number, blockedWaitRecheckNote(due.Record)); err != nil {
 			logger.Warn("blocked sweep: held-wait recheck note not posted", "repo", due.Repo, "issue", due.Number, "error", err)
 		}
