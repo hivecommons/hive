@@ -922,7 +922,9 @@ between. Two mechanisms close that gap
   settles nothing for the merge queue or the fix dispatch, and a
   duplicate hold already recorded behind that keeper clears on the next
   stage pass, taking the remembered settlement with it so the same head
-  is not held again
+  is not held again — unless the lane's own reason still names the PR
+  that keeper's duplicate (`merge-train:duplicate-of`), where the train
+  itself re-asserts the hold as its own pick
   ([#29460](https://github.com/hivecommons/hive/issues/29460)). The
   07x interrupt guard reads the notice directly (once per head,
   its remembered keeper re-checked against the keeper's live state each

@@ -4745,7 +4745,11 @@ on an unchanged head exactly as the gate's fresh read un-settles the
 pair; a loser a person reopened, or labelled `hive/keep-open`, is no
 longer held by the notice either — the duplicate hold recorded behind
 the keeper clears on the next stage pass and drops the remembered
-settlement with it, so the same head is not held again. Upstream of
+settlement with it, so the same head is not held again, unless the
+lane's own reason still names the PR that keeper's duplicate
+(`merge-train:duplicate-of`): the train itself then re-asserts the
+hold as its own pick, and only the lane naming another state lets the
+kept-open read lift it. Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
 [operator-reference.md § Open-PR dispatch guard](operator-reference.md#open-pr-dispatch-guard-and-duplicate-fix-sweep-scanner)),
