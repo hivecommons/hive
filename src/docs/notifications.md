@@ -755,6 +755,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
+| `github.(*Client).recheckHeldArtifacts` | `status` | the one note that lifts the hive's own hold once the waited-on file lands, so the release needs no person ([#29179](https://github.com/hivecommons/hive/issues/29179)) |
 | `github.(*Client).recheckHeldWaits` | `status` | the one note that lifts the hive's own hold once a recorded wait's recheck date passed, handing the item to whoever takes it next ([#29179](https://github.com/hivecommons/hive/issues/29179)) |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |
 | `github.SyncIssueStageLabelsWith` | `status` |  |
