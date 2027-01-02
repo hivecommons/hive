@@ -20,8 +20,9 @@
 #     with the hive image's node) standing in for the meetings model, the
 #     transcription service and the TTS service, so no real key is needed;
 #   - a default-deny NetworkPolicy plus the operator-side policies the RFC
-#     names: hive's egress to the Quorum port and the stub, and Quorum's egress
-#     (selected by the reserved role label) to the stub and DNS;
+#     names: hive's egress to the Quorum port, the stub and the API server,
+#     and Quorum's egress (selected by the reserved role label) to the stub
+#     and DNS;
 #   - the hive Deployment itself, on a small PVC so the meeting store survives
 #     the restart check: meetings on, quorum mode pod, no GitHub token, no
 #     watched repositories, no hub registration, a generated dashboard token,
@@ -372,9 +373,33 @@ EOF
   kubectl apply -f "${WORK}/stub.yaml" >/dev/null
 
   # The operator-side network policies the RFC names: default-deny, hive's
-  # egress (Quorum's port and the stub), and Quorum's own egress, selected by
-  # the reserved role label. A cluster whose plugin does not enforce
-  # NetworkPolicy simply runs these as no-ops; the checks still pass.
+  # egress (Quorum's port, the stub and the API server), and Quorum's own
+  # egress, selected by the reserved role label. A cluster whose plugin does
+  # not enforce NetworkPolicy simply runs these as no-ops; the checks still
+  # pass.
+  # The API-server rule is the harness's own need, not one the RFC names: the
+  # test hive creates the Quorum Job and its Secret and reads their pods
+  # through the API, so the default-deny would cut the run off at the first
+  # Job without it. The rule follows the `kubernetes` Endpoints of the
+  # default namespace — the addresses hive's in-cluster config actually
+  # dials — because on a hosted control plane the API server is no pod any
+  # podSelector or namespaceSelector could name.
+  api_egress=""
+  local ep_ip ep_port
+  while read -r ep_ip ep_port; do
+    [[ -n "$ep_ip" ]] || continue
+    api_egress+="    - to:
+        - ipBlock:
+            cidr: ${ep_ip}/32
+      ports:
+        - protocol: TCP
+          port: ${ep_port}
+"
+  done < <(kubectl get endpoints kubernetes -n default -o json 2>/dev/null \
+    | jq -r '.subsets[]? | .addresses[]? as $a | .ports[]? | "\($a.ip) \(.port)"')
+  if [[ -z "$api_egress" ]]; then
+    fail_prereq "could not read the kubernetes Endpoints, which the API-server egress rule is derived from"
+  fi
   cat >"${WORK}/netpol.yaml" <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -410,7 +435,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    - to:
+${api_egress}    - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
@@ -1014,7 +1039,11 @@ EOF
   printf '  that addresses Betty, and the stub TTS speaks the reply as a tone).\n'
   local meeting_id="" deadline=$(( SECONDS + 600 ))
   while (( SECONDS < deadline )); do
-    meeting_id="$(api GET /api/meetings | jq -r '[.[] | select(.state == "requested" and .platform == "discord")][0].id // empty' 2>/dev/null)"
+    # GET /api/meetings wraps the list in an envelope (handleMeetingsList:
+    # {"meetings": [...], "trusted_requesters": ...}), so the poll selects
+    # .meetings[] — .[] would iterate the envelope's values, error on the
+    # arrays and leave meeting_id empty on every poll.
+    meeting_id="$(api GET /api/meetings | jq -r '[.meetings[] | select(.state == "requested" and .platform == "discord")][0].id // empty' 2>/dev/null)"
     [[ -n "$meeting_id" ]] && break
     sleep 5
   done

@@ -234,6 +234,25 @@ func TestQuorumValidationScriptHoldsTheRunbookContract(t *testing.T) {
 		t.Errorf("the script's NetworkPolicies do not admit port %d (QuorumPodPort)", QuorumPodPort)
 	}
 
+	// The default-deny must leave the test hive a route to the API server
+	// (it creates the Quorum Job and its Secret and reads their pods through
+	// it), or every row fails on any cluster whose CNI enforces
+	// NetworkPolicy. The rule is derived from the kubernetes Endpoints
+	// because a hosted control plane's API server is no pod a selector
+	// could name.
+	if !strings.Contains(script, "kubectl get endpoints kubernetes") {
+		t.Error("the script's hive-egress policy has no API-server rule derived from the kubernetes Endpoints")
+	}
+
+	// The Discord step's join-request poll reads GET /api/meetings, whose
+	// handler wraps the list in an envelope ({"meetings": ...}, see
+	// handleMeetingsList in pkg/dashboard). A poll that iterates the
+	// envelope itself errors under jq's 2>/dev/null and never finds the
+	// request.
+	if !strings.Contains(script, `.meetings[] | select(.state == "requested" and .platform == "discord")`) {
+		t.Error("the Discord step's join-request poll does not select the meetings out of the list envelope")
+	}
+
 	// The reserved role label the script's policies, selectors and kick
 	// manifests use must be the one the Quorum Job's pods carry.
 	roleSelector := quorumRoleLabel + "=" + quorumRoleValue
