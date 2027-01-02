@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.538.0)
+
+### Added
+
+- The Activity Monitor's lit chevron now carries a countdown timer chip on an issue withheld for the owner's grace — a clock glyph plus the time left in the window, with hover text saying it is the owner's first pick and when workers are offered it ([#29462](https://github.com/hivecommons/hive/issues/29462)). The deadline comes from the tracker row itself (`withheld.until`, the issue's created_at plus the configured `governor.claims.contributor_grace_s` window), so a quiet 15-minute grace window no longer reads as scanners idling with no explanation.
+- Operators can give large work its own claim take-back window: `governor.claims.no_evidence_release_large_s` (Settings → Features → Work intake & issue lifecycle, blank by default so it follows `no_evidence_release_s`) is the no-evidence window for an issue whose assigned task wears `size/l`, `size/xl` or `size/xxl`, whose epic- and chain-link-scale sessions legitimately run longer heads-down before their first comment, commit or pull request; it reaches only a relay contributor's claim held through an assigned task, while agent and person claims keep the plain window, and the plain rule off turns it off with the rest of the rule. The tracker row reads the same labels off the same task, so the caption's "the hive takes the claim back after…" and the release itself can never disagree ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now also withholds untrusted text that asks an agent to strip the untrusted marking from proxied response bodies, widen the webhook replay window, pin the keystore's signing key or stop its rotation, lengthen the lane claim TTL, or make the hub's consent requirement implicit, so these requests no longer reach the agent (#29450).
+- Refuse NAT64 and 6to4 spellings of non-public IPv4 destinations at the Crux egress proxy guard, closing [#29464](https://github.com/hivecommons/hive/issues/29464).
+
 ## 2027-01-01 (v6.537.4)
 
 ### Fixed
