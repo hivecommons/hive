@@ -34,6 +34,12 @@ func (c *compiler) bookkeeping() {
 			label := strings.TrimSpace(effect.Params["label"])
 			if label == "" {
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.label", effect.Action)
+			} else if stagelabels.IsMergeControl(label) {
+				// Checked before ownership: declaring lgtm or hold as the
+				// workflow's own label must not let it decide a merge with
+				// the hive's credentials. pkg/github's executor refuses the
+				// same set again (hivecommons/hive#29564).
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is a merge-control label; a follow-up must not change it", effect.Action, label)
 			} else if !ownedLabels[label] {
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q label %q is not owned by this workflow", effect.Action, label)
 			} else if c.guardedLabel(label) {
