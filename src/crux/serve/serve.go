@@ -402,9 +402,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	}
 	status := http.StatusOK
 	if path, err := tmux.LookPath(); err != nil {
-		// The body doubles as an api.Error so api.Client reports the cause.
+		// The body doubles as an api.Error so api.Client reports the cause:
+		// the session program is missing, or CRUX_SESSION_BACKEND names
+		// none; LookPath's text says which.
 		status = http.StatusServiceUnavailable
-		h.Error = fmt.Sprintf("%s not found on PATH: %v", tmux.Program(), err)
+		h.Error = err.Error()
 		h.Code = api.CodeUnavailable
 	} else {
 		h.Tmux = path
