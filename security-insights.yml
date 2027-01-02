@@ -1,6 +1,6 @@
 header:
   schema-version: 2.1.0
-  last-updated: '2026-10-30'
+  last-updated: '2027-01-02'
   last-reviewed: '2026-09-22'
   url: https://raw.githubusercontent.com/hivecommons/hive/v5/security-insights.yml
   comment: |
@@ -64,8 +64,9 @@ project:
     - name: homebrew-hive
       url: https://github.com/hivecommons/homebrew-hive
       comment: Homebrew tap for the Hive contribute app, hotshot and Crux. Packaging only.
-    # hive-demo is internal (org members only); no public URL is listed.
+    # hive-demo is internal (org members only); the URL resolves only for org members.
     - name: hive-demo
+      url: https://github.com/hivecommons/hive-demo
       comment: Internal template repository for trying Hive on a sample service. Org members only. Early development.
     - name: homebrew-repo
       url: https://github.com/hivecommons/homebrew-repo
