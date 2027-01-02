@@ -63,6 +63,36 @@ func TestCompileBookkeepingRefusesGuardedLabel(t *testing.T) {
 	}
 }
 
+// A merge-control label is refused even when the workflow lists it as its own:
+// a follow-up must not apply or lift a merge gate with the hive's credentials
+// (hivecommons/hive#29564).
+func TestCompileBookkeepingRefusesMergeControlLabel(t *testing.T) {
+	for _, label := range []string{
+		"lgtm", "approved", "approve", "hold", "on-hold", "hold/review",
+		"do-not-merge", "do-not-merge/hold", "do-not-merge/work-in-progress",
+		"needs-human", "needs-decision", "decision-needed", "ready-for-review",
+		"needs-owner-merge", "hive-pause/some-hive", "merge-method/merge", "LGTM",
+	} {
+		for _, action := range []string{EffectAddLabel, EffectRemoveLabel} {
+			t.Run(action+" "+label, func(t *testing.T) {
+				m := techdocs(t)
+				m.Spec.Labels.Entries = []LabelEntry{{Name: label}}
+				m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: action, Params: map[string]string{"label": label}}}
+				p, diags, err := Compile(m)
+				if err == nil || p != nil {
+					t.Fatalf("compiled; diags %+v", diags)
+				}
+				for _, d := range diags {
+					if d.Code == CodeBadAction && d.Severity == DiagError && strings.Contains(d.Detail, "merge-control") {
+						return
+					}
+				}
+				t.Fatalf("want a bad-action diagnostic naming the merge-control label, got %+v", diags)
+			})
+		}
+	}
+}
+
 // A bookkeeping label that is a stage label is refused on both sides: the
 // forge adapter's add path already refuses stage labels (AddLabelsFresh),
 // but the remove side had no guard, so a follow-up could strip an item's

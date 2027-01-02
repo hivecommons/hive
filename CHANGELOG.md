@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.1)
+
+### Fixed
+
+- A pull request the duplicate-fix sweep settled that a person then reopened, or one labelled `hive/keep-open`, is no longer held as a duplicate: the merge queue and the fix dispatch yield to the keep-open the sweep itself already read, and a hold already on record clears on the next stage pass. The fix board also says "held as a duplicate of another pull request" for such a held pull request instead of "not hive-authored" ([#29460](https://github.com/hivecommons/hive/issues/29460)).
+
+## 2027-01-02 (v6.546.0)
+
+### Added
+
+- Added workflow follow-up actions for model-owned labels, comments, and assignments, with compile-time allowlisting (a label a guarded event names as human-gated input, or a stage label, is refused; a comment body is capped at 2000 bytes and cannot @-mention, and an assignment login must be a valid GitHub login, with the forge adapter re-checking the comment guards at write time), durable once-per-state journalling that survives stageless states and racing observers, a pending mark cleared only on completion so a crash between the journal flush and the forge write is retried after restart instead of silently dropped, per-item serialization so the sweeps and the out-of-cycle stage-facts reconciler cannot run one action twice, a retry for writes that fail (journalled with their error, and journalled held when the gate holds the retry), and a rollback switch (`workflow.follow_up_actions`, hive-wide, with a `workflow.per_workflow.<name>` override) that journals and logs without writing ([#28727](https://github.com/hivecommons/hive/issues/28727)).
+- The monitoring component's `PrometheusRule` gains `HiveNotificationPollStale`, a warning that fires when a chat bot has not completed a successful poll in over 15 minutes, so a poll loop that stopped silently (no 401/403, nothing sent or dropped) no longer goes unnoticed by every alert and health check ([#29557](https://github.com/hivecommons/hive/issues/29557)).
+
+### Security
+
+- The merge relay's target binding now keys on the full `owner/repo`: a bare request repo resolves against the hive's org, and an eligible PR in one owner no longer authorizes a merge request naming another owner's same-named repo (including nested-slash spellings), which multi-owner hubs could otherwise hit ([#29553](https://github.com/hivecommons/hive/issues/29553)).
+
 ## 2027-01-02 (v6.545.2)
 
 ### Fixed

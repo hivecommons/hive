@@ -579,8 +579,8 @@ func (s *Scheduler) BuildAgentMessageFromLastActionable(agentName string) string
 		// person with them, read once for the hold, the hand-out count and
 		// the message's list below, so all three name the same items.
 		yourTurn = reviewerLaneYourTurnKickItems()
-		holdReviewerLaneRows(reviewerLaneKickRows(), time.Now())
-		holdReviewerLaneYourTurn(yourTurn, time.Now())
+		holdReviewerLaneRows(reviewerLaneKickRows(), agentName, time.Now())
+		holdReviewerLaneYourTurn(yourTurn, agentName, time.Now())
 	}
 	message, _ := s.buildAgentMessageFor(agentName, "", false, classified, actionable, s.dropStuffedContext(agentName), yourTurn)
 	return message

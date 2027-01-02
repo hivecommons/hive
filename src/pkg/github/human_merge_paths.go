@@ -8,6 +8,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/intent"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Human-merge paths (#11027): auto_merge.human_merge_paths lists, per repo,
@@ -34,7 +35,7 @@ const (
 	HumanMergePathMarker = "<!-- hive-human-merge-path -->"
 	// HumanMergePathLabel is the label applied on a match: "a person
 	// merges this PR", never a hold.
-	HumanMergePathLabel = "needs-owner-merge"
+	HumanMergePathLabel = stagelabels.HumanMergePathLabel
 	// LegacyHumanMergePathHoldLabel is the `hold` the rule applied before
 	// it used HumanMergePathLabel. The hive never writes it again; the boot
 	// migration (MigrateHiveAppliedHolds) swaps the ones it can prove it

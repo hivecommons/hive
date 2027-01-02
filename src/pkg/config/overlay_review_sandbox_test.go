@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,15 +54,32 @@ agent_sandbox:
     ttl_seconds: 120
 `
 
+// setupOverlayReviewSandbox writes the two layer files the way a dashboard
+// save leaves them: the overlay's first line records the config file's
+// content hash (# hive-overlay-base, hivecommons/hive#20066), so the overlay
+// is the latest edit and its blocks win the reload.
 func setupOverlayReviewSandbox(t *testing.T, seed, overlay string) string {
+	return setupOverlayReviewSandboxBase(t, seed, overlay, true)
+}
+
+// setupOverlayReviewSandboxBase also builds the edited-primary shape: with
+// overlayReconciled false the header records other content, as when an
+// operator edited the config file after the last save, so the config file
+// holds the latest edit and the overlay's blocks must not override it.
+func setupOverlayReviewSandboxBase(t *testing.T, seed, overlay string, overlayReconciled bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	seedPath := filepath.Join(dir, "hive.yaml")
 	if err := os.WriteFile(seedPath, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	headerFor := seed
+	if !overlayReconciled {
+		headerFor = seed + "# operator edit after the overlay was saved\n"
+	}
+	header := overlayBaseHeader(sumBytes([]byte(headerFor)))
 	overlayPath := filepath.Join(dir, "hive.yaml.dashboard")
-	if err := os.WriteFile(overlayPath, []byte(overlay), 0o644); err != nil {
+	if err := os.WriteFile(overlayPath, append(header, overlay...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	orig := DashboardOverlayFile
@@ -158,6 +176,79 @@ review:
 	if !merged.Review.RequireApproval || !merged.Review.FanOut {
 		t.Fatalf("resolved review = require %t fan_out %t, want both true", merged.Review.RequireApproval, merged.Review.FanOut)
 	}
+}
+
+// TestLoadWithDashboardOverlay_ReviewerAutoscaleCeiling pins
+// hivecommons/hive#29504 gap 3: review.reviewers.autoscale.max must survive
+// the config-persistence round trip in both directions. A dashboard-saved
+// ceiling (an overlay reconciled with the config file) is adopted over the
+// seed's older band — the #18804 rule, which still holds. And an operator's
+// edit of the config file after the last save wins over the overlay's older
+// review block, the same who-edited-last rule the generic carry applies
+// (#20066). Before that second half existed, the overlay's stale review
+// block replaced the edited one whole on every reload and the next persist
+// wrote the reverted block back to disk — the trap that held the reviewer
+// lane's max at 1 (scale-up refused by at-max) through the 2027-01-01
+// outage while the scanner lane's top-level block, a generic-carry block
+// that already respected the rule, kept the same edit.
+func TestLoadWithDashboardOverlay_ReviewerAutoscaleCeiling(t *testing.T) {
+	const seedWithMax = `
+project:
+  org: testorg
+  repos: [repo1]
+github:
+  token: ghp_test123456789
+agents:
+  reviewer:
+    backend: claude
+    enabled: true
+    role: reviewer
+review:
+  reviewers:
+    autoscale:
+      enabled: true
+      max: %d
+`
+	const overlayWithMax = `
+project:
+  org: testorg
+  repos: [repo1]
+review:
+  reviewers:
+    autoscale:
+      enabled: true
+      min: 1
+      max: %d
+      target_backlog_per_reviewer: 2
+`
+	assertCeiling := func(t *testing.T, merged *Config) {
+		t.Helper()
+		autoscale := merged.Review.Reviewers.Autoscale
+		if !autoscale.Enabled || autoscale.Max != 5 || autoscale.EffectiveMax() != 5 {
+			t.Fatalf("reviewer autoscale after overlay reload = %+v (effective max %d), want the ceiling 5", autoscale, autoscale.EffectiveMax())
+		}
+	}
+	t.Run("dashboard-saved ceiling wins over the seed", func(t *testing.T) {
+		seedPath := setupOverlayReviewSandbox(t,
+			fmt.Sprintf(seedWithMax, 1),
+			fmt.Sprintf(overlayWithMax, 5))
+		merged, err := LoadWithDashboardOverlay(seedPath)
+		if err != nil {
+			t.Fatalf("LoadWithDashboardOverlay: %v", err)
+		}
+		assertCeiling(t, merged)
+	})
+	t.Run("config-file edit wins over the older overlay", func(t *testing.T) {
+		seedPath := setupOverlayReviewSandboxBase(t,
+			fmt.Sprintf(seedWithMax, 5),
+			fmt.Sprintf(overlayWithMax, 1),
+			false)
+		merged, err := LoadWithDashboardOverlay(seedPath)
+		if err != nil {
+			t.Fatalf("LoadWithDashboardOverlay: %v", err)
+		}
+		assertCeiling(t, merged)
+	})
 }
 
 // TestLoadWithDashboardOverlay_SilentOverlayKeepsSeedReviewAndAgentSandbox: an
