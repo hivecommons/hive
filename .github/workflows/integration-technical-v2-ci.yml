@@ -377,6 +377,9 @@ jobs:
     - name: repo-toolchain manifest tests (#7925)
       working-directory: .
       run: bash bin/repo-toolchain.test.sh
+    - name: cve-sweep exception-matching tests (#29560)
+      working-directory: .
+      run: bash bin/cve-sweep.test.sh
     - name: hive-open-issue helper tests
       working-directory: .
       run: bash bin/test_hive_open_issue.sh
