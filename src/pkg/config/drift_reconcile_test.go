@@ -36,7 +36,7 @@ func driftReconcileFixture(t *testing.T, runtime, overlay string) (sourcePath st
 func TestLoadIntendedForReconcileReadsBothLayers(t *testing.T) {
 	sourcePath := driftReconcileFixture(t,
 		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n",
-		"project:\n  org: example\nscanner:\n  autoscale:\n    max: 3\n")
+		"project:\n  org: example\nagents:\n  scanner: {}\nscanner:\n  autoscale:\n    max: 3\n")
 	got, err := LoadIntendedForReconcile(sourcePath)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestLoadIntendedForReconcileRecordsZeroValuePresence(t *testing.T) {
 	// wrong.
 	sourcePath := driftReconcileFixture(t,
 		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n      max: 0\n",
-		"project:\n  org: example\nmax_agent_replicas: 0\n")
+		"project:\n  org: example\nagents:\n  scanner: {}\nmax_agent_replicas: 0\n")
 	got, err := LoadIntendedForReconcile(sourcePath)
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +132,32 @@ func TestLoadIntendedForReconcileUnparsableOverlay(t *testing.T) {
 	}
 	if got.Primary == nil {
 		t.Fatalf("primary must still load")
+	}
+}
+
+func TestLoadIntendedForReconcileImplausibleOverlay(t *testing.T) {
+	// A parseable but implausible overlay — no project.org, the truncation
+	// canary — is discarded at boot (mergeLayers falls back rather than merge
+	// it), so the reconcile must not count it as persisted intent either: the
+	// overlay is nil with the reason recorded, and the primary speaks alone.
+	sourcePath := driftReconcileFixture(t,
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n",
+		"review:\n  reviewers:\n    autoscale:\n      max: 1\n")
+	got, err := LoadIntendedForReconcile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Overlay != nil {
+		t.Fatalf("an implausible overlay must be nil, got %+v", got.Overlay)
+	}
+	if got.OverlayPath != "" || got.OverlayPresence != nil {
+		t.Fatalf("overlay path/presence = %q/%v, want empty/nil", got.OverlayPath, got.OverlayPresence)
+	}
+	if got.OverlayRejectReason == "" {
+		t.Fatal("expected a reject reason naming the plausibility failure")
+	}
+	if got.Primary == nil || got.Primary.Review.Reviewers.Autoscale.Max != 5 {
+		t.Fatalf("primary must still load, got %+v", got.Primary)
 	}
 }
 

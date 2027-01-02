@@ -29,16 +29,20 @@ type IntendedConfig struct {
 	PrimaryPresence KeyPresence
 	// Overlay is the dashboard overlay (DashboardOverlayFile), parsed. Nil
 	// when the file is absent — an established deployment has one only in
-	// Kubernetes. An overlay that exists but does not parse is treated as
-	// absent, matching MergeLayersYAML, with the reason recorded below.
+	// Kubernetes. An overlay that exists but was not used at boot — it does
+	// not parse, or it fails the boot path's plausibility guard
+	// (OverlayIsPlausible: a truncated write or a file that is not a hive
+	// config) — is treated as absent here too, matching MergeLayersYAML and
+	// mergeLayers, with the reason recorded below.
 	Overlay *Config
 	// OverlayPath names the file Overlay was read from ("" when absent).
 	OverlayPath string
 	// OverlayPresence is PrimaryPresence for the overlay. Nil when the
 	// overlay is absent or could not be parsed.
 	OverlayPresence KeyPresence
-	// OverlayRejectReason is non-empty when an overlay file exists but could
-	// not be parsed, so the reconcile knowingly ignores it.
+	// OverlayRejectReason is non-empty when an overlay file exists but the
+	// reconcile knowingly ignores it: it could not be parsed, or it failed
+	// the boot path's plausibility guard.
 	OverlayRejectReason string
 }
 
@@ -95,9 +99,12 @@ func collectPresence(node *yaml.Node, prefix string, out KeyPresence) {
 // LoadIntendedForReconcile reads the persisted configuration layers a
 // restart would boot from, without touching the running config: the
 // boot-input file (PersistedConfigPath over sourcePath) and the dashboard
-// overlay (DashboardOverlayFile). The caller resolves the field-by-field
-// intent (the last layer that carries a key wins, the boot merge's rule) —
-// see pkg/configdrift.Evaluate.
+// overlay (DashboardOverlayFile). An overlay the boot would discard — it does
+// not parse, or it fails the plausibility guard mergeLayers applies
+// (OverlayIsPlausible) — is left nil with the reason in OverlayRejectReason,
+// so the reconcile never attributes persisted intent to a file a restart
+// ignores. The caller resolves the field-by-field intent (the last layer that
+// carries a key wins, the boot merge's rule) — see pkg/configdrift.Evaluate.
 //
 // The per-agent overlay files and config.env are not read: the former
 // contributes agents only, and the latter's fixed key set
@@ -129,6 +136,17 @@ func LoadIntendedForReconcile(sourcePath string) (*IntendedConfig, error) {
 		// why and reconcile against the primary alone. The boot path already
 		// logs this loudly; the reconcile only reports it.
 		out.OverlayRejectReason = "overlay is not valid YAML: " + err.Error()
+		return out, nil
+	}
+	if reason := overlayRejectReason(overlay); reason != "" {
+		// A parseable but implausible overlay — a truncated write, or a file
+		// that is not a hive config — is discarded at boot (mergeLayers falls
+		// back rather than merge it), so it is not persisted intent here
+		// either: reconciling against it would report drift a restart cannot
+		// produce. Mirror the gate, record why, and let the primary speak
+		// alone. The boot path already logs a rejection loudly; the reconcile
+		// only reports it.
+		out.OverlayRejectReason = reason
 		return out, nil
 	}
 	out.Overlay = overlay

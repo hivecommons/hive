@@ -74,3 +74,37 @@
   and the `maxDashboardInternalImports` 118 → 119 bump for pkg/configdrift
   in `import_count_test.go`, same justification as the allowlist entry
   1cb2e136 already carries.
+
+# Rework on #29596, cont. (2027-01-02, review swarm on head b6b43fb4)
+
+- Five swarm findings, all addressed in one round:
+- Overlay plausibility gate (`pkg/config/drift_reconcile.go`):
+  `LoadIntendedForReconcile` now applies the boot path's gate
+  (`overlayRejectReason`, the same predicate `mergeLayers` uses) after
+  parsing the overlay. A parseable but implausible overlay — no
+  `project.org`, or no agents and no `removed_agents` tombstones — is left
+  nil with the reason in `OverlayRejectReason`, so the reconcile never
+  attributes persisted intent to a file a restart discards. Covered by
+  `TestLoadIntendedForReconcileImplausibleOverlay` (unit) and
+  `TestRunConfigDriftReconcileSweepImplausibleOverlayIgnored` (end to
+  end: the ignored overlay's max=1 produces no drift, and the sweep logs
+  why it ignored the file). Existing fixtures whose overlays carried no
+  agents gained `agents: scanner: {}` so they pass the gate.
+- `configdrift.Fields()` unexported to `fields()` (swarm hygiene): nothing
+  outside the package used it — the sweep evaluates the probes directly
+  and the surfaces render findings — only the package's own test asserts
+  probe coverage through it.
+- `src/docs/config-layering.md`: new subsection "The config-drift
+  reconcile reads these layers too" (after the safety-gates section) —
+  what the reconcile reads (the boot-input file and the dashboard
+  overlay), how (env-expanded, highest layer carrying the key wins, an
+  overlay the boot would discard is ignored with the reason logged), and
+  where it surfaces (`config.drift[]`, `config_drift:<field>` health
+  rows, the Governor board tile).
+- `src/docs/api-reference/health-status-events.md`: the deep-health
+  `config_drift` bullet now documents the bare `config_drift` unknown
+  health-summary row, and the `config.drift[]` bullet describes the
+  stripped-key direction — a row carrying only `live` (`persisted` and
+  `path` absent, `layer` empty) meaning a restart would silently run the
+  default — instead of promising a winning layer and both values in
+  every row.

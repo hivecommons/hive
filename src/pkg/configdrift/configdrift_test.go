@@ -84,7 +84,7 @@ func TestEvaluateEveryReconciledFieldDrifts(t *testing.T) {
 	got := Evaluate(
 		live("review:\n  reviewers:\n    autoscale:\n      enabled: true\n      min: 2\n      max: 5\nscanner:\n  autoscale:\n      enabled: true\n      min: 1\n      max: 4\nmax_agent_replicas: 9\n"),
 		nil)
-	wantFields := Fields()
+	wantFields := fields()
 	if len(got) != len(wantFields) {
 		t.Fatalf("expected %d drifts, got %d: %+v", len(wantFields), len(got), got)
 	}

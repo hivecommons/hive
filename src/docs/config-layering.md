@@ -267,6 +267,25 @@ banner at the top of Settings. `config.refuse_gate_regression: true` turns the
 warning into a refusal to start. Nothing about how the gates are *enforced*
 changes; the entrypoint's choice of boot source is unchanged too.
 
+### The config-drift reconcile reads these layers too
+
+The files this document describes are not only boot inputs: since
+[#29523](https://github.com/hivecommons/hive/issues/29523) the hive re-reads
+them every 15 minutes and compares them against the running config — the
+config-drift reconcile, a report-only sweep born of the day the reviewer
+autoscale ran at `max=1` while every persisted layer said `max=5` because a
+past overlay write had stripped the key. It reads exactly the layers a restart
+would (`config.LoadIntendedForReconcile`): the boot-input file
+(`/data/hive.yaml.runtime`, else the resolved config path) and the dashboard
+overlay, parsed the way the boot parses them (env-expanded) and resolved the
+way the boot merges them (the highest layer that *carries* a key wins, so an
+explicit `enabled: false` in the overlay reads as the off switch it is). An
+overlay the boot would discard — unparsable, or failing the plausibility guard
+above — is ignored here too, with the reason logged. Findings are never
+repaired: they surface as `config.drift[]` on `/api/status`, one
+`config_drift:<field>` health row per divergent field, and the Governor
+board's config-drift tile ([health-status-events.md](api-reference/health-status-events.md)).
+
 ### Migration
 
 The rename is **copy-forward, never destructive**. Writers emit

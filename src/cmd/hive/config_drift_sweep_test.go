@@ -49,7 +49,7 @@ func TestRunConfigDriftReconcileSweepRecordsDrift(t *testing.T) {
 	// both persisted layers say 5.
 	cfg := configDriftSweepFixture(t,
 		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: true\n      max: 5\n",
-		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: true\n      max: 5\n",
+		"project:\n  org: example\nagents:\n  scanner: {}\nreview:\n  reviewers:\n    autoscale:\n      enabled: true\n      max: 5\n",
 		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: true\n      max: 1\n")
 	var buf bytes.Buffer
 	runConfigDriftReconcileSweep(cfg, slog.New(slog.NewTextHandler(&buf, nil)))
@@ -100,11 +100,30 @@ func TestRunConfigDriftReconcileSweepOverlayTurnedKeyOffIsClean(t *testing.T) {
 	// reads the overlay as the off switch it is.
 	cfg := configDriftSweepFixture(t,
 		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: true\n      max: 5\n",
-		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n",
+		"project:\n  org: example\nagents:\n  scanner: {}\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n",
 		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n      max: 5\n")
 	runConfigDriftReconcileSweep(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if snap := configdrift.Findings(); snap.HasDrift() || snap.Unknown {
 		t.Fatalf("an overlay that turned a key off must read clean, got %+v", snap)
+	}
+}
+
+func TestRunConfigDriftReconcileSweepImplausibleOverlayIgnored(t *testing.T) {
+	// The boot path's plausibility gate, mirrored: an overlay a restart would
+	// discard (here: no project.org, the truncation canary) is not persisted
+	// intent, so its max=1 produces no drift against a live config running
+	// the primary's 5 — and the sweep says why it ignored the file.
+	cfg := configDriftSweepFixture(t,
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n",
+		"review:\n  reviewers:\n    autoscale:\n      max: 1\n",
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n")
+	var buf bytes.Buffer
+	runConfigDriftReconcileSweep(cfg, slog.New(slog.NewTextHandler(&buf, nil)))
+	if snap := configdrift.Findings(); snap.HasDrift() || snap.Unknown {
+		t.Fatalf("an ignored overlay must not drift, got %+v (log: %s)", snap, buf.String())
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("dashboard overlay ignored")) {
+		t.Fatalf("expected the ignore to be logged, got: %s", buf.String())
 	}
 }
 

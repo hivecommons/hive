@@ -168,8 +168,11 @@ var probes = []probe{
 	}},
 }
 
-// Fields lists the dotted paths the reconcile compares, in probe order.
-func Fields() []string {
+// fields lists the dotted paths the reconcile compares, in probe order. Not
+// exported: nothing outside the package needs the list — the sweep evaluates
+// the probes directly, and the surfaces render findings — so this exists for
+// this package's own tests to assert every probe can drift.
+func fields() []string {
 	out := make([]string, 0, len(probes))
 	for _, p := range probes {
 		out = append(out, p.field)
