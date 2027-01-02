@@ -40,7 +40,7 @@ func (h *flowHistory) RecordRepoWeights(answer repoweight.Answer, now time.Time)
 	for _, repo := range answer.Repos {
 		row := flowRepoWeightRepo{Repo: repo.Repo, HeldBack: repo.HeldBack}
 		for _, input := range repo.Inputs {
-			if input.Key == "merges_per_hour" && input.Value != nil {
+			if input.Key == repoweight.FigureKeyMergesPerHour && input.Value != nil {
 				row.MergesPerHour = *input.Value
 				break
 			}
@@ -52,8 +52,9 @@ func (h *flowHistory) RecordRepoWeights(answer repoweight.Answer, now time.Time)
 	return true
 }
 
-// RepoWeightComparison compares the merge rates of held-back repositories
-// and the rest over the latest contiguous hourly readings. A full day is the
+// RepoWeightComparison compares the combined merge rate of the held-back
+// repositories and the rest (each group's merges per hour, summed over its
+// repositories) over the latest contiguous hourly readings. A full day is the
 // stopping condition; missing hours never count as zero.
 func (h *flowHistory) RepoWeightComparison(now time.Time) *repoweight.Comparison {
 	h.mu.Lock()

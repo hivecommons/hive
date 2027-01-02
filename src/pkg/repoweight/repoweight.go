@@ -92,6 +92,11 @@ type Board struct {
 	Repos        []Input
 }
 
+// FigureKeyMergesPerHour names the merge-rate figure in an Answer's inputs.
+// The dashboard's Flow history reads the key back to keep one weighting
+// reading per clock hour, so the literal must not drift between the packages.
+const FigureKeyMergesPerHour = "merges_per_hour"
+
 // Figure is one input as the API states it: the value, and its source.
 type Figure struct {
 	Key string `json:"key"`
@@ -265,7 +270,7 @@ func figures(in Input, b Board) []Figure {
 	window := int(b.MergeWindow.Minutes())
 	out := []Figure{
 		{Key: "in_flight", Value: ptr(float64(in.InFlight)), Unit: "items", Measure: "open issues and changes the hive may work on", Record: recordBoard, AsOf: b.AsOf},
-		{Key: "merges_per_hour", Value: ptr(round(float64(in.Merged)/b.MergeWindow.Hours(), weightDecimals)), Unit: "per hour", Measure: "changes merged", WindowMinutes: window, Samples: ptr(in.Merged), Record: recordMerges, AsOf: b.AsOf},
+		{Key: FigureKeyMergesPerHour, Value: ptr(round(float64(in.Merged)/b.MergeWindow.Hours(), weightDecimals)), Unit: "per hour", Measure: "changes merged", WindowMinutes: window, Samples: ptr(in.Merged), Record: recordMerges, AsOf: b.AsOf},
 	}
 	for _, st := range []struct {
 		key, measure string

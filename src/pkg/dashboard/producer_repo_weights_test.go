@@ -137,7 +137,10 @@ func TestBuzzsawStagesAreReadForEveryRepo(t *testing.T) {
 				{"stage":"in_review","p50_minutes":5,"samples":9,"label":"measured","window_start":"2026-12-24T10:00:00Z","window_end":"2026-12-31T10:00:00Z","as_of":"2026-12-31T10:00:00Z"},
 				{"stage":"future_stage","p50_minutes":99,"samples":20}]},
 			{"repo":"o/two","as_of":"2026-12-31T10:05:00Z","stages":[
-				{"stage":"checks","samples":3,"below_minimum":true,"label":"measured","window_start":"2026-12-24T10:05:00Z","window_end":"2026-12-31T10:05:00Z","as_of":"2026-12-31T10:05:00Z"}]}]}`
+				{"stage":"checks","samples":3,"below_minimum":true,"label":"measured","window_start":"2026-12-24T10:05:00Z","window_end":"2026-12-31T10:05:00Z","as_of":"2026-12-31T10:05:00Z"}]},
+			{"repo":"o/three","as_of":"2026-12-31T10:10:00Z","stages":[
+				{"stage":"checks","p50_minutes":-5,"samples":20,"label":"measured","window_start":"2026-12-24T10:10:00Z","window_end":"2026-12-31T10:10:00Z","as_of":"2026-12-31T10:10:00Z"},
+				{"stage":"review_wait","p50_minutes":0,"samples":9,"label":"measured","window_start":"2026-12-24T10:10:00Z","window_end":"2026-12-31T10:10:00Z","as_of":"2026-12-31T10:10:00Z"}]}]}`
 	st := readBuzzsawRepoStages(json.RawMessage(doc), time.Time{})
 	one := st["o/one"]
 	if one.repo != "o/one" || one.checks == nil || one.checks.Minutes != 34 || one.checks.Samples != 57 || one.checks.Window != 7*24*time.Hour {
@@ -149,6 +152,10 @@ func TestBuzzsawStagesAreReadForEveryRepo(t *testing.T) {
 	two := st["o/two"]
 	if two.checks != nil || two.review != nil {
 		t.Fatalf("below minimum must stay unknown: %+v", two)
+	}
+	three := st["o/three"]
+	if three.checks != nil || three.review != nil {
+		t.Fatalf("a non-positive p50 must stay unknown: %+v", three)
 	}
 	for _, missing := range []string{"", "not json", `{"repos":[]}`} {
 		if got := readBuzzsawRepoStages(json.RawMessage(missing), time.Time{}); len(got) != 0 {

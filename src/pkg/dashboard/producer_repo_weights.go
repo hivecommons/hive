@@ -248,7 +248,9 @@ func readBuzzsawRepoStages(doc json.RawMessage, readAt time.Time) map[string]buz
 		return nil
 	}
 	stageOf := func(repoAsOf time.Time, st stage) *repoweight.Stage {
-		if st.BelowMin || st.Samples <= 0 || st.P50Minutes == nil {
+		// A NaN or non-positive p50 from a buggy Buzzsaw is not a duration:
+		// the stage stays unknown instead of skewing the wait estimate.
+		if st.BelowMin || st.Samples <= 0 || st.P50Minutes == nil || !(*st.P50Minutes > 0) {
 			return nil
 		}
 		asOf := st.AsOf

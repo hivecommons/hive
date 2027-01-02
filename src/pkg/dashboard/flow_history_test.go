@@ -95,6 +95,34 @@ func TestFlowHistorySavesHourlyRepoWeightComparison(t *testing.T) {
 	}
 }
 
+// A missing hour breaks the contiguous run instead of counting as zero, and
+// an hour with no reading at all compares nothing.
+func TestFlowHistoryRepoWeightComparisonStopsAtGap(t *testing.T) {
+	path := flowTestPath(t)
+	h := newFlowHistory(path)
+	start := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	rate := 2.0
+	answer := repoweight.Answer{State: repoweight.StateOn, Repos: []repoweight.Repo{
+		{Repo: "acme/slow", HeldBack: true, Inputs: []repoweight.Figure{{Key: repoweight.FigureKeyMergesPerHour, Value: &rate}}},
+	}}
+	// Hours 0 and 1 on record, hour 2 missing, hour 3 on record again.
+	for _, hour := range []int{0, 1, 3} {
+		if !h.RecordRepoWeights(answer, start.Add(time.Duration(hour)*time.Hour)) {
+			t.Fatalf("hour %d was not recorded", hour)
+		}
+	}
+	comparison := newFlowHistory(path).RepoWeightComparison(start.Add(3 * time.Hour))
+	if comparison == nil || comparison.Complete || comparison.Hours != 1 {
+		t.Fatalf("comparison = %+v, want the one contiguous hour after the gap, not complete", comparison)
+	}
+	if comparison.HeldBackMergesPerHour != rate {
+		t.Fatalf("merge rate = %v, want %v over the hour that is on record", comparison.HeldBackMergesPerHour, rate)
+	}
+	if got := newFlowHistory(path).RepoWeightComparison(start.Add(5 * time.Hour)); got != nil {
+		t.Fatalf("comparison with no reading at its own hour = %+v, want nil", got)
+	}
+}
+
 // The tracker's flow block: Produced from the snapshot's open issues and the
 // closed sweep, Merged from the merged ledger, Moving sampled from the
 // health line's own count.
