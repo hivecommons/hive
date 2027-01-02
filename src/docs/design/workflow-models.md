@@ -386,16 +386,19 @@ A compiled model may bind `bookkeeping` to an event with one of four actions:
 `add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
 that model's `labels.entries`; comments carry `params.body`; assignments carry
 `params.login`. Any other action, a missing parameter, a label the model does
-not own, a label a guarded event names as human-gated input, a stage label
+not own, a merge-control label (`lgtm`, `approved`, `hold`, `do-not-merge/*`,
+`needs-human`, `ready-for-review` and the rest of `stagelabels.IsMergeControl`,
+even when the model lists it), a label a guarded event names as human-gated input, a stage label
 (an item's stage is the stage engine's to write), a comment body over 2000
 bytes or containing an `@` (a follow-up comment cannot ping a user or team),
 or an assignment `params.login` that is not a valid GitHub login is a
 `bad-bookkeeping-action` compile error — the label guards mirror what the
 engine's writer applies to state-bound labels, and the comment and login
 guards keep an ingested model from spending the hive's credentials on
-arbitrary text or assignees. The forge adapter re-checks the comment guards
-at write time — capping the body and neutralising any `@` as `(at)` — the
-same defense in depth as its action-name check. The runtime never interprets
+arbitrary text or assignees. The forge adapter refuses merge-control labels
+again and re-checks the comment guards at write time (capping the body and
+neutralising any `@` as `(at)`), the same defense in depth as its action-name
+check. The runtime never interprets
 arbitrary commands or offers merge, close, release, or issue-creation operations.
 
 The stage reconciler runs the list only for the transition that declares the

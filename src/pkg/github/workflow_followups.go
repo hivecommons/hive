@@ -10,6 +10,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -23,6 +24,14 @@ func (c *Client) ApplyWorkflowFollowUp(ctx context.Context, req stageengine.Foll
 	}
 	if !req.Run {
 		return stageengine.FollowUpResult{}, nil
+	}
+	switch req.Effect.Action {
+	case workflowmodel.EffectAddLabel, workflowmodel.EffectRemoveLabel:
+		// The compiler refuses these too; a journal entry that got past it
+		// must still not apply or lift a merge gate (#29564).
+		if label := strings.TrimSpace(req.Effect.Params["label"]); stagelabels.IsMergeControl(label) {
+			return stageengine.FollowUpResult{}, fmt.Errorf("workflow action %q refused: %q is a merge-control label", req.Effect.Action, label)
+		}
 	}
 	repo := req.Ref.FullRepo()
 	issue, _, err := c.client.Issues.Get(ctx, req.Ref.Owner, req.Ref.Repo, req.Ref.Number)

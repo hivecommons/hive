@@ -5547,7 +5547,7 @@ func isHeld(labels []string) bool { return HasHoldLabel(labels) }
 // HiveHoldLabelPrefix is the prefix of the per-hive dashboard hold label
 // (CanonicalHiveHoldLabel). Readers that recognise the label by prefix
 // (HasHoldLabelWith, IssueStageFor, the duplicate guard) key off it.
-const HiveHoldLabelPrefix = "hive-pause/"
+const HiveHoldLabelPrefix = stagelabels.HiveHoldLabelPrefix
 
 // githubLabelNameMaxLen is GitHub's cap on a label name: POST
 // /repos/{o}/{r}/labels answers 422 "name is too long (maximum is 50

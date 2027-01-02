@@ -49,6 +49,14 @@ func workflowFollowUpServer(t *testing.T, issue map[string]any) (*httptest.Serve
 		comments = append(comments, posted)
 		_ = json.NewEncoder(rw).Encode(posted)
 	})
+	labelWrites := func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.record(r.Method + " " + r.URL.Path)
+		}
+		_ = json.NewEncoder(rw).Encode(issue["labels"])
+	}
+	mux.HandleFunc("/repos/testorg/testrepo/issues/7/labels", labelWrites)
+	mux.HandleFunc("/repos/testorg/testrepo/issues/7/labels/", labelWrites)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, w
@@ -235,5 +243,47 @@ func TestApplyWorkflowFollowUp_CommentSanitisedAtWrite(t *testing.T) {
 	}
 	if got := len([]rune(bodies[0])); got > followUpCommentMaxBytes {
 		t.Fatalf("posted body is %d runes, want at most %d", got, followUpCommentMaxBytes)
+	}
+}
+
+// TestApplyWorkflowFollowUp_RefusesMergeControlLabels: the executor refuses a
+// merge-control label on its own, even where the write-back gate would admit
+// the write, so an action that got past Compile cannot apply or lift a merge
+// gate (hivecommons/hive#29564).
+func TestApplyWorkflowFollowUp_RefusesMergeControlLabels(t *testing.T) {
+	for _, label := range []string{
+		"lgtm", "approved", "approve", "hold", "on-hold", "hold/review",
+		"do-not-merge", "do-not-merge/hold", "do-not-merge/work-in-progress",
+		"needs-human", "needs-decision", "decision-needed", "ready-for-review",
+		"needs-owner-merge", "hive-pause/some-hive", "merge-method/merge", "LGTM",
+	} {
+		for _, action := range []string{workflowmodel.EffectAddLabel, workflowmodel.EffectRemoveLabel} {
+			t.Run(action+" "+label, func(t *testing.T) {
+				itemLabels := []map[string]any{{"name": "hive-review"}}
+				if action == workflowmodel.EffectRemoveLabel {
+					itemLabels = append(itemLabels, map[string]any{"name": label})
+				}
+				srv, w := workflowFollowUpServer(t, map[string]any{
+					"number": 7, "state": "open", "created_at": "2027-01-01T12:00:00Z",
+					"user":   map[string]any{"login": "someone", "type": "User"},
+					"labels": itemLabels,
+				})
+				c := newTestClient(t, srv, "testorg", []string{"testrepo"})
+				c.SetWritebackGate(workflowFollowUpGate(t, 5))
+
+				req := workflowFollowUpRequest(true)
+				req.Effect = workflowmodel.Effect{On: "accepted", Action: action, Params: map[string]string{"label": label}}
+				res, err := c.ApplyWorkflowFollowUp(context.Background(), req)
+				if err == nil || !strings.Contains(err.Error(), "merge-control") {
+					t.Fatalf("err = %v, want a merge-control refusal", err)
+				}
+				if res.Changed {
+					t.Fatalf("result %+v, want no change", res)
+				}
+				if got := w.all(); len(got) != 0 {
+					t.Fatalf("a refused action touched GitHub: %v", got)
+				}
+			})
+		}
 	}
 }
