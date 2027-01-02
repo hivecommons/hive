@@ -246,6 +246,20 @@ func TestClankerReviewerSkipsClaimedAuthoredAndUngranted(t *testing.T) {
 	}
 }
 
+func TestClankerReviewerCanTakeExpiredNativeDispatch(t *testing.T) {
+	hub, _ := clankerReviewTestHub(t)
+	expired := reviewEntry(clankerReviewTestRepo, 11, "aaa111")
+	expired.PendingSince = time.Now().Add(-time.Hour)
+	expired.PendingExpired = true
+	setClankerReviewQueue(hub, expired)
+
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	msg := hub.selectTaskOrEval(conn)
+	if msg == nil || msg.Type != clankerReviewAssignType {
+		t.Fatalf("expired native dispatch was still hidden from relay: %+v", msg)
+	}
+}
+
 func TestClankerReviewerWithoutRelayCapabilityIsToldWhy(t *testing.T) {
 	hub, _ := clankerReviewTestHub(t)
 	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"))
