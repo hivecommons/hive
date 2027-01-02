@@ -36,22 +36,29 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	relayFollowUp := "<!-- hive:blocked-on " + "issue=o/s#7 -->\nFiled for the change this issue needs there" + footer
 
 	type comment struct {
-		ID        int       `json:"id"`
-		Body      string    `json:"body"`
-		CreatedAt time.Time `json:"created_at"`
+		ID        int               `json:"id"`
+		Body      string            `json:"body"`
+		User      map[string]string `json:"user"`
+		CreatedAt time.Time         `json:"created_at"`
+	}
+	// The worker's marker must count as a trusted author's: the client can
+	// name its own accounts (appBotLogin below), so a known contributor's
+	// markers are the ones that survive the outside-event trust check.
+	byWorker := func(body string, at time.Time) comment {
+		return comment{ID: 1, Body: body, User: map[string]string{"login": "worker"}, CreatedAt: at}
 	}
 	comments := map[string][]comment{
 		"/repos/o/r/issues/95/comments": {
-			{1, BlockedOutsideEventMarker("the build run", past) + "\nSummary", worker},
-			{2, relayOwner, worker.Add(17 * time.Second)},
+			byWorker(BlockedOutsideEventMarker("the build run", past)+"\nSummary", worker),
+			{2, relayOwner, nil, worker.Add(17 * time.Second)},
 		},
 		"/repos/o/r/issues/96/comments": {
-			{1, BlockedOutsideEventMarker("the build run", future) + "\nSummary", worker},
-			{2, relayFollowUp, worker.Add(24 * time.Second)},
+			byWorker(BlockedOutsideEventMarker("the build run", future)+"\nSummary", worker),
+			{2, relayFollowUp, nil, worker.Add(24 * time.Second)},
 		},
 		"/repos/o/r/issues/97/comments": {
-			{1, BlockedOutsideEventMarker("the build run", past) + "\nSummary", worker.Add(-3 * time.Hour)},
-			{2, relayOwner, worker},
+			byWorker(BlockedOutsideEventMarker("the build run", past)+"\nSummary", worker.Add(-3*time.Hour)),
+			{2, relayOwner, nil, worker},
 		},
 	}
 	var mu sync.Mutex
@@ -86,6 +93,9 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	defer srv.Close()
 	c := testClient(t, srv.URL)
 	c.appBotLogin = testBot
+	// The worker's markers count now that the client can name its own
+	// accounts: a relay worker is a contributor the embedder knows.
+	c.SetParkTextContributor(func(login string) bool { return login == "worker" })
 	var issues []RepoWorkIssue
 	for _, n := range []int{95, 96, 97} {
 		issues = append(issues, RepoWorkIssue{Repo: "o/r", Number: n, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"})

@@ -123,7 +123,7 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/90/comments":
 			body, _ := json.Marshal("relay\n" + BlockedOutsideEventMarker("the first outside usage report", time.Time{}) + "\nBlocked: waiting on an outside event")
-			_, _ = io.WriteString(w, `[{"id":1,"body":`+string(body)+`}]`)
+			_, _ = io.WriteString(w, `[{"id":1,"user":{"login":"`+testBot+`","type":"Bot"},"body":`+string(body)+`}]`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
 			// The move reads who applied `blocked` before it claims the
 			// label is the hive's: the relay applied this one.
@@ -227,7 +227,9 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			out := []map[string]any{}
 			for i, b := range comments[r.URL.Path] {
-				out = append(out, map[string]any{"id": i + 1, "body": b})
+				// The relay writes the marker and the hive's own notes
+				// through its bot account, which the client trusts.
+				out = append(out, map[string]any{"id": i + 1, "user": map[string]any{"login": testBot, "type": "Bot"}, "body": b})
 			}
 			_ = json.NewEncoder(w).Encode(out)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
