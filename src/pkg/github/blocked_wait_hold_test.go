@@ -722,7 +722,7 @@ func TestRecheckHeldArtifactsRetriesUnreadableWaits(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, srv := newHoldWaitFake(t)
+			f, _ := newHoldWaitFake(t)
 			f.labels = []string{"hold"}
 			f.holdBy = testBot
 			f.comments = []string{
@@ -818,7 +818,7 @@ func TestRecheckHeldArtifactsAsksTheWritebackGate(t *testing.T) {
 // the whole lift rather than forgetting a hold it never removed.
 func TestRecheckHeldArtifactsKeepsTheHoldWhenTheLiftFails(t *testing.T) {
 	holdTestPath(t)
-	f, srv := newHoldWaitFake(t)
+	f, _ := newHoldWaitFake(t)
 	f.labels = []string{"hold"}
 	f.holdBy = testBot
 	f.comments = []string{
@@ -854,7 +854,7 @@ func TestRecheckHeldArtifactsKeepsTheHoldWhenTheLiftFails(t *testing.T) {
 // gone and the record forgotten either way.
 func TestRecheckHeldArtifactsNotesAFailedNote(t *testing.T) {
 	holdTestPath(t)
-	f, srv := newHoldWaitFake(t)
+	f, _ := newHoldWaitFake(t)
 	f.labels = []string{"hold"}
 	f.holdBy = testBot
 	f.comments = []string{
