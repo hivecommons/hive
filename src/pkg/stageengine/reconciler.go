@@ -222,7 +222,6 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	key := f.Ref.Key()
 	prev, _ := r.opts.Store.Get(key)
 	tr.From, tr.To, tr.Reason = prev.Stage, d.Stage, d.Reason
-	actionCaused := actionCausedTransition(d.ModelProfile, prev, f, d.ModelState)
 	if last, suppressed := r.suppressStageFlap(f, d); suppressed {
 		tr.From, tr.To, tr.Reason = last.to, last.to, last.reason
 		// Legacy sweep callers may already have observed their opinion.
@@ -305,18 +304,18 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	if err != nil {
 		return tr, fmt.Errorf("stage engine: write %s: %w", f.Ref, err)
 	}
-	if err := r.runFollowUps(ctx, f, prev, d, actionCaused); err != nil {
+	if err := r.runFollowUps(ctx, f, prev, d); err != nil {
 		return tr, err
 	}
 	return tr, nil
 }
 
-func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagelabels.Record, d Decision, actionCaused bool) error {
+func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagelabels.Record, d Decision) error {
 	profile := d.ModelProfile
 	if profile == nil || d.ModelState == "" || len(profile.Bookkeeping) == 0 {
 		return nil
 	}
-	visit, changed := r.opts.Store.ObserveWorkflowState(
+	visit, changed, base := r.opts.Store.ObserveWorkflowState(
 		f.Ref.Key(), profile.Name, profile.Hash, d.ModelState, previous, f.ObservedAt,
 	)
 	if !changed {
@@ -324,8 +323,8 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 		// forge error must not permanently drop an admitted action (#28727).
 		return r.retryFailedFollowUps(ctx, f, profile)
 	}
-	effects := followUpEffects(profile, f, previous.WorkflowState, d.ModelState)
-	if len(effects) == 0 || actionCaused {
+	effects := followUpEffects(profile, f, base.WorkflowState, d.ModelState)
+	if len(effects) == 0 || actionCausedTransition(profile, base, f, d.ModelState) {
 		return nil
 	}
 
@@ -349,13 +348,13 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 		}
 		r.opts.Logger.Info("workflow follow-up",
 			"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
-			"from", previous.WorkflowState, "to", d.ModelState,
+			"from", base.WorkflowState, "to", d.ModelState,
 			"event", effect.On, "action", effect.Action, "run", run)
 		if r.opts.FollowUps == nil {
 			continue
 		}
 		result, err := r.opts.FollowUps.ApplyWorkflowFollowUp(ctx, FollowUpRequest{
-			Ref: f.Ref, Workflow: profile.Name, From: previous.WorkflowState,
+			Ref: f.Ref, Workflow: profile.Name, From: base.WorkflowState,
 			To: d.ModelState, Effect: effect, Run: run,
 		})
 		if err != nil {
@@ -368,7 +367,7 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 			}
 			r.opts.Logger.Warn("workflow follow-up failed; a later pass retries it",
 				"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
-				"from", previous.WorkflowState, "to", d.ModelState,
+				"from", base.WorkflowState, "to", d.ModelState,
 				"event", effect.On, "action", effect.Action, "error", err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("workflow follow-up: %s %s: %w", f.Ref, effect.Action, err)
@@ -381,7 +380,7 @@ func (r *reconciler) runFollowUps(ctx context.Context, f Facts, previous stagela
 			// as one that ran (#28727).
 			r.opts.Logger.Warn("workflow follow-up held by the write-back gate",
 				"ref", f.Ref.String(), "workflow", profile.Name+"@"+profile.Version,
-				"from", previous.WorkflowState, "to", d.ModelState,
+				"from", base.WorkflowState, "to", d.ModelState,
 				"event", effect.On, "action", effect.Action)
 			if err := r.opts.Store.NoteWorkflowFollowUpHeld(f.Ref.Key(), records[i].Key); err != nil {
 				return fmt.Errorf("workflow follow-up: record held %s %s: %w", f.Ref, effect.Action, err)

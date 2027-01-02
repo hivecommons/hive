@@ -67,20 +67,23 @@ func stagelessRemnant(r Record, now time.Time) Record {
 
 // ObserveWorkflowState advances the durable model-state visit independently
 // from stage labels. The previous record comes from before a terminal Stage
-// None observation may have removed it, and a record the store still holds
-// for this same state wins over that snapshot: the sweeps' reconcilers and
-// the out-of-cycle stage-facts reconciler share the store but not per-Ref
-// locks, so the second observer of one transition must see the first one's
-// advance or it would reset the journal and re-admit the same keys (#28727).
-func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous Record, now time.Time) (visit uint64, changed bool) {
+// None observation may have removed it, and a store record for the same
+// declaration that is not behind that snapshot wins: the sweeps' reconcilers
+// and the out-of-cycle stage-facts reconciler share the store but not per-Ref
+// locks, so a stale observer must use another observer's advance as its base
+// or it would rewind the visit, re-admit keys and match the wrong transition
+// (#28727). The returned base is the record the caller must use to select and
+// attribute this transition's effects.
+func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous Record, now time.Time) (visit uint64, changed bool, base Record) {
 	if s == nil || state == "" {
-		return 0, false
+		return 0, false, previous
 	}
 	s.mu.Lock()
 	rec := s.items[key]
-	if rec.Workflow == workflow && rec.WorkflowHash == hash && rec.WorkflowState == state {
+	if rec.Workflow == workflow && rec.WorkflowHash == hash && rec.WorkflowVisit >= previous.WorkflowVisit {
 		previous = rec
 	}
+	base = previous
 	sameWorkflow := previous.Workflow != "" && previous.Workflow == workflow && previous.WorkflowHash == hash
 	changed = sameWorkflow && previous.WorkflowState != "" && previous.WorkflowState != state
 	visit = previous.WorkflowVisit
@@ -108,7 +111,7 @@ func (s *Store) ObserveWorkflowState(key, workflow, hash, state string, previous
 	s.items[key] = rec
 	s.dirty = true
 	s.mu.Unlock()
-	return visit, changed
+	return visit, changed, base
 }
 
 // BeginWorkflowFollowUps journals the complete state-entry batch in one flush,
@@ -143,6 +146,27 @@ func (s *Store) BeginWorkflowFollowUps(key string, actions []WorkflowFollowUp) (
 	s.dirty = true
 	s.mu.Unlock()
 	if err := s.Save(); err != nil {
+		// No forge write has started, but the admitted entries still live in
+		// memory. Mark them failed so a later pass can retry them instead of
+		// treating the unflushed batch as one that already ran (#28727).
+		s.mu.Lock()
+		rec, ok := s.items[key]
+		if ok {
+			for i := range actions {
+				if !started[i] {
+					continue
+				}
+				for j := range rec.FollowUps {
+					if rec.FollowUps[j].Key == actions[i].Key {
+						rec.FollowUps[j].Failed = true
+						rec.FollowUps[j].Error = err.Error()
+					}
+				}
+			}
+			s.items[key] = rec
+			s.dirty = true
+		}
+		s.mu.Unlock()
 		return nil, err
 	}
 	return started, nil

@@ -166,6 +166,57 @@ func TestWorkflowFollowUpsJournaledPerStateVisit(t *testing.T) {
 	}
 }
 
+// An observer with a pre-pass snapshot can arrive after another reconciler
+// has already advanced the item. It must select effects from that newer
+// transition base and book the next visit, not skip the intermediate state's
+// follow-ups or reuse its journal keys (#28727).
+func TestWorkflowFollowUpsStaleObserverUsesAheadBase(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1000, 0).UTC()
+	store := stagelabels.NewStore("", nil)
+	writer := newFakeWriter()
+	followUps := &recordingFollowUps{labels: writer}
+	p := followUpProfile(t)
+	r := &reconciler{opts: Options{
+		Store: store, FollowUps: followUps,
+		Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+	}}
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 12, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+
+	previous, _ := store.Get(key)
+	store.ObserveWorkflowState(key, p.Name, p.Hash, "requested", previous, now)
+	snapshot, _ := store.Get(key)
+	visit, changed, _ := store.ObserveWorkflowState(key, p.Name, p.Hash, "analysing", snapshot, now.Add(time.Minute))
+	if visit != 2 || !changed {
+		t.Fatalf("first observer: visit %d changed %v, want 2 and true", visit, changed)
+	}
+	if _, err := store.BeginWorkflowFollowUps(key, []stagelabels.WorkflowFollowUp{{
+		Key:   p.Name + "@" + p.Hash + "#2:0:" + workflowmodel.EffectAddLabel,
+		Event: "accepted", Action: workflowmodel.EffectAddLabel,
+		Params: map[string]string{"label": "techdocs/analysis"}, At: now.Add(time.Minute),
+	}}); err != nil {
+		t.Fatalf("first observer journal: %v", err)
+	}
+
+	// The stale observer's snapshot is still requested, while its facts
+	// derive analysis-review after the first observer reached analysing.
+	writer.labels[key] = []string{"techdocs/accepted", "techdocs/analysis"}
+	f := followUpFacts(ref, writer.labels[key])
+	f.ObservedAt = now.Add(2 * time.Minute)
+	if err := r.runFollowUps(ctx, f, snapshot, Decision{ModelProfile: p, ModelState: "analysis-review"}); err != nil {
+		t.Fatalf("stale observer: %v", err)
+	}
+	if len(followUps.seen) != 1 || followUps.seen[0].Effect.Action != workflowmodel.EffectComment ||
+		followUps.seen[0].From != "analysing" || followUps.seen[0].To != "analysis-review" {
+		t.Fatalf("stale observer follow-ups = %+v, want analysing -> analysis-review comment", followUps.seen)
+	}
+	rec, _ := store.Get(key)
+	if rec.WorkflowVisit != 3 || len(rec.FollowUps) != 1 || !strings.HasSuffix(rec.FollowUps[0].Key, "#3:0:comment") {
+		t.Fatalf("stale observer journal = visit %d entries %+v, want visit 3 and its comment", rec.WorkflowVisit, rec.FollowUps)
+	}
+}
+
 func TestWorkflowFollowUpsRollbackOnlyJournals(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1000, 0).UTC()
