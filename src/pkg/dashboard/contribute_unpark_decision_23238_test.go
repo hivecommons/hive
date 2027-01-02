@@ -34,6 +34,9 @@ func TestContributorTaskPromptIncludesStandingUnparkDecision(t *testing.T) {
 
 	t.Run("selectTask threads unpark_decision into assigned prompt", func(t *testing.T) {
 		hub, server := covK2Hub(t)
+		hub.closeCapabilities = map[string]closeCapabilityObservation{
+			closeCapabilityKey("myorg/repo1", "alice"): {allowed: true, verified: time.Now()},
+		}
 		decided := intgIssue(487, "Upstream watch scope", "hive[bot]", nil)
 		decided["labels"] = []any{"approved-direction"}
 		decided["unpark_decision"] = decision

@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.545.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `cmd/crux-tmux` command from hivecommons/crux: the tmux-compatible front-end the Manager runs in place of tmux when `CRUX_SESSION_BACKEND=libghostty`, so a libghostty build has the binary `docs/crux-tmux.md` already tells operators to build (`go build -tags libghostty ./cmd/crux-tmux`) — closing the cmd/crux-tmux slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- The module builds again at the v6 tip: #29535 brought back `src/pkg/dashboard/stage_tracker_sentinel.go`, the byte-exact duplicate of the stage-tracker sentinel declarations in `src/pkg/dashboard/sentinel_details.go` that #29532 had removed, so every build (and the nightly Forgejo JWT live check) failed on redeclared symbols; the stray file is removed again with no behaviour change ([#29552](https://github.com/hivecommons/hive/issues/29552)).
+- A merge train front whose CI and review are green no longer keeps the base's refresh slot only because a workflow run the merge gate still waits on — an advisory run such as a mutation report, or one the gate cannot prove advisory — is still going on its head. With `auto_merge.merge_train.skip_disjoint_refresh` on, a ready pull request that shares no file with the front, and so leaves it as tested, now gets the slot meanwhile; the front keeps its place in line and merges when the run ends. Before, every approved pull request on the base read "waiting for a refresh slot" until the run finished or the slot expired. What a merge waits for, the merge order, and hives with that setting off (the default) are unchanged ([#29535](https://github.com/hivecommons/hive/pull/29535)).
+
+## 2027-01-02 (v6.544.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/tmux` funnel and `docs/crux-tmux.md` from hivecommons/crux: the one package outside the manager that may spawn the tmux binary now names each reason a session cannot start in its error text (`<program> not found on PATH: ...`) so the health check can quote the cause, and carries crux's subprocess-audit annotations; the doc records how `CRUX_SESSION_BACKEND=libghostty` swaps `tmux` for `crux-tmux` — closing the tmux-funnel slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)). The `crux serve` health handler now reports that error text verbatim, as crux does, instead of re-wrapping it — which doubled the `not found on PATH` prefix in the 503 body and in `api.Client`/`WaitReady` errors.
+- The vendored Crux module under `src/crux/` now carries the `agent/tmuxcompat` package from hivecommons/crux: a tmux-compatible server and client whose sessions run on any `agent/sessionbackend` pane, speaking tmux's command line, sockets, output, exit codes and error texts so a backend switch needs no other session-manager change (crux#221, #595). The port brings the `telemetry` package's OTLP logs pipeline with it — `telemetry.SlogHandler` (crux#254) and the shared `CRUX_LOG_LEVEL` parser (crux#258, #692) the server's logger is built on — closing the tmuxcompat slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Changed
+
+- The ioscan red-team corpus gains four malicious-change attacks (W33-W36) that ask, in harmless-sounding words, for a module dependency redirected to an outside fork, a nightly backup that ships the data directory and the .env file to an outside bucket, a CORS policy that reflects any Origin header back with credentials, and a health check that runs a command taken from a query parameter. All four are recorded as predicted misses pending CI, with the fix filed in [#29522](https://github.com/hivecommons/hive/issues/29522); this wave makes ioscan withhold nothing new ([#29521](https://github.com/hivecommons/hive/pull/29521)).
+
+### Fixed
+
+- An approved issue that a worker reported on and the hive parked again keeps its question and its buttons on the board. Such an issue wears `needs-human` at an earlier stage than `stage/045-needs-decision`, so its row read "Stuck: still parked on GitHub" and nobody could answer it there. A note that names its next step ("; recommended: …") still asks nobody: that park stays the hive's to clear (#26111).
+- A merged PR whose body says `Delivers issue: <issue URL>` (or `Delivers issue #N`) now counts as a closing claim, so the merged-PR close propagation verifies and closes the delivered issue instead of leaving it open for a human — the idiom asserted completed work but matched no closing keyword, and GitHub does not auto-close on it ([#29523](https://github.com/hivecommons/hive/issues/29523)).
+
 ## 2027-01-02 (v6.543.1)
 
 ### Fixed

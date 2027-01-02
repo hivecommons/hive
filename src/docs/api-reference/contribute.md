@@ -222,6 +222,8 @@ which the takeover applies on the board row).
 On the issue lane `items` is what the dispatcher would hand a connection with no narrower gates of its own: items the admission ladder withholds (a claim by another holder,
 an open covering PR, a tracker, a cooldown, an operator queue hold, a repository-level refusal) move to `withheld`, each with its `reason`, the `task_unavailable.filtered` key the relay prints (`filtered`),
 a `short` phrase and `detail`.
+Close-terminal issue rows are filtered once more for the authenticated caller: a caller without a server-verified permission to close issues in that repository sees the row in `withheld` with reason and filtered key `close_permission`, rather than in `items`.
+That makes `offerable_total` caller-specific; `lane_total`, `actionable_total` and `total` retain the lane-wide depths.
 An author-owned PR returned to a contributor at `stage/072` joins the lane as `source: rework_author_owned`; it is withheld as `owner_working` while the owner's own live clanker has it and as `in_flight` while its freshly pushed head is still in CI/re-review,
 its lane already holds the rework, or a hold is on it, as `no_progress` once `hub.clanker_lane_no_progress_cap` clanker turns ended on its head without a push (or one released with `reason: not_writable`;
 a worker that cannot push the branch states it as the `not_writable` outcome, which withholds the head at once under `pr_no_work_needed` instead), until the head moves (under the simple workflow,
