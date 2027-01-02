@@ -399,7 +399,7 @@ func (c *Client) arbitrateMutualDuplicateHold(ctx context.Context, repo, issueRe
 			events = append(events, event)
 			continue
 		}
-		if _, _, err := c.client.Issues.EditComment(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repoName, notice.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated — WritebackAllowed consulted above
+		if _, _, err := c.client.Issues.EditComment(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repoName, notice.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated: WritebackAllowed consulted above
 			return events, fmt.Errorf("rewriting the duplicate-fix notice on %s#%d: %w", repo, pr.GetNumber(), err)
 		}
 		events = append(events, event)
