@@ -24,9 +24,15 @@ const (
 	// pre-releases, even when they carry forager-web. The setting's help
 	// text and docs say to keep the section off until a full release with
 	// forager-web is published. Cutover: hivecommons/hive#29325.
-	foragerInstallCommand = "curl -fsSL https://raw.githubusercontent.com/hivecommons/forager/main/scripts/install.sh | bash"
-	foragerIssuesURL      = "https://github.com/hivecommons/forager/issues"
-	foragerReleasesURL    = "https://github.com/hivecommons/forager/releases"
+	// It fetches the installer at an immutable commit, checks it against the
+	// digest held here and only then runs it, never piping a moving ref into
+	// a shell (hivecommons/hive#29616). To move the pin, change the ref and
+	// the digest (sha256 of scripts/install.sh at that commit) together.
+	foragerInstallCommand  = "f=$(mktemp) && curl -fsSL -o \"$f\" https://raw.githubusercontent.com/hivecommons/forager/" + foragerInstallerRef + "/scripts/install.sh && echo \"" + foragerInstallerSHA256 + "  $f\" | sha256sum -c - && bash \"$f\""
+	foragerInstallerRef    = "3dcb679c4260bd8ea04b06d45fb371cc31317a51"
+	foragerInstallerSHA256 = "3571acf553cecd8c61158cd14e5edec43ecfaa6f851581bf77f1a03641374e0c"
+	foragerIssuesURL       = "https://github.com/hivecommons/forager/issues"
+	foragerReleasesURL     = "https://github.com/hivecommons/forager/releases"
 
 	// contributeStepsHeading is the terminal steps' heading as it is today;
 	// contributeStepsHeadingForager replaces it while the Forager section

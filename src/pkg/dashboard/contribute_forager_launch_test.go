@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,7 +80,7 @@ func TestContributeForagerLaunchOn(t *testing.T) {
 		`>Get Forager</button>`,
 		`aria-controls="forager-launch-steps"`,
 		`Did Forager not open? Then it is not installed on this computer yet.`,
-		`curl -fsSL https://raw.githubusercontent.com/hivecommons/forager/main/scripts/install.sh | bash`,
+		html.EscapeString(foragerInstallCommand),
 		`Come back to this page and press <strong>Launch in browser</strong> again.`,
 		`Forager also needs Podman or Docker.`,
 		`href="https://github.com/hivecommons/forager/releases"`,
