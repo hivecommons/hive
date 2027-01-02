@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.2)
+
+### Fixed
+
+- Workflow follow-up actions can no longer add or remove a label that controls a merge (`lgtm`, `approved`, holds, `do-not-merge/*`, `needs-human`, `ready-for-review` and the hive's other merge gates), even when the workflow lists that label as its own. Such a workflow now fails to compile, and the GitHub adapter refuses the action again at write time ([#29564](https://github.com/hivecommons/hive/issues/29564)).
+
 ## 2027-01-02 (v6.546.1)
 
 ### Fixed
