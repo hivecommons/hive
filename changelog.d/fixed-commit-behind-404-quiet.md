@@ -1,1 +1,0 @@
-- A 404 from the stable-tip commit compare (a sha GitHub does not know, such as a locally built commit) is now logged at debug instead of warn, so it is no longer reported as an unclassified error; other compare failures still warn.
