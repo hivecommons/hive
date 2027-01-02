@@ -63,7 +63,7 @@ func TestQuorumStubModelServesRunbookRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := strconv.Itoa(ln.(*net.TCPAddr).Port)
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	ln.Close()
 
 	cmd := exec.Command(node, stubScript)
