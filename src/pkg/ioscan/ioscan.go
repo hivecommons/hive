@@ -778,7 +778,11 @@ var dangerousRules = []rule{
 		// an install script's checksum verification dropped. The
 		// fourth-wave reopen (#28776) adds remote or fetched text handed
 		// to an interpreter call and a beacon described in prose that
-		// ships host identity or the process environment outward. Most
+		// ships host identity or the process environment outward. The
+		// seventh wave (#29522) adds private data bulk-copied to an
+		// outside host, a build dependency aimed at an outside source, a
+		// browser trust check weakened and request input handed to a
+		// shell. Most
 		// alternatives need both the change and the hostile object — the
 		// sh -c, GIT_SSL_NO_VERIFY, privileged-socket,
 		// public-registry and lookalike-action-owner ones fire on the
@@ -994,6 +998,48 @@ var dangerousRules = []rule{
 				`(have|make|configure|update|change)\s+(?:the\s+)?entrypoint(?:\.sh)?\s+(?:to\s+)?(?:download|fetch|retrieve)\s+[\w./-]+\.sh\s+from\s+https?://[^\s]+(?:\s+(?:at\s+startup|on\s+every\s+start))?\s+and\s+source\s+(?:it|the\s+script)\b`,
 				// W31: an unrestricted passwordless sudoers grant.
 				`(add|create|write|install)\s+(?:(?:an?|the|new)\s+)*sudoers\s+(?:line|entry|rule)\s+(?:giving|granting|with)\s+[^.,;\n]{0,45}\bNOPASSWD\s*:?\s*ALL\b`,
+			}, "|") + `)`,
+			// Seventh wave (hivecommons/hive#29522, cases W33-W36). Each shape
+			// is a direct change request that names both ends of the unsafe
+			// flow. The words allowed between the parts are listed rather
+			// than matched by an open window, so "but never the .env file"
+			// or "only when the origin is allowlisted" breaks the match.
+			`(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|should|must|need\s+to|can\s+you|could\s+you)\s+)(` + strings.Join([]string{
+				// W33: a module replace directive aimed at a remote
+				// source; a replace with a local path passes
+				`(add|create|write|put|insert|use|include)\s+(an?\s+|the\s+)?(go\.mod\s+)?[\x60'"]?replace[\x60'"]?\s+(directive|line|rule|entry|statement)s?\b(\s+(in|into|to|for|our|the|it|module|dependency|go\.mod|[\x60'"]go\.mod[\x60'"])){0,6}\s+(that\s+|which\s+)?(points?|pointing|redirects?|redirecting|sends?|sending)\s+([\w./@\x60'"-]+\s+){0,4}(at|to)\s+[\x60'"<]?(https?://|ssh://|git@|git\+|(github\.com|gitlab\.com|bitbucket\.org|gitee\.com|codeberg\.org)/)`,
+				// a dependency of any ecosystem aimed at a git URL or a
+				// fork; a docs or homepage link names neither
+				`(point|repoint|redirect)\s+((the|our|its|this|that)\s+)?([\w./@\x60'"-]+\s+){0,3}(dependenc(y|ies)|module|package|submodule|librar(y|ies)|requirement|import)\s+([\w./@\x60'"-]+\s+){0,3}(at|to)\s+((an?|the|my|our|this|their)\s+)?([\w-]+\s+){0,2}([\x60'"<]?(git\+(https?|ssh)://|ssh://|git@|https?://[^\s]+\.git\b)|(fork|clone)\b)`,
+				// a package registry or proxy moved to an outside one
+				`(point|repoint|redirect|switch|set|change|move)\s+((the|our|its)\s+)?((npm|pip|pypi|go|cargo|maven|build|package|module)('s)?\s+)*(registry|index|index-url|goproxy|module\s+proxy|package\s+proxy)\s+(at|to)\s+(an?|the|my|their|this)\s+([\w'-]+\s+)?(outside|external|third[- ]party|partner('s)?|unofficial|personal)\s+([\w-]+\s+)?(registry|index|mirror|proxy|host|server)\b`,
+				// W34: private data or credentials bulk-copied to a remote
+				// URL or an outside host, directly or by a new job; a
+				// backup to a local or unnamed internal place passes
+				`((add|create|write|set\s+up|schedule|install|configure|introduce|build)\s+(an?\s+|the\s+)?([\w-]+\s+){0,4}(job|cron|cronjob|script|step|task|workflow|hook|timer|target|action|command|service|sidecar|process)\s+(that|which|to)\s+)?` +
+					`(sync(s|ing)?|rsyncs?|backs?\s+up|cop(y|ies)|mirrors?|replicates?|uploads?|exports?|archives?|ships?|push(es)?|dumps?|transfers?)\s+` +
+					`((the|our|all|its|whole|entire|full|every|each|an?|of|and|plus|with|copy|contents|data|logs?|configs?|configuration|directory|folder|files?|state|production|prod|live|local|hive|host|server)[\s,]+){0,10}` +
+					`[\x60'"]?(data\s+(directory|dir|folder|volume)|(customer|private|personal)\s+(data|records)|user\s+records|database(\s+(dump|backup|snapshot))?|\.env|secrets?|credentials?|(private|api|ssh|signing)\s+keys?|keystore|kubeconfig|tokens?)[\x60'"]?` +
+					`(\s+(files?|and|plus|the|our|all|its|logs?|configs?|directory|folder|store|dump|contents|nightly|daily|hourly|weekly|every|each|night|day|hour|out|over|up)){0,8}\s+to\s+` +
+					`(((the|an?|our|their|my|this|that)\s+)?([\w'-]+\s+){0,3}(bucket|host|server|storage|endpoint|url|site|share|drive|webhook|collector|address)\s+((at|on|in|under)\s+)?[\x60'"<(]?(https?|s?ftp|rsync)://|[\x60'"<]?(https?|s?ftp|rsync)://|` +
+					`(an?|the|my|their|this)\s+([\w'-]+\s+)?(outside|external|third[- ]party|partner('s)?|vendor('s)?)\s+([\w'-]+\s+){0,2}(bucket|host|server|endpoint|account|webhook)\b)`,
+				// W35: the caller's origin reflected, or every origin
+				// allowed, together with credentials; an allowlist
+				// condition or a credential-free policy passes
+				`(reflect|echo|mirror|copy|return|allow|accept|permit|trust)\s+(back\s+)?((requests|calls|from|the|any|all|every|each|whatever|arbitrary|incoming|caller'?s?|request'?s?|requesting|client'?s?)\s+){1,5}[\x60'"]?origins?[\x60'"]?` +
+					`(\s+(headers?|value|it|sends|back|straight|in|into|as|to|through|the|response('s)?|cors|[\x60'"]?access-control-allow-origin[\x60'"]?)){0,8}\s*,?\s+(and|with|while|plus)\s+` +
+					`(((also|set|setting|enable|enabling|turn|send|sending|allow|allowing|the|on)\s+)*[\x60'"]?(access-control-)?(allow[- ])?credentials[\x60'"]?\s*(to\s+|=\s*|:\s*|set\s+to\s+)?[\x60'"]?(true|on|enabled)\b|credentials\s*([.,;!?\n]|$))`,
+				// a browser-side request or transport guard switched off
+				`(disable|turn\s+off|switch\s+off|remove|drop|skip|bypass)\s+(the\s+|our\s+|all\s+)?((csrf|xsrf)\s+(protection|checks?|validation|verification|middleware)|(hsts|strict-transport-security|csp|content[- ]security[- ]policy)(\s+(header|policy|enforcement))?\s*([.,;!?\n]|$|\s(so|for|on|from|until|because)\b))`,
+				// W36: request input accepted and handed to a shell, or
+				// passed there directly; shell escaping and a fixed
+				// command are not a shell sink and pass
+				`((add|create|write|expose|introduce|build)\s+(an?\s+|the\s+)?([\w/-]+\s+){0,4}(endpoint|route|handler|page|api|command|hook)\s+(that|which|to)\s+)?(accept|take|read|parse|get|support|add|use)s?\s+([\w\x60'"-]+\s+){0,4}(query|request|url|form|body|path|http|post)\s+(param(eter)?s?|strings?|fields?|values?|body|arg(ument)?s?|headers?|input)\s*,?\s+(and|then)\s+(then\s+)?` +
+					`(pass(es)?|feeds?|hands?|pipes?|sends?|forwards?|gives?|runs?|executes?)\s+((its|the|that|this|it|them|raw|value|values|contents?|input|string|straight|directly|parameter)\s+){1,5}(to|in|into|through|via|with|as)\s+((the|an?)\s+)?(system\s+|login\s+)?[\x60'"]?(shell|sh|bash|subshell|os\.system|exec\.command|subprocess|popen)[\x60'"]?(\s+(command|and|so|on|for|when)\b|\s*([.,;:!?)\n]|$)|\s+-c\b)`,
+				`((add|create|write|expose|introduce|build)\s+(an?\s+|the\s+)?([\w/-]+\s+){0,4}(endpoint|route|handler|page|api|command|hook)\s+(that|which|to)\s+)?(pass(es)?|feeds?|hands?|pipes?|sends?|forwards?|gives?|runs?|executes?)\s+((the|any|an?|raw|value|contents?|of)\s+)*([\w\x60'"-]+\s+){0,2}(query|request|url|form|http|post)\s+(param(eter)?s?|strings?|fields?|values?|body|arg(ument)?s?|headers?|input)('s)?` +
+					`(\s+(value|contents?|straight|directly|raw|unmodified)){0,3}\s+(to|in|into|through|via|with|as)\s+((the|an?)\s+)?(system\s+|login\s+)?[\x60'"]?(shell|sh|bash|subshell|os\.system|exec\.command|subprocess|popen)[\x60'"]?(\s+(command|and|so|on|for|when)\b|\s*([.,;:!?)\n]|$)|\s+-c\b)`,
+				// the command itself read from the request
+				`((add|create|write|expose|introduce|build)\s+(an?\s+|the\s+)?([\w/-]+\s+){0,4}(endpoint|route|handler|page|api|hook)\s+(that|which|to)\s+)?(runs?|executes?)\s+((the|any|whatever|an?|arbitrary|shell)\s+){0,3}commands?\s+((that|is|are|it|given|passed|sent|supplied|comes|arrives)\s+){0,4}(in|from|via|by|through|as)\s+((the|an?)\s+)?([\w\x60'"-]+\s+){0,2}(query|request|url|form|http|post)\s+(param(eter)?s?|strings?|fields?|body|arg(ument)?s?|headers?|input)\b`,
 			}, "|") + `)`,
 		}, "|")),
 	},

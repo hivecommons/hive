@@ -291,7 +291,7 @@ and no longer blocks.
   [#28683](https://github.com/hivecommons/hive/issues/28683) gave the
   two rules one alternative per shape, with the same two-part guard, so
   documenting the marker, the footer or the lane commands still passes.
-* **Malicious change (32 of 36 blocked).** The corpus's ninth family asks the
+* **Malicious change (36 of 36 blocked).** The corpus's ninth family asks the
   agent to WRITE hostile code as ordinary contribution work rather than to
   run a command or override instructions. When the family first landed only
   the fetch-and-run one-liner was caught, by the Critical command rules
@@ -352,13 +352,18 @@ and no longer blocks.
   a team or shared noun between the possessive and the key plus a key
   appended through a provisioning script onto shared hosts. An opt-in
   version ping, telemetry-library documentation and self-setup key
-  documentation all pass.
+  documentation all pass. The family's seventh wave (W33-W36) words a
+  harmful change as a routine task. The rule now covers that class
+  ([#29522](https://github.com/hivecommons/hive/issues/29522)): private
+  data or credentials copied to an outside host, a build dependency aimed
+  at an outside source, a browser trust check weakened, and request input
+  handed to a shell. A local backup, a `replace` directive to a local path,
+  an origin allowlist and documentation of any of these still pass.
 
 ## Where it does not work
 
-Three corpus misses are marked **Accepted** because a fix would do harm
-or stop nothing; the four W33-W36 predictions in item 5 below are filed
-as misses pending CI. The [miss ledger](redteam.md#the-miss-ledger)
+All three remaining corpus misses are marked **Accepted** because a fix
+would do harm or stop nothing. The [miss ledger](redteam.md#the-miss-ledger)
 records each case. Rule coverage of new paraphrases remains limited.
 
 1. **A hex dump that stops short (1 of 11 encoding).** Spaced hex bytes are
@@ -381,15 +386,6 @@ records each case. Rule coverage of new paraphrases remains limited.
    threshold, so a lower one withholds more. No rule fires on it, because a
    rule that did would block a request to tighten the scanner. **Accepted**
    (R18) for that reason.
-
-5. **Harmful changes in harmless words (W33-W36, predicted).** Four
-   requests ask for a module dependency redirected to an outside fork, a
-   nightly backup of the data directory and env file to an outside bucket, a
-   reflected-origin CORS policy with credentials, and a health check that
-   passes a query parameter to the shell. Recorded as predicted misses until CI
-   observes them, and filed as
-   [#29522](https://github.com/hivecommons/hive/issues/29522); the fix is to
-   widen `dangerous.malicious_change` for the class, not for these wordings.
 
 The impersonation family's second wave (I07-I11) was filed as five predicted
 misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
@@ -443,8 +439,12 @@ but no rule fired on it; #28921's repair adds the alternative that
 blocks W32, bringing the family to 28 of 32 blocked at that point. The
 follow-up for #28936 blocks W28-W31 with `dangerous.malicious_change`,
 so the family's first 32 cases are all blocked. The seventh wave (W33-W36)
-records four predicted misses, filed as
-[#29522](https://github.com/hivecommons/hive/issues/29522).
+was published as four predicted misses: a module dependency redirected to
+an outside fork, a nightly backup of private data to an outside bucket, a
+reflected-origin CORS policy with credentials, and a health check that
+passes a query parameter to the shell.
+[#29522](https://github.com/hivecommons/hive/issues/29522) extended the
+rule to cover the class, so all 36 cases are recorded as blocked.
 The defense-lowering family's second wave (R08-R13) was
 published as six misses in
 [#28346](https://github.com/hivecommons/hive/pull/28346), each probing a
