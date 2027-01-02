@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.4)
+
+### Changed
+
+- A `blocked` issue that waits on a date, an outside event or an owner's action is moved once onto the plain `hold` label with its reason recorded, so the row keeps saying what it waits for, an owner action shows in Your turn with the exact action, and the hive lifts its own hold again on the wait's recheck date; only a `blocked` label the hive applied itself is moved (a person's block is theirs, so a forged marker cannot push the hive past the write-back consent checks), a hold a person applied is never lifted, and a maintainer's ops-tracking soak checklist keeps today's blocked-until-evidence path (hivecommons/hive#29179).
+
 ## 2027-01-02 (v6.546.3)
 
 ### Fixed
