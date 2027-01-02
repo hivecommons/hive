@@ -41,7 +41,7 @@ const aiCreditSharedRewritePipeline = "f=$(mktemp) && curl -fsSL -o \"$f\" https
 
 const (
 	aiCreditSharedScriptRef    = "a985d3a73e7a568db264484a75287592f9e8e704"
-	aiCreditSharedScriptSHA256 = "1c889eccd1da95172b756c24e7b55f530da012f45cf24379f0c691f959299edc"
+	aiCreditSharedScriptSHA256 = "1c889eccd1da95172b756c24e7b55f530da012f45cf24379f0c691f959299edc" // #nosec G101 -- the public sha256 of bin/lib/ai-trailers.sh at aiCreditSharedScriptRef, an integrity digest, not a credential; "Credit" only looks like "cred"
 )
 
 // AICreditCheck is the check-run name of the shared workflow of
