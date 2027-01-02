@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.541.0)
+
+### Added
+
+- Added Prometheus alerts and Grafana panels for stale ForgeState snapshots and budget-denied reconciles so cache failures are visible to operators ([#29439](https://github.com/hivecommons/hive/issues/29439)).
+
 ## 2027-01-02 (v6.540.0)
 
 ### Added
