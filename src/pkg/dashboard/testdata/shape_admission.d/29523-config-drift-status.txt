@@ -1,0 +1,12 @@
+methods +1
+root-files +1
+config_drift_status.go (hivecommons/hive#29523 section 3): the config-drift
+surfacing — /api/status's config block, the health-summary rows and the
+public /api/health/deep aggregate for the live-vs-persisted reconcile.
+configHealthStatus moved here verbatim out of server.go, which sits at its
+go-file-size ratchet baseline, and the one new Server method,
+configDriftDeepCheck, reads Server state (deps.Config) exactly like the
+root's other status helpers it sits beside, following the root-package
+split pattern of contribute_ws_session_identity.go rather than a subpackage
+move. The pkg/configdrift import this carries is admitted in
+internal/testutil/dashboard_import_allowlist.txt and the count ratchet.

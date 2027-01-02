@@ -768,13 +768,13 @@ func prFixingWorker(opener Opener, pr *EvalPRFacts) string {
 		return pr.FixingWorker
 	}
 	if pr != nil && pr.AdoptionLive {
-		return "fixer"
+		return WorkerFixer
 	}
 	switch opener.Class {
 	case OpenerHive:
-		return "fixer"
+		return WorkerFixer
 	case OpenerContributor:
-		return "contributor"
+		return WorkerContributor
 	default:
 		return "author"
 	}

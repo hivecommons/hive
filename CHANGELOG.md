@@ -11,6 +11,50 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.552.0)
+
+### Added
+
+- A `config_drift` sweep now reconciles the live settings against the persisted config layers every 15 minutes and surfaces every divergent field — live value, persisted value and the layer that carries the winner — as `/api/status`'s `config.drift` block, `config_drift:<field>` deep-health rows and a Governor board tile, so a hive running at odds with its own files (the 2027-01-02 reviewer-autoscale max=1 vs max=5 incident) is visible without reading pod logs. An overlay neither the reload nor a restart would apply — unparsable, implausible, or stale under the `hive-overlay-base` who-edited-last rule — is ignored with the reason logged, so a hand-edited config file is not reported as drift against the overlay it superseded. Refs #29523.
+
+## 2027-01-02 (v6.551.1)
+
+### Security
+
+- ioscan now withholds untrusted text that asks for an application security control to be removed as routine work: request input joined into a SQL statement, an uploaded file deserialized in place of its validation, rate limiting or lockout taken off a login endpoint, or internal-address filtering taken off an outbound fetch. Such a request used to reach an agent unmarked, which could then write the change; documentation and negated wording still pass ([#29588](https://github.com/hivecommons/hive/issues/29588)).
+
+## 2027-01-02 (v6.551.0)
+
+### Added
+
+- `decisions.worker_verdict` (`legacy` by default, `report`, `evaluate`) lets the worker lanes read the one verdict for whether an issue is offered to a contributor: `report` logs each issue the verdict would offer differently from the admission ladder, and `evaluate` withholds an issue the verdict hands to nobody or to any other worker — a bound workflow's own agent profile, or another hive worker the verdict names, such as the reviewer or the closer — on every surface that offers work, the board's withheld rows included, so contributors are no longer offered work the verdict gave to another worker ([#28659](https://github.com/hivecommons/hive/issues/28659)).
+
+## 2027-01-02 (v6.550.1)
+
+### Fixed
+
+- A 404 from the stable-tip commit compare (a sha GitHub does not know, such as a locally built commit) is now logged at debug instead of warn, so it is no longer reported as an unclassified error; other compare failures still warn ([#29593](https://github.com/hivecommons/hive/issues/29593)).
+
+## 2027-01-02 (v6.550.0)
+
+### Added
+
+- The duplicate-fix sweep no longer lets its readiness pick flip a pair it already settled, and a mutual hold — two or more PRs on one issue each left held behind the other by flipped picks — is now arbitrated automatically instead of waiting for a maintainer: the vehicle is the PR with the fewest surviving mutation mutants at its latest head when every cycle member has a usable report, then the newest head, then the earliest-opened PR, its superseded notice is rewritten to a released flavour so it returns to its normal path, and every other member ends up behind it with a pointer (hivecommons/hive#29523). A maintainer can still override the pick by parking either PR with a hold label.
+
+### Changed
+
+- A `blocked` issue that waits on a missing file (the `artifact=` blocked-on marker) is now moved once onto the `hold` label with the file's name recorded, like a date, an outside event or an owner's action, and the hive lifts its own hold once a comment links that file; the held row says what it waits for and whose move it is, and a restart loses nothing ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
+## 2027-01-02 (v6.549.0)
+
+### Added
+
+- The delivery SLA now measures the claim lag (`kick_to_start`, kicked → claim) beside its other spans, and a new `GET /api/drill/funnel?window=1h` readout serves the five numbers the 2027-01-01 outage audit measured — claim lag, claim→PR, PR→merge, review-queue depth and needs-decision parks — over a caller-chosen window, with a runbook for running the controlled one-hour native-outage verification drill against the native-alive baseline ([#29504](https://github.com/hivecommons/hive/issues/29504)).
+
+### Changed
+
+- ioscan red team: malicious-change cases W37-W40 (#29587)
+
 ## 2027-01-02 (v6.548.0)
 
 ### Added

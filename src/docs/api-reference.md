@@ -829,7 +829,8 @@ Deep health probe; the `webhooks` check (`status`, `detail`, `mode`, `mode_reaso
 signature mismatch, undecodable payload, or a hub-relayed delivery rejected for `relay_signature_invalid`, `relay_timestamp_stale`, `relay_delivery_replayed` or `relay_delivery_missing` — and never changes the overall verdict;
 `verification` (`github-signed`, `relay (hub-signed)`, `none`) says how deliveries are authenticated; the `required_check_drift` check (`status` warn, or unknown when nothing could be evaluated,
 `detail`) reports only the aggregate of the required-check drift sweep — how many managed repos require a check context no workflow publishes and how many could not be evaluated — because the endpoint is public,
-while the per-repo `required_check_drift:<repo>` rows with the exact required/published pairs and recommendations ride the authenticated status payload's health summary instead.
+while the per-repo `required_check_drift:<repo>` rows with the exact required/published pairs and recommendations ride the authenticated status payload's health summary instead;
+the `config_drift` check (`status` warn, or unknown when the persisted config could not be read) also reports only the aggregate — how many live settings diverge from the persisted layers a restart would boot from ([#29523](https://github.com/hivecommons/hive/issues/29523)) — while the per-field `config_drift:<field>` rows naming both values and the winning layer ride the authenticated status payload's health summary instead.
 
 
 ### GET /api/status
@@ -1090,6 +1091,7 @@ an open covering PR, a tracker, a cooldown, an operator queue hold, a repository
 the dispatcher's connection-level gates (repo scope, push holds, an active stacking plan's hold) are not counted, and `offerable_total`/`actionable_total`/`lane_total` name the depths,
 a pull request an open stack pull request carries at its current head is withheld as `in_flight` whichever source listed it, fixing rows included, and its claim is refused `not_in_lane` ([#28122](https://github.com/hivecommons/hive/issues/28122)) (every board-actionable issue is in `items` or `withheld`;
 `actionable_total` leaves out the fix-queue and author-owned rework pull requests `items` also offers, with `human_claim`/`blocked`/`needs_human`/`meta_tracker`/`partially_addressed`/`role_mismatch`/`settled_after_push` among the named reasons).
+With `decisions.worker_verdict: evaluate`, a row carries `reason: worker_verdict` and `filtered: excluded` when the workflow verdict gives the issue to nobody or to another worker; a fix-queue pull request row carries the same reason when the verdict gives it to neither the hive's fixer nor its contributor. The display tag is `Not a contributor's`.
 `claim_ttl_s` reports the live claim lifetime (`hub.clanker_lane_claim_ttl_s`, default 60s, floor 15s) so a worker renews at a third of it.
 A row carries `claimed_by`, `claimed_since` (when the holder took it) and `claim_expires_at` whenever the durable claim ledger holds a record for it: a future expiry is a real holder,
 a past expiry a stale record that is takeable and is pruned by the next claim, renew or release of any item, so a worker can tell the two apart without attempting a claim ([#25906](https://github.com/hivecommons/hive/issues/25906)).

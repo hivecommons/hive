@@ -20952,6 +20952,34 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="gov-metric${alert}" title="${esc(title)}"><span class="gm-label">lane health</span><span class="gm-val">${esc(parts.join('; '))}</span></div>`;
     }
 
+    // Config drift (hivecommons/hive#29523): a live setting the periodic
+    // reconcile found diverging from the persisted config files a restart
+    // would boot from — the reviewer autoscale once ran at max=1 all day
+    // while every layer said max=5, and nothing compared the two. The rows
+    // are the server's (configdrift.Drift on /api/status's config block),
+    // each naming the persisted layer that carries the winning value, so
+    // the board and the documented API contract cannot drift into two
+    // hand-maintained copies. Renders nothing while the live config matches
+    // the files and they are readable; an unreadable persisted config
+    // renders a plain (non-alert) tile saying so, never a clean one.
+    function configDriftFactsHtml(variant) {
+      const cfg = window._lastStatus?.config || {};
+      const rows = Array.isArray(cfg.drift) ? cfg.drift : [];
+      const unknown = cfg.drift_unknown || '';
+      if (rows.length === 0 && !unknown) return '';
+      const parts = rows.map(r => {
+        const live = r.live || '(unset)';
+        const persisted = r.persisted || '(unset)';
+        const layer = r.layer || 'no persisted layer carries the key';
+        return `${r.field} live ${live}, persisted ${persisted} (${layer})`;
+      });
+      if (unknown) parts.unshift(unknown);
+      const alert = rows.length > 0 ? ' gm-alert' : '';
+      const title = 'CONFIG DRIFT — a live setting that differs from what the persisted config files say a restart would run with.\n\nWHAT: the config_drift sweep re-reads the persisted layers (the boot-input config and the dashboard overlay) every 15 minutes and diffs them against the running settings; each row names the field, the live value, the persisted value and the layer that carries it.\n\nHOW: fix the layer the row names (or re-save the setting from Settings so the files and the running config agree), and the tile clears on the next pass.';
+      if (variant === 'stat') return `<div class="gov-stat${alert}" id="gov-config-drift-tile" title="${esc(title)}"><div class="label">config drift</div><div class="val starting">${esc(parts.join('; '))}</div></div>`;
+      return `<div class="gov-metric${alert}" title="${esc(title)}"><span class="gm-label">config drift</span><span class="gm-val">${esc(parts.join('; '))}</span></div>`;
+    }
+
     // Contributor-first lanes (agents.<name>.contributor_first): the governor
     // is withholding the resident agent's kicks because a connected
     // contributor relay is acting as that role, so no hive budget is spent on
@@ -54418,6 +54446,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="gov-stat" title="${holdTooltip}"><div class="label">on hold</div><div class="spark-row"><span class="val">${holdTotal}</span>${holdSpark}</div></div>
           ${standbyPauseFactsHtml(gov, 'stat')}
           ${laneHealthFactsHtml('stat')}
+          ${configDriftFactsHtml('stat')}
           ${contributorFirstFactsHtml(gov, 'stat')}
           <div class="gov-stat" title="RUNS BLOCKED ON HUMAN — active long-running runs whose projection says waiting_on=human."><div class="label">blocked on human</div><div class="val">${(Array.isArray(data.runs) ? data.runs : []).filter(r => r && r.waiting_on === 'human').length}</div></div>
           ${(() => {

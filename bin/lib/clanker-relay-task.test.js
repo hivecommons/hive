@@ -549,8 +549,14 @@ test('a task exit retires a fully-pushed checkout that is not the task\'s', { sk
     const result = await waitFor(() => broker.state.results[0], 'the result POST');
     assert.equal(result.code, 0, 'the task itself must complete');
     // The retirement runs after the result POST is answered, so it is waited
-    // for, not assumed.
+    // for, not assumed. Its report is waited for separately: the line reaches
+    // this process through the runner's output pipe, which can deliver it a
+    // tick after the poll already saw the tree gone, so asserting on the
+    // capture the moment the directory disappears can read an output that
+    // does not carry the line yet (same wait as the stash report below).
     await waitFor(() => (fs.existsSync(other) ? null : true), 'the retired checkout');
+    await waitFor(() => (/Removed the other\/repo checkout/.test(runner.output()) ? true : null),
+      'the retirement\'s report of what it removed');
     assert.ok(!fs.existsSync(other), 'the fully-pushed checkout of another repo must be retired');
     assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
     assert.ok(/Removed the other\/repo checkout/.test(runner.output()),

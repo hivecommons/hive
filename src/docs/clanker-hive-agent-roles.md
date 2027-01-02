@@ -607,6 +607,11 @@ partly done issue a person has to answer for, `role_mismatch` names an issue out
 settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
 `duplicate_row`, `unclassified`) keep a board row that is not workable in the
 totals rather than letting it disappear.
+With `decisions.worker_verdict: evaluate`, the lane withholds an issue as
+`worker_verdict` when the workflow verdict gives it to nobody or to another
+worker, and a fix-queue pull request the same way when the verdict gives it
+to neither the hive's fixer (for the hive's own pull request) nor its
+contributor ([The fix queue](one-decision-rule.md#the-fix-queue)). The row carries `filtered: excluded` and displays the tag `Not a contributor's`.
 
 `limit` defaults to 50 and is capped at 200. A caller with no credential, or
 one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
@@ -1756,7 +1761,11 @@ decides, not against the Activity Monitor's cached payload:
   carries the matching push path for these rows: work on the existing pull
   request's own head branch, open no second pull request, never rewrite the
   author's commits, and report `not_writable` when this identity cannot push
-  the branch.
+  the branch. With `decisions.worker_verdict: evaluate`, a fix-queue row the
+  one verdict gives to another worker or to nobody is withheld as
+  `worker_verdict` and refused to every claim, the same rule the relay
+  dispatch applies; it stays queued until a later board build's verdict
+  agrees ([The fix queue](one-decision-rule.md#the-fix-queue)).
 - **The fix queue does not dispatch a PR a lane worker is fixing.** The PR
   stays queued, the relay is handed the next queued fix it can take (or
   ordinary work when there is none), and the hub logs `fix queue: skipped a PR

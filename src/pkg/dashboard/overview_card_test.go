@@ -276,6 +276,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonClosedRow:                     cardBandNotWork,
 		withheldReasonUnreadableRow:                 cardBandNotWork,
 		withheldReasonDuplicateRow:                  cardBandNotWork,
+		withheldReasonVerdict:                       cardBandNotWork,
 		withheldReasonUnclassified:                  cardBandNotWork,
 		withheldReasonCooldown:                      cardBandQueued,
 		withheldReasonNoWorkNeeded:                  cardBandToClose,

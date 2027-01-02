@@ -51,6 +51,7 @@ const stubs = {
   applySectionCollapse: () => {},
   contributorFirstFactsHtml: () => '',
   laneHealthFactsHtml: () => '',
+  configDriftFactsHtml: () => '',
 };
 
 function renderGovernorSection(gov) {

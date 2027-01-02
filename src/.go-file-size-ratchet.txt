@@ -82,7 +82,7 @@
 819 pkg/dashboard/api_sandbox_job_scheduling.go
 1470 pkg/dashboard/api_sessions.go
 892 pkg/dashboard/api_sessions_publish.go
-1182 pkg/dashboard/api_version.go
+1181 pkg/dashboard/api_version.go
 1159 pkg/dashboard/api_widget_panels.go
 994 pkg/dashboard/audit.go
 865 pkg/dashboard/bands.go
