@@ -12,6 +12,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 const preparationMaxPredecessors = 3
@@ -177,6 +178,27 @@ func (c *Engine) preparationIndependent(ctx context.Context, owner, repo string,
 	return err == nil && cmp.GetStatus() == "diverged"
 }
 
+// preparationWaitsPassably reports whether predecessor is known to be unable
+// to merge yet, so candidate may have the refresh slot meanwhile: its CI or
+// review is pending or, with both green, the merge gate still waits for a
+// workflow run on its head (ciAwarenessGate). CI is green without such a run,
+// so it is an advisory one, and the slot does nothing while it finishes.
+// The second case asks that merging candidate leaves predecessor as tested.
+// Otherwise every pass would cost predecessor a refresh, which starts the same
+// run again, and it could be passed for ever.
+func (c *Engine) preparationWaitsPassably(ctx context.Context, owner, repo string, candidate, predecessor *gh.PullRequest, lane string) bool {
+	ready, known := c.preparationReadiness(ctx, owner, repo, predecessor, lane)
+	if !known || !ready {
+		return known
+	}
+	if !c.outsideMergeIsHarmless(owner, repo) {
+		return false
+	}
+	reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, predecessor, predecessor.GetHead().GetSHA())
+	return err == nil && strings.HasPrefix(reason, prstage.CIAwarenessReasonInFlight+":") &&
+		c.preparationLeavesFrontAlone(ctx, owner, repo, candidate.GetNumber(), candidate.GetHead().GetSHA(), predecessor)
+}
+
 func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base string, candidate, predecessor *gh.PullRequest, callerLane, lane string) bool {
 	if c.strictBaseObserved(owner + "/" + repo) {
 		// GitHub requires up-to-date branches here: only one head can merge
@@ -193,8 +215,7 @@ func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base strin
 	if !candidateReady || !candidateKnown {
 		return false
 	}
-	ready, known := c.preparationReadiness(ctx, owner, repo, predecessor, lane)
-	if !known || ready || !c.preparationIndependent(ctx, owner, repo, candidate, predecessor) {
+	if !c.preparationWaitsPassably(ctx, owner, repo, candidate, predecessor, lane) || !c.preparationIndependent(ctx, owner, repo, candidate, predecessor) {
 		return false
 	}
 	// Paths and dependency reads are not a head/base admission proof.
@@ -208,8 +229,7 @@ func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base strin
 			return false
 		}
 	}
-	ready, known = c.preparationReadiness(ctx, owner, repo, predecessor, lane)
-	if !known || ready {
+	if !c.preparationWaitsPassably(ctx, owner, repo, candidate, predecessor, lane) {
 		return false
 	}
 	// Deliberate re-read: claims and dependency evidence may have changed since

@@ -1990,6 +1990,14 @@ repair keeps exclusive ownership. A completed refresh whose new head has known
 pending CI/review can yield to an independently ready successor under the
 [readiness-first preparation gates](../../docs/readiness-preparation.md); the
 former owner retains its ticket, original priority and attempt deduplication.
+The same holds for an owner whose CI and review are green and that only waits for
+an advisory workflow run (`ci-in-flight:<workflows>`, see
+[CI-aware merge gate](#ci-aware-merge-gate)), on a base where
+`auto_merge.merge_train.skip_disjoint_refresh` is on and when the successor's
+merge leaves the owner as tested. With that setting off (the default) the owner
+keeps the slot, because each merge past it would cost it another refresh and
+start the advisory run again. What the merge itself waits for is the same either
+way.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
