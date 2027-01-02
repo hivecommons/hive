@@ -283,7 +283,7 @@ func (s *Server) prTransitionIdentity(repo string, number int) (title, url, auth
 		kind = it.AuthorKind
 		if kind == "" && author != "" {
 			// The tracker's own classification, from the labels the row kept.
-			kind, _ = stageTrackerAuthorKind(it.Labels, author, false, false)
+			kind, _ = stageTrackerAuthorKind(it.Labels, author, false, false, false)
 		}
 		return title, url, author, kind, true
 	}
@@ -306,7 +306,7 @@ func (s *Server) prTransitionIdentity(repo string, number int) (title, url, auth
 				title, url, author = it.WorkPR.Title, it.WorkPR.URL, strings.TrimSpace(it.WorkPR.Author)
 			}
 			if author != "" {
-				kind, _ = stageTrackerAuthorKind(nil, author, false, false)
+				kind, _ = stageTrackerAuthorKind(nil, author, false, false, false)
 			}
 			return title, url, author, kind, true
 		}
