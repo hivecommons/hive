@@ -480,4 +480,142 @@ func TestBlockedWaitHoldNote(t *testing.T) {
 	if !strings.Contains(date, "the date 2027-03-01") || !strings.Contains(date, "the hive looks again on 2027-03-01") {
 		t.Fatalf("date note = %q", date)
 	}
+	artifact := blockedWaitHoldNote(BlockedKindArtifact, "c1-real.json", time.Time{})
+	if !strings.Contains(artifact, "an attached file (`c1-real.json`)") || !strings.Contains(artifact, "the hive lifts the hold once a comment links that file") || strings.Contains(artifact, "looks again") {
+		t.Fatalf("artifact note = %q", artifact)
+	}
+}
+
+// A held wait on a missing file lifts once a comment links the file — the
+// predicate the artifact marker names (hivecommons/hive#22011), carried over
+// from the block the wait used to be (hivecommons/hive#29179). While the file
+// is missing the hold stays, and a newer marker naming a different file moves
+// the record to it.
+func TestRecheckHeldArtifactsLiftsWhenLanded(t *testing.T) {
+	holdTestPath(t)
+	marker := "Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json")
+	linked := "Here it is: [c1-real.json](" + testArtifactURL + ")"
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{marker, linked}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if f.has("hold") {
+		t.Fatalf("labels = %v, want the hold lifted once the file landed", f.labels)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait record survived its lift")
+	}
+	notes := f.notes()
+	if len(notes) != 3 { // the marker, the link and the hive's note
+		t.Fatalf("comments = %q", notes)
+	}
+	if note := notes[len(notes)-1]; !strings.Contains(note, "`c1-real.json` is attached") || !strings.Contains(note, blockedUnblockedMarker) {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+func TestRecheckHeldArtifactsKeepsWaitingWhileMissing(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json")}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("hold lifted while the file is still missing")
+	}
+	if wait, ok := blockedWaitHoldRecordFor("o/r", 30); !ok || wait.Reason != "c1-real.json" {
+		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+}
+
+// A person's hold is never lifted by the file's arrival; the record is
+// dropped, as the recheck of a dated wait drops it, because the person owns
+// the hold now.
+func TestRecheckHeldArtifactsNeverLiftsAPersonsHold(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = "maintainer"
+	f.comments = []string{
+		"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json"),
+		"Here it is: [c1-real.json](" + testArtifactURL + ")",
+	}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("a person's hold was lifted")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait record survived a person's hold")
+	}
+}
+
+// A newer marker that waits on a different file moves the record to it, as
+// the newest marker always governs what an item waits on.
+func TestRecheckHeldArtifactsFollowsANewerMarker(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{"Waiting on the other scorecard.\n" + BlockedArtifactMarker("c2-real.json")}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("hold lifted for a file the newest marker no longer names")
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Reason != "c2-real.json" {
+		t.Fatalf("record = %+v, ok=%v, want the newer marker's file", wait, ok)
+	}
+}
+
+// An item that closed, or whose hold is already gone (a person lifted it),
+// only forgets its record.
+func TestRecheckHeldArtifactsForgetsFinishedWaits(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{} // the hold is already gone
+	f.comments = []string{"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json")}
+	c := testClient(t, srv.URL)
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("record survived an item that is no longer held")
+	}
+	if strings.Contains(f.joined(), "DELETE /repos/o/r/issues/30/labels/hold") {
+		t.Fatalf("a hold that was already gone was lifted again:\n%s", f.joined())
+	}
 }

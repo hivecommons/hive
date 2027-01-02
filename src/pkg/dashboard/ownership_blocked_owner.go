@@ -47,15 +47,22 @@ func blockedOwnerActionOwnership(in issueOwnershipInput) (Ownership, bool) {
 // heldWaitOwnership is the your-turn rule for a held issue whose hold is the
 // hive's record of a wait a blocked report named (hivecommons/hive#29179):
 // the blocked sweep moved the block onto the hold label with what it waits
-// on. An owner's action is the owner's turn, with the exact action; a date or
-// an outside event is nobody's turn, and the hive looks again on its date.
-// It reports false for every other hold.
+// on. An owner's action is the owner's turn, with the exact action; a date,
+// an outside event or a missing file is nobody's turn, and the hive looks
+// again on its date or lifts its hold once the file is linked. It reports
+// false for every other hold.
 func heldWaitOwnership(in issueOwnershipInput) (Ownership, bool) {
 	switch in.holdWaitKind {
 	case github.BlockedKindOwnerAction:
 		return yourTurn(OwnershipReasonBlockedOwnerAction, stageTrackerBlockedOwnerLine(in.holdWaitReason)), true
 	case github.BlockedKindOutsideEvent:
 		return waitingElsewhereFor(heldWaitLine("an outside event", in.holdWaitReason, in.holdWaitRecheck)), true
+	case github.BlockedKindArtifact:
+		line := heldWaitLine("an attached file", in.holdWaitReason, time.Time{})
+		if r := strings.TrimSpace(in.holdWaitReason); r != "" {
+			line += " (the hive lifts the hold once a comment links it)"
+		}
+		return waitingElsewhereFor(line), true
 	case github.BlockedWaitKindDate:
 		return waitingElsewhereFor(heldWaitLine("a date", in.holdWaitReason, in.holdWaitRecheck)), true
 	}

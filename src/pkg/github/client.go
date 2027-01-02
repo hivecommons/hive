@@ -2429,9 +2429,9 @@ type HoldItem struct {
 	HoldSources []string `json:"hold_sources,omitempty"`
 	// HoldWaitKind, HoldWaitReason and HoldWaitRecheck carry the wait a
 	// blocked_wait hold rests on (hivecommons/hive#29179), from the
-	// hold-source ledger: an owner's action, an outside event or a date,
-	// its words, and when the hive looks again. They are empty on every
-	// other hold.
+	// hold-source ledger: an owner's action, an outside event, a date or a
+	// missing file, its words, and when the hive looks again. They are empty
+	// on every other hold.
 	HoldWaitKind    string    `json:"hold_wait_kind,omitempty"`
 	HoldWaitReason  string    `json:"hold_wait_reason,omitempty"`
 	HoldWaitRecheck time.Time `json:"hold_wait_recheck,omitzero"`

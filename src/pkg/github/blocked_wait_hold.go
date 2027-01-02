@@ -12,21 +12,25 @@ import (
 
 // Holds for the waits no open item can settle (hivecommons/hive#29179).
 //
-// A block that waits on a date, an outside event or an owner's action is not
-// waiting on anything the hive can watch close: it sat behind the `blocked`
-// label — no stage, no claim, nobody's turn — until a date passed or a human
-// lifted it. Such a wait is a hold: the sweep moves it once onto the plain
-// `hold` label with its reason recorded, so the item follows the hold
-// behaviour agents and operators already know (a person releases it by
-// removing the label) while the row still says what it waits for.
+// A block that waits on a date, an outside event, an owner's action or a
+// missing file is not waiting on anything the hive can watch close: it sat
+// behind the `blocked` label — no stage, no claim, nobody's turn — until a
+// date passed or a human lifted it. Such a wait is a hold: the sweep moves it
+// once onto the plain `hold` label with its reason recorded, so the item
+// follows the hold behaviour agents and operators already know (a person
+// releases it by removing the label) while the row still says what it waits
+// for.
 //
 // The reason and the recheck date live in the hold-source ledger beside the
 // hold's source (blocked_wait): the enumeration reads them back for the held
 // row without touching GitHub, and a restart loses nothing. Where the wait
 // gave a date — a recheck-after deadline, an outside-event marker's recheck,
 // or the bounded look of hub.blocked_recheck — the hive looks again on it and
-// lifts its own hold so the item is re-triaged. An owner's action has no
-// date: only a person lifts that hold.
+// lifts its own hold so the item is re-triaged. A wait on a missing file is
+// looked at for the link that ends it: recheckHeldArtifacts lifts the hive's
+// own hold once a comment after the marker links a file with the recorded
+// name (hivecommons/hive#22011's predicate, carried over from the block).
+// An owner's action has neither: only a person lifts that hold.
 //
 // A hold a person applied or re-applied is never lifted here: the newest
 // hold-label event names whose it is (holdLabelHiveApplied), and a person's
@@ -53,8 +57,9 @@ const blockedWaitHoldMarker = "<!-- hive:held-wait -->"
 
 // blockedWaitHoldRecord is one moved wait: what the item waits on, and when
 // the hive looks again. Kind is BlockedKindOwnerAction,
-// BlockedKindOutsideEvent or BlockedWaitKindDate; Recheck is zero for an
-// owner's action, which no date re-triages.
+// BlockedKindOutsideEvent, BlockedWaitKindDate or BlockedKindArtifact (whose
+// Reason is the file name waited on); Recheck is zero for an owner's action
+// and for a file, neither of which a date re-triages.
 type blockedWaitHoldRecord struct {
 	Kind    string    `json:"kind"`
 	Reason  string    `json:"reason,omitempty"`
@@ -113,7 +118,8 @@ func forgetBlockedWaitHold(repo string, number int) {
 }
 
 // dueBlockedWaitHolds lists the recorded waits whose recheck has come due.
-// An owner's action has no recheck and is never due: a person lifts it.
+// An owner's action has no recheck and is never due: a person lifts it. A
+// wait on a file is never due either; heldArtifactWaits lists those instead.
 func dueBlockedWaitHolds(now time.Time) []blockedWaitHoldDue {
 	holdSourcesMu.Lock()
 	defer holdSourcesMu.Unlock()
@@ -279,13 +285,21 @@ func blockedWaitHoldNote(kind, reason string, recheck time.Time) string {
 		if r := strings.TrimSpace(reason); r != "" {
 			wait += " (" + r + ")"
 		}
+	case BlockedKindArtifact:
+		wait = "an attached file"
+		if r := strings.TrimSpace(reason); r != "" {
+			wait += " (`" + r + "`)"
+		}
 	case BlockedWaitKindDate:
 		if !recheck.IsZero() {
 			wait = "the date " + recheck.UTC().Format(time.DateOnly)
 		}
 	}
 	fmt.Fprintf(&b, "Held: this issue waits on %s. It is a hold, not a block: `%s` is applied and agents stay off this item until a person removes that label", wait, blockedWaitHoldLabel)
-	if kind != BlockedKindOwnerAction && !recheck.IsZero() {
+	switch {
+	case kind == BlockedKindArtifact:
+		b.WriteString(", and the hive lifts the hold once a comment links that file")
+	case kind != BlockedKindOwnerAction && !recheck.IsZero():
 		fmt.Fprintf(&b, ", and the hive looks again on %s and lifts the hold then", recheck.UTC().Format(time.DateOnly))
 	}
 	b.WriteString(".\n")
@@ -389,6 +403,146 @@ func blockedWaitRecheckNote(record blockedWaitHoldRecord) string {
 		fmt.Fprintf(&b, " It waited on: %s.", reason)
 	}
 	return b.String() + "\n" + blockedRecheckAsk + "\n"
+}
+
+// heldArtifactWaits lists the recorded waits that wait on a missing file.
+// They have no recheck date to come due; the link that ends them is what the
+// pass looks for.
+func heldArtifactWaits() []blockedWaitHoldDue {
+	holdSourcesMu.Lock()
+	defer holdSourcesMu.Unlock()
+	l := readHoldSourceLedgerLocked(HoldSourcesPath)
+	var waiting []blockedWaitHoldDue
+	for key, record := range l.Waits {
+		if record.Kind != BlockedKindArtifact {
+			continue
+		}
+		repo, number, ok := parseHoldSourceKey(key)
+		if !ok {
+			continue
+		}
+		waiting = append(waiting, blockedWaitHoldDue{Repo: repo, Number: number, Record: record})
+	}
+	return waiting
+}
+
+// recheckHeldArtifacts lifts the hive's own holds whose recorded wait is a
+// missing file, once a comment after the marker links a file with the
+// recorded name (hivecommons/hive#22011's predicate, carried over from the
+// block the wait used to be, hivecommons/hive#29179). A person's hold is
+// never lifted, and an item that closed, or whose hold is already gone, only
+// forgets its record — which is also how a person's lift cleans the ledger
+// up on the next pass. A newer marker that waits on a different file moves
+// the record to it, as the newest marker always governs what an item waits
+// on. The pass bounds its comment reads at the sweep's own budget, so a
+// large set of held waits costs no more than the blocked sweep beside it.
+func (c *Client) recheckHeldArtifacts(ctx context.Context, repos []string, logger *slog.Logger) {
+	if c == nil || c.client == nil {
+		return
+	}
+	logger = c.nonNilLogger(logger)
+	swept := map[string]bool{}
+	for _, repo := range repos {
+		swept[strings.ToLower(strings.TrimSpace(repo))] = true
+	}
+	lookups := 0
+	for _, due := range heldArtifactWaits() {
+		if ctx.Err() != nil {
+			return
+		}
+		if len(swept) > 0 && !swept[strings.ToLower(strings.TrimSpace(due.Repo))] {
+			continue
+		}
+		owner, name := c.splitRepo(due.Repo)
+		issue, _, err := c.client.Issues.Get(ctx, owner, name, due.Number)
+		if err != nil {
+			logger.Warn("blocked sweep: could not read a held wait for its file", "repo", due.Repo, "issue", due.Number, "error", err)
+			continue
+		}
+		if !strings.EqualFold(issue.GetState(), "open") || !labelPresent(extractLabels(issue.Labels), blockedWaitHoldLabel) {
+			// The wait is over some other way: the hold is gone or the
+			// item closed (a person's lift lands here too). Only the
+			// record is left to clean up.
+			forgetBlockedWaitHold(due.Repo, due.Number)
+			continue
+		}
+		ours, err := c.holdLabelHiveApplied(ctx, owner, name, due.Number, blockedWaitHoldLabel)
+		if err != nil {
+			logger.Warn("blocked sweep: could not read who holds a waited hold", "repo", due.Repo, "issue", due.Number, "error", err)
+			continue
+		}
+		if !ours {
+			// A person applied or re-applied this hold: their instruction
+			// is never lifted by the file's arrival (hivecommons/hive#29179).
+			forgetBlockedWaitHold(due.Repo, due.Number)
+			continue
+		}
+		if lookups >= blockedSweepCommentLookups {
+			return
+		}
+		lookups++
+		comments, err := c.listIssueComments(ctx, owner, name, due.Number)
+		if err != nil {
+			logger.Warn("blocked sweep: could not read a held wait's comments for its file", "repo", due.Repo, "issue", due.Number, "error", err)
+			continue
+		}
+		bodies := make([]string, 0, len(comments))
+		for _, cm := range comments {
+			bodies = append(bodies, cm.GetBody())
+		}
+		artifact, landed, ok := blockedArtifactWait(issue.GetBody(), bodies)
+		if !ok {
+			// No artifact wait any more: the newest marker names some other
+			// wait, and a person reading the thread sees it. The hold is a
+			// person's to lift.
+			continue
+		}
+		if artifact != due.Record.Reason {
+			// A newer marker waits on a different file: the record follows
+			// it, so the row keeps saying what the item waits for.
+			if err := RecordBlockedWaitHold(due.Repo, due.Number, blockedWaitHoldRecord{Kind: BlockedKindArtifact, Reason: artifact, HeldAt: due.Record.HeldAt}); err != nil {
+				logger.Warn("blocked sweep: could not re-record a held wait's file", "repo", due.Repo, "issue", due.Number, "error", err)
+			}
+			continue
+		}
+		if !landed {
+			continue
+		}
+		// The file has landed and the hold about to lift is the hive's own,
+		// so the gate is asked as blocked_repair with the item stating the
+		// hive applied the label: the same floor the move that put the hold
+		// on rests on.
+		item := c.WritebackItemForIssue(Issue{
+			Number:    due.Number,
+			Author:    safeGetLogin(issue.GetUser()),
+			Labels:    extractLabels(issue.Labels),
+			CreatedAt: issue.GetCreatedAt().Time,
+		})
+		item.HiveAppliedBlock = true
+		gateRepo := c.blockedRepairRepo(due.Repo)
+		if d := c.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, blockedArtifactLandedNote(artifact)); !d.Allowed {
+			level := slog.LevelDebug
+			if c.WritebackGate().NoteHeld(gateRepo, due.Number, writeback.KindBlockedRepair, d.Reason) {
+				level = slog.LevelInfo
+			}
+			logger.Log(ctx, level, "blocked sweep: landed artifact hold not lifted; the write-back gate held it", "repo", due.Repo, "issue", due.Number, "reason", d.Reason, "detail", d.Detail)
+			continue
+		}
+		c.WritebackGate().ForgetHeld(gateRepo, due.Number, writeback.KindBlockedRepair)
+		if err := c.RemoveLabel(ctx, due.Repo, due.Number, blockedWaitHoldLabel); err != nil { // writeback:gated
+			logger.Warn("blocked sweep: could not lift a held wait for its landed file", "repo", due.Repo, "issue", due.Number, "error", err)
+			continue
+		}
+		forgetBlockedWaitHold(due.Repo, due.Number)
+		notifyItemRefresh(due.Repo, due.Number, false)
+		// The note opens with blockedUnblockedMarker, as the unblocked notes
+		// the block's own lift always posted: one note per lift, never
+		// re-posted by a later pass.
+		if err := c.CreateIssueCommentBudgeted(ctx, due.Repo, due.Number, blockedArtifactLandedNote(artifact)); err != nil {
+			logger.Warn("blocked sweep: held-wait file note not posted", "repo", due.Repo, "issue", due.Number, "error", err)
+		}
+		logger.Info("blocked sweep: held wait's file landed, hold lifted", "repo", due.Repo, "issue", due.Number, "artifact", artifact)
+	}
 }
 
 // nonNilLogger returns logger, or the client's own, or the default.

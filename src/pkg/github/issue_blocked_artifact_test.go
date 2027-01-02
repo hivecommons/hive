@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -70,13 +71,18 @@ func TestBlockedArtifactWait(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#22011: a hive-applied `blocked` whose comment marker waits
-// on an artifact stays quiet (never lifted as marker-less) until the file is
-// attached, then lifts by itself; `needs-human` is never touched.
+// hivecommons/hive#22011 × #29179: a hive-applied `blocked` whose comment
+// marker waits on an artifact moves once onto the hold label with the file's
+// name recorded (never lifted as marker-less, `needs-human` never touched),
+// and the hive lifts that hold by itself once the file is attached — an item
+// whose file was already attached when the sweep first read it keeps today's
+// direct unblock.
 func TestReconcileBlockedIssuesArtifactWait(t *testing.T) {
+	holdTestPath(t)
 	var mu sync.Mutex
 	var calls []string
 	var notes []string
+	labels90 := []string{"blocked", "needs-human", "help wanted"}
 	botLabeled := `[{"event":"labeled","created_at":"2026-12-07T10:05:00Z","label":{"name":"blocked"},"actor":{"login":"` + testBot + `","type":"Bot"}}]`
 	waiting := "Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json")
 	commentsJSON := func(bodies ...string) string {
@@ -97,9 +103,27 @@ func TestReconcileBlockedIssuesArtifactWait(t *testing.T) {
 			_, _ = io.WriteString(w, commentsJSON(waiting))
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/91/comments":
 			_, _ = io.WriteString(w, commentsJSON(waiting, "Here it is: [c1-real.json]("+testArtifactURL+")"))
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/90":
+			labels := make([]string, 0, len(labels90))
+			for _, l := range labels90 {
+				labels = append(labels, `{"name":`+strconv.Quote(l)+"}")
+			}
+			_, _ = io.WriteString(w, `{"number":90,"state":"open","labels":[`+strings.Join(labels, ",")+`],"user":{"login":"reporter","type":"User"},"created_at":"2026-12-07T10:00:00Z"}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
+		case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/90/labels":
+			mu.Lock()
+			labels90 = append(labels90, "hold")
+			mu.Unlock()
+			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
 			_, _ = io.WriteString(w, botLabeled)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			mu.Lock()
+			removed := strings.TrimPrefix(r.URL.Path, "/repos/o/r/issues/")
+			removed = removed[strings.Index(removed, "/labels/")+len("/labels/"):]
+			labels90 = withoutLabels(labels90, []string{removed})
+			mu.Unlock()
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			var payload struct {
@@ -125,25 +149,45 @@ func TestReconcileBlockedIssuesArtifactWait(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 2 || res.Unblocked != 1 || res.Stripped != 1 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=2 Unblocked=1 Stripped=1 Errors=0", res)
+	if res.Items != 2 || res.Unblocked != 1 || res.Stripped != 1 || res.Held != 1 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=2 Unblocked=1 Stripped=1 Held=1 Errors=0", res)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 90)
+	if !ok || wait.Kind != BlockedKindArtifact || wait.Reason != "c1-real.json" || !wait.Recheck.IsZero() {
+		t.Fatalf("held-wait record for #90 = %+v, ok=%v", wait, ok)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	joined := strings.Join(calls, "\n")
-	for _, never := range []string{"DELETE /repos/o/r/issues/90/labels/blocked", "GET /repos/o/r/issues/90/timeline", "DELETE /repos/o/r/issues/90/labels/needs-human", "DELETE /repos/o/r/issues/91/labels/needs-human"} {
+	for _, never := range []string{"DELETE /repos/o/r/issues/90/labels/needs-human", "DELETE /repos/o/r/issues/91/labels/needs-human"} {
 		if strings.Contains(joined, never) {
 			t.Errorf("unexpected call %q in:\n%s", never, joined)
 		}
 	}
-	if !strings.Contains(joined, "DELETE /repos/o/r/issues/91/labels/blocked") {
-		t.Errorf("block not lifted once the artifact landed:\n%s", joined)
+	for _, want := range []string{
+		"POST /repos/o/r/issues/90/labels",
+		"DELETE /repos/o/r/issues/90/labels/blocked",
+		"DELETE /repos/o/r/issues/90/labels/help wanted",
+		"DELETE /repos/o/r/issues/91/labels/blocked",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
 	}
-	if !strings.Contains(joined, "DELETE /repos/o/r/issues/90/labels/help wanted") {
-		t.Errorf("help wanted not stripped while waiting:\n%s", joined)
+	var held, unblocked string
+	for _, n := range notes {
+		if strings.Contains(n, blockedWaitHoldMarker) {
+			held = n
+		}
+		if strings.Contains(n, "is attached") {
+			unblocked = n
+		}
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "`c1-real.json` is attached") {
-		t.Errorf("unblocked notes = %q", notes)
+	if held == "" || !strings.Contains(held, "an attached file (`c1-real.json`)") || !strings.Contains(held, "the hive lifts the hold once a comment links that file") {
+		t.Errorf("held note = %q", held)
+	}
+	if unblocked == "" || !strings.Contains(unblocked, "`c1-real.json` is attached") {
+		t.Errorf("unblocked note = %q", unblocked)
 	}
 }
 
