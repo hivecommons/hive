@@ -62,6 +62,10 @@ type Record struct {
 	// Revision is what was judged: the commit of a change, or a digest of an
 	// issue's text.
 	Revision string `json:"revision"`
+	// Author is the item's author as the hive read it, a fact for the track
+	// record's per-author cap (hivecommons/hive#28821); never taken from the
+	// record's caller.
+	Author string `json:"author,omitempty"`
 	// By is the role that recommended, Login the verified login that holds
 	// it, and Instance the worker process, when it named one.
 	By       string    `json:"by"`
@@ -72,6 +76,14 @@ type Record struct {
 	// something else, and Refusals says why, one entry per fact.
 	Requested Recommendation `json:"requested,omitempty"`
 	Refusals  []Refusal      `json:"refusals,omitempty"`
+	// Stance is the kind's tuned threshold when the record was stored
+	// (hivecommons/hive#28821): StanceCautious replaced the guess with "needs
+	// the owner" (Tuned marks that), StanceConfident words the
+	// recommendation with less hedging. Wording only; it changes no decision.
+	Stance Stance `json:"stance,omitempty"`
+	// Tuned is set when self-tuning replaced the adjudicator's guess with
+	// "needs the owner"; Requested keeps the guess.
+	Tuned bool `json:"tuned,omitempty"`
 	// Shadow and Says are set when the record is shown, never stored. Shadow
 	// is true while the hive only watches how the adjudicator does, and Says
 	// is the recommendation in words.
@@ -85,10 +97,19 @@ func (r Record) Show(shadow bool) Record {
 	if shadow {
 		verb = "would recommend"
 	}
-	r.Shadow = shadow
-	r.Says = "The adjudicator " + verb + ": " + map[Recommendation]string{
+	inWords := map[Recommendation]string{
 		Approve: "approve", SendBack: "send it back with a note", Hold: "hold it", Close: "close it", NeedsOwner: "the owner decides",
-	}[r.Recommendation] + "."
+	}
+	r.Shadow = shadow
+	r.Says = "The adjudicator " + verb + ": " + inWords[r.Recommendation] + "."
+	if r.Tuned && r.Requested != "" && r.Recommendation == NeedsOwner {
+		// A cautious kind's threshold replaced the guess
+		// (hivecommons/hive#28821): the reader sees both.
+		r.Says = "The adjudicator " + verb + " " + inWords[r.Requested] + ", but people often decide otherwise on items like this: the owner decides."
+	} else if r.Stance == StanceConfident {
+		// A confident kind's threshold hedges less. Wording only.
+		r.Says += " On items like this, people have agreed."
+	}
 	return r
 }
 
@@ -97,8 +118,10 @@ func (r Record) Show(shadow bool) Record {
 func (r *Record) Normalize() {
 	r.Repo, r.ID = strings.TrimSpace(r.Repo), strings.TrimSpace(r.ID)
 	r.Revision = strings.TrimSpace(r.Revision)
+	r.Author = strings.TrimSpace(r.Author)
 	r.Type = strings.ToLower(strings.TrimSpace(r.Type))
 	r.Recommendation = Recommendation(strings.ToLower(strings.TrimSpace(string(r.Recommendation))))
+	r.Stance = Stance(strings.ToLower(strings.TrimSpace(string(r.Stance))))
 	r.Reason, r.Note = clip(r.Reason, MaxTextRunes), clip(r.Note, MaxTextRunes)
 	if r.Recommendation != SendBack {
 		r.Note = ""
@@ -148,6 +171,22 @@ func (r *Record) Refuse(refusals []Refusal) {
 	}
 	r.Requested, r.Recommendation = Approve, NeedsOwner
 	r.Refusals = refusals
+}
+
+// TuneToOwner records that the kind's threshold said "needs the owner"
+// (hivecommons/hive#28821): the record keeps the adjudicator's guess in
+// Requested and stores the owner's call in its place. It never lifts a
+// refusal, never writes over what the adjudicator said — the reason, the
+// note, the checked list and the refusals all stand — and never touches a
+// record that already says "needs the owner".
+func (r *Record) TuneToOwner() {
+	if r.Recommendation == NeedsOwner {
+		return
+	}
+	if r.Requested == "" {
+		r.Requested = r.Recommendation
+	}
+	r.Recommendation, r.Tuned = NeedsOwner, true
 }
 
 func known(v Recommendation) bool {

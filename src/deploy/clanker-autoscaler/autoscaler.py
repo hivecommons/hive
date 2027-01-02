@@ -678,10 +678,12 @@ def read_adjudicator_signal():
         "working": nonneg_int(lane.get("working")),
     }
     # The freeze switch (#28821): hub.adjudicator_self_tuning, mirrored in the
-    # track-record answer. "off" holds the count where it is; anything else
-    # (or the field absent, on a hive without the switch) lets it move.
-    tuning = record.get("self_tuning")
-    if isinstance(tuning, str) and tuning.strip().lower() == "off":
+    # track-record answer's tuning object as its mode. "off" holds the count
+    # where it is; anything else (or the object absent, on a hive without the
+    # switch) lets it move.
+    tuning = record.get("tuning")
+    mode = tuning.get("mode") if isinstance(tuning, dict) else None
+    if isinstance(mode, str) and mode.strip().lower() == "off":
         out["frozen"] = True
     return out
 

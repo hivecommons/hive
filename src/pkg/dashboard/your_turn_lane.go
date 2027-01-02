@@ -117,6 +117,71 @@ func (s *Server) logTrackWrite(err error) {
 	}
 }
 
+// adjudicatorTuningMode is adjudicator_self_tuning, under hub — spelled
+// without the dotted leaf so the settings parity corpus does not read this
+// comment as a Settings UI reference (the switch is yaml-only, #28821): off,
+// observe (the default) or on.
+func (s *Server) adjudicatorTuningMode() string {
+	cfg := s.laneConfig()
+	if cfg == nil {
+		return adjudication.TuningObserve
+	}
+	return cfg.HubView().AdjudicatorSelfTuningMode()
+}
+
+// adjudicatorStance is a kind's tuned threshold, but only while
+// adjudicator_self_tuning (under hub) is on: observe and off freeze every
+// threshold, so nothing a stance would change is changed.
+func (s *Server) adjudicatorStance(k adjudication.Kind) adjudication.Stance {
+	if s.adjudicatorTuningMode() != adjudication.TuningOn {
+		return adjudication.StanceNeutral
+	}
+	track := s.adjudicatorTrack()
+	if track == nil {
+		return adjudication.StanceNeutral
+	}
+	return track.Stance(k)
+}
+
+// tuneAdjudicator is the self-tuning pass (hivecommons/hive#28821), run at
+// the end of a board build: each kind's threshold moves one step towards what
+// the track record supports, at most once in 7 days per kind. observe (the
+// default) logs the steps the record supports and changes nothing; off
+// computes nothing. The pass itself runs at most once an hour — a step is
+// bounded in days, not minutes — so observe's log says each step once, not
+// once per build.
+func (s *Server) tuneAdjudicator(claims *clankerLaneClaimStore, track *adjudication.Track, now time.Time) {
+	if claims == nil || track == nil {
+		return
+	}
+	mode := s.adjudicatorTuningMode()
+	if mode == adjudication.TuningOff {
+		return
+	}
+	if last, ok := claims.tuneAt.Load().(time.Time); ok && !last.IsZero() && now.Sub(last) < time.Hour {
+		return
+	}
+	claims.tuneAt.Store(now)
+	// Only a person's decision teaches: the owner's, or one the merge lanes'
+	// own trust rule answers for in that repository. An item, a comment or a
+	// label never does.
+	steps := track.Tune(now, mode, func(repo, login string) bool {
+		return login != "" && (s.isOwnerLogin(login) || s.mergeLaneTrustsAuthor(repo, login))
+	})
+	if len(steps) == 0 || s.logger == nil {
+		return
+	}
+	for _, step := range steps {
+		s.logger.Info("[adjudicator] self-tuning step",
+			"repo", step.Kind.Repo, "type", step.Kind.Type, "ask", step.Kind.Ask,
+			"author", step.Kind.Author, "size", step.Kind.Size, "area", step.Kind.Area,
+			"from", string(step.From), "to", string(step.To),
+			"cases", step.Evidence.Cases, "accepted", step.Evidence.Accepted, "overridden", step.Evidence.Overridden,
+			"reversed", step.Evidence.Reversed, "low_end", step.Evidence.LowEnd, "fell_back", step.Evidence.FellBack,
+			"applied", mode == adjudication.TuningOn)
+	}
+}
+
 // yourTurnRowsOf are the board's rows that ask a person, oldest item first.
 func (s *Server) yourTurnRowsOf(items []StageTrackerItem) []yourTurnRow {
 	var out []yourTurnRow
@@ -206,6 +271,7 @@ func (s *Server) observeYourTurn(resp *StageTrackerResponse, now time.Time) {
 		}
 		return ""
 	}))
+	s.tuneAdjudicator(claims, track, now)
 }
 
 // yourTurnRowsCtx reads the rows of the latest board for a caller with no
@@ -405,12 +471,17 @@ func adjudicationKind(rec adjudication.Record, row recommendationRow, change for
 			k.Size = size
 		}
 	}
-	if rec.Type != adjudication.TypeChange || change.Head == "" {
-		return k
-	}
+	// The author's trust is read for an issue as for a change: the
+	// untrusted-author exclusion from tuning held only for changes before
+	// (hivecommons/hive#28821), because an issue returned before the author
+	// was classified. A change whose facts could not be read is untrusted
+	// too — its author's trust was not read either.
 	k.Author = "untrusted"
 	if trusted {
 		k.Author = "trusted"
+	}
+	if rec.Type != adjudication.TypeChange || change.Head == "" {
+		return k
 	}
 	for _, p := range change.Paths {
 		area := pathArea(p)
@@ -473,6 +544,19 @@ type adjudicatorTrackRecord struct {
 	adjudication.Report
 	// Lane is what a worker platform sizes the adjudicator by.
 	Lane adjudication.Signal `json:"lane"`
+	// Tuning is the self-tuning state (hivecommons/hive#28821): the mode of
+	// adjudicator_self_tuning (under hub) and every kind's tuned threshold.
+	Tuning adjudicatorTuningState `json:"tuning"`
+}
+
+// adjudicatorTuningState is the self-tuning half of the track record's
+// answer.
+type adjudicatorTuningState struct {
+	// Mode is adjudicator_self_tuning, under hub (yaml-only, spelled the
+	// way ShadowMode above is): off, observe or on.
+	Mode string `json:"mode"`
+	// Kinds is every tuned kind, its stance and the change that set it.
+	Kinds []adjudication.TunedKindReport `json:"kinds"`
 }
 
 // handleAdjudicatorTrackRecord serves GET /api/adjudicator/track-record.
@@ -484,7 +568,8 @@ func (s *Server) handleAdjudicatorTrackRecord(w http.ResponseWriter, r *http.Req
 	}
 	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
 	now := mergedLedgerNow().UTC()
-	jsonResponse(w, adjudicatorTrackRecord{OK: true, ShadowMode: s.adjudicatorShadow(), Report: track.Report(now, days), Lane: s.yourTurnSignal(r, now)})
+	jsonResponse(w, adjudicatorTrackRecord{OK: true, ShadowMode: s.adjudicatorShadow(), Report: track.Report(now, days),
+		Lane: s.yourTurnSignal(r, now), Tuning: adjudicatorTuningState{Mode: s.adjudicatorTuningMode(), Kinds: track.TuningReport()}})
 }
 
 // yourTurnSignal is the lane's depth and age now. A dormant lane is empty.

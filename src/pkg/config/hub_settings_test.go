@@ -49,3 +49,34 @@ func TestHubDefaultsMatchResolvers(t *testing.T) {
 		t.Errorf("upgrade drain default = %v", got)
 	}
 }
+
+// hub.adjudicator_self_tuning (hivecommons/hive#28821): every accepted value
+// loads and anything else fails the load. The resolver's observe default is
+// covered by TestAdjudicatorSelfTuningMode in adjudicator_self_tuning_test.go
+// (hivecommons/hive#28824), which the v6 merge brought in; only the strict
+// load check is unique to this file.
+func TestAdjudicatorSelfTuningModeValidation(t *testing.T) {
+	for _, ok := range AdjudicatorTuningModes {
+		if err := ValidateHubSettings(HubConfig{AdjudicatorSelfTuning: ok}); err != nil {
+			t.Errorf("mode %q does not load: %v", ok, err)
+		}
+	}
+	if err := ValidateHubSettings(HubConfig{AdjudicatorSelfTuning: "sometimes"}); err == nil {
+		t.Error("an unknown mode loads")
+	}
+	// The check is wired into the load itself (ValidateWithOptions), not only
+	// the dashboard's save: a misspelled value in hive.yaml fails the load
+	// instead of silently resolving to observe.
+	for _, ok := range append(AdjudicatorTuningModes, "") {
+		cfg := validatableConfig(nil)
+		cfg.Hub.AdjudicatorSelfTuning = ok
+		if err := cfg.ValidateWithOptions(ValidateOptions{}); err != nil {
+			t.Errorf("mode %q does not load: %v", ok, err)
+		}
+	}
+	cfg := validatableConfig(nil)
+	cfg.Hub.AdjudicatorSelfTuning = "sometimes"
+	if err := cfg.ValidateWithOptions(ValidateOptions{}); err == nil {
+		t.Error("an unknown mode loads")
+	}
+}

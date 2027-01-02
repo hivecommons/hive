@@ -1279,13 +1279,26 @@ class AdjudicatorSignal(Harness):
         self.assertIn("lane offerable_total=3", reason)
 
     def test_frozen_switch_holds_the_count(self):
-        hive = FakeHive(track=self.signal(waiting=5, oldest=900, self_tuning="off"))
+        # The switch rides the answer's tuning object, the way the endpoint
+        # has served it since #28821 (tuning.mode), never as a top-level
+        # self_tuning key.
+        hive = FakeHive(track=self.signal(waiting=5, oldest=900,
+                                          tuning={"mode": "off"}))
         for current in (1, 5):
             kube = FakeKube({"clanker-adjudicator": current})
             line = self.role_line(self.round(kube, hive), "adjudicator")
             self.assertIn("HELD: no scale-up and no scale-down", line)
             self.assertIn("self-tuning frozen by the switch (#28821)", line)
             self.assertEqual(kube.patched, [])
+        # Fail open, not shut: a tuning object without a mode, or a mode that
+        # is not off (observe, on), lets the count move.
+        for track in (self.signal(waiting=5, oldest=900, tuning={}),
+                      self.signal(waiting=5, oldest=900, tuning={"mode": "observe"}),
+                      self.signal(waiting=5, oldest=900, tuning={"mode": "on"})):
+            kube = FakeKube({"clanker-adjudicator": 1})
+            line = self.role_line(self.round(kube, FakeHive(track=track)), "adjudicator")
+            self.assertNotIn("self-tuning frozen by the switch", line, "track %r" % (track,))
+            self.assertIn("DECISION adjudicator: scale UP 1 -> 2", line)
 
     def test_lane_listing_is_not_read_when_the_signal_is_served(self):
         # The signal is the one input: a lane that would fail is not even

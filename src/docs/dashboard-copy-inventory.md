@@ -1878,8 +1878,8 @@ Cells that say more than a number:
 - *75%* (agreement)
 - *not enough yet* (agreement below 20 decided cases)
 
-The self-tuning change log and freeze switch show when the endpoint carries them
-(#28821). The freeze switch says one of:
+The self-tuning change log and freeze switch ride on the track record's tuning
+object (#28821). The freeze switch says one of:
 
 - *Self-tuning is frozen: nothing changes by itself.*
 - *Self-tuning is in observe: it logs what it would change and changes nothing.*
@@ -1888,7 +1888,8 @@ The self-tuning change log and freeze switch show when the endpoint carries them
 The change log is captioned *Changes the adjudicator made to itself*, one
 sentence per change:
 
-- *the needs-owner threshold for changes that ask for CI: from 70% to 75%, because people decided otherwise in 8 of 10 decided cases. Dec 30, 14:00.*
+- *change — Allow CI to run on this pull request?: from guessing to needs the owner, because people agreed in 9 of 20 decided cases (agreement at least 55%). Dec 30, 14:00.*
+- *change — Allow CI to run on this pull request?: from needs the owner to guessing, because people agreed in 24 of 25 decided cases (agreement at least 90%), counted on the pool of its type and ask. Dec 30, 14:00. Put back Dec 31, 9:00.*
 
 While it loads, and when the record could not be read:
 
