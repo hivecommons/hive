@@ -660,10 +660,80 @@ func contributorLevelCanPush(level string) bool {
 	return level == "admin" || level == "write"
 }
 
+// mintFailureRepoCooldown is how long a repository stays excluded from selection
+// after the App refused to mint a token scoped to it (#7869). A renamed repo
+// stays broken until the operator fixes the repo list, so the block is long
+// enough that the fleet is not re-discovering it on every 30 s retry; it is short
+// enough that the fix takes effect without a restart.
+const mintFailureRepoCooldown = 10 * time.Minute
+
+// maxUnmintableRepoRetries bounds how many repo-scoped mint failures one
+// selectTask call will absorb by moving to the next candidate before it gives up
+// and reports the pass as unavailable. Each retry costs one GitHub round-trip.
+const maxUnmintableRepoRetries = 3
+
+// markRepoUnmintable records that a token scoped to repo could not be minted, so
+// selection skips the repo's items until the cooldown lapses (#7869).
+func (h *ContributeWSHub) markRepoUnmintable(repo string, now time.Time) {
+	h.unmintableMu.Lock()
+	defer h.unmintableMu.Unlock()
+	if h.unmintableRepos == nil {
+		h.unmintableRepos = make(map[string]time.Time)
+	}
+	h.unmintableRepos[repo] = now.Add(mintFailureRepoCooldown)
+}
+
+// repoUnmintable reports whether repo is inside its post-mint-failure cooldown,
+// dropping the record once it has lapsed so a fixed repo is re-offered.
+func (h *ContributeWSHub) repoUnmintable(repo string, now time.Time) bool {
+	return !h.repoUnmintableUntil(repo, now).IsZero()
+}
+
+// repoUnmintableUntil shares the recorded exclusion and its expiry with the
+// read-only queue projection. It never attempts a token mint.
+func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.Time {
+	h.unmintableMu.Lock()
+	defer h.unmintableMu.Unlock()
+	until, ok := h.unmintableRepos[repo]
+	if !ok {
+		return time.Time{}
+	}
+	if !now.Before(until) {
+		delete(h.unmintableRepos, repo)
+		return time.Time{}
+	}
+	return until
+}
+
 // contributorPermissionLevel is username's permission on repoFull as GitHub
 // names it (admin, write, read, none), lower-cased; the repository owner is
 // admin without a read (hivecommons/hive#25022).
 func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) (string, error) {
+	return h.contributorPermissionLevelCtx(h.standalonePermissionCtx(), repoFull, username)
+}
+
+// standalonePermissionCtx is the context a permission lookup runs under when
+// its caller has no bounded context of its own — every surface outside the
+// selection pass: the server lifetime context, or Background on a hub the
+// tests assembled without one. The selection pass hands its gateCtx budget
+// instead, so the selectMu section cannot stall on the forge read
+// (hivecommons/hive#7775).
+func (h *ContributeWSHub) standalonePermissionCtx() context.Context {
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Ctx != nil {
+		return h.server.deps.Ctx
+	}
+	return context.Background()
+}
+
+// contributorPermissionLevelCtx is contributorPermissionLevel for a caller
+// that must bound the forge read itself (the selection pass budget runs under
+// the hub's selectMu, hivecommons/hive#7775): the read is refused, not
+// extended, once ctx is done. The repoPermissionTimeout cap still applies on
+// top of whichever context runs. A caller with no budget of its own passes
+// standalonePermissionCtx rather than a bare nil (staticcheck SA1012 rejects
+// a nil Context at the call site); a nil ctx still falls back to the server
+// context rather than panicking.
+func (h *ContributeWSHub) contributorPermissionLevelCtx(ctx context.Context, repoFull, username string) (string, error) {
 	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
 	username = strings.TrimSpace(username)
 	if !ok || owner == "" || repo == "" || username == "" {
@@ -679,9 +749,10 @@ func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) 
 	if client == nil {
 		return "", errors.New("no GitHub client")
 	}
-	ctx := h.server.deps.Ctx
 	if ctx == nil {
-		ctx = context.Background()
+		if ctx = h.server.deps.Ctx; ctx == nil {
+			ctx = context.Background()
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, repoPermissionTimeout)
 	defer cancel()

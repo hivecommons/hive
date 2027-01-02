@@ -103,7 +103,9 @@ For reviewer and scanner the lane is the demand figure for the offered share:
 it counts what waits for a worker right now. The same is true
 of every other role's lane: the depth sized on is the lane's `offerable_total`
 less the listed items a worker already holds, never the raw `total`, which also
-counts withheld rows no worker can claim. For
+counts withheld rows no worker can claim. The total is specific to the
+authenticated scaler identity. Close-only issues count only when that identity
+has verified issue-close permission in their repositories. For
 reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
 shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
