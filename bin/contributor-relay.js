@@ -15676,6 +15676,7 @@ function isToolingFailureBlockedReason(reason) {
 // verdict is routed to the parking path a person answers (NEEDS_HUMAN_LABEL).
 // BLOCKED_ON_ITEM_RE wins over it: a reason that names another issue/PR, an
 // upstream or a release is waiting on that item, so it keeps `blocked`.
+// Keep in sync with blockedPersonRolePattern in src/pkg/dashboard/worker_finding_blocked_on.go.
 const BLOCKED_PERSON_ROLE = String.raw`(?:human|person|(?:org(?:anization)?\s+|repo(?:sitory)?\s+)?(?:admin(?:istrator)?|owner|maintainer|operator)s?)`;
 const BLOCKED_ON_PERSON_RE = new RegExp([
   String.raw`\b${BLOCKED_PERSON_ROLE}\b.{0,40}\b(?:must|needs? to|has to|have to|is required to)\b`,
@@ -15687,7 +15688,13 @@ const BLOCKED_ON_ITEM_RE = /\b[\w.-]+\/[\w.-]+#\d+\b|(?:^|[\s(])#\d+\b|\bupstrea
 
 // isPersonBlockedReason says whether a blocked verdict's reason waits on a
 // person rather than on another item. Tooling failures are classified first
-// (isToolingFailureBlockedReason) and never reach this.
+// (isToolingFailureBlockedReason) and never reach this. It is not a copy of
+// the hub's same-named isPersonBlockedReason in
+// src/pkg/dashboard/worker_finding_blocked_on.go: this one excludes a reason
+// that also names an item, upstream or release (BLOCKED_ON_ITEM_RE wins, so
+// needs-human routing never wins over a named item), while the hub's includes
+// owner-settings prose and does not exclude item-naming reasons. Do not sync
+// one onto the other.
 function isPersonBlockedReason(reason) {
   reason = String(reason || '').trim();
   return !!reason && BLOCKED_ON_PERSON_RE.test(reason) && !BLOCKED_ON_ITEM_RE.test(reason);
