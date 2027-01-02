@@ -9,11 +9,13 @@
 # (2027-01-02, pkg/github 641 -> 644 through shape-admission entries) and
 # re-seeded on the merge with v6 2bf5d556ad (2027-01-02), where base drift
 # had grown pkg/config 265 -> 266 (governor_adoption_ask.go) and
-# pkg/dashboard 1092 -> 1093 (stage_tracker_authorkind.go). Re-verify the
-# same way — count on the merge head, never on the PR tree alone — if v6
-# moves again.
+# pkg/dashboard 1092 -> 1093 (stage_tracker_authorkind.go), and re-seeded on
+# the merge with v6 f1122d2587 (2027-01-02), where base drift had grown
+# pkg/dashboard 1093 -> 1095 (contribute_ws_session_identity.go,
+# contribute_ws_session_status.go). Re-verify the same way — count on the
+# merge head, never on the PR tree alone — if v6 moves again.
 339 cmd/hive
 266 pkg/config
-1093 pkg/dashboard
+1095 pkg/dashboard
 644 pkg/github
 272 pkg/hub
