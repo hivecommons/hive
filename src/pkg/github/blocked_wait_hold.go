@@ -47,6 +47,15 @@ import (
 // dashboard pause, and a wait hold must stay visible as its own source.
 const blockedWaitHoldLabel = "hold"
 
+// blockedWaitHoldLabelColor and blockedWaitHoldLabelDescription are the hold
+// label's own colour and reading: one pair shared by the sweep's move and the
+// recording path's hold, so the two writes cannot drift apart (the relay
+// carries the same pair for its own hold).
+const (
+	blockedWaitHoldLabelColor       = "8250df"
+	blockedWaitHoldLabelDescription = "Hive hold: agents will not act on this item until a person removes this label."
+)
+
 // BlockedWaitKindDate is the wait kind of a recheck-after deadline. The
 // owner-action and outside-event kinds reuse the blocked-on marker kinds.
 const BlockedWaitKindDate = "date"
@@ -229,7 +238,7 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	}
 	c.WritebackGate().ForgetHeld(gateRepo, t.number, writeback.KindBlockedRepair)
 	if !labelPresent(t.labels, blockedWaitHoldLabel) {
-		if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, "8250df", "Hive hold: agents will not act on this item until a person removes this label."); err != nil {
+		if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, blockedWaitHoldLabelColor, blockedWaitHoldLabelDescription); err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: could not ensure the hold label for a wait", "repo", t.repo, "issue", t.number, "error", err)
 			return false
@@ -630,7 +639,7 @@ func (c *Client) HoldIssueOnWait(ctx context.Context, repo string, number int, w
 			return false
 		}
 	}
-	if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, "8250df", "Hive hold: agents will not act on this item until a person removes this label."); err != nil {
+	if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, blockedWaitHoldLabelColor, blockedWaitHoldLabelDescription); err != nil {
 		logger.Warn("blocked report: could not ensure the hold label for a wait", "repo", repo, "number", number, "error", err)
 		return false
 	}
@@ -651,6 +660,9 @@ func (c *Client) HoldIssueOnWait(ctx context.Context, repo string, number int, w
 			logger.Warn("blocked report: could not take the blocked label off a held wait", "repo", repo, "number", number, "error", err)
 		}
 	}
+	// The note opens with blockedWaitHoldMarker, so a person reading the
+	// thread can tell the hive's hold note from any other comment; one note
+	// per hold, never re-posted by a later report, as the sweep's move above.
 	if err := c.CreateIssueCommentBudgeted(ctx, full, number, blockedWaitHoldNote(wait.Kind, reason, wait.Recheck)); err != nil { // writeback:solicited the worker's own blocked report on this item
 		logger.Warn("blocked report: held-wait note not posted", "repo", repo, "number", number, "error", err)
 	}
