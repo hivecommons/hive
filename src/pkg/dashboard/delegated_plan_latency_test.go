@@ -139,14 +139,8 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// What this read cost as the runner served it, recorded before any
-	// answer leaves the forge: summed over every read it is the sequential
-	// cost the latency test compares its wall clock against, so a loaded
-	// runner that stretches each simulated round trip stretches the
-	// baseline with it (hivecommons/hive#29569). A read its caller gave up
-	// on costs nothing.
-	f.busy.Add(int64(time.Since(start)))
 	if f.failAll {
+		f.busy.Add(int64(time.Since(start)))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"message":"server error"}`))
@@ -162,6 +156,13 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// What this read cost as the runner served it — hold, delay and round
+	// trip — recorded before any answer leaves the forge: summed over
+	// every read it is the sequential cost the latency test compares its
+	// wall clock against, so a loaded runner that stretches each simulated
+	// round trip stretches the baseline with it (hivecommons/hive#29569).
+	// A read its caller gave up on costs nothing.
+	f.busy.Add(int64(time.Since(start)))
 	w.Header().Set("Content-Type", "application/json")
 	author := map[string]any{"login": "someone", "type": "User"}
 	switch {
