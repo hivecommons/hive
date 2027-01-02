@@ -1,0 +1,10 @@
+root-files +1
+methods +1
+api_version_commit_behind_log.go holds logCommitBehindFailure, moved out of
+api_version.go so that file stays under its .go-file-size-ratchet.txt
+baseline after #29593's not-found branch (hivecommons/hive#29597): the
+helper reads the same Server state (s.logger) as the
+commitsBehindStableTip compare it returns the unknown answer for, and
+api_version.go's other version-file splits (api_version_contains.go,
+api_version_release_notes.go) set the root-package pattern it follows
+rather than a subpackage move.
