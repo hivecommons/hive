@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.545.1)
+
+### Fixed
+
+- Terminal-close issues now require a server-verified repository close permission before contributor, standby, or role-work dispatch (including scanner stale-claim takeovers), so permission-less workers cannot loop on checklists; a blocked close-redispatch now lifts `blocked` for eligible close-capable workers instead of keeping it, and the Activity Monitor explains the permission wait ([#29428](https://github.com/hivecommons/hive/issues/29428)).
+
 ## 2027-01-02 (v6.545.0)
 
 ### Added
