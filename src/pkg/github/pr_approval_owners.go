@@ -373,7 +373,10 @@ var (
 
 // retryOwnersRead runs read again on a transient failure (a truncated
 // response, a timeout or a 5xx), so one flaky read does not leave an approval
-// recorded but not queued (hivecommons/hive#29513).
+// recorded but not queued (hivecommons/hive#29513). Unlike the listing
+// sweeps, it does not special-case quota refusals or spent deadlines: a spent
+// deadline exits at once through the select below, and the whole loop is
+// capped at three attempts and ~1.5s of backoff.
 func retryOwnersRead(ctx context.Context, read func() error) error {
 	var err error
 	for attempt := 1; attempt <= ownersReadAttempts; attempt++ {

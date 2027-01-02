@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,16 +26,27 @@ func TestReadOwnersTreeRetriesUnexpectedEOF(t *testing.T) {
 		case strings.Contains(r.URL.Path, "/git/ref"):
 			_, _ = io.WriteString(w, `{"ref":"refs/heads/main","object":{"sha":"abc","type":"commit"}}`)
 		case strings.Contains(r.URL.Path, "/git/trees/"):
+			body := `{"sha":"abc","tree":[],"truncated":false}`
 			if treeCalls.Add(1) == 1 {
+				// Serve the response head with a Content-Length longer than
+				// the bytes written, then drop the connection: the body read
+				// fails with io.ErrUnexpectedEOF — the incident's class
+				// (#29513). A response head was already received, so net/http
+				// does not replay the GET itself the way it would for a
+				// connection dropped before any response bytes; the failure
+				// reaches retryOwnersRead.
 				conn, _, err := w.(http.Hijacker).Hijack()
 				if err != nil {
 					t.Error(err)
 					return
 				}
+				head := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+					strconv.Itoa(len(body)) + "\r\n\r\n"
+				_, _ = conn.Write([]byte(head + body[:len(body)-8]))
 				_ = conn.Close()
 				return
 			}
-			_, _ = io.WriteString(w, `{"sha":"abc","tree":[],"truncated":false}`)
+			_, _ = io.WriteString(w, body)
 		default:
 			http.NotFound(w, r)
 		}
