@@ -256,6 +256,12 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"required_check_drift", fixed(requiredCheckDriftSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runRequiredCheckDriftSweepIfDue(ctx, gh, nil, b.logger)
 		}},
+		// Reconciles the live config against the persisted layers a restart
+		// would boot from (hivecommons/hive#29523 section 3). Read-only: the
+		// findings surface on the health summary and the Governor board.
+		{"config_drift", fixed(configDriftSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runConfigDriftReconcileSweep(cfg, b.logger)
+		}},
 		{"red_main", fixed(redMainSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runRedMainSweepIfDue(ctx, gh, nil, b.logger)
 		}},

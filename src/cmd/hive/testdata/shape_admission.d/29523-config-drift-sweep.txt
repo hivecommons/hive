@@ -1,0 +1,5 @@
+root-files +1
+runConfigDriftReconcileSweep (hivecommons/hive#29523 section 3): the
+periodic reconcile of the live config against the persisted layers, one file
+beside the other sweep bodies it mirrors (main_sweeps.go), registered from
+sweepJobs like its siblings.

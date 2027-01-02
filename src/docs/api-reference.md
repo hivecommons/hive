@@ -829,7 +829,8 @@ Deep health probe; the `webhooks` check (`status`, `detail`, `mode`, `mode_reaso
 signature mismatch, undecodable payload, or a hub-relayed delivery rejected for `relay_signature_invalid`, `relay_timestamp_stale`, `relay_delivery_replayed` or `relay_delivery_missing` — and never changes the overall verdict;
 `verification` (`github-signed`, `relay (hub-signed)`, `none`) says how deliveries are authenticated; the `required_check_drift` check (`status` warn, or unknown when nothing could be evaluated,
 `detail`) reports only the aggregate of the required-check drift sweep — how many managed repos require a check context no workflow publishes and how many could not be evaluated — because the endpoint is public,
-while the per-repo `required_check_drift:<repo>` rows with the exact required/published pairs and recommendations ride the authenticated status payload's health summary instead.
+while the per-repo `required_check_drift:<repo>` rows with the exact required/published pairs and recommendations ride the authenticated status payload's health summary instead;
+the `config_drift` check (`status` warn, or unknown when the persisted config could not be read) also reports only the aggregate — how many live settings diverge from the persisted layers a restart would boot from ([#29523](https://github.com/hivecommons/hive/issues/29523)) — while the per-field `config_drift:<field>` rows naming both values and the winning layer ride the authenticated status payload's health summary instead.
 
 
 ### GET /api/status
