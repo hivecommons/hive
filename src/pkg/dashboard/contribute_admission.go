@@ -69,8 +69,7 @@ func liveSkipSubject(res ghpkg.IssueAssignGate) contributeSkipSubject {
 
 // contributeSkipLabelFor is the one contribute skip-label decision: the
 // first label of subject that matches hub's skip set, passing over the
-// reporter-trust awaiting label for a trusted author and the already-done
-// label routed to the close-capability gate.
+// reporter-trust label for a trusted author and the close-gated already-done label.
 func contributeSkipLabelFor(hub config.HubConfig, subject contributeSkipSubject) (string, bool) {
 	return hub.MatchContributeSkipLabelFor(closeCapabilitySkipLabels(hub, subject), subject.authorTrusted)
 }

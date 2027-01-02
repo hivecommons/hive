@@ -42,10 +42,11 @@ The new hover, verbatim (title line omitted):
 
 ### `applyStageTrackerCloseCapabilityWait`
 
-| Surface part | Copy |
-|---|---|
-| Caption | Awaiting a close-capable worker |
-| Actor explanation | Close-only work is waiting for a worker with verified permission to close issues in this repository. When multiple workers were checked, the explanation gives the count. |
+- **Reaches** — Activity Monitor wait caption, actor why
+- **Caption** — "Awaiting a close-capable worker"
+- **Actor explanation** — "Close-only work is waiting for a worker with verified permission to close issues in this repository."
+  Several workers checked: "%d workers were checked; none has permission to close issues in this repository".
+- **Held by** — `TestCloseCapabilityWaitAndStageTrackerState`
 
 ### `decisionDCOBlocker` / `decisionDCOConsequence`
 
