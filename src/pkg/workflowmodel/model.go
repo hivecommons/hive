@@ -134,6 +134,22 @@ type Spec struct {
 	// to issues and pull requests (hivecommons/hive#28730). Nil — every
 	// model today — means the workflow declares none of it.
 	Candidates *Candidates `json:"candidates,omitzero"`
+	// Worker declares the workflow's worker lane: simple or detailed mode
+	// and the hold and takeover clocks (worker.go,
+	// hivecommons/hive#28663). Zero on a workflow that declares none, and
+	// each field the bundle leaves out falls back to the hive's setting.
+	Worker WorkerSpec `json:"worker,omitzero"`
+	// Cadences declares the workflow's agent cadences per governor mode
+	// (cadences.go, hivecommons/hive#28663). Zero on a workflow that
+	// declares none; each agent the bundle leaves out falls back to the
+	// hive's governor.modes setting.
+	Cadences CadenceSpec `json:"cadences,omitzero"`
+	// RolePolicies names the role policy each agent runs with
+	// (rolepolicies.go, hivecommons/hive#28663). Zero on a workflow that
+	// declares none; each agent the bundle leaves out falls back to the
+	// hive's own choice. A workflow that names a policy the hive does not
+	// have must not run.
+	RolePolicies RolePolicySpec `json:"rolePolicies,omitzero"`
 }
 
 // Review declares the workflow's review perspectives and their focus text

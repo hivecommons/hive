@@ -100,7 +100,7 @@ phase map stays small.
   [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
   types through its `default` case
   (`src/pkg/dashboard/contribute_ws.go:4153-4159`) and the relay logs and
-  continues (`bin/contributor-relay.js:18966-18967`).
+  continues (`bin/contributor-relay.js:20804-20805`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend

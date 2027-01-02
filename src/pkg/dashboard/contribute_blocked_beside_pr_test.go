@@ -75,7 +75,7 @@ func completeBlockedBesidePR(t *testing.T, draft bool, openedAfterAssign time.Du
 		PRURL:            "https://github.com/" + repo + "/pull/77",
 		CompletionSignal: completionSignalVerdict,
 		Verdict:          "no_work_needed", VerdictBlocked: true,
-		VerdictReason: "the test this issue gives is wrong",
+		VerdictReason: "the maintainer must supply a corrected test fixture",
 	})
 
 	s.contributeHub.completedMu.Lock()
