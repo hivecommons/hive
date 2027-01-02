@@ -834,6 +834,40 @@ func TestSubmitLinksThePRAndHandsOff(t *testing.T) {
 	}
 }
 
+func TestBlockedLabelWithholdsTheIssue(t *testing.T) {
+	// A blocked verdict's relay parks the issue with the `blocked` label
+	// while it stays stage/010-actionable (the block parks the item, not
+	// the stage), and the blocked sweep lifts the label only when what the
+	// issue waits on settles (hivecommons/hive#29523). The queue must read
+	// the label itself, or keep offering — and granting claims on — work
+	// no agent can do.
+	st := newStore(actionable(1, BlockedLabel), actionable(2))
+	s, _ := newService(st, Options{})
+	ctx := context.Background()
+
+	if tasks, err := s.ListTasks(ctx, muse, repo, 0); err != nil {
+		t.Fatal(err)
+	} else if len(tasks) != 1 || tasks[0].Number != 2 {
+		t.Fatalf("tasks = %+v, want only #2", tasks)
+	}
+	var blocked *ErrBlocked
+	if _, err := s.Claim(ctx, muse, Ref{repo, 1}, 0); !errors.As(err, &blocked) || blocked.Label != BlockedLabel {
+		t.Fatalf("claim on a blocked issue err = %v, want ErrBlocked", err)
+	}
+	if !IsRefusal(blocked) || blocked.Error() == "" {
+		t.Errorf("ErrBlocked is not a readable refusal: %v", blocked)
+	}
+	if l := st.labels(Ref{repo, 1}); hasLabel(l, ClaimedByLabel) {
+		t.Errorf("refused claim labelled: %v", l)
+	}
+	// The label lifted — the wait settled or a person cleared it — so the
+	// issue is claimable again.
+	st.issues[Ref{repo, 1}].Labels = []string{StageActionable, ApprovedDirectionLabel, HiveLiteActionableLabel}
+	if _, err := s.Claim(ctx, muse, Ref{repo, 1}, 0); err != nil {
+		t.Fatalf("claim after the block lifted: %v", err)
+	}
+}
+
 func TestReleaseAndBlockedRestoreTheQueue(t *testing.T) {
 	st := newStore(actionable(1), actionable(2), actionable(3))
 	s, _ := newService(st, Options{})

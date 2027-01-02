@@ -135,6 +135,10 @@ agent's claims expire early and the task becomes takeover-eligible.
   negotiated per call. The count is in the hive's memory, so a restart starts
   it again; the claims themselves stay on the issues.
 - `needs-human` issues are never offered, to any tier.
+- `blocked` issues are never offered either: the label parks the item on a
+  wait no agent can move (an outside event, another item, a person's lift),
+  and the hive's blocked sweep lifts it when the wait settles
+  (hivecommons/hive#29523).
 
 [Trust tiers, caps and anti-abuse controls](contributor-mcp-trust.md) has the
 tiers, the rate limits and the audit log that enforce the above.
