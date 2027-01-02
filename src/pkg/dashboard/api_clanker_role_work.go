@@ -2109,6 +2109,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// that makes a PR a priority item) and the author-owned rework rows.
 	trackerItems, trackerOK := s.contributeTrackerItems(ctx)
 	prLabels := s.trackerPRLabels(trackerItems)
+	verdict := newFixVerdict(s, now) // the relay hand-out's read too (dispatchFixesHeld, #28659)
 	for _, it := range hub.fixQueue().Queued("") {
 		source := clankerLaneSourceFixCI
 		if it.HumanChangesRequested {
@@ -2133,9 +2134,8 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			}))
 			continue
 		}
-		if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.HeadSHA, it.Title, it.URL); held {
-			// A fixer already found nothing to push on this head
-			// (hivecommons/hive#25979): named, not offered again.
+		// Nothing to push on this head (#25979), or the one verdict gives it elsewhere (#28659).
+		if row, held := s.fixLaneRowWithheld(verdict, claims, it); held {
 			withheld = append(withheld, row)
 			continue
 		}

@@ -831,6 +831,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 	// fix tasks for one connection's capacity (hivecommons/hive#25905). The
 	// send stays inside the lock so the next pass sees the task this one
 	// booked.
+	verdict := newFixVerdict(h.server, time.Now()) // #28659; read before the lock, never inside it
 	h.fixDispatchMu.Lock()
 	defer h.fixDispatchMu.Unlock()
 	var target *ContributorConnection
@@ -917,9 +918,8 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// the next candidate. bookFixDispatch decides again under the
 		// exclusion lock.
 		takeable = h.withoutHeldFixes(target, boundary, takeable, queued)
-		// Fixes outside merge trains first; a waiting train member is not
-		// taken for rework that is only its base (hivecommons/hive#26263).
-		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
+		// Fixes outside merge trains first (#26263); none the one verdict gives another worker (#28659).
+		takeable = h.withoutVerdictWithheldFixes(verdict, h.withoutTrainWaitingFixes(takeable, queued, time.Now()), queued)
 		// At a `ready`, rework nobody holds is shared in turn across the
 		// contributors waiting for it, after the pull request's own
 		// contributor had its window (hivecommons/hive#26265). A push to a

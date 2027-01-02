@@ -12,6 +12,10 @@ import (
 // contributor's machine may be handed (the listing, the claim).
 const WorkerContributor = "contributor"
 
+// WorkerFixer is the worker the verdict names for a pull request the hive
+// opened that needs a fix (prFixingWorker).
+const WorkerFixer = "fixer"
+
 // WorkerOffer is whether an item is offered to a worker, and to which, as
 // the one verdict answers it (hivecommons/hive#28659). It is the worker
 // lanes' half of the verdict: the listing, the claim check and the hand-outs
@@ -41,6 +45,19 @@ type WorkerOffer struct {
 // ToContributor reports that a contributor may be offered the item.
 func (o WorkerOffer) ToContributor() bool {
 	return o.Known && o.Offered && o.Worker == WorkerContributor
+}
+
+// ToFixQueue reports that the verdict hands the pull request to a worker the
+// fix queue serves (hivecommons/hive#28659): the hive's fixer, for a pull
+// request the hive opened, or the contributor whose pull request it is.
+// Every other answer — a workflow's own agent profile, the reviewer, the
+// rebase, a person who is the author, or nobody — is not the fix queue's to
+// hand to a relay.
+func (o WorkerOffer) ToFixQueue() bool {
+	if !o.Known || !o.Offered || o.Workflow {
+		return false
+	}
+	return o.Worker == WorkerFixer || o.Worker == WorkerContributor
 }
 
 // WorkerOfferOf reads who is offered an item from its verdict. A workflow

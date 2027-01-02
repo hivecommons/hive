@@ -6,6 +6,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -251,5 +252,126 @@ func TestStaleClaimAdmissionMirrorsTheVerdictGate(t *testing.T) {
 	ladder.verdict.mode = config.WorkerVerdictLegacy
 	if _, refused := staleClaimAdmission(ladder, hub, it, now); refused {
 		t.Error("legacy mode must keep the takeover's answer")
+	}
+}
+
+// fixVerdictServer is a server whose board's last build, at built, left
+// offer on pull request #number's row.
+func fixVerdictServer(mode string, built time.Time, number int, offer stageengine.WorkerOffer) *Server {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: workerVerdictConfig(mode, 4)}
+	row := StageTrackerItem{Kind: "pr", Repo: "org/r", Number: number, workerOffer: &offer}
+	s.stageTrackerCache = stageTrackerCache{generatedAt: built, items: []StageTrackerItem{row}}
+	return s
+}
+
+// TestFixVerdictWithholds: evaluate withholds a queued fix the verdict does
+// not hand to a fixing worker the fix queue serves; report and legacy keep
+// the queue's answer, and so does a verdict that is no answer for the item
+// (#28659).
+func TestFixVerdictWithholds(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	fixer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: stageengine.WorkerFixer}
+	contributor := stageengine.WorkerOffer{Known: true, Offered: true, Worker: stageengine.WorkerContributor}
+	reviewer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "reviewer", Reason: "awaiting review"}
+	workflowAgent := stageengine.WorkerOffer{Known: true, Offered: true, Worker: stageengine.WorkerFixer, Workflow: true}
+	nobody := stageengine.WorkerOffer{Known: true, Reason: "checks pending"}
+	unknown := stageengine.WorkerOffer{Reason: "no workflow bundle"}
+	queued := fixqueue.Item{Repo: "Org/R", Number: 5, EnqueuedAt: now.Add(-time.Hour)}
+	for _, tc := range []struct {
+		name  string
+		mode  string
+		built time.Time
+		offer stageengine.WorkerOffer
+		item  fixqueue.Item
+		want  bool
+	}{
+		{"evaluate: fixer", config.WorkerVerdictEvaluate, now, fixer, queued, false},
+		{"evaluate: contributor", config.WorkerVerdictEvaluate, now, contributor, queued, false},
+		{"evaluate: reviewer", config.WorkerVerdictEvaluate, now, reviewer, queued, true},
+		{"evaluate: workflow agent", config.WorkerVerdictEvaluate, now, workflowAgent, queued, true},
+		{"evaluate: nobody", config.WorkerVerdictEvaluate, now, nobody, queued, true},
+		{"evaluate: unknown keeps the queue", config.WorkerVerdictEvaluate, now, unknown, queued, false},
+		{"evaluate: old build", config.WorkerVerdictEvaluate, now.Add(-workerVerdictMaxAge - time.Second), nobody, queued, false},
+		{"evaluate: build before enqueue", config.WorkerVerdictEvaluate, now.Add(-2 * time.Hour), nobody,
+			fixqueue.Item{Repo: "org/r", Number: 5, EnqueuedAt: now.Add(-time.Minute)}, false},
+		{"evaluate: author direction", config.WorkerVerdictEvaluate, now, nobody,
+			fixqueue.Item{Repo: "org/r", Number: 5, Cause: fixqueue.Cause{Signature: authorDirectionReason}}, false},
+		{"evaluate: reroute", config.WorkerVerdictEvaluate, now, nobody,
+			fixqueue.Item{Repo: "org/r", Number: 5, RerouteFrom: "carol"}, false},
+		{"evaluate: other PR", config.WorkerVerdictEvaluate, now, nobody, fixqueue.Item{Repo: "org/r", Number: 6}, false},
+		{"report keeps the queue", config.WorkerVerdictReport, now, nobody, queued, false},
+		{"legacy keeps the queue", config.WorkerVerdictLegacy, now, nobody, queued, false},
+	} {
+		s := fixVerdictServer(tc.mode, tc.built, 5, tc.offer)
+		offer, got := newFixVerdict(s, now).withholds(&ContributeWSHub{server: s}, tc.item)
+		if got != tc.want {
+			t.Errorf("%s: withholds = %v, want %v", tc.name, got, tc.want)
+		}
+		if got && offer != tc.offer {
+			t.Errorf("%s: offer = %+v, want %+v", tc.name, offer, tc.offer)
+		}
+	}
+}
+
+// TestFixVerdictSkipsWithheldRelayFix: the relay hand-out does not give a
+// relay a queued fix the verdict hands to the reviewer under evaluate; the
+// fix stays queued, and the relay is handed it under legacy (#28659).
+func TestFixVerdictSkipsWithheldRelayFix(t *testing.T) {
+	hub, s := covK2Hub(t)
+	hub.fixPushAccessHook = fixAccessByLogin(nil, fixAccessAllowed)
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 5, HeadSHA: "abc", OpenedAt: time.Now().Add(-time.Hour)})
+	offer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "reviewer", Reason: "awaiting review"}
+	row := StageTrackerItem{Kind: "pr", Repo: "org/r", Number: 5, workerOffer: &offer}
+	// The build follows the item's entry into the queue.
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = stageTrackerCache{generatedAt: time.Now(), body: []byte(`{"items":[]}`), items: []StageTrackerItem{row}}
+	s.stageTrackerCacheMu.Unlock()
+	relay := fixConn(hub, "writer", fixCaps(capFixPRInterrupt), time.Now())
+
+	s.deps.Config.Decisions.WorkerVerdict = config.WorkerVerdictEvaluate
+	if msg := hub.selectFixTask(relay); msg != nil {
+		t.Fatalf("the relay was handed a fix the verdict gives the reviewer: %+v", msg)
+	}
+	if queued := hub.fixQueue().Queued(""); len(queued) != 1 || queued[0].Number != 5 {
+		t.Fatalf("queued = %+v, want the item still queued", queued)
+	}
+
+	s.deps.Config.Decisions.WorkerVerdict = config.WorkerVerdictLegacy
+	msg := hub.selectFixTask(relay)
+	if msg == nil || msg.Kind != taskKindFixPR || len(msg.FixPRs) != 1 || msg.FixPRs[0].Number != 5 {
+		t.Fatalf("legacy ready = %+v, want the fix", msg)
+	}
+}
+
+// TestFixVerdictWithholdsLaneRow: the role-work lane withholds the same
+// queued fix by name, so the listing and the claim that reads it answer
+// what the relay hand-out answers (#28659).
+func TestFixVerdictWithholdsLaneRow(t *testing.T) {
+	s := noWorkLaneTestServer(t)
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "hivecommons/hive", Number: 25813, HeadSHA: "bbb", Title: "red",
+		Cause: fixqueue.Cause{Signature: "check-failing:b"},
+	})
+	offer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "drafter", Workflow: true}
+	row := StageTrackerItem{Kind: "pr", Repo: "hivecommons/hive", Number: 25813, workerOffer: &offer}
+	s.stageTrackerCacheMu.Lock()
+	// A body keeps the cache served as it is: the lane's tracker read
+	// rebuilds a cache that has none, and the rebuild would drop the row.
+	s.stageTrackerCache = stageTrackerCache{generatedAt: time.Now(), body: []byte(`{"items":[]}`), items: []StageTrackerItem{row}}
+	s.stageTrackerCacheMu.Unlock()
+
+	s.deps.Config.Decisions.WorkerVerdict = config.WorkerVerdictEvaluate
+	offered, withheld := noWorkLane(t, s)
+	if _, ok := offered[25813]; ok {
+		t.Fatalf("#25813 offered (source %q) though the workflow's agent takes it", offered[25813].Source)
+	}
+	if w := withheld[25813]; w.Reason != withheldReasonVerdict || w.Detail == "" {
+		t.Fatalf("withheld row = %+v, want %s with a detail", w, withheldReasonVerdict)
+	}
+
+	s.deps.Config.Decisions.WorkerVerdict = config.WorkerVerdictReport
+	if offered, _ := noWorkLane(t, s); offered[25813].Number != 25813 {
+		t.Fatalf("report withheld #25813; want the queue's answer to stand")
 	}
 }
