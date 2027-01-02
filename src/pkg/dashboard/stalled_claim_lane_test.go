@@ -38,6 +38,40 @@ func claimedBoardRow(number, stage int, author, authorKind string) StageTrackerI
 	return row
 }
 
+func TestStaleClaimClosePermission(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	hub := NewContributeWSHub(s.logger, s)
+	t.Cleanup(hub.Close)
+	s.contributeHub = hub
+	row := claimedBoardRow(395, trackerNumberClaimed, "dana", authorKindClanker)
+	row.Labels = []string{github.VerifyCloseLabel}
+	installFixingBoard(t, s, row)
+	key := closeCapabilityKey(row.Repo, "alice")
+	setPermission := func(allowed bool) {
+		hub.closeCapabilitiesMu.Lock()
+		defer hub.closeCapabilitiesMu.Unlock()
+		hub.closeCapabilities = map[string]closeCapabilityObservation{
+			key: {verified: time.Now(), allowed: allowed},
+		}
+	}
+	claim := map[string]any{"role": "scanner", "repo": row.Repo, "number": row.Number}
+
+	setPermission(false)
+	refused := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", claim)
+	if refused.Code != http.StatusConflict {
+		t.Fatalf("close-only claim without permission = %d %s, want conflict", refused.Code, refused.Body.String())
+	}
+	if _, live := s.clankerLaneClaims().liveClaim("scanner", row.Repo, row.Number); live {
+		t.Fatal("refused claim was written to the ledger")
+	}
+
+	setPermission(true)
+	allowed := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", claim)
+	if !strings.Contains(allowed.Body.String(), `"claimed"`) {
+		t.Fatalf("close-only claim with permission = %d %s, want claimed", allowed.Code, allowed.Body.String())
+	}
+}
+
 // laneOrder indexes a lane answer's offered rows by number and returns their
 // order.
 func laneOrder(resp clankerRoleWorkResponse) []int {

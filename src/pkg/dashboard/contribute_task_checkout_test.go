@@ -226,6 +226,13 @@ func TestIssueRequiresCloseCapability(t *testing.T) {
 		{name: "close duplicate", direction: "close as duplicate", want: true},
 		{name: "close not planned", direction: "close as not planned", want: true},
 		{name: "close it", direction: "close it", want: true},
+		{name: "polite close", direction: "Please close", want: true},
+		{name: "punctuated close", direction: "Close.", want: true},
+		{name: "wontfix", direction: "close as wontfix", want: true},
+		{name: "passive close", direction: "This can be closed", want: true},
+		{name: "no other work remains", direction: "No other work remains; close it", want: true},
+		{name: "close premature", direction: "We're not ready to close it", want: false},
+		{name: "actual work remains", direction: "Work remains; close it after the fix", want: false},
 		{name: "close checklist", direction: "close the checklist", want: true},
 		{name: "no work remains before close", direction: "no work remains; close it", want: true},
 		{name: "work direction supersedes close label", labels: []string{ghpkg.VerifyCloseLabel}, direction: "finish the remaining work", want: false},
@@ -258,7 +265,14 @@ func TestCloseCapabilityWaitAndStageTrackerState(t *testing.T) {
 		Labels:    []string{ghpkg.AlreadyDoneLabel},
 		Ownership: &Ownership{Verb: OwnershipVerbClose},
 	}
-	applyStageTrackerCloseCapabilityWait(&item, hub)
+	ordinary := item
+	ordinary.Ownership = nil
+	ordinary.Caption = "Owner gave a direction"
+	applyStageTrackerCloseCapabilityWait(&ordinary, hub, "Add a regression test")
+	if ordinary.Caption != "Owner gave a direction" {
+		t.Fatalf("ordinary direction caption = %q", ordinary.Caption)
+	}
+	applyStageTrackerCloseCapabilityWait(&item, hub, "")
 	if item.Caption != "Awaiting a close-capable worker" {
 		t.Fatalf("caption = %q", item.Caption)
 	}

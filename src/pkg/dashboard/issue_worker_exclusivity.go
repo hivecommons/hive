@@ -516,6 +516,7 @@ func (s *Server) LaneIssueHolder(repo string, number int) (string, bool) {
 	return laneIssueHoldName(claim), true
 }
 
+// filterCloseIncapableRoleWork compacts items in place and appends withheld rows.
 func filterCloseIncapableRoleWork(h *ContributeWSHub, username string, items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
 	if username == "" {
 		return items, withheld

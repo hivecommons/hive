@@ -103,7 +103,7 @@
 850 pkg/dashboard/contribute_sse.go
 1076 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
-8445 pkg/dashboard/contribute_ws.go
+8435 pkg/dashboard/contribute_ws.go
 1096 pkg/dashboard/contributor_rotation.go
 985 pkg/dashboard/contributor_rotation_wire.go
 829 pkg/dashboard/cost.go

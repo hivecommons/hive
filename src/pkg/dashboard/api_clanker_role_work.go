@@ -2954,7 +2954,7 @@ func (s *Server) claimInIssueLane(ctx context.Context, login, role, repo string,
 	if canonical, ok := s.claimInFixingLane(ctx, role, repo, number); ok {
 		return canonical, true, true
 	}
-	if canonical, ok := s.claimInStaleClaimLane(ctx, role, repo, number); ok {
+	if canonical, ok := s.claimInStaleClaimLane(ctx, login, role, repo, number); ok {
 		return canonical, true, true
 	}
 	// An author-owned rework PR is in the lane without being an actionable

@@ -566,7 +566,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
 		if advisory == nil {
-			applyStageTrackerCloseCapabilityWait(&it, s.contributeHub)
+			applyStageTrackerCloseCapabilityWait(&it, s.contributeHub, issue.UnparkDecision)
 		}
 		add(it)
 	}

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -89,38 +90,23 @@ func claimPredatesDirection(claim ghpkg.IssueClaim, directionAt time.Time) bool 
 	return claim.MergedPR && claim.PredatesDirection(directionAt)
 }
 
+// Owner directions are free text. Match close instructions at word
+// boundaries, and let explicit instructions to keep working take precedence.
+var (
+	closeDirection    = regexp.MustCompile(`(^|[.!?;] )close([.!?;]|$)|\bplease close\b|\bclose (this|the (issue|checklist)|it|as)\b|\bcan be closed\b`)
+	keepOpenDirection = regexp.MustCompile(`\b(do not|don't|never|not ready to|cannot|can't|should not|shouldn't) close\b|\bkeep (it |this |the issue )?open\b`)
+	noRemainingWork   = regexp.MustCompile(`\bno (other |further |more |additional )?work remains\b`)
+)
+
 // issueRequiresCloseCapability names work whose intended terminal action is an
 // issue close. Ordinary implementation issues remain compatible with the
 // current task token tiers.
 func issueRequiresCloseCapability(labels []string, direction string) bool {
 	decision := strings.ToLower(strings.Join(strings.Fields(direction), " "))
 	if decision != "" {
-		for _, negated := range []string{"do not close", "don't close", "keep open"} {
-			if strings.Contains(decision, negated) {
-				return false
-			}
-		}
-		withoutNoWorkRemaining := strings.ReplaceAll(decision, "no work remains", "")
-		if strings.Contains(withoutNoWorkRemaining, "work remains") {
-			return false
-		}
-		for _, phrase := range []string{
-			"close this issue",
-			"close the issue",
-			"close as duplicate",
-			"close as not planned",
-			"close it as",
-			"close as completed",
-			"close as superseded",
-			"close this checklist",
-			"close the checklist",
-			"close it",
-		} {
-			if decision == "close" || strings.Contains(decision, phrase) {
-				return true
-			}
-		}
-		return false
+		remaining := noRemainingWork.ReplaceAllString(decision, "")
+		return !keepOpenDirection.MatchString(decision) &&
+			!strings.Contains(remaining, "work remains") && closeDirection.MatchString(decision)
 	}
 
 	for _, label := range labels {

@@ -1178,11 +1178,11 @@ func nativeQueueRepeatedHours(d time.Duration) string {
 	return "1 hour"
 }
 
-func applyStageTrackerCloseCapabilityWait(it *StageTrackerItem, h *ContributeWSHub) {
+func applyStageTrackerCloseCapabilityWait(it *StageTrackerItem, h *ContributeWSHub, direction string) {
 	if it == nil || h == nil || it.Kind != "issue" {
 		return
 	}
-	requiresClose := h.closeCapabilityRequired(it.Labels, "", h.standingDirectionAt(it.Repo, it.Number))
+	requiresClose := h.closeCapabilityRequired(it.Labels, direction, time.Time{})
 	if it.Ownership != nil && it.Ownership.Verb == OwnershipVerbClose {
 		requiresClose = true
 	}

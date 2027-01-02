@@ -40,6 +40,13 @@ The new hover, verbatim (title line omitted):
 
 ## Server-side builders (Go, `src/pkg/dashboard`)
 
+### `applyStageTrackerCloseCapabilityWait`
+
+| Surface part | Copy |
+|---|---|
+| Caption | Awaiting a close-capable worker |
+| Actor explanation | Close-only work is waiting for a worker with verified permission to close issues in this repository. When multiple workers were checked, the explanation gives the count. |
+
 ### `decisionDCOBlocker` / `decisionDCOConsequence`
 
 - **Reaches** — Details / menu hint

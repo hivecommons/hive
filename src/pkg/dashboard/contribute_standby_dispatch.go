@@ -284,9 +284,13 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 	}
 	tiers := standbyTierMapFromConfig(cfg.HubView().StandbyModelTiers)
 	now := time.Now()
+	type closeCandidate struct {
+		standbyDispatchCandidate
+		id, login string
+	}
+	var candidates []closeCandidate
 	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, conn := range h.connections {
+	for id, conn := range h.connections {
 		if conn == nil || conn.profile == nil || h.relayWriteHold(conn) != "" {
 			continue
 		}
@@ -314,15 +318,6 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", lane, "username", conn.profile.GitHubUsername, "reason", reason)
 			continue
 		}
-		if requiresClose {
-			allowed, closeErr := h.contributorCanCloseIssue(h.standalonePermissionCtx(), repo, conn.profile.GitHubUsername)
-			if !allowed {
-				h.logger.Info("[contribute-ws] standby candidate did not qualify",
-					"lane", lane, "username", conn.profile.GitHubUsername,
-					"reason", filterClosePermission, "error", closeErr)
-				continue
-			}
-		}
 		candidateConfig := standbyConfigFromState(state)
 		suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
 		c := standbypkg.Candidate{
@@ -333,9 +328,33 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			Config:      candidateConfig,
 		}
 		if ok, reason := standbypkg.Qualifies(c, policy, itemMatch, tiers, now); ok {
-			return standbyDispatchCandidate{conn: conn, state: state, tier: tiers.Tier(c.Config)}, nil
+			candidate := standbyDispatchCandidate{conn: conn, state: state, tier: tiers.Tier(c.Config)}
+			if !requiresClose {
+				h.mu.RUnlock()
+				return candidate, nil
+			}
+			candidates = append(candidates, closeCandidate{standbyDispatchCandidate: candidate, id: id, login: c.Contributor})
 		} else {
 			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", lane, "username", conn.profile.GitHubUsername, "reason", reason)
+		}
+	}
+	h.mu.RUnlock()
+	if len(candidates) > 0 {
+		ctx, cancel := context.WithTimeout(h.standalonePermissionCtx(), assignGatePassBudget)
+		defer cancel()
+		for _, candidate := range candidates {
+			allowed, closeErr := h.contributorCanCloseIssue(ctx, repo, candidate.login)
+			if allowed {
+				h.mu.RLock()
+				connected := h.connections[candidate.id] == candidate.conn
+				h.mu.RUnlock()
+				if connected {
+					return candidate.standbyDispatchCandidate, nil
+				}
+				continue
+			}
+			h.logger.Info("[contribute-ws] standby candidate did not qualify",
+				"lane", lane, "username", candidate.login, "reason", filterClosePermission, "error", closeErr)
 		}
 	}
 	return standbyDispatchCandidate{}, fmt.Errorf("no qualified standby contributor for lane %q", lane)
