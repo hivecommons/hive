@@ -5,12 +5,15 @@
 # (.github/workflows/go-file-size-ratchet.yml). A listed package may shrink
 # but not grow: lower or remove its entry in the PR that extracts a
 # subpackage, never raise it.
-# Counts seeded at v6 0ce3b18897 and re-verified against v6 f33c4793e7
-# (2027-01-02): pkg/github had grown 641 -> 644 through shape-admission
-# entries, the other four were unchanged. Re-verify the same way — count on
-# the merge head, never on the PR tree alone — if v6 moves again.
+# Counts seeded at v6 0ce3b18897, re-verified against v6 f33c4793e7
+# (2027-01-02, pkg/github 641 -> 644 through shape-admission entries) and
+# re-seeded on the merge with v6 2bf5d556ad (2027-01-02), where base drift
+# had grown pkg/config 265 -> 266 (governor_adoption_ask.go) and
+# pkg/dashboard 1092 -> 1093 (stage_tracker_authorkind.go). Re-verify the
+# same way — count on the merge head, never on the PR tree alone — if v6
+# moves again.
 339 cmd/hive
-265 pkg/config
-1092 pkg/dashboard
+266 pkg/config
+1093 pkg/dashboard
 644 pkg/github
 272 pkg/hub
