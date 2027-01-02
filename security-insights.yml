@@ -64,9 +64,9 @@ project:
     - name: homebrew-hive
       url: https://github.com/hivecommons/homebrew-hive
       comment: Homebrew tap for the Hive contribute app, hotshot and Crux. Packaging only.
+    # hive-demo is internal (org members only); no public URL is listed.
     - name: hive-demo
-      url: https://github.com/hivecommons/hive-demo
-      comment: Template repository for trying Hive on a sample service. Early development.
+      comment: Internal template repository for trying Hive on a sample service. Org members only. Early development.
     - name: homebrew-repo
       url: https://github.com/hivecommons/homebrew-repo
       comment: Homebrew tap for Spektacular. Packaging only.
