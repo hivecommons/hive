@@ -157,11 +157,13 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// What this read cost as the runner served it — hold, delay and round
-	// trip — recorded before any answer leaves the forge: summed over
-	// every read it is the sequential cost the latency test compares its
-	// wall clock against, so a loaded runner that stretches each simulated
-	// round trip stretches the baseline with it (hivecommons/hive#29569).
-	// A read its caller gave up on costs nothing.
+	// trip, so not purely a round trip — recorded before any answer leaves
+	// the forge: summed over every answered read it is the sequential cost
+	// of the reads (a read its caller gave up on costs nothing). The
+	// latency test uses it only as a coarse baseline, not a ratio: a
+	// loaded runner stretches the wall clock outside the forge — dial,
+	// goroutine wake-up, JSON decode — where this sum cannot see it
+	// (hivecommons/hive#29569).
 	f.busy.Add(int64(time.Since(start)))
 	w.Header().Set("Content-Type", "application/json")
 	author := map[string]any{"login": "someone", "type": "User"}
@@ -538,9 +540,10 @@ func TestDelegatedPlanUncheckedWith(t *testing.T) {
 }
 
 // At the measured board size (400 issues, 120 PRs) with a 150ms forge round
-// trip: a cold preview reads the forge side by side, so it takes well under
-// the sum of its round trips, and a preview of a row whose state is on the
-// board takes no forge call and answers at once.
+// trip: a cold preview reads the forge side by side — many reads in flight
+// at once, and done sooner than serving them one after another — and a
+// preview of a row whose state is on the board takes no forge call and
+// answers at once.
 func TestDelegatedPlanLatencyAtBoardSize(t *testing.T) {
 	forge := &planLatencyForge{latency: planLatencyRoundTrip}
 	srv := newPlanLatencyServer(t, forge)
@@ -552,17 +555,17 @@ func TestDelegatedPlanLatencyAtBoardSize(t *testing.T) {
 		t.Fatalf("cold preview code=%d body=%s", cold.Code, cold.Body.String())
 	}
 	calls := forge.calls.Load()
-	// The speedup is measured against the round trips the forge actually
-	// served, not the nominal planLatencyRoundTrip: a loaded runner
-	// stretches every simulated round trip, and the ratio must survive
-	// that (hivecommons/hive#29569). The peak check is the structural
-	// parallelism proof; this one says the reads overlapped in wall clock.
+	// The peak check is the structural parallelism proof; the wall-clock
+	// check is only a coarse upper bound, as in #27948: the preview must
+	// beat serving the reads one after another, not a fraction of it,
+	// because a loaded runner stretches the wall clock outside the forge
+	// where served cannot see it (hivecommons/hive#29569).
 	served := time.Duration(forge.busy.Load())
 	t.Logf("cold preview: %d forge calls, peak %d in flight, %v (one after another: %v)", calls, forge.peak.Load(), coldTook.Round(time.Millisecond), served)
 	if peak := forge.peak.Load(); peak < planLatencyMinParallel {
 		t.Fatalf("the gather had at most %d forge reads in flight, want at least %d", peak, planLatencyMinParallel)
 	}
-	if coldTook >= served*3/4 {
+	if coldTook >= served {
 		t.Fatalf("cold preview took %v for %d forge calls the forge served in %v: no better than one after another", coldTook, calls, served)
 	}
 
