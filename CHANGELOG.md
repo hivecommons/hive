@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.554.0)
+
+### Added
+
+- `decisions.worker_verdict` now covers the hive's own kicks: under `evaluate`, an implementing kick leaves out an issue the one verdict gives to someone other than a contributor or to nobody, and the workflow dispatch pass does not hand an item to a profile the verdict does not give it to; `report` logs each such disagreement instead ([#28659](https://github.com/hivecommons/hive/issues/28659)).
+
 ## 2027-01-02 (v6.553.2)
 
 ### Changed
