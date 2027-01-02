@@ -621,13 +621,50 @@ const mergeableJSONUnknown = "unknown"
 // relay's SHA pin then fails the merge cleanly if a stale request slips through.
 //
 // merge-eligible.json stores repos as "owner/repo"; a MergeRequest.Repo may be
-// bare ("repo") or fully qualified ("owner/repo"). We match on the bare repo
-// name (the segment after the last "/") plus the number, so both request forms
-// resolve to the same eligible entry without depending on the org prefix.
+// bare ("repo") or fully qualified ("owner/repo"). The authorization key is the
+// full owner/repo (#29553): see mergeTargetEligibleIn for how each form is
+// resolved. This org-less form is kept for readers with no hive org to hand;
+// the merge relay authorizes through mergeTargetEligibleIn with the hive's org.
 func mergeTargetEligible(repo string, number int, expectSHA string) bool {
+	ok, _ := mergeTargetEligibleIn("", repo, number, expectSHA)
+	return ok
+}
+
+// splitMergeRepo splits a repo into owner and name at the LAST "/", so a
+// nested forge path ("group/sub/repo") keeps its whole namespace as the owner
+// and never collapses onto another owner's same-named repo. A bare name takes
+// org as its owner; with no org the owner stays "" (unresolved). ok is false
+// for a spelling with an empty name or an empty owner segment.
+func splitMergeRepo(repo, org string) (owner, name string, ok bool) {
+	repo = strings.TrimSpace(repo)
+	i := strings.LastIndex(repo, "/")
+	if i < 0 {
+		return strings.TrimSpace(org), repo, repo != ""
+	}
+	owner, name = repo[:i], repo[i+1:]
+	if owner == "" || name == "" || strings.HasPrefix(owner, "/") || strings.HasSuffix(owner, "/") || strings.Contains(owner, "//") {
+		return "", "", false
+	}
+	return owner, name, true
+}
+
+// mergeTargetEligibleIn is mergeTargetEligible bound to the repository OWNER
+// (#29553, CWE-863): the authorization key is the full owner/repo plus the
+// number and the head SHA, so an eligible entry in one owner can never
+// satisfy a request naming another owner's same-named repo. It returns a
+// denial reason an operator can read when it refuses.
+//
+// Resolution: a qualified request ("owner/repo", or a nested forge path) must
+// match an entry with the same owner, case-insensitively. A bare request
+// ("repo") resolves against org, the hive's own organization, so both request
+// forms keep landing the hive's own PRs. With no org to resolve against, a
+// bare request is authorized only when exactly one owner's entry carries that
+// name and number; two owners colliding on the bare name fail closed as
+// ambiguous. Bare entries in the list are qualified with org the same way.
+func mergeTargetEligibleIn(org, repo string, number int, expectSHA string) (bool, string) {
 	data, err := os.ReadFile(mergeEligiblePath)
 	if err != nil {
-		return false // fail closed: no list ⇒ nothing is eligible
+		return false, "merge-eligible list unreadable" // fail closed: no list ⇒ nothing is eligible
 	}
 	var payload struct {
 		Items []struct {
@@ -637,24 +674,63 @@ func mergeTargetEligible(repo string, number int, expectSHA string) bool {
 		} `json:"merge_eligible"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return false // fail closed: unparseable list ⇒ deny
+		return false, "merge-eligible list unparseable" // fail closed: unparseable list ⇒ deny
 	}
-	want := bareRepoName(repo)
+	wantOwner, wantName, ok := splitMergeRepo(repo, org)
+	if !ok {
+		return false, fmt.Sprintf("repo %q does not resolve to an owner/repo", repo)
+	}
 	wantSHA := strings.TrimSpace(expectSHA)
-	for _, it := range payload.Items {
-		if it.Number == number && bareRepoName(it.Repo) == want {
-			// M4: bind authorization to the governor-observed head. An empty
-			// stored SHA cannot be proven to match, so it fails closed rather
-			// than authorizing an unpinned head.
-			return strings.TrimSpace(it.HeadSHA) != "" && strings.TrimSpace(it.HeadSHA) == wantSHA
+	matched := -1
+	for i, it := range payload.Items {
+		if it.Number != number {
+			continue
+		}
+		owner, name, ok := splitMergeRepo(it.Repo, org)
+		if !ok || !strings.EqualFold(name, wantName) {
+			continue
+		}
+		if wantOwner != "" {
+			if strings.EqualFold(owner, wantOwner) {
+				matched = i
+				break
+			}
+			continue
+		}
+		// Bare request with no hive org: only an unambiguous owner resolves.
+		if matched >= 0 && !strings.EqualFold(splitOwner(payload.Items[matched].Repo, org), owner) {
+			return false, fmt.Sprintf("bare repo %q matches eligible entries in more than one owner and no hive org is configured to resolve it", repo)
+		}
+		if matched < 0 {
+			matched = i
 		}
 	}
-	return false
+	if matched < 0 {
+		if wantOwner == "" {
+			return false, "not listed"
+		}
+		return false, fmt.Sprintf("not listed for owner %q", wantOwner)
+	}
+	// M4: bind authorization to the governor-observed head. An empty stored
+	// SHA cannot be proven to match, so it fails closed rather than
+	// authorizing an unpinned head.
+	stored := strings.TrimSpace(payload.Items[matched].HeadSHA)
+	if stored == "" || stored != wantSHA {
+		return false, "listed at a different head"
+	}
+	return true, ""
+}
+
+// splitOwner is splitMergeRepo's owner alone.
+func splitOwner(repo, org string) string {
+	owner, _, _ := splitMergeRepo(repo, org)
+	return owner
 }
 
 // bareRepoName returns the repo segment after the last "/", so "owner/repo" and
-// "repo" compare equal. Used to match a MergeRequest.Repo against the
-// "owner/repo" entries in merge-eligible.json regardless of prefix.
+// "repo" compare equal. Used where a bare-name match is enough (audit-trail
+// attribution keys); merge authorization binds the owner too (see
+// mergeTargetEligibleIn).
 func bareRepoName(repo string) string {
 	if i := strings.LastIndex(repo, "/"); i >= 0 {
 		return repo[i+1:]
@@ -669,6 +745,14 @@ func bareRepoName(repo string) string {
 // reached. Ordering: run the agent/UID/CanMerge check first (cheapest, and it
 // gives the clearest denial reason), then the SHA + eligible-list binding.
 func bindMergeAuthz(inner func(agent string, fileUID int, repo string) error) github.MergeRequestAuthorizer {
+	return bindMergeAuthzForOrg(inner, nil)
+}
+
+// bindMergeAuthzForOrg is bindMergeAuthz with the hive's org, against which a
+// bare request repo is resolved before the owner-bound eligible-list match
+// (#29553). org is read on every request so a config reload takes effect; nil
+// or "" leaves bare requests to the unambiguous-owner rule.
+func bindMergeAuthzForOrg(inner func(agent string, fileUID int, repo string) error, org func() string) github.MergeRequestAuthorizer {
 	return func(agent string, fileUID int, repo string, number int, expectSHA string) error {
 		if err := inner(agent, fileUID, repo); err != nil {
 			return err
@@ -688,8 +772,15 @@ func bindMergeAuthz(inner func(agent string, fileUID int, repo string) error) gi
 		// reachable PR (e.g. its own) whose required checks happen to pass, nor
 		// land an eligible PR at a head that moved after review (M4, CWE-367).
 		// Read fresh + fail closed (see mergeTargetEligible).
-		if !mergeTargetEligible(repo, number, expectSHA) {
-			return fmt.Errorf("merge target %s#%d is not in the current merge-eligible list at head %s — only governor-approved PRs may be landed via the merge relay, and only at the reviewed head SHA", repo, number, expectSHA)
+		// The key is the full owner/repo: a bare request resolves against the
+		// hive's org, and an eligible entry never authorizes a same-named repo
+		// in another owner (#29553).
+		hiveOrg := ""
+		if org != nil {
+			hiveOrg = org()
+		}
+		if ok, reason := mergeTargetEligibleIn(hiveOrg, repo, number, expectSHA); !ok {
+			return fmt.Errorf("merge target %s#%d is not in the current merge-eligible list at head %s (%s) — only governor-approved PRs may be landed via the merge relay, and only at the reviewed head SHA", repo, number, expectSHA, reason)
 		}
 		return nil
 	}
@@ -2356,4 +2447,13 @@ func withVerifiedReviewBundle(cfg *config.Config, repo string, number int, headS
 	state := github.VerifiedReviewBundleState(repo, number, headSHA, verifier)
 	v.VerifiedBundleHead, v.VerifiedBundleComplete, v.VerifiedBundleVerdict = state.Head, state.Complete, state.Verdict
 	return v
+}
+
+// hiveOrg is the hive's own organization, read fresh from the live config,
+// against which the merge relay resolves a bare request repo (#29553).
+func (b *boot) hiveOrg() string {
+	if b == nil || b.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(b.cfg.Project.Org)
 }
