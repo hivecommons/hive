@@ -318,7 +318,7 @@ func TestBeginWorkflowFollowUpsMarksEntriesPending(t *testing.T) {
 			t.Fatalf("completed entry still pending: %+v", e)
 		}
 	}
-	if after.FollowUps[2].Failed || after.FollowUps[2].Error != "transient forge error" {
+	if !after.FollowUps[2].Failed || after.FollowUps[2].Error != "transient forge error" {
 		t.Fatalf("failed entry %+v, want its error kept for the retry", after.FollowUps[2])
 	}
 }
