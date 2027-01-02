@@ -151,8 +151,20 @@ func TestRecordCreationAudit_LegacySinkStillServed(t *testing.T) {
 	}
 }
 
+// Fake credential bodies assembled at runtime, so no literal in this file
+// resembles a real credential — the same guardrail the logscrub tests follow.
+var (
+	fakeGitLabTokenBody = strings.Repeat("a", 20)
+	fakeGoogleKeyBody   = strings.Repeat("A", 35)
+	fakeAWSKeyBody      = "IOSFODNN7EXAMPLE"
+	fakePrivateKeyBody  = strings.Repeat("z", 32)
+)
+
 // credentialSamples are the credential shapes that must never reach the audit
 // log, each paired with the secret substring whose presence would be a leak.
+// The set mirrors the shape list in github-write-surface.md's audit-masking
+// section; the internal test file also checks every sample against every
+// record those sinks produce.
 var credentialSamples = []struct {
 	name, text, secret string
 }{
@@ -164,6 +176,10 @@ var credentialSamples = []struct {
 	{"basic header", "authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA=="},
 	{"json header", `{"Authorization":"opaqueValue99"}`, "opaqueValue99"},
 	{"jwt", "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiIxMjM0NTYiLCJpYXQiOjE3MDAwMDB9.c2lnbmF0dXJlc2lnbmF0dXJlc2ln", "c2lnbmF0dXJlc2lnbmF0dXJlc2ln"},
+	{"gitlab token", "glp" + "at-" + fakeGitLabTokenBody, fakeGitLabTokenBody},
+	{"google api key", "AIza" + fakeGoogleKeyBody, fakeGoogleKeyBody},
+	{"aws access key", "AKIA" + fakeAWSKeyBody, fakeAWSKeyBody},
+	{"private key block", "-----BEGIN RSA PRIVATE KEY-----\n" + fakePrivateKeyBody + "\n-----END RSA PRIVATE KEY-----", fakePrivateKeyBody},
 }
 
 // No credential material may appear in any audited argument or result
