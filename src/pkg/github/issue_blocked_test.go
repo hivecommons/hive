@@ -879,6 +879,10 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 				out = append(out, map[string]any{"id": i + 1, "body": b})
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied this one.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-10-21T10:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			var payload struct {
 				Body string `json:"body"`
@@ -897,6 +901,7 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
 			{Repo: "o/r", Number: 60, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: pastReason, RecheckAfter: past},
@@ -2324,7 +2329,10 @@ func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
 	mu.Unlock()
 	// The owner-action wait whose comments were read moves onto the hold
 	// label (hivecommons/hive#29179): `hold` on, `blocked` off, one note.
+	// The move first reads who applied `blocked` (the timeline) and only a
+	// hive-applied label moves.
 	for _, want := range []string{
+		"GET /repos/o/r/issues/80/timeline",
 		"GET /repos/o/r/labels/hold",
 		"POST /repos/o/r/issues/80/labels",
 		"DELETE /repos/o/r/issues/80/labels/blocked",
@@ -2334,7 +2342,7 @@ func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
 			t.Errorf("missing call %q in:\n%s", want, joined)
 		}
 	}
-	for _, never := range []string{"GET /repos/o/r/issues/80/timeline", "DELETE /repos/o/r/issues/82/labels/blocked"} {
+	for _, never := range []string{"DELETE /repos/o/r/issues/82/labels/blocked"} {
 		if strings.Contains(joined, never) {
 			t.Errorf("unexpected call %q in:\n%s", never, joined)
 		}

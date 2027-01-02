@@ -68,6 +68,10 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_ = json.NewEncoder(w).Encode(comments[r.URL.Path])
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied this one.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-12-26T17:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `{"id":9}`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/labels"):
@@ -81,6 +85,7 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	var issues []RepoWorkIssue
 	for _, n := range []int{95, 96, 97} {
 		issues = append(issues, RepoWorkIssue{Repo: "o/r", Number: n, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"})

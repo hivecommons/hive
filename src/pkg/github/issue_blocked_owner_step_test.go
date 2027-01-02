@@ -644,6 +644,11 @@ func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
 					_ = json.NewEncoder(w).Encode(tc.comments)
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/timeline"):
+					// No labeled event attributes this block, so the
+					// wait-hold move leaves it alone: this test is about
+					// whose step request the hive acts on.
+					_, _ = io.WriteString(w, `[]`)
 				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
 					_, _ = io.WriteString(w, `{"name":"hold"}`)
 				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):

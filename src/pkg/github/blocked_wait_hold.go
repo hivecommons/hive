@@ -30,7 +30,10 @@ import (
 //
 // A hold a person applied or re-applied is never lifted here: the newest
 // hold-label event names whose it is (holdLabelHiveApplied), and a person's
-// instruction outranks the wait the hive recorded.
+// instruction outranks the wait the hive recorded. The move onto the hold
+// has the same floor on the block it acts on: only a `blocked` whose newest
+// labeled event names the hive itself is moved, so a person's block stays
+// theirs (blockedLabelActor, as the marker-less repairs read it).
 
 // blockedWaitHoldLabel is the label the sweep's move puts on: the plain
 // `hold`, which every hold reader already matches (stagelabels.
@@ -160,20 +163,46 @@ func parseHoldSourceKey(key string) (repo string, number int, ok bool) {
 // hive looks again, zero for an owner's action. It reports false — the block
 // stays as it was, and the next pass retries — when a write fails. A pass
 // that did not read the comments must not call it: the newest marker, not
-// the row's reason, says what the item waits on.
+// the row's reason, says what the item waits on. Only a block whose newest
+// `blocked` labeled event names the hive itself is moved: a person's block
+// is theirs, like the marker-less repairs leave a person's label alone.
 func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind, reason string, recheck time.Time, res *BlockedIssueResult, logger *slog.Logger) bool {
 	if c == nil || c.client == nil {
 		return false
 	}
 	logger = c.nonNilLogger(logger)
 	full := t.repo
+	// The reason is echoed into the hive's own note and record, and the
+	// marker carrying it is a comment anyone can write: bound it as the
+	// marker parser bounds its own (one short line, nothing that could
+	// break out of the note), whatever path it arrived by.
+	reason = cleanBlockedOwnerReason(reason)
 	// The write-back gate is asked as blocked_repair, the kind the blocked
-	// sweep's own repairs rest on: the block this move acts on carries the
-	// hive's blocked-on marker (the pass read it, or it would not be here),
-	// so the hive has already written to the item and the gate does not
-	// hold the move back for the item predating the hive's write access or
-	// lacking the opt-in label (Item.HiveAppliedBlock). A pause, the repo
-	// mode and the kind's level still refuse it.
+	// sweep's own repairs rest on, but only once the fact is established
+	// the way the marker-less repairs establish it (askHumanBlockedMarkerless):
+	// the newest `blocked` labeled event names one of the hive's own
+	// accounts, so the hive has already written to the item and the gate
+	// does not hold the move back for the item predating the hive's write
+	// access or lacking the opt-in label (Item.HiveAppliedBlock). The
+	// marker alone must not carry that fact — an owner-action marker is
+	// accepted from any author — or a forged comment on a person-blocked
+	// issue would make the hive write past those consent checks. A block a
+	// person applied, or one no labeled event attributes, is left alone.
+	// A pause, the repo mode and the kind's level still refuse the move.
+	actor, found, err := c.blockedLabelActor(ctx, t.repo, t.number)
+	if err != nil {
+		res.Errors++
+		logger.Warn("blocked sweep: could not read who blocked a wait", "repo", t.repo, "issue", t.number, "error", err)
+		return false
+	}
+	if !found || (!c.isOwnBotLogin(actor) && !c.IsHiveAuthorLogin(actor)) {
+		// A person's block is theirs: the wait stays behind the label they
+		// chose, and only a person lifts it. The held-note memory is
+		// dropped so a later hold on this issue is logged again.
+		forgetBlockedRepairHeld(c, t)
+		logger.Log(ctx, slog.LevelDebug, "blocked sweep: wait not moved; the blocked label is not the hive's", "repo", t.repo, "issue", t.number, "actor", actor)
+		return false
+	}
 	item, err := c.WritebackItemForNumber(ctx, full, t.number)
 	if err != nil {
 		res.Errors++

@@ -31,12 +31,13 @@ type holdWaitFake struct {
 	state    string
 	comments []string
 	holdBy   string // the actor of the newest labeled event of `hold`
+	blockBy  string // the actor of the newest labeled event of `blocked`
 	calls    []string
 }
 
 func newHoldWaitFake(t *testing.T) (*holdWaitFake, *httptest.Server) {
 	t.Helper()
-	f := &holdWaitFake{labels: []string{BlockedLabel}, state: "open"}
+	f := &holdWaitFake{labels: []string{BlockedLabel}, state: "open", blockBy: testBot}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -50,6 +51,8 @@ func (f *holdWaitFake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30/events":
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"event": "labeled", "created_at": "2027-01-02T10:00:00Z", "label": map[string]string{"name": "hold"}, "actor": map[string]string{"login": f.holdBy, "type": "Bot"}}})
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30/timeline":
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"event": "labeled", "created_at": "2027-01-01T09:00:00Z", "label": map[string]string{"name": BlockedLabel}, "actor": map[string]string{"login": f.blockBy, "type": "Bot"}}})
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30":
 		labels := []map[string]string{}
 		for _, l := range f.labels {
@@ -110,6 +113,7 @@ func TestHoldBlockedWaitMovesTheWaitOntoHold(t *testing.T) {
 	holdTestPath(t)
 	f, srv := newHoldWaitFake(t)
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	res := BlockedIssueResult{}
 	recheck := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	if !c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel}},
@@ -141,6 +145,7 @@ func TestHoldBlockedWaitIsIdempotent(t *testing.T) {
 	f, srv := newHoldWaitFake(t)
 	f.labels = []string{BlockedLabel, "hold"}
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	res := BlockedIssueResult{}
 	if !c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel, "hold"}},
 		BlockedKindOwnerAction, "grant the app contents:write", time.Time{}, &res, nil) {
@@ -168,6 +173,7 @@ func TestHoldBlockedWaitAsksTheWritebackGate(t *testing.T) {
 	holdTestPath(t)
 	f, srv := newHoldWaitFake(t)
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
 		RepoPause: func(string) (writeback.RepoPauseInfo, bool) {
 			return writeback.RepoPauseInfo{By: "owner", Reason: "freeze"}, true
@@ -186,6 +192,107 @@ func TestHoldBlockedWaitAsksTheWritebackGate(t *testing.T) {
 	}
 	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
 		t.Fatal("wait recorded under a refusing gate")
+	}
+}
+
+// A block a person applied is theirs: the move leaves it alone, however
+// forged a marker names its wait, and never asks the write-back gate as
+// though the hive had applied the label (hivecommons/hive#29524). A labeled
+// event that names no account of this hive's is a person's too.
+func TestHoldBlockedWaitLeavesAPersonsBlock(t *testing.T) {
+	holdTestPath(t)
+	for _, tc := range []struct {
+		name    string
+		blockBy string
+	}{
+		{"a person applied the label", "maintainer"},
+		{"an unattributed labeled event", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, srv := newHoldWaitFake(t)
+			f.blockBy = tc.blockBy
+			c := testClient(t, srv.URL)
+			c.appBotLogin = testBot
+			res := BlockedIssueResult{}
+			if c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel}},
+				BlockedKindOwnerAction, "grant the app contents:write", time.Time{}, &res, nil) {
+				t.Fatal("a person's block was moved onto the hold label")
+			}
+			if res.Held != 0 || res.Errors != 0 {
+				t.Fatalf("result = %+v, want neither held nor errors", res)
+			}
+			if got := f.joined(); strings.Contains(got, "POST /repos/o/r/issues/30/labels") ||
+				strings.Contains(got, "DELETE /repos/o/r/issues/30/labels/blocked") ||
+				strings.Contains(got, "POST /repos/o/r/issues/30/comments") {
+				t.Fatalf("a person's block was written to:\n%s", got)
+			}
+			if !f.has(BlockedLabel) {
+				t.Fatalf("labels = %v, want blocked kept", f.labels)
+			}
+			if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+				t.Fatal("wait recorded for a person's block")
+			}
+		})
+	}
+}
+
+// A timeline the move cannot read is a retry, not a silent skip: the block
+// stays and the pass counts an error.
+func TestHoldBlockedWaitRetriesAnUnreadableTimeline(t *testing.T) {
+	holdTestPath(t)
+	f := &holdWaitFake{labels: []string{BlockedLabel}, state: "open", blockBy: testBot}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30/timeline" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"message":"Not Found"}`)
+			return
+		}
+		f.serve(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	res := BlockedIssueResult{}
+	if c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel}},
+		BlockedWaitKindDate, "", time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC), &res, nil) {
+		t.Fatal("move reported success without knowing who blocked the issue")
+	}
+	if res.Errors != 1 || res.Held != 0 {
+		t.Fatalf("result = %+v, want one error and nothing held", res)
+	}
+	if !f.has(BlockedLabel) {
+		t.Fatalf("labels = %v, want blocked kept", f.labels)
+	}
+}
+
+// The reason is echoed into the hive's own note and record, and a marker
+// anyone can write carries it: whatever path it arrived by, it is bounded to
+// one short line with nothing that could break out of the note.
+func TestHoldBlockedWaitBoundsTheEchoedReason(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	res := BlockedIssueResult{}
+	raw := "rotate --> <script>alert(\"x\")</script>\nsecond line"
+	want := cleanBlockedOwnerReason(raw)
+	if want == raw || strings.Contains(want, "<") || strings.Contains(want, "\"") || strings.Contains(want, "\n") {
+		t.Fatalf("cleanBlockedOwnerReason(%q) = %q, want a folded safe line", raw, want)
+	}
+	if !c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel}},
+		BlockedKindOwnerAction, raw, time.Time{}, &res, nil) {
+		t.Fatalf("move reported failure: %+v", res)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Reason != want {
+		t.Fatalf("record reason = %q, want %q", wait.Reason, want)
+	}
+	notes := f.notes()
+	if len(notes) != 1 {
+		t.Fatalf("notes = %q", notes)
+	}
+	if !strings.Contains(notes[0], "an owner's action ("+want+")") {
+		t.Fatalf("note = %q, want the folded reason %q", notes[0], want)
 	}
 }
 

@@ -125,7 +125,9 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 			body, _ := json.Marshal("relay\n" + BlockedOutsideEventMarker("the first outside usage report", time.Time{}) + "\nBlocked: waiting on an outside event")
 			_, _ = io.WriteString(w, `[{"id":1,"body":`+string(body)+`}]`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
-			_, _ = io.WriteString(w, `[]`)
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied this one.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-10-22T10:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels/hold":
 			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
@@ -141,6 +143,7 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
 			// The marker is in a comment; the reason the enumeration
@@ -158,8 +161,11 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 	mu.Lock()
 	joined := strings.Join(calls, "\n")
 	mu.Unlock()
-	// The wait whose comments were read moved onto the hold label.
+	// The wait whose comments were read moved onto the hold label. The move
+	// first read who applied `blocked` (the timeline) and only a
+	// hive-applied label moves.
 	for _, want := range []string{
+		"GET /repos/o/r/issues/90/timeline",
 		"GET /repos/o/r/labels/hold",
 		"POST /repos/o/r/issues/90/labels",
 		"DELETE /repos/o/r/issues/90/labels/blocked",
@@ -169,10 +175,8 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 			t.Errorf("missing call %q in:\n%s", want, joined)
 		}
 	}
-	for _, never := range []string{"DELETE /repos/o/r/issues/91/labels/blocked", "GET /repos/o/r/issues/90/timeline"} {
-		if strings.Contains(joined, never) {
-			t.Errorf("unexpected call %q in:\n%s", never, joined)
-		}
+	if strings.Contains(joined, "DELETE /repos/o/r/issues/91/labels/blocked") {
+		t.Errorf("issue 91 whose comments were not read stayed blocked:\n%s", joined)
 	}
 	if !strings.Contains(joined, "DELETE /repos/o/r/issues/90/labels/help wanted") {
 		t.Errorf("help wanted not stripped on the outside-event block:\n%s", joined)
@@ -226,6 +230,10 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 				out = append(out, map[string]any{"id": i + 1, "body": b})
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied this one.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-12-22T10:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			var payload struct {
 				Body string `json:"body"`
@@ -244,6 +252,7 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
 			// The recheck date is in the body's marker: the enumeration
@@ -264,7 +273,10 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 		t.Errorf("issue 92 not unblocked on its passed recheck date:\n%s", joined)
 	}
 	// The not-yet-due wait moved onto the hold label, its recheck recorded.
+	// The move first read who applied `blocked` (the timeline) and only a
+	// hive-applied label moves.
 	for _, want := range []string{
+		"GET /repos/o/r/issues/93/timeline",
 		"POST /repos/o/r/issues/93/labels",
 		"DELETE /repos/o/r/issues/93/labels/blocked",
 	} {
@@ -274,11 +286,6 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 	}
 	if wait, ok := blockedWaitHoldRecordFor("o/r", 93); !ok || wait.Kind != BlockedKindOutsideEvent || !wait.Recheck.Equal(future) {
 		t.Fatalf("held wait record = %+v, ok=%v", wait, ok)
-	}
-	for _, never := range []string{"GET /repos/o/r/issues/93/timeline"} {
-		if strings.Contains(joined, never) {
-			t.Errorf("unexpected call %q in:\n%s", never, joined)
-		}
 	}
 	note := comments["/repos/o/r/issues/92/comments"]
 	if len(note) != 1 || !strings.Contains(note[0], "deadline "+past.Format(time.RFC3339)+" passed; re-triaging") {

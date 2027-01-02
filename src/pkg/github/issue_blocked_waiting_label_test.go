@@ -22,6 +22,7 @@ import (
 type waitingLabelFake struct {
 	mu       sync.Mutex
 	author   string
+	blockBy  string // the actor of the newest labeled event of `blocked`
 	bodies   map[int]string
 	labels   map[int][]string
 	comments map[int]string
@@ -32,7 +33,7 @@ type waitingLabelFake struct {
 
 func newWaitingLabelFake(t *testing.T) (*waitingLabelFake, *httptest.Server) {
 	t.Helper()
-	f := &waitingLabelFake{author: "alice", bodies: map[int]string{}, labels: map[int][]string{}, comments: map[int]string{}, prs: map[int]string{}}
+	f := &waitingLabelFake{author: "alice", blockBy: testBot, bodies: map[int]string{}, labels: map[int][]string{}, comments: map[int]string{}, prs: map[int]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -129,7 +130,10 @@ func (f *waitingLabelFake) serve(w http.ResponseWriter, r *http.Request) {
 	case sub == "comments" && r.Method == http.MethodPost:
 		_, _ = w.Write([]byte(`{"id":1}`))
 	case sub == "timeline" && r.Method == http.MethodGet:
-		_, _ = w.Write([]byte(`[]`))
+		// The newest labeled event of `blocked` names blockBy: the
+		// wait-hold move reads it before it claims the label is the
+		// hive's.
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"event": "labeled", "created_at": "2026-12-20T10:00:00Z", "label": map[string]string{"name": BlockedLabel}, "actor": map[string]string{"login": f.blockBy, "type": "Bot"}}})
 	case sub == "labels" && r.Method == http.MethodPost:
 		var add []string
 		_ = json.NewDecoder(r.Body).Decode(&add)
@@ -286,6 +290,7 @@ func TestBlockedSweepWaitingOnPRLabelOnlyForAnOpenPRAlone(t *testing.T) {
 	f.issue(t, 6, "the blocker")
 	f.setPR(5, `{"number":5,"state":"open"}`)
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 
 	sweepWaitingLabel(t, c)
 	for _, n := range []int{11, 12, 13, 14} {
