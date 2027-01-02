@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,7 +45,11 @@ import (
 // with its author at stage 072 by the stage engine. The one case still
 // parked for the owner is a keeper whose merge labels or head approval
 // outweighed a green loser while its own checks are red or stale
-// (DecideDuplicateFix's escalate verdict).
+// (DecideDuplicateFix's escalate verdict). A settlement is sticky — the
+// keeper pick never re-decides a PR the sweep's own notice already settled
+// behind another line member — and a mutual hold past fixes created is
+// arbitrated automatically
+// (pr_duplicate_fix_arbitration.go, hivecommons/hive#29523).
 
 const (
 	// DuplicateFixSweepAuditPrefix prefixes the dashboard audit action for
@@ -58,6 +63,11 @@ const (
 	// DuplicateFixActionEscalated: the keeper is red or stale while the
 	// loser is green; the loser was parked for the owner.
 	DuplicateFixActionEscalated = "escalated"
+	// DuplicateFixActionArbitrated: a mutual hold (each of two or more PRs
+	// settled behind another) was broken by the automatic vehicle pick; the
+	// vehicle's notice was released and any mispointed loser re-pointed
+	// (hivecommons/hive#29523).
+	DuplicateFixActionArbitrated = "arbitrated"
 	// DuplicateFixActionSuppressed records a pair the write-back gate kept
 	// off GitHub (dashboard only).
 	DuplicateFixActionSuppressed = "suppressed"
@@ -239,9 +249,10 @@ type DuplicateFixSweepOptions struct {
 
 // DuplicateFixSweepResult summarises one sweep.
 type DuplicateFixSweepResult struct {
-	Closed    []DuplicateFixEvent
-	Commented []DuplicateFixEvent
-	Escalated []DuplicateFixEvent
+	Closed     []DuplicateFixEvent
+	Commented  []DuplicateFixEvent
+	Escalated  []DuplicateFixEvent
+	Arbitrated []DuplicateFixEvent
 	// Pairs is the number of same-issue open-PR groups examined.
 	Pairs   int
 	Skipped int
@@ -252,7 +263,7 @@ func (r *DuplicateFixSweepResult) Actions() int {
 	if r == nil {
 		return 0
 	}
-	return len(r.Closed) + len(r.Commented) + len(r.Escalated)
+	return len(r.Closed) + len(r.Commented) + len(r.Escalated) + len(r.Arbitrated)
 }
 
 // RenderDuplicateFixComment is the one comment the losing PR receives.
@@ -460,6 +471,8 @@ func (c *Client) SweepDuplicateFixPRs(ctx context.Context, opts DuplicateFixSwee
 					result.Commented = append(result.Commented, ev)
 				case DuplicateFixActionEscalated:
 					result.Escalated = append(result.Escalated, ev)
+				case DuplicateFixActionArbitrated:
+					result.Arbitrated = append(result.Arbitrated, ev)
 				}
 				if opts.Audit != nil {
 					opts.Audit(ev)
@@ -567,67 +580,36 @@ func (c *Client) resolveDuplicateFixLine(ctx context.Context, repo, issueRepo st
 		}
 		facts[pr.GetNumber()] = f
 	}
-	// A PR carrying one of the sweep's own close-flavour notices already owes
-	// the sweep a close (or a person reopened it, which the retry honours
-	// too). Winning the readiness pick would settle the group around a PR
-	// the sweep has promised to close, and could close the notice's keeper
-	// as a duplicate of its own announced duplicate, so such a PR is demoted
-	// from keeper candidacy and the pick runs again without it; its own
-	// close is finished in the loser loop below. Notices are cached so the
-	// demotion loop and the no-keeper fallback read each PR once.
-	notices := map[int]*gh.IssueComment{}
-	noticeFor := func(pr *gh.PullRequest) (*gh.IssueComment, error) {
-		if n, ok := notices[pr.GetNumber()]; ok {
-			return n, nil
-		}
-		n, err := c.findDuplicateFixComment(ctx, owner, repoName, pr.GetNumber())
-		if err != nil {
-			return nil, err
-		}
-		notices[pr.GetNumber()] = n
-		return n, nil
+	// The keeper pick, with its demotions, lives in
+	// pickDuplicateFixKeeper (pr_duplicate_fix_arbitration.go): the most
+	// ready PR that neither owes the sweep an announced close nor is
+	// already settled behind another member of this line.
+	sel, err := c.pickDuplicateFixKeeper(ctx, owner, repoName, eligible, facts, prs)
+	if err != nil {
+		return nil, err
 	}
-	owesAnnouncedClose := func(pr *gh.PullRequest) (bool, error) {
-		notice, err := noticeFor(pr)
-		if err != nil {
-			return false, err
-		}
-		return notice != nil && strings.Contains(notice.GetBody(), duplicateFixClosePhrase), nil
-	}
-	var keeper *gh.PullRequest
-	demoted := map[int]bool{}
-	for {
-		var best *gh.PullRequest
-		for _, pr := range eligible {
-			if demoted[pr.GetNumber()] {
-				continue
-			}
-			if best == nil || DuplicateFixBetter(facts[pr.GetNumber()].candidate, facts[best.GetNumber()].candidate) {
-				best = pr
-			}
-		}
-		if best == nil {
-			break
-		}
-		owes, err := owesAnnouncedClose(best)
-		if err != nil {
-			return nil, err
-		}
-		if !owes {
-			keeper = best
-			break
-		}
-		demoted[best.GetNumber()] = true
-	}
+	keeper := sel.keeper
 	if keeper == nil {
-		// Every member already owes the sweep a close, so there is no keeper
-		// to resolve against: finish each announcement directly.
+		// Every eligible member was demoted. When the demotions form a
+		// mutual hold — a cycle of members each settled behind another, the
+		// flipped-pick deadlock of hivecommons/hive#29523 — the arbitration
+		// breaks it and this pass is done: members that also owe closes are
+		// finished on a later pass, the way any announced close is retried.
+		if cycle := duplicateFixMutualHoldCycle(sel.settledBehind); len(cycle) >= 2 {
+			var members []*gh.PullRequest
+			for _, pr := range eligible {
+				if slices.Contains(cycle, pr.GetNumber()) {
+					members = append(members, pr)
+				}
+			}
+			return c.arbitrateMutualDuplicateHold(ctx, repo, issueRepo, issueNumber, members, sel.notices)
+		}
+		// Otherwise every member already owes the sweep a close, so there is
+		// no keeper to resolve against: finish each announcement directly.
+		// The pick visited every member, so its notice cache is complete.
 		var events []DuplicateFixEvent
 		for _, pr := range eligible {
-			notice, err := noticeFor(pr)
-			if err != nil {
-				return events, err
-			}
+			notice := sel.notices[pr.GetNumber()]
 			if notice == nil {
 				continue
 			}
