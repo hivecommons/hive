@@ -2727,8 +2727,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		credentialExtra = chosen.repoFull
 	}
 	// #29478: the mint runs under the scopeMode pinned on the assignment
-	// above, so pin and mint cannot disagree.
-	ghToken, err := h.mintTaskTokenUnder(scopeMode, credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername, credentialExtra)
+	// above, so pin and mint cannot disagree. repo_scope_v1 (#12805): the
+	// connection's acknowledged repository scope bounds the all_managed
+	// widening, so the mint never covers a repository the relay did not
+	// acknowledge — the same filter the repository loop applied to pick
+	// this item.
+	ghToken, err := h.mintTaskTokenUnder(scopeMode, credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername, acknowledgedRepoScope(c), credentialExtra)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown

@@ -915,6 +915,74 @@ func TestSelectTask_TokenRepoScopeAllManagedFollowsEligibleSet(t *testing.T) {
 	}
 }
 
+// TestSelectTask_TokenRepoScopeAllManagedIntersectsAcknowledgedScope: the
+// all_managed widening is bounded by the connection's acknowledged repository
+// scope (repo_scope_v1, #12805) — the security question the #29478 review
+// parked. A relay that narrowed its selection to the issue and fix
+// repositories is minted a credential covering exactly those, never the third
+// managed repository the eligible set also serves: the selection loop's
+// "before any lease or mint" filter and the mint read the same acknowledged
+// scope, so the widened mode extends that contract instead of overriding it.
+// The credential target is always covered even when the intersection is empty.
+func TestSelectTask_TokenRepoScopeAllManagedIntersectsAcknowledgedScope(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+	s.statusMu.Lock()
+	s.status.Repos = append(s.status.Repos,
+		FrontendRepo{Name: "vexa", Full: "myorg/vexa"},
+		FrontendRepo{Name: "other", Full: "myorg/other"})
+	s.statusMu.Unlock()
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeAllManaged
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	host := s.deps.Config.GitHub.Forge()
+	ackScope(conn, 1, "selected",
+		repoScopeID(repoScopeDefaultForge, host, "myorg/repo1"),
+		repoScopeID(repoScopeDefaultForge, host, "myorg/vexa"))
+
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("expected task_assign, got %+v", msg)
+	}
+	// The managed set is [repo1 vexa other]; the acknowledged scope drops
+	// myorg/other, so the mint covers the intersection [repo1 vexa] — the
+	// fix repository is the credential target and is already inside it.
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"repo1", "vexa"}) {
+		t.Fatalf("expected one mint over the acknowledged intersection [repo1 vexa], got %v", *asked)
+	}
+}
+
+// TestSelectTask_TokenRepoScopeAllManagedWithoutScopeCoversManagedSet: a
+// connection that never sent repo_scope (an old relay, or mode "all") is
+// unrestricted, so all_managed still covers the whole managed set — the
+// intersection narrows only a relay that actually narrowed itself.
+func TestSelectTask_TokenRepoScopeAllManagedWithoutScopeCoversManagedSet(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "")
+	s.statusMu.Lock()
+	s.status.Repos = append(s.status.Repos,
+		FrontendRepo{Name: "vexa", Full: "myorg/vexa"},
+		FrontendRepo{Name: "other", Full: "myorg/other"})
+	s.statusMu.Unlock()
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeAllManaged
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+
+	// No repo_scope at all on the connection: the whole managed set is
+	// covered, exactly as before the intersection existed.
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("expected task_assign, got %+v", msg)
+	}
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"repo1", "vexa", "other"}) {
+		t.Fatalf("expected one mint over the whole managed set [repo1 vexa other], got %v", *asked)
+	}
+}
+
 // TestMintFixPushKeyIgnoresRepoScopeWidening: the lent rework push key keeps
 // its one-repository contract (#25022) whatever hub.contribute_token_repo_scope
 // is set to. The widening gate applies to issue-work task credentials; a key
@@ -967,6 +1035,113 @@ func TestResumeTaskToken_TokenRepoScopeTaskAndFixRepo(t *testing.T) {
 	hub.resumeTaskToken(conn, lease)
 	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa", "repo1"}) {
 		t.Fatalf("expected the resume to mint for [vexa repo1], got %v", *asked)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after resumed mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the resumed session must receive the refreshed credential")
+	}
+}
+
+// TestResumeTaskToken_TokenRepoScopeAllManagedIntersectsAcknowledgedScope: a
+// resumed all_managed task re-mints under the connection's CURRENT
+// acknowledged repository scope, so a relay that re-acked a narrowed selection
+// over the reconnect is not handed the whole managed set back; and when the
+// narrowed scope no longer names the task's own credential target, the target
+// still rides along — the intersection narrows the widening, never the C4
+// single-repository guarantee the in-flight work needs.
+func TestResumeTaskToken_TokenRepoScopeAllManagedIntersectsAcknowledgedScope(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "")
+	s.statusMu.Lock()
+	s.status.Repos = append(s.status.Repos,
+		FrontendRepo{Name: "vexa", Full: "myorg/vexa"},
+		FrontendRepo{Name: "other", Full: "myorg/other"})
+	s.statusMu.Unlock()
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeAllManaged
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	// The relay re-acked a selection that no longer includes the issue's
+	// own repository: the intersection of the managed set [repo1 vexa
+	// other] with [vexa] is [vexa], and the credential target (the fix
+	// repository vexa) is inside it.
+	host := s.deps.Config.GitHub.Forge()
+	ackScope(conn, 1, "selected", repoScopeID(repoScopeDefaultForge, host, "myorg/vexa"))
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{
+		TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github", TokenRepoScope: config.TokenRepoScopeAllManaged,
+	}
+	conn.mu.Unlock()
+	lease := &taskLease{
+		identity: "c-alice", taskID: "ct-1", tier: "contributor",
+		repo: "myorg/repo1", forge: "github", number: 101,
+		fixRepo: "myorg/vexa", fixForge: "github",
+		scopeMode: config.TokenRepoScopeAllManaged,
+	}
+	hub.resumeTaskToken(conn, lease)
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa"}) {
+		t.Fatalf("expected the resume to mint over the acknowledged intersection [vexa], got %v", *asked)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after resumed mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the resumed session must receive the refreshed credential")
+	}
+}
+
+// TestResumeTaskToken_TokenRepoScopeAllManagedKeepsTargetOutsideScope: the
+// credential target rides along even when the re-acked scope excludes it, so
+// the narrowing never drops below the one repository the in-flight task must
+// be able to push to.
+func TestResumeTaskToken_TokenRepoScopeAllManagedKeepsTargetOutsideScope(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "")
+	s.statusMu.Lock()
+	s.status.Repos = append(s.status.Repos,
+		FrontendRepo{Name: "vexa", Full: "myorg/vexa"},
+		FrontendRepo{Name: "other", Full: "myorg/other"})
+	s.statusMu.Unlock()
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	// The re-acked selection names neither end of the task: the
+	// intersection is empty, and the mint falls back to the credential
+	// target alone rather than degrading to a broader credential.
+	host := s.deps.Config.GitHub.Forge()
+	ackScope(conn, 1, "selected", repoScopeID(repoScopeDefaultForge, host, "myorg/elsewhere"))
+	lease := &taskLease{
+		identity: "c-alice", taskID: "ct-1", tier: "contributor",
+		repo: "myorg/repo1", forge: "github", number: 101,
+		fixRepo: "myorg/vexa", fixForge: "github",
+		scopeMode: config.TokenRepoScopeAllManaged,
+	}
+	hub.resumeTaskToken(conn, lease)
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"vexa"}) {
+		t.Fatalf("expected the resume to mint for the credential target alone [vexa], got %v", *asked)
 	}
 	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, data, err := client.ReadMessage()

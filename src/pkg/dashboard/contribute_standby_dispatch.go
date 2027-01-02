@@ -496,7 +496,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		credentialRepo = fixRepo
 		credentialExtra = item.Repo
 	}
-	ghToken, err := h.mintScopedTokenUnder(scopeMode, c.profile.TrustTier, credentialRepo, credentialExtra)
+	ghToken, err := h.mintScopedTokenUnder(scopeMode, c.profile.TrustTier, credentialRepo, acknowledgedRepoScope(c), credentialExtra)
 	if err != nil {
 		h.rollbackAssignment(c, taskID)
 		return nil, fmt.Errorf("standby token mint failed: %w", err)

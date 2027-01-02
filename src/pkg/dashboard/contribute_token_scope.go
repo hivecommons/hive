@@ -55,9 +55,14 @@ func (h *ContributeWSHub) tokenRepoScopeMode() string {
 // managedTokenRepoNames lists the bare GitHub repository names of the hive's
 // contribution-eligible managed set — the same source GET /api/contribute/
 // repositories serves (contributeEligibleRepositories) — for the all_managed
-// scope mode. Non-GitHub repositories are skipped: ScopedTokenForRepos mints a
-// GitHub App installation token, which can only name repositories on GitHub.
-func (h *ContributeWSHub) managedTokenRepoNames() []string {
+// scope mode, INTERSECTED with the connection's acknowledged repository scope
+// (repo_scope_v1, #12805): a relay that narrowed its selection is never handed
+// a credential for a repository it did not acknowledge, exactly as the
+// selection loop's "before any lease or mint" contract promises. A nil or
+// unrestricted scope keeps the whole managed set. Non-GitHub repositories are
+// skipped: ScopedTokenForRepos mints a GitHub App installation token, which
+// can only name repositories on GitHub.
+func (h *ContributeWSHub) managedTokenRepoNames(repoScope *contributorRepoScope) []string {
 	if h == nil || h.server == nil {
 		return nil
 	}
@@ -65,6 +70,9 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 	seen := make(map[string]bool)
 	for _, r := range h.server.contributeEligibleRepositories() {
 		if r.Forge != repoScopeDefaultForge {
+			continue
+		}
+		if !repoScope.allows(r.ID) {
 			continue
 		}
 		name := repoNameOnly(r.FullName)
@@ -83,10 +91,11 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 //   - task (default, C4): [primary] alone.
 //   - task_and_fix_repo: primary plus every non-empty extra (the issue's
 //     repository when primary is the declared fix repository), deduplicated.
-//   - all_managed: the managed set above, with primary appended when the
-//     managed list does not already name it (a task may legitimately target a
-//     repository that is momentarily absent from the eligible list, and the
-//     credential must always cover the repository the work happens in).
+//   - all_managed: the managed set above intersected with repoScope, with
+//     primary appended when the result does not already name it (a task may
+//     legitimately target a repository that is momentarily absent from the
+//     eligible list, and the credential must always cover the repository the
+//     work happens in — the primary passed every scope gate at assignment).
 //
 // The result is never empty when primary names a repository, so a widened mode
 // can never degrade to the installation-wide token.
@@ -98,7 +107,14 @@ func (h *ContributeWSHub) managedTokenRepoNames() []string {
 // hub.contribute_token_repo_scope back to task cannot narrow an in-flight
 // task's credential at its next refresh (#29478) — the scope a task is minted
 // under is decided once, at assignment, and held for the task's life.
-func (h *ContributeWSHub) scopedTokenRepoNamesUnder(mode, primary string, extras ...string) []string {
+//
+// repoScope is the connection's acknowledged repository scope (repo_scope_v1,
+// #12805), snapshotted by the caller. It bounds the all_managed widening: the
+// mint can never cover a repository the relay did not acknowledge, so the
+// widened mode extends, rather than overrides, the selection loop's
+// "before any lease or mint" filter. A nil or unrestricted scope (an old relay
+// that never sent repo_scope, or mode "all") keeps the whole managed set.
+func (h *ContributeWSHub) scopedTokenRepoNamesUnder(mode, primary string, repoScope *contributorRepoScope, extras ...string) []string {
 	name := repoNameOnly(primary)
 	if name == "" {
 		return nil
@@ -108,7 +124,7 @@ func (h *ContributeWSHub) scopedTokenRepoNamesUnder(mode, primary string, extras
 	}
 	switch mode {
 	case config.TokenRepoScopeAllManaged:
-		names := h.managedTokenRepoNames()
+		names := h.managedTokenRepoNames(repoScope)
 		if len(names) == 0 {
 			return []string{name}
 		}
@@ -135,9 +151,10 @@ func (h *ContributeWSHub) scopedTokenRepoNamesUnder(mode, primary string, extras
 // credential target plus, under task_and_fix_repo, the issue's own repository
 // when the credential targets a declared fix repository, resolved under the
 // mode the assignment PINNED (TokenRepoScope; the live config when the
-// assignment carries none). It is what the audit row counts, and what every
-// mint path for an assigned task resolves through.
-func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign) []string {
+// assignment carries none) and the connection's acknowledged repository scope.
+// It is what the audit row counts, and what every mint path for an assigned
+// task resolves through.
+func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign, repoScope *contributorRepoScope) []string {
 	if t == nil {
 		return nil
 	}
@@ -149,7 +166,7 @@ func (h *ContributeWSHub) taskTokenRepoNames(t *WSTaskAssign) []string {
 	if t.FixRepo != "" {
 		extra = t.Repo
 	}
-	return h.scopedTokenRepoNamesUnder(t.TokenRepoScope, repo, extra)
+	return h.scopedTokenRepoNamesUnder(t.TokenRepoScope, repo, repoScope, extra)
 }
 
 // standbyItemCredentialTarget resolves the fix-repository target a standby

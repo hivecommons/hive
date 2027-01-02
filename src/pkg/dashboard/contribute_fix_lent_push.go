@@ -490,7 +490,9 @@ func (h *ContributeWSHub) mintFixPushKey(tier, repo, login string) (string, erro
 	if h.fixPushMintHook != nil {
 		return h.fixPushMintHook(tier, repo)
 	}
-	return h.mintTaskTokenUnder(config.TokenRepoScopeTask, config.ForgeGitHub, tier, repo, login)
+	// A nil acknowledged scope is deliberate: the task mode this mint is
+	// pinned to never widens, so there is nothing for a repo scope to bound.
+	return h.mintTaskTokenUnder(config.TokenRepoScopeTask, config.ForgeGitHub, tier, repo, login, nil)
 }
 
 // deliverFixPushKey mints and sends the key of a lent fix-pr task once its

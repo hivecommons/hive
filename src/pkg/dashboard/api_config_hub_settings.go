@@ -33,7 +33,8 @@ type hubSettingsBody struct {
 	ContributeFixLentPush        *string `json:"contribute_fix_lent_push"`
 	ContributeFixLentPushMinTier *string `json:"contribute_fix_lent_push_min_tier"`
 	// ContributeTokenRepoScope is hub.contribute_token_repo_scope: task
-	// (default), task_and_fix_repo or all_managed. Resolved through
+	// (default), task_and_fix_repo or all_managed (intersected with the
+	// relay's acknowledged repository scope). Resolved through
 	// config.HubConfig.TokenRepoScopeMode; unknown values are refused.
 	ContributeTokenRepoScope *string `json:"contribute_token_repo_scope"`
 	// WorkflowMode is hub.workflow_mode: simple or detailed.

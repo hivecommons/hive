@@ -17,7 +17,10 @@ const (
 	// declared fix repository together.
 	TokenRepoScopeTaskAndFixRepo = "task_and_fix_repo" // #nosec G101 -- configuration mode label, not a credential
 	// TokenRepoScopeAllManaged mints for every GitHub repository in the
-	// hive's contribution-eligible managed set. Temporary operator-selected
+	// hive's contribution-eligible managed set, intersected with the
+	// relay's acknowledged repository scope (repo_scope_v1, #12805) — a
+	// narrowed relay is never handed more than it acknowledged, plus
+	// always the task's own repository. Temporary operator-selected
 	// test mode: it re-widens what C4 narrowed, so it must not outlive the
 	// "Fix repository:" declaration rollout.
 	TokenRepoScopeAllManaged = "all_managed"
