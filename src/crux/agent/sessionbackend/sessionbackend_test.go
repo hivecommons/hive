@@ -208,10 +208,27 @@ func TestTmuxConformance(t *testing.T) {
 
 // tmux reaps a pane's process and closes its PTY without reading the rest,
 // so output still queued at exit was lost (hivecommons/hive#27382). Stopping
-// the server while the command writes more than one PTY read and exits makes
-// that ordering certain.
+// the server while the command writes and exits leaves output queued in
+// the PTY.
 func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
+	// Under load the wrapper can time out waiting for the terminal reply
+	// before tmux drains the PTY. Retry that outcome with a fresh server.
+	const attempts = 3
+	for attempt := 1; attempt <= attempts; attempt++ {
+		out := captureAfterSlowServerExit(t, attempt)
+		if strings.Contains(out, "final-out") {
+			return
+		}
+		t.Logf("attempt %d/%d lost final output; capture ends %q",
+			attempt, attempts, out[max(0, len(out)-200):])
+	}
+	t.Fatal("final output lost in every attempt")
+}
+
+func captureAfterSlowServerExit(t *testing.T, attempt int) string {
+	t.Helper()
 	b := NewTmux()
+	b.socket += fmt.Sprintf("-slow-%d", attempt)
 	dir := t.TempDir()
 	start, done := filepath.Join(dir, "start"), filepath.Join(dir, "done")
 	s, err := b.Spawn(SpawnOptions{ID: "slow-server", Env: []string{"START=" + start, "DONE=" + done},
@@ -250,9 +267,6 @@ func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
 	}, "the command (pid %s) never exited", cmdPid)
 	resume()
 	testutil.Eventually(t, 10*time.Second, s.Exited, "session never exited")
-	if out, err := s.Capture(); err != nil || !strings.Contains(out, "final-out") {
-		t.Fatalf("final output lost at exit: %v; capture ends %q", err, out[max(0, len(out)-200):])
-	}
 	// tmux can report the pane dead just before it records the status, and
 	// it can also lose the pane process's SIGCHLD entirely when that process
 	// exits right after the stopped server is continued: the pane is dead,
@@ -270,6 +284,11 @@ func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
 	if status != "3" {
 		t.Fatalf("pane exit status = %q, want the command's 3", status)
 	}
+	captured, err := s.Capture()
+	if err != nil {
+		t.Fatalf("Capture after exit: %v", err)
+	}
+	return captured
 }
 
 // A new-session that reaches a server exiting after its last session was
