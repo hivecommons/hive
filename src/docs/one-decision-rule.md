@@ -615,8 +615,8 @@ that offers an issue to a contributor reads it: the websocket listing, the
 websocket task selector that hands a relay its task, the Operations
 ready-work queue, the role-work lanes, the claim check, the stale-claim
 takeover and the board's withheld rows. The fix queue reads it for the pull
-requests it holds (below). The scheduler's kicks and the workflow hand-outs
-do not read it yet.
+requests it holds (below), and the hive's own kicks read it too: the
+scheduler's implementing kicks and the workflow hand-outs (below).
 
 | setting | default | meaning |
 |---|---|---|
@@ -658,6 +658,28 @@ than 15 minutes, or the build is older than the item's entry into the queue
 queued fix that carries the author's recorded direction, or that a person
 rerouted to a relay, is left alone too: either is a person's answer the
 verdict does not carry.
+
+### The hive's own kicks
+
+The scheduler's implementing kicks (those of an agent that may open pull
+requests) and the workflow dispatch pass's hand-outs read the same verdict
+from the board's last build. Under `evaluate`, an implementing kick leaves
+out an issue the verdict hands to someone other than a contributor (a bound
+workflow's own agent profile, the closer) or to nobody, and the dispatch
+pass does not hand an item to a workflow profile the verdict does not give
+it to: the board, reading the item's full facts, holds it, asks a person
+about it, or hands it to another worker. The item stays where it is, so a
+later pass picks it up as soon as the verdict agrees. Under `report` the
+kick goes ahead and each disagreement is logged once per change, with the
+item named `kick <repo>#<number>` or `workflow-handoff <repo>#<number>`.
+A kick that cannot open pull requests keeps every issue: it is not the
+verdict's contributor.
+
+The kick's answer stands in every mode when the verdict is no answer: it
+abstained, the board has no row for the item, the build is older than 15
+minutes, or the build is older than the item's last change as the kick saw
+it. The owner's "Send to <profile>" path is a person's answer and does not
+read the verdict.
 
 The owner's acceptance condition for this step — scenarios in the
 conformance suite for who is offered an item and who is refused, for every

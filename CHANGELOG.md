@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.554.0)
+
+### Added
+
+- `decisions.worker_verdict` now covers the hive's own kicks: under `evaluate`, an implementing kick leaves out an issue the one verdict gives to someone other than a contributor or to nobody, and the workflow dispatch pass does not hand an item to a profile the verdict does not give it to; `report` logs each such disagreement instead ([#28659](https://github.com/hivecommons/hive/issues/28659)).
+
+## 2027-01-02 (v6.553.2)
+
+### Changed
+
+- A worker's `blocked` report that names a wait no open issue or pull request can settle — a person's action, an outside event, a date or a missing file — now holds the issue at once instead of applying `blocked` first: the relay writes the `hold` label and one held-wait note, the hub records the wait's kind, reason and recheck in the hold-source ledger beside the booking, and the unmoved sweep no longer adds its needs-human question on top of a held wait; the sweep's one-pass move stays as the fallback for reports from relays older than this change ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
+## 2027-01-02 (v6.553.1)
+
+### Fixed
+
+- `hive-gh pr view` now folds `statusCheckRollup` to the newest attempt per check name and workflow and reports a non-terminal legacy status (a forever-PENDING `tide`) as `conclusion: null`, matching the merge gate's own view: gh's raw rollup is a per-attempt union that double-counts reruns and mixes CheckRun and StatusContext verdict fields, which made two green PRs read as stuck to a consumer on 2027-01-02. An in-flight rerun outranks the stale completed attempt (GraphQL serves a zero-time `completedAt` on it, so timestamp ordering alone kept the old FAILURE), the same check name in two workflows stays two rows instead of a later SUCCESS hiding the other workflow's FAILURE, and a null rollup folds to an empty array instead of erroring. The raw union stays available via `hive-gh --full`; the determination of which view is authoritative and why they diverge is documented in `src/docs/github-cli-compact.md`. Refs #29523.
+
 ## 2027-01-02 (v6.553.0)
 
 ### Added

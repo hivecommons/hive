@@ -6977,8 +6977,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// the blocker closes (hivecommons/hive#15023). After the booking
 				// above: it marks the booked report as waiting.
 				if verdict == completionVerdictBlocked {
-					taskCopy := *completedTask
-					go h.recordVerdictBlocker(&taskCopy, verdictReason)
+					h.recordVerdictBlockedOutcome(completedTask, verdictReason, firstRunNonEmpty(verifiedPR, strings.TrimSpace(msg.PRURL)))
 				}
 			}
 			completedDesc := msg.TaskID
