@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.1)
+
+### Fixed
+
+- A pull request the duplicate-fix sweep settled that a person then reopened, or one labelled `hive/keep-open`, is no longer held as a duplicate: the merge queue and the fix dispatch yield to the keep-open the sweep itself already read, and a hold already on record clears on the next stage pass. The fix board also says "held as a duplicate of another pull request" for such a held pull request instead of "not hive-authored" ([#29460](https://github.com/hivecommons/hive/issues/29460)).
+
 ## 2027-01-02 (v6.546.0)
 
 ### Added
