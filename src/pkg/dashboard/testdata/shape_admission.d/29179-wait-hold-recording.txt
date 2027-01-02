@@ -2,11 +2,14 @@ root-files +1
 methods +2
 worker_finding_wait_hold.go holds the recording paths' direct hold
 (hivecommons/hive#29179, order-of-work step 2): blockedVerdictWait classifies
-a report's wait — the issue's own markers through the same scan the blocked
-sweep's move rests on, then the report's words — and holdLaneIssueOnWait
-writes the hold a lane worker's report names at once; recordVerdictWaitHold
-on ContributeWSHub is the relay path's half (not a Server method, so not
-counted here). Both Server methods read deps.GHClient, deps.Config and
-repoWritesPaused like their sibling parkLaneIssueOnBlocker in
+a report's wait — the report's words first, then the issue's own markers
+through the same scan the blocked sweep's move rests on — and
+holdLaneIssueOnWait writes the hold a lane worker's report names at once;
+recordVerdictWaitHold on ContributeWSHub is the relay path's half (not a
+Server method, so not counted here). The relay path's two exclusions —
+relayRoutedToNeedsHuman and reasonNamesManagedSibling, both package-level
+functions mirroring the relay's own tables in bin/contributor-relay.js —
+add no Server methods. Both Server methods read deps.GHClient, deps.Config
+and repoWritesPaused like their sibling parkLaneIssueOnBlocker in
 worker_finding_blocked_on.go, so they follow that file's Server-method
 pattern rather than a subpackage move.

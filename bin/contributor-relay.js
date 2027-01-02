@@ -18290,13 +18290,19 @@ function markIssueBlocked(task, reason, prBesideReport) {
 
 // postHeldWaitNote leaves the held-wait note on a blocked report whose wait no
 // open item can settle (hivecommons/hive#29179): the held-wait marker, the
-// wait in the worker's words, and what ends the hold. A comment that already
+// wait in the worker's words, and what ends the hold. The words are bounded
+// the way the blocked path's ownerActionMarker bounds its own reason
+// (hivecommons/hive#23076's strip and cap, mirrored from
+// cleanBlockedOwnerReason in src/pkg/github/issue_blocked.go): the blocked
+// sweep reads markers out of comments, so a worker-controlled reason must not
+// carry marker-shaped text into the hive's own note. A comment that already
 // carries the outside-event marker (the agent left it per the task prompt,
 // hivecommons/hive#26504) keeps it — the note carries no blocked-on marker,
 // so the newest marker still governs. Throws on a gh failure (markIssueLabel
 // logs it).
 function postHeldWaitNote(issueURL, reason, env) {
-  const text = String(reason || '').replace(/\s+/g, ' ').trim();
+  let text = String(reason || '').replace(/-->|[<>"\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text.length > BLOCKED_OWNER_REASON_MAX) text = text.slice(0, BLOCKED_OWNER_REASON_MAX).trim();
   const body = HELD_WAIT_MARKER + '\nHeld: a worker reported this issue blocked on ' +
     (text ? text : 'something no open issue or pull request can settle') +
     `. It is a hold, not a block: the '${HOLD_LABEL}' label is applied and agents stay off this item until the wait clears or a person removes that label.` +

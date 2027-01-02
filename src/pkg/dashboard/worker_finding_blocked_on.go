@@ -120,7 +120,31 @@ var (
 	// check is broader than decisionpolicy.IsOwnerAction, which requires the
 	// owner/admin role to be named in the same phrase.
 	blockedOwnerSettingsRE = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b`)
+	// blockedOnItemRE matches the vocabulary that names a wait on another
+	// item: a numbered reference, an upstream, a release or a publish. On the
+	// relay path it wins over the person table below, exactly as it does in
+	// the relay's own needs-human routing, so the hub's relay-path hold
+	// answers beside the same reports the relay holds.
+	// Keep in sync with BLOCKED_ON_ITEM_RE in bin/contributor-relay.js.
+	blockedOnItemRE = regexp.MustCompile(`(?i)\b[\w.-]+/[\w.-]+#\d+\b|(?:^|[\s(])#\d+\b|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b`)
 )
+
+// relayRoutedToNeedsHuman reports whether the relay would route this report to
+// needs-human (hivecommons/hive#12376): the relay's person table, not the
+// hub's own — its blockedOnPersonRE (the same pattern, kept in sync) AND no
+// item-naming vocabulary (blockedOnItemRE wins there, so its routing never
+// wins over a named item). The hub's broader isPersonBlockedReason above
+// (owner-settings prose, item-naming person waits) is deliberately NOT this
+// table: for those the relay holds the issue itself, so the hub's relay-path
+// hold must hold beside it and write the record, or the sweep double-asks
+// during the label-lag window. Do not fold the two tables together.
+func relayRoutedToNeedsHuman(reason string) bool {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false
+	}
+	return blockedOnPersonRE.MatchString(reason) && !blockedOnItemRE.MatchString(reason)
+}
 
 // isPersonBlockedReason reports whether reason describes a block waiting on a
 // person or owner action. It includes owner-settings prose

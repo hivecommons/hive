@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -35,6 +36,35 @@ var blockedReasonNamesTargetRE = regexp.MustCompile(`#\d+|/(?:issues|pull)/\d+`)
 // hold carries that recheck; every other unmarked wait is a person's to lift.
 var blockedVerdictOutsideRE = regexp.MustCompile(`(?i)\b(?:outside|external|vendor(?:s|ed)?|third[-\s]party|upstream|release[sd]?|publish(?:es|ed|ing)?)\b`)
 
+// blockedReasonRepoRE reads the owner/repository tokens a report's reason
+// carries: the relay's managedSiblingRepo scan (bin/contributor-relay.js),
+// which reads a reason like "waiting on foo/baz to publish" as naming that
+// repository without naming an item in it. A reason that names an item
+// (#N) never reaches the check that reads this.
+var blockedReasonRepoRE = regexp.MustCompile(`\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b`)
+
+// reasonNamesManagedSibling reports whether reason names a repository this
+// hive manages other than repo itself: the relay's managedSiblingRepo
+// (bin/contributor-relay.js), which keeps such a report on its `blocked` path
+// because it files (or finds) a follow-up issue in that sibling whose closing
+// lifts the block (hivecommons/hive#22573). The hub's relay-path hold must not
+// swap that block for a hold: the follow-up's lift would be orphaned, and
+// hive-internal work would read as an outside event. The task's own repository
+// is not a sibling — no follow-up can be filed in it for the task's own issue.
+// Keep in sync with managedSiblingRepo in bin/contributor-relay.js.
+func reasonNamesManagedSibling(cfg *config.Config, repo, reason string) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, m := range blockedReasonRepoRE.FindAllStringSubmatch(reason, -1) {
+		name := strings.TrimSuffix(m[1], ".")
+		if cfg.IsManagedRepo(name) && !sameLaneRepo(name, repo) {
+			return true
+		}
+	}
+	return false
+}
+
 // blockedVerdictWait classifies a blocked report's reason into the wait no
 // open item can settle. The report's words are read first and the issue's own
 // markers second — the same scan the sweep's move rests on, so what the
@@ -45,8 +75,10 @@ var blockedVerdictOutsideRE = regexp.MustCompile(`(?i)\b(?:outside|external|vend
 // words class first and the markers only name a wait the words leave open.
 // lane says which path is asking: a lane worker's person-wait has no relay to
 // route it to needs-human (hivecommons/hive#12376), so the hold is its
-// recording, while the relay path already applied needs-human and the hub must
-// not hold beside it.
+// recording, while the relay path answers beside the relay's own writes and
+// its two tables decide what the hub may hold — a report the relay routed to
+// needs-human must not be held beside that label, and one naming a managed
+// sibling repository keeps the relay's `blocked` path.
 func (s *Server) blockedVerdictWait(ctx context.Context, repo string, number int, reason string, lane bool) (ghpkg.IssueWait, bool) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || s.deps == nil || s.deps.GHClient == nil || s.deps.Config == nil || !s.deps.Config.IsManagedRepo(repo) {
@@ -62,13 +94,26 @@ func (s *Server) blockedVerdictWait(ctx context.Context, repo string, number int
 	if blockedReasonNamesTargetRE.MatchString(reason) {
 		return ghpkg.IssueWait{}, false
 	}
-	if isPersonBlockedReason(reason) {
-		if !lane {
-			// The relay routed a person-wait to needs-human; holding beside
-			// that label would park the item twice.
+	if lane {
+		// A lane worker's person-wait has no relay to route it to
+		// needs-human, so the hold is its recording.
+		if isPersonBlockedReason(reason) {
+			return ghpkg.IssueWait{Kind: ghpkg.BlockedKindOwnerAction, Reason: reason}, true
+		}
+	} else {
+		// The relay path mirrors the relay's own tables, not the hub's broader
+		// person table: a report the relay routed to needs-human
+		// (relayRoutedToNeedsHuman) must not be held beside that label, and
+		// one naming a managed sibling repository keeps the relay's `blocked`
+		// — the follow-up the relay files there lifts the block
+		// (hivecommons/hive#22573), and a hold would orphan that lift. What
+		// the relay holds anyway — owner-settings prose its table does not
+		// read as a person's, a person-and-item wait — the hub holds beside
+		// the relay's label, so the record is written and the sweep asks
+		// nobody during the label-lag window.
+		if relayRoutedToNeedsHuman(reason) || reasonNamesManagedSibling(s.deps.Config, repo, reason) {
 			return ghpkg.IssueWait{}, false
 		}
-		return ghpkg.IssueWait{Kind: ghpkg.BlockedKindOwnerAction, Reason: reason}, true
 	}
 	if blockedVerdictOutsideRE.MatchString(reason) {
 		wait := ghpkg.IssueWait{Kind: ghpkg.BlockedKindOutsideEvent, Reason: reason}
