@@ -185,6 +185,10 @@ const (
 	// its head has not moved, so CI/review own it until the settle window
 	// lapses. It is named rather than dropped so the lane stays exhaustive.
 	withheldReasonSettledAfterPush = "settled_after_push"
+	// withheldReasonVerdict: the one verdict does not hand the issue to a
+	// contributor but to another worker, or to nobody
+	// (decisions.worker_verdict: evaluate, #28659).
+	withheldReasonVerdict = "worker_verdict"
 	// The four accounting codes below never describe a real refusal. They
 	// exist so a raw actionable row that cannot become an item still lands in
 	// `withheld` instead of vanishing: the lane is exhaustive over the board's

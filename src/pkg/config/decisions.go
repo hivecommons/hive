@@ -40,6 +40,14 @@ type DecisionsConfig struct {
 	// until the new answer has run on the owner's hive; the setting is the
 	// roll back.
 	BoardVerdict string `yaml:"board_verdict,omitempty" json:"board_verdict,omitempty"`
+	// WorkerVerdict (`decisions.worker_verdict`) picks the answer the worker
+	// lanes read for whether an item is offered, and to whom
+	// (hivecommons/hive#28659): `legacy` keeps the admission ladder's answer,
+	// `report` keeps it and logs every item the one verdict
+	// (stageengine.Evaluate) would offer differently, and `evaluate` withholds
+	// what the verdict does not hand to a contributor. Default `legacy`; the
+	// setting is the roll back.
+	WorkerVerdict string `yaml:"worker_verdict,omitempty" json:"worker_verdict,omitempty"`
 }
 
 // FixLoopDecisionsConfig (`decisions.fix_loop:`) gates the fix-loop stall
