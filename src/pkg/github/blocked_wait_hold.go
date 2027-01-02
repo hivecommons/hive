@@ -577,6 +577,10 @@ type IssueWait struct {
 	Kind    string
 	Reason  string
 	Recheck time.Time
+	// StepAsk is set only on the zero wait ClassifyIssueWait returns with
+	// ok=false when the newest owner marker carries a step request: the wait
+	// is the sweep's to take (hivecommons/hive#27719), not a hold's.
+	StepAsk bool
 }
 
 // ClassifyIssueWait reads what repo#number's newest wait marker says it waits
@@ -591,6 +595,9 @@ func (c *Client) ClassifyIssueWait(ctx context.Context, repo string, number int)
 	scan, err := c.blockedSweepComments(ctx, repo, number, time.Time{})
 	if err != nil {
 		return IssueWait{}, false
+	}
+	if scan.owner && scan.stepAsk != nil {
+		return IssueWait{StepAsk: true}, false
 	}
 	switch {
 	case scan.owner && scan.stepAsk == nil:

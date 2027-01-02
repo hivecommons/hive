@@ -331,15 +331,13 @@ func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, r
 	// Only a report that parked on no blocker reaches here — one that did
 	// waits for the item it named above. A hold that could not be written
 	// leaves the booking as it is, and the owner is asked as before.
-	held := false
+	key := worksource.Ref{Repo: repo, Number: number}.Key()
 	if blocker == "" {
-		held = s.holdLaneIssueWait(repo, number, reason)
-	}
-	if held {
-		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.HeldWait = true })
-	}
-	if blocker != "" {
-		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+		if s.holdLaneIssueWait(repo, number, reason) {
+			s.contributeHub.editNoWorkVerdict(key, func(r *noWorkVerdictRecord) { r.HeldWait = true })
+		}
+	} else {
+		s.contributeHub.editNoWorkVerdict(key, func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
 	}
 	return map[string]any{"outcome": completionVerdictBlocked, "withheld": true}
 }

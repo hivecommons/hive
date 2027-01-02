@@ -1164,6 +1164,12 @@ func TestClassifyIssueWaitReadsTheNewestMarker(t *testing.T) {
 			ok:       true,
 		},
 		{
+			name:     "owner action carrying a step request is the sweep's",
+			comments: []string{"the pipeline is broken\n<!-- hive:blocked-on kind=owner-action reason=\"the pipeline is broken on GitHub\" -->\n<!-- hive:request step=rerun-ci -->"},
+			want:     IssueWait{StepAsk: true},
+			ok:       false,
+		},
+		{
 			name:     "no marker",
 			comments: []string{"a worker's own words about a date"},
 			ok:       false,
@@ -1179,7 +1185,7 @@ func TestClassifyIssueWaitReadsTheNewestMarker(t *testing.T) {
 			if ok != tc.ok {
 				t.Fatalf("ok = %v, want %v", ok, tc.ok)
 			}
-			if ok && got != tc.want {
+			if (ok || got.StepAsk) && got != tc.want {
 				t.Fatalf("wait = %+v, want %+v", got, tc.want)
 			}
 		})

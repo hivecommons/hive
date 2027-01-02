@@ -11,6 +11,11 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
+// laneWaitHoldTimeout bounds the detached GitHub work of a lane report's hold:
+// one issue read, the marker scan, and at most one label, one label-off and
+// one note.
+const laneWaitHoldTimeout = 45 * time.Second
+
 // The recording paths' direct hold (hivecommons/hive#29179, order-of-work step
 // 2). A worker's "blocked" report that names a wait no open item can settle —
 // a person's action, an outside event, a date or a missing file — is a hold,
@@ -129,8 +134,15 @@ func (s *Server) blockedVerdictWait(ctx context.Context, repo string, number int
 	// artifact, a dated recheck or the outside-event marker a worker left on
 	// its own comment (hivecommons/hive#26504) — the same scan the sweep's
 	// move rests on.
-	if wait, ok := s.deps.GHClient.ClassifyIssueWait(ctx, repo, number); ok {
+	wait, ok := s.deps.GHClient.ClassifyIssueWait(ctx, repo, number)
+	if ok {
 		return wait, true
+	}
+	// A step request on the owner marker is the hive's own step, carried by
+	// the marker rather than the words: the blocked sweep takes it
+	// (hivecommons/hive#27719), so it is no wait to hold.
+	if wait.StepAsk {
+		return ghpkg.IssueWait{}, false
 	}
 	// The catch-all the relay's owner-action marker used to carry: a wait the
 	// words name but no marker does. A person lifts it.
@@ -158,27 +170,24 @@ func (s *Server) holdLaneIssueWait(repo string, number int, reason string) bool 
 	return held
 }
 
-// laneWaitHoldTimeout bounds the detached GitHub work of a lane report's hold:
-// one issue read, the marker scan, and at most one label, one label-off and
-// one note.
-const laneWaitHoldTimeout = 45 * time.Second
-
 // recordVerdictBlockedOutcome dispatches a blocked verdict's two recordings
 // off the read loop: the blocker its reason names (recordVerdictBlocker,
 // hivecommons/hive#15023) and, beside it, the hold for the wait no open item
 // can settle (recordVerdictWaitHold, hivecommons/hive#29179, order-of-work
-// step 2). Only with no verified pull request beside the report: that pull
-// request is itself what the hive can check (hivecommons/hive#27874), and the
-// beside-PR booking owns the report. Each recording takes its own copy of the
+// step 2). Only with no pull request beside the report: that pull request is
+// itself what the hive can check (hivecommons/hive#27874), and the beside-PR
+// booking owns the report. The ground is the relay's (`!!prURL`): a reported
+// pull request that did not verify (one that predates the assignment) still
+// keeps the relay's blocked path. Each recording takes its own copy of the
 // assign, as the read loop copied it before: the goroutines must not race the
 // loop's reuse of the task.
-func (h *ContributeWSHub) recordVerdictBlockedOutcome(task *WSTaskAssign, reason string, verifiedPR string) {
+func (h *ContributeWSHub) recordVerdictBlockedOutcome(task *WSTaskAssign, reason string, reportedPR string) {
 	if h == nil || task == nil {
 		return
 	}
 	blockerTask := *task
 	go h.recordVerdictBlocker(&blockerTask, reason)
-	if verifiedPR != "" {
+	if reportedPR != "" {
 		return
 	}
 	holdTask := *task
