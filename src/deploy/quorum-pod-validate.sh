@@ -105,7 +105,9 @@ while [[ $# -gt 0 ]]; do
     --keep) KEEP="true"; shift ;;
     --discord) DISCORD="true"; shift ;;
     --timeout) TIMEOUT="${2:?--timeout needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,80p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # Print the header comment (line 2 to the first non-comment line), so the
+    # range cannot drift out of sync with the header it prints.
+    -h|--help) awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) printf 'ERROR: unknown argument %q\n' "$1" >&2; exit 78 ;;
   esac
 done
@@ -127,7 +129,11 @@ k() { kubectl -n "$NAMESPACE" "$@"; }
 # any tag or digest cut off.
 image_repository() {
   local repo="${IMAGE%%@*}"
-  repo="${repo%%:*}"
+  # A colon after the last slash is the tag (localhost:5000/hive:v1); a colon
+  # before it is a registry port, so only the first kind is cut off.
+  if [[ "${repo##*/}" == *:* ]]; then
+    repo="${repo%:*}"
+  fi
   printf '%s' "$repo"
 }
 
@@ -955,18 +961,21 @@ discord_secret_name="hive-quorum-discord-token"
 # stub_stat NAME reads one counter from the stub model's /stats endpoint over
 # a throwaway port-forward, so the Discord checks can prove the listen path
 # (a transcription request) and the speak path (a speech synthesis request)
-# were really served.
+# were really served. The counters are cumulative for the stub process, which
+# the fake pass already served, so the Discord step snapshots them before the
+# meeting goes live and only a delta from that snapshot counts.
 stub_stat() {
   kubectl -n "$NAMESPACE" exec deploy/quorum-stub -- \
     node -e 'fetch("http://127.0.0.1:8000/stats").then(r=>r.json()).then(s=>process.stdout.write(String(s[process.argv[1]])))' "$1" 2>/dev/null
 }
 
-# stub_stat_served NAME: the stub really served at least one request of that
-# kind (an exec failure or an unparseable answer is not a zero).
-stub_stat_served() {
+# stub_stat_increased NAME BASE: the counter moved past BASE, the snapshot
+# taken before the meeting went live (an exec failure or an unparseable
+# answer is not an increase).
+stub_stat_increased() {
   local v
   v="$(stub_stat "$1")"
-  [[ "$v" =~ ^[0-9]+$ ]] && (( v > 0 ))
+  [[ "$v" =~ ^[0-9]+$ ]] && [[ "$2" =~ ^[0-9]+$ ]] && (( v > $2 ))
 }
 
 run_discord() {
@@ -1052,6 +1061,18 @@ EOF
     return
   fi
   printf '  join request: %s\n' "$meeting_id"
+  # Snapshot the stub's cumulative counters before the meeting goes live: the
+  # fake pass already served speech requests for Betty's spoken replies, so
+  # only a delta from here proves the Discord listen and speak paths were
+  # exercised (an absolute count would pass on the first poll even with the
+  # Discord TTS path broken).
+  local base_transcriptions base_speech
+  base_transcriptions="$(stub_stat transcriptions)"
+  base_speech="$(stub_stat speech)"
+  if ! [[ "$base_transcriptions" =~ ^[0-9]+$ && "$base_speech" =~ ^[0-9]+$ ]]; then
+    record_fail "Discord listen and speak" "could not read the stub's /stats counters before the meeting went live"
+    return
+  fi
   api POST "/api/meetings/${meeting_id}/approve" '{"voice":true}' >/dev/null
   MEETING_ID="$meeting_id"
   if wait_for "the Discord meeting to go live" 120 meeting_live; then
@@ -1061,14 +1082,15 @@ EOF
     return
   fi
 
-  # Listen and speak, proven at the stub: the operator's audible speech makes
-  # quorum send a transcription request, and Betty's reply makes it synthesize
-  # speech, which the operator hears in the channel as the soft two-note tone.
+  # Listen and speak, proven at the stub as a delta from the snapshot: the
+  # operator's audible speech makes quorum send a transcription request, and
+  # Betty's reply makes it synthesize speech, which the operator hears in the
+  # channel as the soft two-note tone.
   printf '  waiting for the listen and speak paths to be exercised\n'
   local t0=$SECONDS heard="" spoken=""
   while (( SECONDS - t0 < 300 )); do
-    [[ -z "$heard" ]] && stub_stat_served transcriptions && heard=1
-    [[ -z "$spoken" ]] && stub_stat_served speech && spoken=1
+    [[ -z "$heard" ]] && stub_stat_increased transcriptions "$base_transcriptions" && heard=1
+    [[ -z "$spoken" ]] && stub_stat_increased speech "$base_speech" && spoken=1
     if [[ -n "$heard" && -n "$spoken" ]]; then
       break
     fi
