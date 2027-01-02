@@ -1,0 +1,1 @@
+- An approved issue that a worker reported on and the hive parked again keeps its question and its buttons on the board. Such an issue wears `needs-human` at an earlier stage than `stage/045-needs-decision`, so its row read "Stuck: still parked on GitHub" and nobody could answer it there.

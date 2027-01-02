@@ -42,7 +42,8 @@ func stageTrackerPersonHeld(it StageTrackerItem) bool {
 
 // stageTrackerPark reports a row the rule asks nobody about though GitHub still
 // parks it, and whether the row keeps the question it was parked with. Only a
-// finished review keeps one, or an issue at stage/045. A pull request in
+// finished review keeps one, or an issue at stage/045 or one a worker reported
+// on: an approval leaves that issue at its earlier stage. A pull request in
 // progress, or one whose review has not passed, is never such a row: it says
 // what the hive does next, and the stage pass sends it on.
 func stageTrackerPark(it StageTrackerItem, o askpolicy.Outcome) (parked, asks bool) {
@@ -63,7 +64,7 @@ func stageTrackerPark(it StageTrackerItem, o askpolicy.Outcome) (parked, asks bo
 		reviewed := row.Stage == simpleStageReview && (row.Fact == simpleFactPassed || row.Fact == simpleFactFixPushed || row.reviewAsks)
 		return reviewed, reviewed
 	}
-	return true, it.Stage == trackerNumberIssueDecision
+	return true, it.Stage == trackerNumberIssueDecision || it.workerFinding != ""
 }
 
 // stageTrackerParkedLine says why a row still asks though the rule does not:
