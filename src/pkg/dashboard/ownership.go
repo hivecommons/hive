@@ -589,17 +589,6 @@ func ownershipActivity(createdAt, updatedAt time.Time) time.Time {
 	return createdAt
 }
 
-// holdSourcesHide reports whether a hold with these sources belongs to a
-// person (their own parking) or to the dashboard's pause: never your turn.
-func holdSourcesHide(sources []string) bool {
-	for _, source := range sources {
-		if source == github.HoldSourcePerson || source == github.HoldSourceDashboardPause {
-			return true
-		}
-	}
-	return false
-}
-
 // issueDecisionGateOnly distinguishes a decision request from a person's
 // separate hold. A dashboard pause always remains a hands-off signal.
 func issueDecisionGateOnly(labels, sources []string) bool {
@@ -622,37 +611,6 @@ func issueDecisionGateOnly(labels, sources []string) bool {
 		}
 	}
 	return person && decision
-}
-
-// holdSourcesOwnership maps a held pull request's hold sources to ownership
-// ("Hold sources" in #11507). No sources reads as `unknown`: the detection
-// lists `unknown` for a hold label nothing explains, so an empty list means
-// they were lost on the way, never a policy with no name ("Held by Hive
-// policy ()").
-func holdSourcesOwnership(sources []string) Ownership {
-	if holdSourcesHide(sources) {
-		return notYourTurn()
-	}
-	unique := uniqueLowerLabels(sources)
-	if len(unique) == 0 {
-		unique = []string{github.HoldSourceUnknown}
-	}
-	if len(unique) == 1 {
-		switch unique[0] {
-		case github.HoldSourceLevelGate:
-			out := yourTurn(OwnershipReasonLevelGateHold, "Held by the ACMM level gate — review it, then release the hold")
-			out.Action = OwnershipActionReleaseHold
-			return out
-		case github.HoldSourceOutreach:
-			return yourTurn(OwnershipReasonOutreachHold, "Held by the outreach lane for human review")
-		}
-	}
-	for _, source := range unique {
-		if source == github.HoldSourceUnknown {
-			return yourTurn(OwnershipReasonHoldSourceUnknown, "Held, and the hold's source is unknown — review it")
-		}
-	}
-	return yourTurn(OwnershipReasonPolicyHold, "Held by Hive policy ("+strings.Join(unique, ", ")+") for human review")
 }
 
 // issueOwnershipInput is one issue row of the status snapshot: an actionable

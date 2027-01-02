@@ -117,7 +117,7 @@
 1285 pkg/dashboard/operator_actions.go
 1992 pkg/dashboard/overview_card.go
 1182 pkg/dashboard/overview_export.go
-1775 pkg/dashboard/ownership.go
+1756 pkg/dashboard/ownership.go
 850 pkg/dashboard/ownership_review_holds.go
 6830 pkg/dashboard/server.go
 2345 pkg/dashboard/spek_hub_executor.go
@@ -164,12 +164,12 @@
 824 pkg/github/automerge/automerge_sweep_queued.go
 1519 pkg/github/automerge/automerge_sweep_trusted.go
 1681 pkg/github/automerge/automerge_train_pull_request.go
-7533 pkg/github/client.go
+7472 pkg/github/client.go
 1271 pkg/github/close_on_merge.go
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
 1246 pkg/github/external_verdict.go
-1923 pkg/github/issue_blocked.go
+1806 pkg/github/issue_blocked.go
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
 1434 pkg/github/issue_stage_labels.go

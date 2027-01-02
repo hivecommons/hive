@@ -1,0 +1,12 @@
+root-files +3
+blocked_wait_hold.go holds the blocked-wait hold move the sweep makes
+(hivecommons/hive#29179): the move itself and the recheck that lifts the
+hive's own hold again, reading Client state and the hold-source ledger
+record the same pull request adds to hold_source_detect.go, like the
+neighbouring issue_blocked_*.go files. repo_pause.go and
+issue_blocked_markerless.go are code moved verbatim out of client.go and
+issue_blocked.go in the same pull request so both stay under their
+.go-file-size-ratchet.txt baselines; both follow the package root's
+one-theme-per-file pattern (issue_blocked_waiting_label.go,
+hive_pause_label.go) rather than a subpackage move, because the moved code
+reads Client state and unexported package helpers.
