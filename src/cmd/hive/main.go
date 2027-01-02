@@ -1749,6 +1749,12 @@ func (b *boot) bootGovernor() {
 		churn, ok := getClaimLedger(b.logger).Churn(repo, number)
 		return churnSinceDirection(stagelabels.Shared(), qualifyClaimRepo(b.cfg.Project.Org, repo), number, churn), ok
 	})
+	// The implementing kicks read the one verdict the contributor lanes
+	// read (decisions.worker_verdict, #28659): the board's last build says
+	// whether an issue is a contributor's to work.
+	b.sched.SetIssueVerdictGate(func() scheduler.IssueVerdictGate {
+		return implementingKickVerdictGate(b.cfg, b.dashSrv, time.Now())
+	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
 	})

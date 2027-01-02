@@ -482,7 +482,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 			targetIssues = filterIssuesByRepo(classifiedIssues, repo)
 		}
 		targetIssues = s.deferIssuesForCIPressure(agentName, targetKey, targetIssues)
-		targetIssues = s.withoutChurnedIssues(agentName, targetIssues)
+		targetIssues = s.withoutVerdictWithheldIssues(agentName, s.withoutChurnedIssues(agentName, targetIssues))
 		elideStuffed := s.dropStuffedContext(agentName)
 		// The your-turn offer is read once per kick build and passed in as a
 		// value: the message's list, the hold RecordReviewerLaneKick starts

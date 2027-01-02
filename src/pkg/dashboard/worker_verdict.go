@@ -27,8 +27,9 @@ import (
 // commits a claim answers what the ladder lists. The fix queue reads the
 // verdict of the pull request's own row (fixVerdict below): the relay
 // hand-out (dispatchFixesHeld), the role-work lane's fix-queue rows and the
-// claim that reads them. The scheduler's kicks and the workflow hand-outs do
-// not read it yet (#28659), and the owner's acceptance condition for the
+// claim that reads them. The hive's own kicks read it through KickVerdict
+// below: the scheduler's implementing kicks and the workflow hand-outs. The
+// owner's acceptance condition for the
 // step — scenarios in the conformance suite for who is offered an item and
 // who is refused, for every shipped workflow, naming the ACMM level and
 // the opener the way #28679's scenario table does (stated on #28659) — is
@@ -228,22 +229,31 @@ const workerVerdictSeenCap = 4096
 // workerVerdictReport logs one disagreement between the ladder and the
 // verdict the first time it is seen, and again whenever it changes.
 func workerVerdictReport(h *ContributeWSHub, key string, legacyOffered bool, offer stageengine.WorkerOffer, out admissionOutcome) {
-	if h == nil || key == "" {
+	if h == nil {
 		return
 	}
 	legacyWhy := ""
 	if out.withheld != nil {
 		legacyWhy = out.withheld.Reason
 	}
+	workerVerdictReportOn(h.server, key, legacyOffered, legacyWhy, offer)
+}
+
+// workerVerdictReportOn is workerVerdictReport for a server: the hive's own
+// kicks (KickVerdict) have no hub, and share the server's entry with it.
+func workerVerdictReportOn(s *Server, key string, legacyOffered bool, legacyWhy string, offer stageengine.WorkerOffer) {
+	if key == "" {
+		return
+	}
 	sig := strconv.FormatBool(legacyOffered) + "|" + legacyWhy + "|" + offer.Worker + "|" + offer.Reason
 	workerVerdictSeen.Lock()
 	if len(workerVerdictSeen.byServer) >= workerVerdictSeenCap {
 		workerVerdictSeen.byServer = map[*Server]map[string]string{}
 	}
-	seen := workerVerdictSeen.byServer[h.server]
+	seen := workerVerdictSeen.byServer[s]
 	if seen == nil {
 		seen = map[string]string{}
-		workerVerdictSeen.byServer[h.server] = seen
+		workerVerdictSeen.byServer[s] = seen
 	}
 	if seen[key] == sig {
 		workerVerdictSeen.Unlock()
@@ -251,15 +261,15 @@ func workerVerdictReport(h *ContributeWSHub, key string, legacyOffered bool, off
 	}
 	if len(seen) >= workerVerdictSeenCap {
 		seen = map[string]string{}
-		workerVerdictSeen.byServer[h.server] = seen
+		workerVerdictSeen.byServer[s] = seen
 	}
 	seen[key] = sig
 	workerVerdictSeen.Unlock()
-	if h.server == nil || h.server.logger == nil {
+	if s == nil || s.logger == nil {
 		return
 	}
-	h.server.logger.Info("worker verdict disagrees with the admission ladder",
-		"item", key, "mode", workerVerdictModeOfHub(h),
+	s.logger.Info("worker verdict disagrees with the admission ladder",
+		"item", key, "mode", workerVerdictMode(s),
 		"ladder_offers", legacyOffered, "ladder_reason", legacyWhy,
 		"verdict_offers", offer.ToContributor(), "verdict_worker", offer.Worker,
 		"verdict_workflow", offer.Workflow, "verdict_reason", offer.Reason)
@@ -270,16 +280,14 @@ func workerVerdictForget(h *ContributeWSHub, key string) {
 	if h == nil {
 		return
 	}
-	workerVerdictSeen.Lock()
-	delete(workerVerdictSeen.byServer[h.server], key)
-	workerVerdictSeen.Unlock()
+	workerVerdictForgetOn(h.server, key)
 }
 
-func workerVerdictModeOfHub(h *ContributeWSHub) string {
-	if h == nil {
-		return config.WorkerVerdictLegacy
-	}
-	return workerVerdictMode(h.server)
+// workerVerdictForgetOn is workerVerdictForget for a server.
+func workerVerdictForgetOn(s *Server, key string) {
+	workerVerdictSeen.Lock()
+	delete(workerVerdictSeen.byServer[s], key)
+	workerVerdictSeen.Unlock()
 }
 
 // The fix queue reads the one verdict too (hivecommons/hive#28659). A queued
@@ -394,4 +402,80 @@ func (s *Server) fixLaneRowWithheld(v fixVerdict, claims *clankerLaneClaimStore,
 		Reason: withheldReasonVerdict,
 		Detail: workerVerdictDetail(offer),
 	}), true
+}
+
+// The hive's own kicks read the one verdict too (hivecommons/hive#28659):
+// the scheduler's implementing kicks (pkg/scheduler, verdict_withhold.go)
+// and the workflow dispatch pass's hand-outs (cmd/hive/workflow_dispatch.go).
+// KickVerdict is their read of the board's last build for one pass, with the
+// same answers as the lanes': under evaluate an item the verdict hands to
+// someone other than the kick's own worker, or to nobody, is left out of the
+// kick; under report the kick's answer stands and each disagreement is
+// logged once per change; and the verdict is no answer — the kick's answer
+// stands in every mode — when it abstained, the board has no row for the
+// item, the build is older than workerVerdictMaxAge, or the build is older
+// than the item's last change as the kick saw it.
+
+// KickVerdict is the one verdict's offers for one pass of the hive's kicks.
+// The zero value withholds nothing.
+type KickVerdict struct {
+	s      *Server
+	mode   string
+	built  time.Time
+	issues map[string]stageengine.WorkerOffer
+	prs    map[string]stageengine.WorkerOffer
+}
+
+// KickVerdictOf reads decisions.worker_verdict and, unless it is legacy, the
+// offers the board's last build left on its issue and pull request rows.
+// s may be nil (no dashboard): nothing is withheld then.
+func KickVerdictOf(s *Server, now time.Time) KickVerdict {
+	if s == nil {
+		return KickVerdict{mode: config.WorkerVerdictLegacy}
+	}
+	mode := workerVerdictMode(s)
+	if mode == config.WorkerVerdictLegacy {
+		return KickVerdict{mode: mode}
+	}
+	prs := newFixVerdict(s, now)
+	return KickVerdict{s: s, mode: mode, built: prs.built, issues: workerOfferIndex(s, now), prs: prs.offers}
+}
+
+// Withholds reports whether the verdict leaves repo ("owner/name") #number —
+// a pull request when pr is set — out of the kick named surface while
+// decisions.worker_verdict is evaluate, and the offer it read. accepts says
+// whether an offer is the kick's own: an implementing kick takes what the
+// verdict hands a contributor, a workflow hand-out what it hands that
+// workflow's profile. changed is the item's last change as the kick saw it:
+// a build older than that has not read the change and is no answer. A
+// disagreement is logged once per change in report and evaluate alike, and
+// forgotten when it no longer stands.
+func (k KickVerdict) Withholds(surface, repo string, number int, pr bool, changed time.Time, accepts func(stageengine.WorkerOffer) bool) (stageengine.WorkerOffer, bool) {
+	offers := k.issues
+	if pr {
+		offers = k.prs
+	}
+	if offers == nil || number <= 0 || accepts == nil || k.built.Before(changed) {
+		return stageengine.WorkerOffer{}, false
+	}
+	offer, ok := offers[workerVerdictKey(repo, number)]
+	if !ok || !offer.Known {
+		return stageengine.WorkerOffer{}, false
+	}
+	key := surface + " " + workerVerdictKey(repo, number)
+	if accepts(offer) {
+		workerVerdictForgetOn(k.s, key)
+		return stageengine.WorkerOffer{}, false
+	}
+	workerVerdictReportOn(k.s, key, true, "", offer)
+	if k.mode != config.WorkerVerdictEvaluate {
+		return stageengine.WorkerOffer{}, false
+	}
+	return offer, true
+}
+
+// KickVerdictReason is the words a kick logs for an item the verdict leaves
+// out: who the verdict gives it to, or why it gives it to nobody.
+func KickVerdictReason(offer stageengine.WorkerOffer) string {
+	return workerVerdictDetail(offer)
 }

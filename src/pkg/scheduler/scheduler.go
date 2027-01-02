@@ -31,6 +31,9 @@ type Scheduler struct {
 	// issueChurn reads the claim ledger's churn history (SetIssueChurnLookup);
 	// nil means no history, so no issue is withheld for churn (#25707).
 	issueChurn func(repo string, number int) (github.IssueChurn, bool)
+	// issueVerdict is the one verdict's answer for implementing kicks
+	// (SetIssueVerdictGate); nil withholds nothing (#28659).
+	issueVerdict func() IssueVerdictGate
 	// issueWriting serves the contributor model list the filing kicks ask
 	// agents to write for when issues.write_for_floor_tier is on
 	// (SetIssueWritingResolver).

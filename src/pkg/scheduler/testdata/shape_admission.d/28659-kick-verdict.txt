@@ -1,0 +1,9 @@
+root-files +1
+Scheduler.fields +1
+Scheduler.methods +2
+verdict_withhold.go (hivecommons/hive#28659) lays the one verdict over the
+implementing kicks: SetIssueVerdictGate installs the dashboard's read of the
+board (cmd/hive), and withoutVerdictWithheldIssues filters each kick's issue
+list beside withoutChurnedIssues. The filter reads the kick's write mode and
+logger, both Scheduler state, so it follows the churn and CI-pressure
+withholds' Scheduler-method pattern.
