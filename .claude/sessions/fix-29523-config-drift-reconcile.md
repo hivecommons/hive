@@ -108,3 +108,41 @@
   `path` absent, `layer` empty) meaning a restart would silently run the
   default — instead of promising a winning layer and both values in
   every row.
+
+# Rework on #29596, cont. (2027-01-02, review blocker on head 2fe2258)
+
+- The 11:06 re-review's BLOCKER was not the plausibility gate the nudge
+  condensed it to: it was the who-edited-last rule. The reconcile resolved
+  the persisted winner as "the last layer whose raw file carries the key",
+  never reading the overlay's `hive-overlay-base` header — but the live load
+  path adopts an overlay block only while `overlayReconciledWith` holds
+  (overlay_carry.go, #29504 gap 3) and a restart of an established hive
+  boots from the runtime config alone (entrypoint.sh K8s steady state). In
+  the hand-edited-primary scenario — the 2027-01-01 outage shape this
+  feature targets — the operator edits the runtime config to max=5, the
+  reload keeps the edit and a restart would run 5, yet the stale overlay
+  (still carrying pre-edit max=1) was named the persisted winner: a false
+  "live 5, persisted 1 (dashboard-overlay)" warn every 15 minutes. The
+  pushed plausibility gate (`overlayRejectReason`) did not touch this.
+- Fix: `LoadIntendedForReconcile` now mirrors the live path's predicate
+  after the plausibility gate — `parseOverlayBase` on the raw overlay bytes
+  into a `decodedOverlay`, then `overlayReconciledWith(decoded,
+  primaryYAML)` (including its in-memory `overlayHeldWrite` exception,
+  shared with the save path in the same process). A stale overlay — header
+  anchored to other content, or no header at all — is left nil with the
+  reason in `OverlayRejectReason`, so the primary speaks alone, which is
+  what both the reload and a restart run. Every reconciled field is gated
+  by the same predicate in the live path (`review` via adoptOverlayReview,
+  `scanner`/`max_agent_replicas` via the generic carry), so a whole-overlay
+  gate is faithful for the curated set; the per-block decode edge the
+  review named as smaller remains as-is.
+- Fixtures whose overlays must count now carry a header line reconciled
+  with the runtime content (`overlayBaseHeader(sumBytes(runtime))` in
+  pkg/config tests, a hand-rolled `overlayBaseLine` helper in cmd/hive —
+  the prefix is unexported). New tests: `TestLoadIntendedForReconcile
+  StaleOverlayIgnored` (both stale shapes, unit) and `TestRunConfigDrift
+  ReconcileSweepStaleOverlayIgnored` (the blocker end to end: hand-edited
+  runtime 5, stale plausible overlay 1, live 5 → no drift, ignore logged).
+- Docs: config-layering.md's reconcile subsection now names the
+  who-edited-last ignore rule; the changelog fragment gained the matching
+  clause.

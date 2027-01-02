@@ -280,8 +280,12 @@ would (`config.LoadIntendedForReconcile`): the boot-input file
 overlay, parsed the way the boot parses them (env-expanded) and resolved the
 way the boot merges them (the highest layer that *carries* a key wins, so an
 explicit `enabled: false` in the overlay reads as the off switch it is). An
-overlay the boot would discard — unparsable, or failing the plausibility guard
-above — is ignored here too, with the reason logged. Findings are never
+overlay the running config and a restart would not apply — unparsable, failing
+the plausibility guard above, or stale under the who-edited-last rule (its
+`hive-overlay-base` header no longer matches the boot-input file, so the
+config file was edited after the overlay was saved and neither the reload nor
+a restart of an established hive runs the overlay's blocks) — is ignored here
+too, with the reason logged. Findings are never
 repaired: they surface as `config.drift[]` on `/api/status`, one
 `config_drift:<field>` health row per divergent field, and the Governor
 board's config-drift tile ([health-status-events.md](api-reference/health-status-events.md)).

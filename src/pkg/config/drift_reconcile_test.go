@@ -33,10 +33,18 @@ func driftReconcileFixture(t *testing.T, runtime, overlay string) (sourcePath st
 	return sourcePath
 }
 
+// reconciledOverlay returns overlayBody prefixed with the hive-overlay-base
+// header a dashboard save writes alongside the given primary content — the
+// shape of an overlay the live load path still adopts (overlayReconciledWith)
+// and so the only shape the reconcile counts as persisted intent.
+func reconciledOverlay(runtime, overlayBody string) string {
+	return string(overlayBaseHeader(sumBytes([]byte(runtime)))) + overlayBody
+}
+
 func TestLoadIntendedForReconcileReadsBothLayers(t *testing.T) {
-	sourcePath := driftReconcileFixture(t,
-		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n",
-		"project:\n  org: example\nagents:\n  scanner: {}\nscanner:\n  autoscale:\n    max: 3\n")
+	runtime := "project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n"
+	sourcePath := driftReconcileFixture(t, runtime,
+		reconciledOverlay(runtime, "project:\n  org: example\nagents:\n  scanner: {}\nscanner:\n  autoscale:\n    max: 3\n"))
 	got, err := LoadIntendedForReconcile(sourcePath)
 	if err != nil {
 		t.Fatal(err)
@@ -77,9 +85,9 @@ func TestLoadIntendedForReconcileRecordsZeroValuePresence(t *testing.T) {
 	// copies the higher layer wholesale and lets the explicit zero win. The
 	// reconcile must see those keys as carried or it resolves the winner
 	// wrong.
-	sourcePath := driftReconcileFixture(t,
-		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n      max: 0\n",
-		"project:\n  org: example\nagents:\n  scanner: {}\nmax_agent_replicas: 0\n")
+	runtime := "project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n      max: 0\n"
+	sourcePath := driftReconcileFixture(t, runtime,
+		reconciledOverlay(runtime, "project:\n  org: example\nagents:\n  scanner: {}\nmax_agent_replicas: 0\n"))
 	got, err := LoadIntendedForReconcile(sourcePath)
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +166,45 @@ func TestLoadIntendedForReconcileImplausibleOverlay(t *testing.T) {
 	}
 	if got.Primary == nil || got.Primary.Review.Reviewers.Autoscale.Max != 5 {
 		t.Fatalf("primary must still load, got %+v", got.Primary)
+	}
+}
+
+func TestLoadIntendedForReconcileStaleOverlayIgnored(t *testing.T) {
+	// The #29596 review's blocker, unit level: the who-edited-last rule
+	// (#29504 gap 3). An operator hand-edits the runtime config to max=5;
+	// the reload keeps the edit (the overlay is no longer reconciled with
+	// the config file) and a restart of an established hive boots from the
+	// runtime config alone — so the still-plausible overlay carrying the
+	// pre-edit max=1 is NOT persisted intent. Counting it would emit a
+	// false "live 5, persisted 1 (dashboard-overlay)" warn every pass, the
+	// exact drift shape this reconcile was built to catch lying about.
+	// Both stale shapes must be ignored: a header anchored to the
+	// pre-edit content, and no header at all (an overlay written by an
+	// older version or by hand, which the live path never adopts either).
+	runtime := "project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 5\n"
+	preEdit := "project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      max: 1\n"
+	staleBody := "project:\n  org: example\nagents:\n  scanner: {}\nreview:\n  reviewers:\n    autoscale:\n      max: 1\n"
+	for name, overlay := range map[string]string{
+		"header anchored to pre-edit content": string(overlayBaseHeader(sumBytes([]byte(preEdit)))) + staleBody,
+		"no hive-overlay-base line":           staleBody,
+	} {
+		sourcePath := driftReconcileFixture(t, runtime, overlay)
+		got, err := LoadIntendedForReconcile(sourcePath)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got.Overlay != nil {
+			t.Errorf("%s: a stale overlay must be nil, got %+v", name, got.Overlay)
+		}
+		if got.OverlayPath != "" || got.OverlayPresence != nil {
+			t.Errorf("%s: overlay path/presence = %q/%v, want empty/nil", name, got.OverlayPath, got.OverlayPresence)
+		}
+		if got.OverlayRejectReason == "" {
+			t.Errorf("%s: expected a reject reason naming the who-edited-last rule", name)
+		}
+		if got.Primary == nil || got.Primary.Review.Reviewers.Autoscale.Max != 5 {
+			t.Errorf("%s: primary must still load, got %+v", name, got.Primary)
+		}
 	}
 }
 

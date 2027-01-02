@@ -29,11 +29,15 @@ type IntendedConfig struct {
 	PrimaryPresence KeyPresence
 	// Overlay is the dashboard overlay (DashboardOverlayFile), parsed. Nil
 	// when the file is absent — an established deployment has one only in
-	// Kubernetes. An overlay that exists but was not used at boot — it does
-	// not parse, or it fails the boot path's plausibility guard
+	// Kubernetes. An overlay that exists but is not the persisted intent —
+	// it does not parse, it fails the boot path's plausibility guard
 	// (OverlayIsPlausible: a truncated write or a file that is not a hive
-	// config) — is treated as absent here too, matching MergeLayersYAML and
-	// mergeLayers, with the reason recorded below.
+	// config), or it is stale under the who-edited-last rule (its
+	// hive-overlay-base header no longer matches the primary: the config
+	// file was edited after the overlay was saved, so the reload keeps the
+	// config file's blocks and a restart of an established hive boots from
+	// the primary alone) — is treated as absent here too, with the reason
+	// recorded below.
 	Overlay *Config
 	// OverlayPath names the file Overlay was read from ("" when absent).
 	OverlayPath string
@@ -41,8 +45,9 @@ type IntendedConfig struct {
 	// overlay is absent or could not be parsed.
 	OverlayPresence KeyPresence
 	// OverlayRejectReason is non-empty when an overlay file exists but the
-	// reconcile knowingly ignores it: it could not be parsed, or it failed
-	// the boot path's plausibility guard.
+	// reconcile knowingly ignores it: it could not be parsed, it failed the
+	// boot path's plausibility guard, or it is stale under the
+	// who-edited-last rule (see Overlay).
 	OverlayRejectReason string
 }
 
@@ -99,12 +104,17 @@ func collectPresence(node *yaml.Node, prefix string, out KeyPresence) {
 // LoadIntendedForReconcile reads the persisted configuration layers a
 // restart would boot from, without touching the running config: the
 // boot-input file (PersistedConfigPath over sourcePath) and the dashboard
-// overlay (DashboardOverlayFile). An overlay the boot would discard — it does
-// not parse, or it fails the plausibility guard mergeLayers applies
-// (OverlayIsPlausible) — is left nil with the reason in OverlayRejectReason,
-// so the reconcile never attributes persisted intent to a file a restart
-// ignores. The caller resolves the field-by-field intent (the last layer that
-// carries a key wins, the boot merge's rule) — see pkg/configdrift.Evaluate.
+// overlay (DashboardOverlayFile). An overlay the running config and a restart
+// would not apply — it does not parse, it fails the plausibility guard
+// mergeLayers applies (OverlayIsPlausible), or it is stale under the
+// who-edited-last rule the live load path enforces (overlayReconciledWith:
+// the config file changed after the overlay was saved, so the reload keeps
+// the config file's blocks and a restart of an established hive boots from
+// the primary alone) — is left nil with the reason in OverlayRejectReason,
+// so the reconcile never attributes persisted intent to a file whose values
+// neither runs. The caller resolves the field-by-field intent (the last
+// layer that carries a key wins, the boot merge's rule) — see
+// pkg/configdrift.Evaluate.
 //
 // The per-agent overlay files and config.env are not read: the former
 // contributes agents only, and the latter's fixed key set
@@ -147,6 +157,28 @@ func LoadIntendedForReconcile(sourcePath string) (*IntendedConfig, error) {
 		// alone. The boot path already logs a rejection loudly; the reconcile
 		// only reports it.
 		out.OverlayRejectReason = reason
+		return out, nil
+	}
+	// The who-edited-last rule (#29504 gap 3, the #29596 review's blocker):
+	// the live load path adopts an overlay block only while the config file
+	// still holds the content the overlay's hive-overlay-base header recorded
+	// (overlayReconciledWith), and a restart of an established hive boots from
+	// the primary alone — so an overlay whose header no longer matches the
+	// primary is a stale edit neither the reload nor a restart applies.
+	// Counting it as persisted intent would report exactly the false drift
+	// this reconcile exists to catch: an operator hand-edits the runtime
+	// config to max=5, the reload keeps the edit and a restart would run 5,
+	// yet the stale overlay (still carrying the pre-edit max=1) would be
+	// named the persisted winner with a "live 5, persisted 1
+	// (dashboard-overlay)" warn every pass. Mirror the predicate — including
+	// its in-memory held-write exception, shared with the save path in this
+	// same process — and let the primary speak alone when it fires.
+	decoded := &decodedOverlay{}
+	if base, ok := parseOverlayBase(overlayYAML); ok {
+		decoded.base = &base
+	}
+	if !overlayReconciledWith(decoded, primaryYAML) {
+		out.OverlayRejectReason = "the config file changed after the overlay was saved (or the overlay has no hive-overlay-base line), so the reload and a restart keep the config file's blocks"
 		return out, nil
 	}
 	out.Overlay = overlay
