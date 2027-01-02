@@ -1,1 +1,0 @@
-- Scrub and block Google API keys (`AIza` followed by exactly 35 characters, category `google-api-key`) across `logscrub`, `contributor-relay.js` and `ioscan`, and pin the `ioscan` credential-shape list against `logscrub` so a shape masked in untrusted input can never again be missing from the master scrubber table ([#29516](https://github.com/hivecommons/hive/issues/29516)).
