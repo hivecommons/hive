@@ -45,6 +45,7 @@ func stampReviewQueue(cfg *config.Config, actionable *github.ActionableResult, l
 		StageStore:               stagelabels.Shared(),
 		StageDwell:               cfg.Governor.Labels.Stage.DwellOverrides(),
 		StageStalledRequireQuiet: cfg.Governor.Labels.Stage.Stalled.RequireQuiet,
+		PendingTTL:               cfg.Review.PendingReviewTTL(),
 		Now:                      time.Now(),
 	})
 }

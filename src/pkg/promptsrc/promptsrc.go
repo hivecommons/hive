@@ -35,10 +35,14 @@ import (
 
 // DefaultMaxPromptBytes caps how large a fetched prompt body may be
 // (hivecommons/hive#12130). A kick prompt is a markdown template; the largest
-// shipped policy (src/policies/scanner-automerge.md) is ~33 KiB, so 96 KiB
+// shipped policy (src/policies/scanner-automerge.md) is ~49 KiB, so 128 KiB
 // leaves better than 2x headroom for a real template while refusing a
-// mis-pointed prompt_source before it costs a ~100K-token kick. This is a token
-// budget, not just a memory bound — the old 512 KiB cap was the latter.
+// mis-pointed prompt_source before it costs a ~130K-token kick. This is a token
+// budget, not just a memory bound — the old 512 KiB cap was the latter. 96 KiB
+// was the original value; the cross-repo fix-repository rule (#29468) pushed
+// scanner-automerge.md past half of it, and the 2x-headroom line was already
+// within 35 bytes of that template before the rule, so the cap moved rather
+// than the policy shrinking.
 //
 // A body over the cap is REJECTED whole, never truncated: a half-policy is a
 // policy with its closing rules cut off, and that is worse than no remote
@@ -46,7 +50,7 @@ import (
 // then to the caller's inline template, and logs the rejection with the
 // source and the observed size. TestShippedTemplatesFitUnderCap pins the
 // headroom against every shipped template.
-const DefaultMaxPromptBytes = 96 * 1024 // 96 KiB
+const DefaultMaxPromptBytes = 128 * 1024 // 128 KiB
 
 // MaxPromptBytesEnv names the environment variable that overrides
 // DefaultMaxPromptBytes. It accepts a positive byte count (e.g. "131072") or a

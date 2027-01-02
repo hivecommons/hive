@@ -47,3 +47,19 @@ func TestAdjudicatorNotReviewerByRoleInConfigMirrors(t *testing.T) {
 		t.Fatal("reviewerAgentConfigured: naming the adjudicator in reviewer_agents must count it")
 	}
 }
+
+func TestReviewerAgentConfiguredDoesNotLetReviewAliasOverrideRole(t *testing.T) {
+	ac := AgentConfig{
+		Enabled:      true,
+		Role:         "ci-maintainer",
+		Aliases:      []string{"review-maintainer"},
+		LaneKeywords: []string{"review"},
+	}
+	cfg := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"ci-maintainer": ac}}}
+	if cfg.reviewerAdmitted("ci-maintainer", ac) {
+		t.Fatal("a review alias overrode the configured ci-maintainer role")
+	}
+	if cfg.reviewerAgentConfigured() {
+		t.Fatal("reviewerAgentConfigured admitted an agent the dispatcher cannot review with")
+	}
+}

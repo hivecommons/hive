@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.543.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/sessionbackend` from hivecommons/crux (#219, #221, #426, #441, #569, #595, #697): the `Session` interface grew `Screen`, `Type`, `Pipe`, `Piped` and `Resize` with exact-name pane targeting, a control socket (`docs/session-control.md`) lets other processes drive a session with OTel metrics on its requests, and the libghostty backend gained the pane, clipboard and watcher support behind it — closing the sessionbackend slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- Reviewer-farm admission now ignores expired native review dispatches and surfaces grant drift or in-flight blockers in the activity monitor and deep health; reviewer capability is decided by role even when the role equals the agent's name, so a drifted alias or lane keyword can no longer hand review kicks to a non-reviewer agent such as ci-maintainer ([#29418](https://github.com/hivecommons/hive/issues/29418)).
+- The module builds again at the v6 tip: #29505 accidentally added `src/pkg/dashboard/stage_tracker_sentinel.go`, a byte-exact duplicate of the stage-tracker sentinel declarations already in `src/pkg/dashboard/sentinel_details.go`, so every build of the module — and every PR's CI against that tip — failed on redeclared symbols; the stray file is removed with no behaviour change.
+- Approving an item from the dashboard no longer ends "approval-recorded-incomplete" when the one read of the base branch's file listing is cut short (`unexpected EOF`), times out or gets a 5xx: the read is retried a few times before the approval gives up, so it is not left recorded but unqueued and needing a second click (#29513).
+
+### Security
+
+- Scrub and block Google API keys (`AIza` followed by exactly 35 characters, category `google-api-key`) across `logscrub`, `contributor-relay.js` and `ioscan`, and pin the `ioscan` credential-shape list against `logscrub` so a shape masked in untrusted input can never again be missing from the master scrubber table ([#29516](https://github.com/hivecommons/hive/issues/29516)).
+
 ## 2027-01-02 (v6.542.0)
 
 ### Added
