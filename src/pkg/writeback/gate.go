@@ -117,8 +117,9 @@ const (
 	ReasonSupersededAgentPR = "superseded-agent-pr"
 	// ReasonHiveAppliedBlock allows the blocked-repair kind on an item whose
 	// `blocked` label the hive itself applied. The hive has already written
-	// to that item, whatever its age and with no opt-in label, so replacing
-	// its own label with a needs-human ask is upkeep of the hive's state,
+	// to that item, whatever its age and with no opt-in label, so moving
+	// its own label onto the hold its wait is, and lifting that hold again
+	// on its recheck, is upkeep of the hive's state,
 	// not a first unsolicited write: the backfill guard and the opt-in
 	// label do not apply. A pause, the repo mode, project membership,
 	// own_only and the kind's minimum level still do.

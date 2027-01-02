@@ -279,7 +279,7 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 | `claim_comment` | — | opt-in label | opt-in label | opt-in label |
 | `welcome_comment` | — | — | opt-in label | all items |
 | `issue_file` (new hive-authored issues) | L3+ | yes | yes | yes |
-| `blocked_repair` (a `blocked` label the hive applied itself, with no blocker named) | L1+ | yes | yes | yes |
+| `blocked_repair` (move a `blocked` label the hive applied itself onto the hold its wait is, and lift that hold again) | L1+ | yes | yes | yes |
 | `clanker_requested_close` (close a PR from an author the clanker-requested policy does not approve, only in a repository whose action is `close`) | L1+ | yes | yes | yes |
 
 `ci_rerun` also covers the one transient re-run of a red PR from
@@ -310,16 +310,17 @@ a `writeback.kinds.person_takeover_notice` override of its own, it follows
 `require_label: false` on it lets the timer reach unlabelled PRs while every
 other `supersession_notice` write still needs the opt-in label.
 
-`blocked_repair` replaces a marker-less `blocked` the hive applied with a
-`needs-human` ask, or — when the blocked verdict named an open blocker outside the issue's own
-parent/child relationship that the write-back gate refused to record as
-`gate_comment` (an issue a person filed, without the opt-in label) — records that blocker (a native
-"blocked by" link or one blocked-on marker comment) and asks nobody
+`blocked_repair` moves a `blocked` the hive applied onto the plain `hold`
+when what it waits on is a date, an outside event, an owner action or a
+missing file, and lifts the hive's own such hold again on its recheck
 (see
-[`blocked`](labels-and-control-signals/reference.md#blocked)). It needs no
+[`blocked`](labels-and-control-signals/reference.md#blocked)). A marker-less
+`blocked` names nothing the hive can check and blocks nothing, so the kind no
+longer repairs it into a `needs-human` ask
+([#29179](https://github.com/hivecommons/hive/issues/29179)). It needs no
 opt-in label and ignores the backfill guard, because the hive has already
 written to that issue: a contributor relay applies the label with a task
-token at any level, so the repair has the lowest floor. On an issue whose
+token at any level, so the move has the lowest floor. On an issue whose
 `blocked` the hive did not apply, the kind is never used.
 
 `needs_decision_comment` has one case that needs no opt-in label: the park

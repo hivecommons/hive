@@ -415,20 +415,12 @@ func blockedRecheckDone(body string) bool {
 	return strings.Contains(body, RecheckDoneMarker)
 }
 
-// blockedReviewBacklogFiling reports whether body is a review-backlog item's
-// (reviewBacklogFooter ends every one): the only hive path whose marker-less
-// `blocked` liftBlockedMarkerless may lift (hivecommons/hive#13364).
-func blockedReviewBacklogFiling(body string) bool {
-	return strings.Contains(body, reviewBacklogFooter)
-}
-
 // setBlockedRowFacts records on a blocked work row what the sweep reads from
 // the issue body and GitHub's open "blocked by" count from the same payload
 // (#9839), so ReconcileBlockedIssues needs no re-read of either.
 func setBlockedRowFacts(row *RepoWorkIssue, body string, openBlockedBy int) {
 	row.RecheckAfter, row.OpsTracking = blockedRecheck(body)
 	row.RecheckDone = blockedRecheckDone(body)
-	row.ReviewBacklog = blockedReviewBacklogFiling(body)
 	row.OpenBlockedBy = openBlockedBy
 	row.BlockedOn = nil
 	for _, r := range blockedOnRefsIfSeveral(body) {
@@ -483,9 +475,6 @@ type BlockedIssueResult struct {
 	// SoakTriaged counts ops-tracking issues that got soak evidence.
 	SoakTriaged int
 	Retargeted  int
-	// AskedHuman counts marker-less hive-applied blocks turned into a
-	// needs-human ask (blockedMarkerlessAsk).
-	AskedHuman int
 	// OwnerSteps counts owner-action blocks the hive lifted by taking the
 	// step itself (takeBlockedOwnerStep, hivecommons/hive#27719).
 	OwnerSteps int
@@ -505,9 +494,8 @@ type blockedIssueTarget struct {
 	recheckAfter time.Time
 	opsTracking  bool
 	recheckDone  bool
-	// reviewBacklog: the body is a review-backlog item's; openBlockedBy:
-	// GitHub's open "blocked by" count. Both gate liftBlockedMarkerless.
-	reviewBacklog bool
+	// openBlockedBy: GitHub's open "blocked by" count, which spares
+	// liftBlockedNativeClosed its read while a link is open.
 	openBlockedBy int
 	// blockers: every blocker the body's markers name, when there are
 	// several (blockedOnRefsIfSeveral); nil otherwise.
@@ -527,11 +515,12 @@ type blockedIssueTarget struct {
 // hive's own project gets soak evidence instead (runRecheckSoak) and keeps
 // `blocked`, other ops-tracking rows are left alone. A row whose marker names
 // an issue (issue=) instead loses `blocked` once that issue closes and keeps
-// it while it is open (reconcileBlockedOnIssue). A review-backlog item
-// with no marker, no deadline, no ops-tracking and no open native blocker
-// whose `blocked` the hive itself applied is lifted as a defect
-// (liftBlockedMarkerless, hivecommons/hive#13364); every other marker-less
-// block is a relay's verdict or a person's and stays. Lookup failures are
+// it while it is open (reconcileBlockedOnIssue). A marker-less block is
+// lifted only once the GitHub "blocked by" links it waited on have closed
+// (liftBlockedNativeClosed); otherwise it names nothing the hive can check,
+// blocks nothing (blockedNow offers the issue), and the sweep neither lifts
+// it nor asks about it (hivecommons/hive#29179); it only loses `help
+// wanted`. Lookup failures are
 // counted and skipped. Each pass also keeps `hive/waiting-on-pr` on the
 // blocked issues that wait on one open PR alone, and off the rest
 // (syncWaitingOnPRLabels, hivecommons/hive#23076).
@@ -551,7 +540,7 @@ func ReconcileBlockedIssues(ctx context.Context, client *Client, result *Actiona
 			if row.Number <= 0 || row.Bucket != workBucketFiltered || !IsBlockedIssueReason(row.Reason) || !hasBlockedLabel(row.Labels) {
 				continue
 			}
-			targets = append(targets, blockedIssueTarget{repo: row.Repo, number: row.Number, labels: row.Labels, reason: row.Reason, recheckAfter: row.RecheckAfter, opsTracking: row.OpsTracking, recheckDone: row.RecheckDone, reviewBacklog: row.ReviewBacklog, openBlockedBy: row.OpenBlockedBy, blockers: blockedOnRefsFromReasons(row.BlockedOn)})
+			targets = append(targets, blockedIssueTarget{repo: row.Repo, number: row.Number, labels: row.Labels, reason: row.Reason, recheckAfter: row.RecheckAfter, opsTracking: row.OpsTracking, recheckDone: row.RecheckDone, openBlockedBy: row.OpenBlockedBy, blockers: blockedOnRefsFromReasons(row.BlockedOn)})
 		}
 	}
 	return client.reconcileBlockedTargets(ctx, targets, logger)
@@ -617,7 +606,6 @@ func blockedTargetOf(repo string, issue *gh.Issue, labels []string, openBlockedB
 		recheckAfter:  at,
 		opsTracking:   ops,
 		recheckDone:   blockedRecheckDone(body),
-		reviewBacklog: blockedReviewBacklogFiling(body),
 		openBlockedBy: openBlockedBy,
 		blockers:      blockedOnRefsIfSeveral(body),
 	}
@@ -645,8 +633,8 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		res.Items++
 		// onIssue: the marker names an issue (issue=), not a PR.
 		prRepo, prNumber, onIssue, ok := parseBlockedOnReason(t.reason)
-		// scanned: the comments were read without error and hold no marker,
-		// so a marker-less lift may trust that nothing names a blocker.
+		// scanned: the comments were read without error, so what they name
+		// (or that they name nothing) is this pass's answer.
 		scanned := false
 		// blockers: every blocker the newest marker-bearing comment names
 		// when it names several; fromComment: a comment carried the marker,
@@ -792,23 +780,17 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 					continue
 				}
 			}
-			// No tracked PR, no deadline, no ops-tracking: a review-backlog
-			// item the hive blocked with no marker is a bug (a blocked
-			// filing folded into an open twin, hivecommons/hive#13364), so
-			// lift it. A maintainer's or a relay's marker-less label
-			// (hivecommons/hive#13267) is left alone: nothing to lift, but
-			// the issue still must not advertise itself.
-			if scanned && t.recheckAfter.IsZero() && !t.opsTracking {
-				if liftBlockedMarkerless(ctx, c, t, &res, logger) {
-					continue
-				}
-				if liftBlockedNativeClosed(ctx, c, t, &res, logger) {
-					continue
-				}
-				if askHumanBlockedMarkerless(ctx, c, t, &res, logger) {
-					stripBlockedHelpWanted(ctx, c, t, &res, logger)
-					continue
-				}
+			// No marker, no date, no ops-tracking. What such a block waits
+			// on, if anything, is a GitHub "blocked by" link: once every
+			// link has closed since the block, the hive takes its own label
+			// off and records when (liftBlockedNativeClosed), so a worker's
+			// answered blocked report stops standing. Anything else names
+			// nothing the hive can check and blocks nothing (the live read,
+			// blockedNow, already offers the issue), so there is no repair
+			// to make and nobody to ask (hivecommons/hive#29179 rules 1 and
+			// 3). The issue still must not advertise itself.
+			if scanned && t.recheckAfter.IsZero() && !t.opsTracking && liftBlockedNativeClosed(ctx, c, t, &res, logger) {
+				continue
 			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue

@@ -168,7 +168,7 @@
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
 1246 pkg/github/external_verdict.go
-1806 pkg/github/issue_blocked.go
+1788 pkg/github/issue_blocked.go
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
 1434 pkg/github/issue_stage_labels.go

@@ -148,7 +148,7 @@ func TestParseBlockedOnRefs(t *testing.T) {
 // was lifted as marker-less and re-verified "still blocked" nine times. A
 // block whose marker names an open issue stays (only `help wanted` comes
 // off, whoever applied the label); a closed one lifts with one note; a
-// malformed issue marker falls back to the marker-less lift; a PR marker
+// malformed issue marker names nothing and is left alone; a PR marker
 // still reads the PR.
 func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 	var mu sync.Mutex
@@ -206,8 +206,8 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 			{Repo: "o/r", Number: 10, Labels: []string{"blocked", "help wanted"}, Bucket: workBucketFiltered, Reason: "blocked on issue o/r#100"},
 			// Comment marker names a closed issue in another repo: lifted.
 			{Repo: "o/r", Number: 20, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
-			// Malformed issue marker, hive-applied label: read as marker-less,
-			// which on v6 becomes a needs-human ask rather than a plain lift.
+			// Malformed issue marker: read as marker-less, which names
+			// nothing the hive can check, so the sweep leaves it alone.
 			{Repo: "o/r", Number: 30, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
 			// The utah#10 shape: hive-applied label, comment marker on an
 			// open issue: stays blocked, never read as marker-less.
@@ -217,7 +217,7 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 5 || res.Unblocked != 1 || res.AskedHuman != 1 || res.Stripped != 1 || res.Errors != 0 {
+	if res.Items != 5 || res.Unblocked != 1 || res.Stripped != 1 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	mu.Lock()
@@ -228,9 +228,6 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 		"DELETE /repos/o/r/issues/10/labels/help wanted",
 		"GET /repos/o/pkgs/issues/5",
 		"DELETE /repos/o/r/issues/20/labels/blocked",
-		"GET /repos/o/r/issues/30/timeline",
-		"POST /repos/o/r/issues/30/labels",
-		"DELETE /repos/o/r/issues/30/labels/blocked",
 		"GET /repos/o/r/pulls/2",
 	} {
 		if !strings.Contains(joined, want) {
@@ -241,6 +238,9 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 		"DELETE /repos/o/r/issues/10/labels/blocked",
 		"GET /repos/o/r/issues/10/timeline",
 		"GET /repos/o/r/issues/20/timeline",
+		"GET /repos/o/r/issues/30/timeline",
+		"POST /repos/o/r/issues/30/labels",
+		"DELETE /repos/o/r/issues/30/labels/blocked",
 		"DELETE /repos/o/r/issues/40/labels/blocked",
 		"GET /repos/o/r/issues/40/timeline",
 		"DELETE /repos/o/r/issues/50/labels/blocked",
@@ -255,8 +255,8 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 	if !strings.Contains(notesJoined, "/repos/o/r/issues/20/comments "+blockedUnblockedMarker+"\nUnblocked: o/pkgs#5 is closed.") {
 		t.Errorf("issue-closed note missing: %q", notesJoined)
 	}
-	if !strings.Contains(notesJoined, "/repos/o/r/issues/30/comments "+blockedMarkerlessAskNote) {
-		t.Errorf("marker-less note missing for the malformed marker: %q", notesJoined)
+	if strings.Contains(notesJoined, "/repos/o/r/issues/30/comments") {
+		t.Errorf("a note was posted on the malformed marker's issue: %q", notesJoined)
 	}
 }
 
@@ -618,22 +618,19 @@ func TestReconcileBlockedIssues(t *testing.T) {
 			// A relay's blocked verdict, no tracked PR (hivecommons/hive#13267):
 			// nothing to lift, but `help wanted` still comes off.
 			{Repo: "o/r", Number: 60, Labels: []string{"blocked", "help wanted"}, Bucket: workBucketFiltered, Reason: "blocked"},
-			// A hive-applied `blocked` with no marker anywhere on a
-			// review-backlog item (a blocked filing folded into an open twin,
-			// hivecommons/hive#13364) is a defect: lifted.
-			{Repo: "o/r", Number: 70, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked", ReviewBacklog: true},
+			// A hive-applied `blocked` with no marker anywhere blocks nothing
+			// (blockedNow offers it, hivecommons/hive#29179): the sweep
+			// neither lifts it nor asks a person, whoever applied it.
+			{Repo: "o/r", Number: 70, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
 			// A contributor relay's blocked verdict that named nothing: the
-			// task token makes the labeled actor the hive's own bot. It is
-			// not lifted (the next relay would re-block it) but turned into
-			// a needs-human ask, and loses `help wanted`.
+			// same, and it loses `help wanted`.
 			{Repo: "o/r", Number: 80, Labels: []string{"blocked", "help wanted"}, Bucket: workBucketFiltered, Reason: "blocked"},
-			// A review-backlog item GitHub still reports an open "blocked
-			// by" dependency on (#9839) stays blocked.
-			{Repo: "o/r", Number: 90, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked", ReviewBacklog: true, OpenBlockedBy: 1},
+			// GitHub still reports an open "blocked by" dependency (#9839).
+			{Repo: "o/r", Number: 90, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked", OpenBlockedBy: 1},
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 8 || res.Unblocked != 4 || res.AskedHuman != 1 || res.Stripped != 3 || res.Errors != 0 {
+	if res.Items != 8 || res.Unblocked != 3 || res.Stripped != 3 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	mu.Lock()
@@ -650,16 +647,8 @@ func TestReconcileBlockedIssues(t *testing.T) {
 		"GET /repos/o/r/issues/60/comments",
 		"DELETE /repos/o/r/issues/60/labels/help wanted",
 		"GET /repos/o/r/issues/70/comments",
-		"GET /repos/o/r/issues/70/timeline",
-		"DELETE /repos/o/r/issues/70/labels/blocked",
-		"POST /repos/o/r/issues/70/comments",
 		"GET /repos/o/r/issues/80/comments",
-		"GET /repos/o/r/issues/80/timeline",
-		"POST /repos/o/r/issues/80/labels",
-		"DELETE /repos/o/r/issues/80/labels/blocked",
-		"POST /repos/o/r/issues/80/comments",
 		"DELETE /repos/o/r/issues/80/labels/help wanted",
-		"GET /repos/o/r/issues/60/timeline",
 		"GET /repos/o/r/issues/90/comments",
 	} {
 		if !strings.Contains(joined, want) {
@@ -671,9 +660,18 @@ func TestReconcileBlockedIssues(t *testing.T) {
 		"/repos/o/r/issues/50",
 		"DELETE /repos/o/r/issues/60/labels/blocked",
 		"GET /repos/o/r/issues/30/timeline",
-		// A person's marker-less block is read (to learn who applied it)
-		// but never converted; an open native blocker spends no read.
+		// A marker-less block, a person's or the hive's, is never
+		// converted: nobody reads who applied it, nothing is asked and the
+		// label stays.
+		"GET /repos/o/r/issues/60/timeline",
 		"POST /repos/o/r/issues/60/labels",
+		"GET /repos/o/r/issues/70/timeline",
+		"DELETE /repos/o/r/issues/70/labels/blocked",
+		"POST /repos/o/r/issues/70/comments",
+		"GET /repos/o/r/issues/80/timeline",
+		"POST /repos/o/r/issues/80/labels",
+		"DELETE /repos/o/r/issues/80/labels/blocked",
+		"POST /repos/o/r/issues/80/comments",
 		"GET /repos/o/r/issues/90/timeline",
 		"DELETE /repos/o/r/issues/90/labels/blocked",
 		"POST /repos/o/r/issues/90/comments",
@@ -684,7 +682,7 @@ func TestReconcileBlockedIssues(t *testing.T) {
 	}
 	// The unblocked notes promise a re-triage, not the agent queue: an
 	// issue project.issue_filter refuses never reaches the queue.
-	for _, issue := range []string{"10", "30", "70"} {
+	for _, issue := range []string{"10", "30"} {
 		note := notes["/repos/o/r/issues/"+issue+"/comments"]
 		if !strings.HasPrefix(note, blockedUnblockedMarker+"\n") || !strings.Contains(note, "re-triaging") || strings.Contains(note, "actionable") {
 			t.Errorf("issue %s unblocked note = %q, want the marker and a re-triage, no actionable promise", issue, note)
@@ -809,8 +807,7 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 		{Number: 1, Title: "soak", User: wireUser{"alice"}, Labels: []wireLabel{{Name: "blocked"}}, CreatedAt: hoursAgo(3),
 			Body: "checklist\n" + gfi.OpsTrackingMarker + "\n" + gfi.RecheckAfterMarker(at)},
 		{Number: 2, Title: "bare", User: wireUser{"bob"}, Labels: []wireLabel{{Name: "blocked"}}, CreatedAt: hoursAgo(2)},
-		// liftBlockedMarkerless reads both off the row: the review-backlog
-		// footer and GitHub's open "blocked by" count.
+		// GitHub's open "blocked by" count is read off the row.
 		{Number: 3, Title: "backlog", User: wireUser{"hive-app[bot]"}, Labels: []wireLabel{{Name: "blocked"}}, CreatedAt: hoursAgo(1),
 			Body: "Finding: x\n\n" + reviewBacklogFooter + "\n", IssueDependenciesSummary: &wireDepsSummary{BlockedBy: 2, TotalBlockedBy: 2}},
 	}
@@ -836,7 +833,7 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 	if _, filtered := rows[2]; filtered && rows[2].Bucket == workBucketFiltered || !found {
 		t.Fatalf("bare label: row = %+v, actionable = %+v", rows[2], result.Issues.Items)
 	}
-	if r := rows[3]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || !r.ReviewBacklog || r.OpenBlockedBy != 2 {
+	if r := rows[3]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || r.OpenBlockedBy != 2 {
 		t.Fatalf("backlog row = %+v", r)
 	}
 }
@@ -1318,26 +1315,23 @@ func TestReconcileBlockedIssuesCommentMarkerOverridesBody(t *testing.T) {
 	}
 }
 
-// A contributor relay's marker-less `blocked` carries the hive's own bot as
-// the labeled actor (the hub-minted task token). Lifting it put the issue
-// back in the ready band and the next relay re-blocked it, daily
-// (projectbluefin/utah#771); keeping it hid the issue from every inbox
-// (projectbluefin/testsuite#908). The sweep turns it into a needs-human ask,
-// once. Decision table:
+// A marker-less `blocked` names nothing the hive can check, so it blocks
+// nothing: blockedNow already offers the issue (hivecommons/hive#29179 rules 1
+// and 3). The sweep neither lifts it, nor asks a person about it, nor reads
+// who applied it, whoever did, on every pass. Decision table:
 //
-//	#70 review-backlog, hive-applied, no marker  → lifted (hivecommons/hive#13364)
-//	#80 relay verdict, hive-applied, no marker   → needs-human ask
+//	#70 review-backlog, no marker                → left alone
+//	#80 relay verdict, no marker                 → left alone
 //	#85 a person applied it, no marker           → left alone
 //	#90 open native "blocked by" link (backlog)  → left alone
 //	#92 open native "blocked by" link (relay)    → left alone
 //	#95 blocked-on marker in a comment (open PR) → left alone; the row names the PR
-func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
+func TestSweepBlockedIssuesLeavesMarkerlessBlocksAlone(t *testing.T) {
 	// The sweep remembers #95's blocker process-wide, where a shuffled run
 	// would hand it to the next test using o/r#95 (hivecommons/hive#26816).
 	t.Cleanup(func() { forgetBlockedOnSeen("o/r", 95) })
 	var mu sync.Mutex
 	var calls []string
-	gone := map[int]bool{}
 	backlogBody := "Filed from an out-of-scope finding in the Hive review of PR #9.\n\n" + reviewBacklogFooter + "\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1347,19 +1341,13 @@ func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues" && strings.Contains(r.URL.RawQuery, "labels=blocked"):
 			items := []map[string]any{
+				{"number": 70, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": backlogBody},
+				{"number": 80, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": "Upgrade the client once the upstream API ships."},
 				{"number": 85, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": "Waiting on the vendor."},
 				{"number": 90, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": backlogBody, "issue_dependencies_summary": map[string]any{"blocked_by": 1, "total_blocked_by": 1}},
 				{"number": 95, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": "Needs the shared workflow fix."},
 				{"number": 92, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": "Waits on the upstream issue.", "issue_dependencies_summary": map[string]any{"blocked_by": 1, "total_blocked_by": 1}},
 			}
-			mu.Lock()
-			if !gone[70] {
-				items = append(items, map[string]any{"number": 70, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": backlogBody})
-			}
-			if !gone[80] {
-				items = append(items, map[string]any{"number": 80, "state": "open", "labels": []any{map[string]any{"name": "blocked"}}, "body": "Upgrade the client once the upstream API ships."})
-			}
-			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(items)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/95/comments":
 			_, _ = io.WriteString(w, `[{"id":3,"body":"`+BlockedOnMarker("other/actions", 697)+`\nblocked on the shared fix"}]`)
@@ -1367,20 +1355,6 @@ func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
 			_, _ = io.WriteString(w, `{"number":697,"state":"open"}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `[{"id":1,"body":"---\n🐝 **Hive Agent**: `+"`contributor`"+`"}]`)
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/85/timeline":
-			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-10-27T20:38:49Z","label":{"name":"blocked"},"actor":{"login":"castrojo","type":"User"}}]`)
-		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
-			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-10-29T04:17:25Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
-		case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/80/labels":
-			_, _ = io.WriteString(w, `[{"name":"needs-human"}]`)
-		case r.Method == "DELETE" && (r.URL.Path == "/repos/o/r/issues/70/labels/blocked" || r.URL.Path == "/repos/o/r/issues/80/labels/blocked"):
-			n, _ := strconv.Atoi(strings.Split(r.URL.Path, "/")[5])
-			mu.Lock()
-			gone[n] = true
-			mu.Unlock()
-			_, _ = io.WriteString(w, `[]`)
-		case r.Method == "POST" && (r.URL.Path == "/repos/o/r/issues/70/comments" || r.URL.Path == "/repos/o/r/issues/80/comments"):
-			_, _ = io.WriteString(w, `{"id":9}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
@@ -1394,38 +1368,23 @@ func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pass %d: SweepBlockedIssues failed: %v", pass, err)
 		}
-		want := 0
-		if pass == 1 {
-			want = 1
-		}
-		if res.Unblocked != want || res.AskedHuman != want || res.Errors != 0 {
-			t.Fatalf("pass %d: res = %+v, want Unblocked=%d AskedHuman=%d Errors=0", pass, res, want, want)
+		if res.Items != 6 || res.Unblocked != 0 || res.Held != 0 || res.Errors != 0 {
+			t.Fatalf("pass %d: res = %+v, want Items=6 Unblocked=0 Held=0 Errors=0", pass, res)
 		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	joined := strings.Join(calls, "\n")
-	for _, want := range []string{
-		"DELETE /repos/o/r/issues/70/labels/blocked",
-		"POST /repos/o/r/issues/80/labels",
-		"DELETE /repos/o/r/issues/80/labels/blocked",
-		"POST /repos/o/r/issues/80/comments",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing call %q in:\n%s", want, joined)
-		}
-	}
-	if strings.Index(joined, "POST /repos/o/r/issues/80/labels") > strings.Index(joined, "DELETE /repos/o/r/issues/80/labels/blocked") {
-		t.Errorf("needs-human must land before blocked comes off, or a failed add leaves the issue in the queue:\n%s", joined)
-	}
-	for _, never := range []string{
-		"DELETE /repos/o/r/issues/85/labels/blocked", "POST /repos/o/r/issues/85/labels",
-		"DELETE /repos/o/r/issues/90/labels/blocked", "POST /repos/o/r/issues/90/labels", "GET /repos/o/r/issues/90/timeline",
-		"DELETE /repos/o/r/issues/95/labels/blocked", "POST /repos/o/r/issues/95/labels", "GET /repos/o/r/issues/95/timeline",
-		"DELETE /repos/o/r/issues/92/labels/blocked", "POST /repos/o/r/issues/92/labels", "GET /repos/o/r/issues/92/timeline",
-	} {
-		if strings.Contains(joined, never) {
-			t.Errorf("unexpected call %q in:\n%s", never, joined)
+	for _, n := range []string{"70", "80", "85", "90", "92", "95"} {
+		for _, never := range []string{
+			"DELETE /repos/o/r/issues/" + n + "/labels/blocked",
+			"POST /repos/o/r/issues/" + n + "/labels",
+			"POST /repos/o/r/issues/" + n + "/comments",
+			"GET /repos/o/r/issues/" + n + "/timeline",
+		} {
+			if strings.Contains(joined, never) {
+				t.Errorf("unexpected call %q in:\n%s", never, joined)
+			}
 		}
 	}
 	if got := BlockedOnSeenReason("o/r", 95); got != "blocked on other/actions#697" {
@@ -1433,15 +1392,6 @@ func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
 	}
 	if got := BlockedOnSeenReason("o/r", 85); got != "" {
 		t.Errorf("row reason with no marker = %q, want none", got)
-	}
-}
-
-// The note says what was missing and both ways out.
-func TestBlockedMarkerlessAskNote(t *testing.T) {
-	for _, want := range []string{blockedUnblockedMarker, "named no issue or pull request", "`needs-human`", "hive:blocked-on pr=owner/repo#N", "blocked by"} {
-		if !strings.Contains(blockedMarkerlessAskNote, want) {
-			t.Errorf("note lacks %q:\n%s", want, blockedMarkerlessAskNote)
-		}
 	}
 }
 
@@ -1504,61 +1454,6 @@ func TestSweepBlockedIssues(t *testing.T) {
 	defer mu.Unlock()
 	if !unblocked {
 		t.Fatal("blocked label was not removed from issue 10")
-	}
-}
-
-// A writeback-gate refusal (a burst hold, a duplicate within same_item_ttl,
-// a paused repo) leaves the block as it is for a later sweep and says so in
-// the log instead of falling through silently.
-func TestSweepBlockedAskHeldByGateLogs(t *testing.T) {
-	var mu sync.Mutex
-	var calls []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		mu.Lock()
-		calls = append(calls, r.Method+" "+r.URL.Path)
-		mu.Unlock()
-		switch {
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues" && strings.Contains(r.URL.RawQuery, "labels=blocked"):
-			_, _ = io.WriteString(w, `[{"number":80,"state":"open","labels":[{"name":"blocked"}],"body":"Upgrade once upstream ships."}]`)
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/80":
-			_, _ = io.WriteString(w, `{"number":80,"state":"open","user":{"login":"`+testBot+`"},"labels":[{"name":"blocked"}]}`)
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/80/comments":
-			_, _ = io.WriteString(w, `[]`)
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/80/timeline":
-			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-10-29T04:17:25Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-	c := testClient(t, srv.URL)
-	c.appBotLogin = testBot
-	var logs bytes.Buffer
-	c.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
-		RepoPause: func(string) (writeback.RepoPauseInfo, bool) {
-			return writeback.RepoPauseInfo{By: "owner", Reason: "freeze"}, true
-		},
-	}, ""))
-	res, err := c.SweepBlockedIssues(context.Background(), BlockedSweepOptions{Repos: []string{"o/r"}})
-	if err != nil {
-		t.Fatalf("SweepBlockedIssues: %v", err)
-	}
-	if res.AskedHuman != 0 || res.Unblocked != 0 {
-		t.Fatalf("res = %+v, want nothing converted while the gate refuses", res)
-	}
-	mu.Lock()
-	joined := strings.Join(calls, "\n")
-	mu.Unlock()
-	for _, never := range []string{"POST /repos/o/r/issues/80/labels", "DELETE /repos/o/r/issues/80/labels/blocked", "POST /repos/o/r/issues/80/comments"} {
-		if strings.Contains(joined, never) {
-			t.Errorf("unexpected call %q while the gate refuses:\n%s", never, joined)
-		}
-	}
-	if out := logs.String(); !strings.Contains(out, "needs-human ask held by writeback gate") || !strings.Contains(out, "issue=80") {
-		t.Fatalf("gate refusal not logged:\n%s", out)
 	}
 }
 

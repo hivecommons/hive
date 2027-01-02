@@ -411,8 +411,7 @@ func (c *Client) liftOrKeepBlockedPR(ctx context.Context, repo string, pr *gh.Pu
 
 // blockedPRWriteAllowed asks the write-back gate for one sweep write on pr
 // (the label and its marker comments, or the lift and its note). The hold
-// is the same kind a relay's blocked verdict and the marker-less blocked ask
-// use, KindGateComment; a refusal is counted and logged.
+// is the same kind a relay's blocked verdict uses, KindGateComment; a refusal is counted and logged.
 func (c *Client) blockedPRWriteAllowed(repo string, pr *gh.PullRequest, labels []string, preview string, res *BlockedPRSweepResult) bool {
 	_, attributed := ParseAttributionTrailer(pr.GetBody())
 	item := c.WritebackItemForPR(PullRequest{

@@ -22,12 +22,10 @@ package github
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -134,7 +132,6 @@ func (c *Client) RecordVerdictBlocker(ctx context.Context, repo string, number i
 		return "", err
 	}
 	if d := c.WritebackAllowed(owner+"/"+repoName, item, writeback.KindGateComment, "blocked on "+blocker.String()); !d.Allowed {
-		noteRefusedVerdictBlocker(owner+"/"+repoName, number, blocker)
 		return "", fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
 	}
 	return c.writeVerdictBlocker(ctx, owner, repoName, number, blocker)
@@ -220,51 +217,6 @@ func (c *Client) PullRequestFixesIssue(ctx context.Context, prRepo string, pr in
 		return false, fmt.Errorf("reading %s/%s#%d: %w", owner, name, pr, err)
 	}
 	return item.IsPullRequest() && strings.EqualFold(item.GetState(), "open") && pullRequestFixes(item, owner+"/"+name, iOwner+"/"+iName, number), nil
-}
-
-// refusedVerdictBlockers remembers the blocker of a blocked verdict whose
-// record the write-back gate refused, by issue. The blocked sweep, which may
-// write to an issue whose `blocked` the hive applied itself, records it there
-// instead of asking a person what the issue waits on. It is lost on a restart;
-// the sweep then asks, as it does for a verdict that named nothing.
-var refusedVerdictBlockers = struct {
-	sync.Mutex
-	m map[string]VerdictBlocker
-}{m: map[string]VerdictBlocker{}}
-
-func noteRefusedVerdictBlocker(repo string, number int, blocker VerdictBlocker) {
-	refusedVerdictBlockers.Lock()
-	defer refusedVerdictBlockers.Unlock()
-	refusedVerdictBlockers.m[blockedOnSeenKey(repo, number)] = blocker
-}
-
-func refusedVerdictBlocker(repo string, number int) (VerdictBlocker, bool) {
-	refusedVerdictBlockers.Lock()
-	defer refusedVerdictBlockers.Unlock()
-	blocker, ok := refusedVerdictBlockers.m[blockedOnSeenKey(repo, number)]
-	return blocker, ok
-}
-
-func forgetRefusedVerdictBlocker(repo string, number int) {
-	refusedVerdictBlockers.Lock()
-	defer refusedVerdictBlockers.Unlock()
-	delete(refusedVerdictBlockers.m, blockedOnSeenKey(repo, number))
-}
-
-// recordRefusedVerdictBlocker writes the blocker a worker named on an issue
-// the sweep would otherwise ask a person about. The caller has asked the
-// write-back gate. The sweep asks a person when this returns false because
-// the blocker is closed, is missing, is the issue's parent or child, or could not be recorded.
-func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedIssueTarget, blocker VerdictBlocker, logger *slog.Logger) bool {
-	owner, name := client.splitRepo(t.repo)
-	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
-	outcome, err := client.writeVerdictBlocker(ctx, owner, name, t.number, blocker)
-	if err != nil || outcome == VerdictBlockerClosed || outcome == VerdictBlockerMissing || outcome == VerdictBlockerRelatedIssue {
-		logger.Info("blocked sweep: the blocker a worker named was not recorded; asking a person", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome), "error", err)
-		return false
-	}
-	logger.Info("blocked sweep: recorded the blocker a worker named", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome))
-	return true
 }
 
 // verdictBlockerCommentLead opens the text of the hive's own blocked-on PR

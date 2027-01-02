@@ -213,8 +213,8 @@ func TestFetchWebhookItemSnapshotRefusesDuringRateLimitCaution(t *testing.T) {
 }
 
 // A webhook re-read of a blocked issue records the same row facts the
-// enumeration does, so a patched row cannot open liftBlockedMarkerless on
-// an issue GitHub still reports an open "blocked by" on.
+// enumeration does: GitHub's open "blocked by" count and the open blocker
+// it names.
 func TestFetchWebhookItemSnapshotBlockedRowFacts(t *testing.T) {
 	clock := &webhookTestClock{now: time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)}
 	resetRESTAccountingForTest(t, clock.now)
@@ -250,7 +250,7 @@ func TestFetchWebhookItemSnapshotBlockedRowFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := snap.Patch.WorkIssue
-	if row == nil || !row.ReviewBacklog || row.OpenBlockedBy != 1 || row.Reason != "blocked on issue org/repo#6" {
-		t.Fatalf("blocked row = %+v, want ReviewBacklog, OpenBlockedBy=1 and the open blocker named", row)
+	if row == nil || row.OpenBlockedBy != 1 || row.Reason != "blocked on issue org/repo#6" {
+		t.Fatalf("blocked row = %+v, want OpenBlockedBy=1 and the open blocker named", row)
 	}
 }
