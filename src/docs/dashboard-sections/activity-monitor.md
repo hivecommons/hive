@@ -423,7 +423,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
   Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
 - **Claimed means somebody is working on it** ([#27807](https://github.com/hivecommons/hive/issues/27807)).
-  A claim reads plain *Claimed* only with a sign of live work: a worker's session reporting on the issue, or a comment, commit or pull request of the holder inside the no-evidence window.
+  A claim reads plain *Claimed* only with a sign of live work: a worker's session reporting on the issue, a comment, commit or pull request of the holder inside the no-evidence window, or a worker's relay session whose captured output is changing while its heartbeat stays fresh.
   A claim just handed out, with no worker on it yet, reads *Claimed · waiting*, with the face of whoever it was handed to.
   One whose window ran out stands at *Actionable · releasing* while the hive takes it back, and a stuck issue stands at *Actionable · stuck*.
   The payload says which in `simple.claim` (`waiting` or `releasing`).
@@ -605,11 +605,12 @@ An issue a worker parked again with a new question after the approval asks again
 
 **What has the holder of a claimed issue shown?**
 A claimed issue with no pull request carries `work.claim`, whether a worker's session or a person holds it ([a person's claim follows the same limit](../simple-workflow.md#claimed-is-a-short-state), and its row never asks to be released): `state` (`starting`: nothing seen yet;
-`working`: the holder commented, committed or opened a pull request inside the no-evidence window;
+`working`: the holder commented, committed or opened a pull request inside the no-evidence window, or the live relay session changed while its heartbeat stayed fresh;
 `quiet`: the window is over with nothing seen), `started` (true once any of those was seen), `last_sign_at` and `last_sign` (the holder's newest sign of work the hive saw and what it was: `comment`, `commit`, `pull_request` or `push`), `last_report_at` (when the holder's relay last reported;
-a relay reports on a timer, so this only says the session is connected), `release_at` (when the hive takes the claim back without a newer sign — the item's no-evidence window, `governor.claims.no_evidence_release_s` or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label) and `text`.
+a relay reports on a timer, so this only says the session is connected), `last_session_activity_at` (the last output change from a fresh relay session — the relay's own report, so it counts for at most 3 hours past the claim was taken), `release_at` (when the hive takes the claim back without a newer sign — the item's no-evidence window, `governor.claims.no_evidence_release_s` or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label) and `text`.
 The caption carries the same sentence in place of "work is about to start", for example *Claimed;
 the holder is working: its last comment or commit the hive saw was 4m ago*.
+Pull requests opened under the hive's own login that cross-reference the issue within the window count as a worker claim's pull-request output, while a bot comment still counts only as hive bookkeeping.
 The hive reads a held issue for this every 5 minutes while the holder's session is on it, and for a person's claim as long as the claim stands.
 
 `needs-decision-while-mechanical-fix-offered` counts pull requests that wait on a person's decision while workers are offered their red check or their conflict (simple workflow, `hub.simple_parked_fix`).

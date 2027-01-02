@@ -41,6 +41,10 @@ func TestClaimProgressOf(t *testing.T) {
 			facts: claimProgressFacts{claimedAt: ago(2 * time.Hour), sign: ago(40 * time.Minute), window: claimProgressTestWindow},
 			state: claimProgressQuiet, text: "no comment, commit or pull request from the holder for 40m; the hive is asking the worker or taking the claim back.",
 			release: -10 * time.Minute},
+		{name: "an actively writing relay session",
+			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), report: ago(time.Minute), sessionActivity: ago(3 * time.Minute), window: claimProgressTestWindow},
+			state: claimProgressWorking, text: "the holder's live session is actively working: its transcript last changed 3m ago. Its relay last reported 1m ago.",
+			release: 27 * time.Minute},
 		{name: "a branch or pull request is recorded",
 			facts: claimProgressFacts{claimedAt: ago(3 * time.Hour), hasPR: true, window: claimProgressTestWindow},
 			state: claimProgressWorking, text: "the holder has a branch or pull request under way."},
@@ -62,6 +66,53 @@ func TestClaimProgressOf(t *testing.T) {
 		case tc.release != 0 && (got.ReleaseAt == nil || !got.ReleaseAt.Equal(now.Add(tc.release))):
 			t.Errorf("%s: release_at = %v, want %v", tc.name, got.ReleaseAt, now.Add(tc.release))
 		}
+	}
+}
+
+func TestClaimProgressSeesLiveSessionActivity(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	conn.tmuxOutputTask = conn.currentTask.TaskID
+	conn.tmuxOutput = []string{"working"}
+	conn.tmuxOutputAt = now.Add(-2 * time.Minute)
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressWorking || !p.Started ||
+		p.LastSessionActivityAt == nil || !p.LastSessionActivityAt.Equal(now.Add(-2*time.Minute)) {
+		t.Fatalf("work.claim = %+v", p)
+	}
+	if !strings.Contains(it.Caption, "live session is actively working") {
+		t.Fatalf("caption = %q", it.Caption)
+	}
+}
+
+// Past taskSessionActivityLimit the row stops counting the relay's own
+// output report as work, in step with the release rule that stops keeping
+// the claim for it: the same pane growth reads quiet, not working.
+func TestClaimProgressSessionActivityIsBounded(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(taskSessionActivityLimit + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	conn.tmuxOutputTask = conn.currentTask.TaskID
+	conn.tmuxOutput = []string{"working"}
+	conn.tmuxOutputAt = now.Add(-2 * time.Minute)
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressQuiet || p.LastSessionActivityAt != nil {
+		t.Fatalf("work.claim = %+v", p)
 	}
 }
 

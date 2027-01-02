@@ -336,9 +336,14 @@ workflow that declares them.
   still produces no *Release* column.
 - Bare Tekton `Pipeline` library files (catalogs) have no trigger and bind nowhere (`no-trigger`).
 - A Tekton post-merge PipelineRun observer exists (`tekton.Observe`, configured per pipeline by
-  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)) but
-  nothing calls it yet: `tektonRuns` is validated on compile and otherwise ignored, so Tekton
-  post-merge columns stay `unknown` even in Simulate.
+  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)). Since
+  [#28725](https://github.com/hivecommons/hive/issues/28725) the post-merge observation calls it:
+  a pipeline's runs are listed once and attributed into every post-merge state that binds it —
+  or, when its `tektonRuns.column` names one state, only into that state — and a column two
+  systems report on takes the better-evidenced verdict. The column walk itself
+  (`workflowmodel.ResolvePostMergeStatus`) is forge-neutral and shared with the GitHub Actions
+  half. A Tekton read that fails fails the whole observation, so `pipeline.status` stays
+  `unknown` rather than being derived from half the declared evidence.
 
 ## Store, bindings and engine wiring (RFC phase 2)
 
@@ -391,11 +396,17 @@ composes on top of it:
    guards carried over. The chain's transitions fire on `pipeline-succeeded` =
    `pipeline.status is green`. A GitHub Actions post-merge run observer exists
    (`githubactions.ObservePostMerge`, [#18645](https://github.com/hivecommons/hive/issues/18645)),
-   but it is only wired into Simulate: `POST /api/workflows/{name}/{version}/simulate` on a merged
-   PR read from the forge fills `pr.pipeline` from it. Live derivation (the stage engine and the
-   Activity Monitor) does not call it and still reports `unknown` for `pipeline.status`, so a bound
-   ingested model derives exactly like hive-default; the extra columns render, but nothing lands in
-   them yet.
+   wired into Simulate (`POST /api/workflows/{name}/{version}/simulate` on a merged PR read from
+   the forge fills `pr.pipeline` from it) and, since
+   [#28725](https://github.com/hivecommons/hive/issues/28725), into the Activity Monitor's
+   post-merge follow: the tracker build kicks a bounded background refresh (at most one every
+   five minutes, at most fifteen merged pull requests, newest first, each within a day of its
+   merge and only until its status reads green) that observes the merged pull requests of every
+   repository bound to a model with post-merge pipelines and carries the facts on the payload's
+   merged lists (`post_merge` on each entry) — the hook a merged row's column strip reads. The
+   stage engine itself still does not derive post-merge states (they carry no stage numbers), so
+   a bound ingested model derives exactly like hive-default until that half lands; the extra
+   columns render, and the follow's facts now land in them.
 
 The compiler warns once per inferred element; a human confirming them in the editor (phase 4)
 is what moves provenance to `local`/`curated`.

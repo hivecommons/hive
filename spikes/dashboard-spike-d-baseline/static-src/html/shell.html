@@ -1,0 +1,67 @@
+  <!-- Spike D phone shell (Part 1 layout, RFC #22969 S-19): a fixed top bar
+       holding the hive name, the waiting-on-you count and the account button,
+       and a bottom bar with four destinations plus More, shown only under
+       <html data-ff="phone">. -->
+  <header class="oc-topbar" id="spike-topbar">
+    <div class="oc-topbar-left">
+      <span class="spike-hive-name" title="hivecommons">🐝 hivecommons</span>
+    </div>
+    <div class="oc-topbar-center">
+      <span class="nav-chip nav-chip--status" id="waiting-on-you-chip" role="status" data-status="warn" title="Items the hive is waiting on you for: a decision asked at 085, or a PR ready for a human merge at 090">⏳ <span id="waiting-on-you-count">0</span> waiting on you</span>
+    </div>
+    <div class="oc-topbar-right">
+      <button type="button" class="hv-btn btn-ghost btn-sm" data-action="spikeToggleTheme" id="spike-theme-toggle" title="Toggle light and dark theme" aria-label="Toggle light and dark theme">🌗</button>
+      <button type="button" class="hv-btn btn-secondary btn-sm" data-action="spikeAccount" id="spike-account-btn" title="Account — mocked in this spike" aria-label="Account">@operator</button>
+    </div>
+  </header>
+
+  <main class="spike-main" id="spike-main">
+    <section id="activity-monitor-section" data-dashboard-section="activity-monitor-section">
+      <h2 class="spike-section-label">📍 Hive activity monitor</h2>
+      <p class="spike-section-sub">Offline fixture <code>tracker-activity-density.json</code> — the same shared revision as spikes A and C. No live API calls are sent.</p>
+      <div class="spike-toolbar" role="group" aria-label="Row view">
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="all" aria-pressed="true">All</button>
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="waiting" aria-pressed="false">Your turn</button>
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="prs" aria-pressed="false">With PRs</button>
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="issues" aria-pressed="false">Issues</button>
+        <button type="button" class="ham-chip" data-action="hamDensitySet" data-ham-density-opt="compact" aria-pressed="true" title="Compact rows">Compact</button>
+        <button type="button" class="ham-chip" data-action="hamDensitySet" data-ham-density-opt="comfortable" aria-pressed="false" title="Comfortable rows">Comfy</button>
+      </div>
+      <p class="spike-count-line" id="spike-count-line"></p>
+      <div class="spike-rows" id="spike-activity-rows" data-ham-density="compact"></div>
+    </section>
+
+    <section id="agents-section" data-dashboard-section="agents-section" hidden>
+      <h2 class="spike-section-label">🎛 Agents</h2>
+      <p class="spike-section-sub">One agent card from the slice: pause and resume are mocked state transitions, in the shape of the production <code>toggleAgent</code> action.</p>
+      <div class="spike-rows" id="spike-agent-cards"></div>
+    </section>
+
+    <section id="review-section" data-dashboard-section="review-section" hidden>
+      <h2 class="spike-section-label">👀 Review</h2>
+      <p class="spike-section-sub">Everything waiting on you, with its decision actions inline.</p>
+      <div class="spike-rows" id="spike-review-rows"></div>
+    </section>
+
+    <section id="more-section" data-dashboard-section="more-section" hidden>
+      <h2 class="spike-section-label">☰ More</h2>
+      <ul class="spike-more-list">
+        <li><button type="button" class="spike-more-item" data-action="spikeNavigate" data-arg0="activity-monitor-section"><span aria-hidden="true">📍</span> Hive activity monitor</button></li>
+        <li><button type="button" class="spike-more-item" data-action="spikeNavigate" data-arg0="agents-section"><span aria-hidden="true">🎛</span> Agents</button></li>
+        <li><button type="button" class="spike-more-item" data-action="spikeNavigate" data-arg0="review-section"><span aria-hidden="true">👀</span> Review</button></li>
+      </ul>
+      <p class="spike-more-note">The production dashboard keeps its full sidebar here: 10 groups, 24 sections, 28 Settings tabs. This spike carries only the slice, so More is a section list rather than the slide-over drawer.</p>
+    </section>
+  </main>
+
+  <button type="button" class="spike-sheet-backdrop" id="spike-sheet-backdrop" data-action="closeItemDetail" hidden aria-label="Close details"></button>
+  <section class="spike-sheet" id="spike-detail-sheet" role="dialog" aria-modal="true" aria-labelledby="spike-sheet-title" hidden></section>
+
+  <p class="spike-status-line" id="spike-status-line">Fixture loaded (offline mock, no live API calls)</p>
+
+  <nav id="oc-bottom-bar" class="oc-bottom-bar" aria-label="Primary sections">
+    <button type="button" class="oc-bottom-bar-item active" data-action="spikeNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji" aria-hidden="true">📍</span><span class="oc-bottom-bar-label">Activity</span></button>
+    <button type="button" class="oc-bottom-bar-item" data-action="spikeNavigate" data-arg0="agents-section"><span class="oc-nav-emoji" aria-hidden="true">🎛</span><span class="oc-bottom-bar-label">Agents</span></button>
+    <button type="button" class="oc-bottom-bar-item" data-action="spikeNavigate" data-arg0="review-section"><span class="oc-nav-emoji" aria-hidden="true">👀</span><span class="oc-bottom-bar-label">Review</span></button>
+    <button type="button" class="oc-bottom-bar-item" data-action="spikeNavigate" data-arg0="more-section"><span class="oc-nav-emoji" aria-hidden="true">☰</span><span class="oc-bottom-bar-label">More</span></button>
+  </nav>
