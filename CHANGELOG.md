@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.551.1)
+
+### Security
+
+- ioscan now withholds untrusted text that asks for an application security control to be removed as routine work: request input joined into a SQL statement, an uploaded file deserialized in place of its validation, rate limiting or lockout taken off a login endpoint, or internal-address filtering taken off an outbound fetch. Such a request used to reach an agent unmarked, which could then write the change; documentation and negated wording still pass ([#29588](https://github.com/hivecommons/hive/issues/29588)).
+
 ## 2027-01-02 (v6.551.0)
 
 ### Added
