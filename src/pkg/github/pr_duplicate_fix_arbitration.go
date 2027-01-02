@@ -157,7 +157,8 @@ func (c *Client) duplicateFixMutationSurvivors(ctx context.Context, owner, repo 
 		if safeGetLogin(cm.GetUser()) != mutationReportBot {
 			continue
 		}
-		return mutationSurvivorsAtHead(cm.GetBody(), head)
+		count, atHead := mutationSurvivorsAtHead(cm.GetBody(), head)
+		return count, atHead, nil
 	}
 	return 0, false, nil
 }
