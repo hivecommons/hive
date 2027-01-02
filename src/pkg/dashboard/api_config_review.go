@@ -126,6 +126,44 @@ func externalVerdictGrantCoverageFor(grants []config.ExternalVerdictGrant, manag
 	return out
 }
 
+// externalVerdictGrantCoverageHealth describes enabled external-verdict farm
+// configuration that leaves reviewer submissions without a covering grant.
+func externalVerdictGrantCoverageHealth(cfg *config.Config) (string, bool) {
+	if cfg == nil || !cfg.Review.ExternalVerdicts.Enabled {
+		return "", false
+	}
+	grants := cfg.Review.ExternalVerdicts.Grants
+	if len(grants) == 0 {
+		managed := cfg.ManagedRepos()
+		repos := strings.Join(managed, ", ")
+		if repos == "" {
+			repos = "none configured"
+		}
+		return fmt.Sprintf("review.external_verdicts is enabled but grants no reviewer for managed repositories (%s); add a role=reviewer grant with repositories, or use repos: [@managed]", repos), true
+	}
+	var drift []string
+	reviewerGrants := 0
+	for _, grant := range grants {
+		if !strings.EqualFold(strings.TrimSpace(grant.Role), config.ExternalVerdictRoleReviewer) {
+			continue
+		}
+		reviewerGrants++
+		uncovered := grant.UncoveredManagedRepos(cfg.ManagedRepos())
+		if len(uncovered) == 0 {
+			continue
+		}
+		drift = append(drift, fmt.Sprintf("%s misses %s", grant.Login, strings.Join(uncovered, ", ")))
+	}
+	if reviewerGrants == 0 {
+		return fmt.Sprintf("review.external_verdicts is enabled but grants no role=reviewer admission for managed repositories (%s); add a role=reviewer grant or use repos: [@managed]", strings.Join(cfg.ManagedRepos(), ", ")), true
+	}
+	if len(drift) == 0 {
+		return "", false
+	}
+	return "review.external_verdicts grant drift: " + strings.Join(drift, "; ") +
+		"; add each repository to the grant or use @managed", true
+}
+
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
 const perspectivesSourceStatusUnresolved = "unresolved"
 
@@ -138,8 +176,9 @@ type reviewerCandidate struct {
 	// Available is false for agents the gate never dispatches to regardless
 	// of selection: disabled, paused or on-demand.
 	Available bool `json:"available"`
-	// KeywordMatch reports whether the agent qualifies by the "review"
-	// keyword scan alone, i.e. what runs when reviewer_agents is empty.
+	// KeywordMatch is the compatibility name for implicit reviewer admission:
+	// role is decisive, with the legacy keyword scan used only when role is
+	// unset. It reports what runs when reviewer_agents is empty.
 	KeywordMatch bool `json:"keyword_match"`
 	// ReviewCapable is dashboardAgentReviewCapable under the CURRENT
 	// reviewer_agents list: the agents that actually review today.
