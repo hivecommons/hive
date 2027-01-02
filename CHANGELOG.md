@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.545.2)
+
+### Fixed
+
+- The contributor MCP's `list_tasks` and `claim_task` (and the hive-lite spoke lease behind them) no longer offer or grant issues parked with the `blocked` label: an outside-event blocked verdict keeps an issue at `stage/010-actionable` while it waits, and the queues kept handing it to agents who could only report it blocked again (hivecommons/hive#29523). The hive's blocked sweep still lifts the label when the wait settles, and the issue returns to the pool then.
+
 ## 2027-01-02 (v6.545.1)
 
 ### Fixed

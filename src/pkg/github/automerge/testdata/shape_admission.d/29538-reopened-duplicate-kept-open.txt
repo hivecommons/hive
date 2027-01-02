@@ -1,0 +1,12 @@
+Engine.methods +1
+duplicateHoldOverruled (automerge_duplicate_hold.go) asks the duplicate-fix
+sweep's kept-open read (hgithub.Client.DuplicateFixOverruledKeeper,
+pr_duplicate_fix_kept_open.go) whether the settlement notice that made
+hold.Winner the keeper still binds the pull request — a person reopened it or
+labelled it to stay open after the notice — and clears the engine's
+duplicateFixChecked entry when it does, so trackDuplicateHold lifts a hold
+whose settlement no longer stands and a reopened pull request is not held as
+a duplicate again. It reads through the engine's own transport hook, debug
+log and checked-cache beside duplicateHoldStands, so it follows those methods
+on Engine rather than a subpackage behind a new interface
+(hivecommons/hive#29460).
