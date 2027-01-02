@@ -272,4 +272,154 @@ func TestTrackReverted(t *testing.T) {
 	if got := tr.Report(after(6), 1).Total; got.Reversed != 1 || got.Accepted != 1 {
 		t.Fatalf("a revert within the week marks the case taken back once: %+v", got)
 	}
+	// A revert with no time named changes nothing.
+	if err := tr.Reverted("O/R", "1", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// DecidedCases is what the self-tuning layers read (hivecommons/hive#28821,
+// #28823): every decided case since a moment, newest last, with the kind and
+// the outcome. A case still pending, and one decided before the moment, are
+// not read.
+func TestDecidedCasesReturnWhatTheSelfTuningLayersRead(t *testing.T) {
+	tr := open(t)
+	observe(t, tr, after(0), "", "1", "2", "3")
+	recommendAt(t, tr, "1", Approve, after(2))
+	recommendAt(t, tr, "2", Hold, after(4))
+	recommendAt(t, tr, "3", Close, after(4))
+	if got := tr.DecidedCases(after(0)); len(got) != 0 {
+		t.Fatalf("decided cases before any decision: %+v", got)
+	}
+	decide(t, tr, "1", Approve, after(6))
+	decide(t, tr, "2", Hold, after(7))
+	got := tr.DecidedCases(after(6))
+	if len(got) != 2 || got[0].ID != "1" || got[1].ID != "2" {
+		t.Fatalf("decided cases = %+v, want the two decided, newest last", got)
+	}
+	if got[0].Kind.Ask != "Approve?" || got[0].Outcome == nil || got[0].Outcome.Means != Approve {
+		t.Fatalf("a decided case = %+v, want the kind and the outcome", got[0])
+	}
+	if got := tr.DecidedCases(after(7)); len(got) != 1 || got[0].ID != "2" {
+		t.Fatalf("decided cases since after(7) = %+v, want only the second", got)
+	}
+	// An item that leaves the board ends its case; a decided one is left
+	// alone.
+	observe(t, tr, after(9), DecisionMerged, "2")
+	if got := tr.DecidedCases(after(9)); len(got) != 1 || got[0].ID != "3" || got[0].Outcome.Decision != DecisionMerged {
+		t.Fatalf("decided cases after the board moved on = %+v, want the ended case", got)
+	}
+}
+
+// A report with no window named reads the default one, and the report lists
+// its days newest first with the kinds of the asking behind them.
+func TestReportWindowAndOrder(t *testing.T) {
+	tr := open(t)
+	observe(t, tr, after(0), "", "1")
+	recommendAt(t, tr, "1", Hold, after(1))
+	if got := tr.Report(after(2), 0); got.Total.Made != 1 {
+		t.Fatalf("a report with no window = %+v, want the default window's one case", got.Total)
+	}
+	tr = open(t)
+	observe(t, tr, after(0), "", "1", "2", "3")
+	recommendAt(t, tr, "1", Hold, after(0))
+	for _, id := range []string{"2", "3"} {
+		rec := Record{Repo: "o/r", ID: id, Type: TypeIssue, Recommendation: Hold, Revision: "r1", At: after(24 * 60)}
+		if err := tr.Recommended(rec, Kind{Type: TypeIssue, Ask: "Why?"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := Record{Repo: "o/r", ID: "4", Type: TypeIssue, Recommendation: Close, Revision: "r1", At: after(24 * 60)}
+	if err := tr.Recommended(rec, Kind{Type: TypeIssue, Ask: "Where?"}); err != nil {
+		t.Fatal(err)
+	}
+	got := tr.Report(after(25*60), 3)
+	if len(got.Days) != 2 || got.Days[0].Day != "2026-12-31" || got.Days[1].Day != "2026-12-30" {
+		t.Fatalf("days = %+v, want the newest day first", got.Days)
+	}
+	if len(got.Kinds) != 3 || got.Kinds[0].Made != 2 || got.Kinds[0].Ask != "Why?" {
+		t.Fatalf("kinds = %+v, want the two-case kind first", got.Kinds)
+	}
+}
+
+// A hand-out is counted on the record's file like every other mutation, and
+// an item that is not asking gets none.
+func TestHandOutCountsOnlyAnAskingItem(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "track.json")
+	tr, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.HandOut("o/r", "unknown", after(1)); err != nil {
+		t.Fatal(err)
+	}
+	observe(t, tr, after(0), "", "1")
+	for range MaxHandOuts {
+		if err := tr.HandOut("o/r", "1", after(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, spent := again.Asked("o/r", "1", after(1)); !spent {
+		t.Fatal("a hand-out on a file-backed record was not kept")
+	}
+}
+
+// A record that cannot be read is an error, and one that stops parsing
+// between the open and a mutation keeps the mutation process-local instead of
+// writing over what may still be history.
+func TestAnUnreadableRecordIsNeverWrittenOver(t *testing.T) {
+	if _, err := OpenTrack(t.TempDir()); err == nil {
+		t.Fatal("an unreadable record was read as an empty one")
+	}
+	file := filepath.Join(t.TempDir(), "track.json")
+	tr, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recommendAt(t, tr, "1", Hold, after(3))
+	if got := tr.Report(after(4), 1).Total; got.Made != 1 {
+		t.Fatalf("in memory = %+v, want the process-local record", got)
+	}
+	// The damaged file is still there, unreadable rather than reset.
+	if _, err := OpenTrack(file); err == nil {
+		t.Fatal("a damaged record was read as an empty one")
+	}
+	// A record that turns into something unreadable under the lock is left
+	// alone the same way.
+	file2 := filepath.Join(t.TempDir(), "track2.json")
+	tr2, err := OpenTrack(file2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	observe(t, tr2, after(0), "", "1")
+	if since, _ := tr2.Asked("o/r", "1", after(1)); !since.Equal(after(0)) {
+		t.Fatalf("the ask was not kept in memory: %v", since)
+	}
+}
+
+// The unanswered count drops days older than the record keeps.
+func TestUnansweredDaysExpire(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "track.json")
+	if err := os.WriteFile(file, []byte(`{"unanswered":{"2020-01-01":2,"not-a-day":3}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide(t, tr, "9", Approve, after(5))
+	got := tr.Report(after(6), 1)
+	if len(got.Days) != 1 || got.Days[0].Unanswered != 1 {
+		t.Fatalf("days = %+v, want only today's unanswered count kept", got.Days)
+	}
 }

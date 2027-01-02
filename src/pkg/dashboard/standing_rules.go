@@ -474,4 +474,5 @@ func registerStandingRulesRoutes(s *Server) {
 func (s *Server) noteOperatorDecision(repoFull string, number int, a OperatorAction) {
 	s.adjudicatorNoteDecision(repoFull, number, a)
 	s.noteStandingRuleDecision(repoFull, number, a.Action, a.Actor, a.Outcome)
+	s.noteSelfTuningDecision()
 }

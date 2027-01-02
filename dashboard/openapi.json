@@ -5285,6 +5285,112 @@
         }
       }
     },
+    "/api/adjudicator/self-tuning": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "List the adjudicator's self-tuning state: kind postures and past cases",
+        "description": "The owner's self-tuning page (hivecommons/hive#28821, #28823). Answers the effective hub.adjudicator_self_tuning mode (off / observe / on, default observe), the live per-kind postures (thresholds.postures) with what the bounds would move next (thresholds.pending, from the track record the feed reads; observe mode's evidence), the thresholds' history of stored changes, and the past-case layer: examples.live, the candidate the bounds would select (examples.candidate), the last held-out evaluation (examples.last_evaluation, with why a set was or was not tried) and its history. Each thresholds change is one posture step — cautious says needs-owner for the kind, confident hedges less — counted only from decisions by the owner or a trusted person in the last thirty days, at least twenty decided cases, at most three per author, one step per kind per week; each examples change is one promotion that passed the held-out check. Both carry store_notice for a damaged store file. Owner role required.",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          }
+        }
+      }
+    },
+    "/api/adjudicator/self-tuning/thresholds/{id}/revert": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Put one posture step back",
+        "description": "Puts one kind-posture change back with one call (hivecommons/hive#28821): the kind's posture returns to what it was and the change is marked reverted. Audited as self_tuning_threshold_revert. Owner role required; 404 for an unknown id, 409 when the change was already reverted.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The change's stable id, as the history returns it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Unknown change id"
+          },
+          "409": {
+            "description": "The change was already reverted"
+          }
+        }
+      }
+    },
+    "/api/adjudicator/self-tuning/examples/{id}/revert": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Put one example-set promotion back",
+        "description": "Puts one past-case promotion back with one call (hivecommons/hive#28823): the live example set returns to the one it replaced and the change is marked reverted. Audited as self_tuning_examples_revert. Owner role required; 404 for an unknown id, 409 when the change was already reverted.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The change's stable id, as the history returns it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Unknown change id"
+          },
+          "409": {
+            "description": "The change was already reverted"
+          }
+        }
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [

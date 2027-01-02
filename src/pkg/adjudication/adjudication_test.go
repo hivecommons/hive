@@ -177,3 +177,46 @@ func TestFiveThingsAlwaysNeedTheOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestShowWordsTheRecommendation(t *testing.T) {
+	r := Record{Recommendation: SendBack}
+	shown := r.Show(false)
+	if shown.Shadow || shown.Says != "The adjudicator recommends: send it back with a note." {
+		t.Fatalf("shown = %+v", shown)
+	}
+	if shown = (Record{Recommendation: NeedsOwner}).Show(true); !shown.Shadow || shown.Says != "The adjudicator would recommend: the owner decides." {
+		t.Fatalf("shadowed = %+v", shown)
+	}
+	if r.Says != "" || r.Shadow {
+		t.Fatal("Show changed the stored record")
+	}
+}
+
+func TestClipPutsTextOnOneLineAndCutsIt(t *testing.T) {
+	if got := clip("a\n  b\t c ", 10); got != "a b c" {
+		t.Fatalf("clip = %q, want the text on one line", got)
+	}
+	cut := clip(strings.Repeat("x", MaxTextRunes+50), MaxTextRunes)
+	if len([]rune(cut)) != MaxTextRunes || !strings.HasSuffix(cut, "…") {
+		t.Fatalf("clip = %q, want it cut to %d runes with the cut mark", cut, MaxTextRunes)
+	}
+}
+
+func TestNamesBoundsTheList(t *testing.T) {
+	list := []string{"a", "b", "c", "d", "e", "f"}
+	if got := names(list); got != "a, b, c, d, e and 1 more" {
+		t.Fatalf("names of six = %q", got)
+	}
+	if got := names(list[:5]); got != "a, b, c, d, e" {
+		t.Fatalf("names of five = %q", got)
+	}
+}
+
+func TestShortShowsTheFirstTen(t *testing.T) {
+	if got := short("  abcdefghij  "); got != "abcdefghij" {
+		t.Fatalf("short of ten = %q", got)
+	}
+	if got := short("1234567890abcdef"); got != "1234567890" {
+		t.Fatalf("short of sixteen = %q", got)
+	}
+}

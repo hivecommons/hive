@@ -42,6 +42,11 @@ func (s *Server) registerInPodAdjudicator() {
 	}
 	scheduler.SetReviewerLaneYourTurn(s.inPodYourTurnItems)
 	scheduler.SetReviewerLaneYourTurnHandOut(s.noteInPodYourTurnHandOut)
+	// The self-tuning sections the kick carries after its whole contract
+	// (hivecommons/hive#28821, #28823): kind advice and past cases, ""
+	// until the owner turns self-tuning on and something moves or goes
+	// live, so the kick a hive always sent stays byte-identical.
+	scheduler.SetReviewerLaneSelfTuning(s.reviewerLaneSelfTuningSections)
 }
 
 // recordInPodRecommendation is the relay the review-request watcher calls for

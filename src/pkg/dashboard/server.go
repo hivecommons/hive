@@ -25,6 +25,7 @@ import (
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
+	"github.com/hivecommons/hive/pkg/caseexamples"
 	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
@@ -36,6 +37,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/hiveadvisor"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
+	"github.com/hivecommons/hive/pkg/kindtuning"
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/mailallow"
 	"github.com/hivecommons/hive/pkg/maintainernotes"
@@ -398,8 +400,18 @@ type Server struct {
 	// standingRulesInst is the standing-rules store behind
 	// /api/adjudicator/standing-rules (standing_rules.go), opened on first
 	// use.
-	standingRulesInst              *standingrules.Store
-	standingRulesOnce              sync.Once
+	standingRulesInst *standingrules.Store
+	standingRulesOnce sync.Once
+	// kindTuningInst is the per-kind posture store behind
+	// /api/adjudicator/self-tuning (self_tuning.go,
+	// hivecommons/hive#28821), opened on first use.
+	kindTuningInst *kindtuning.Store
+	kindTuningOnce sync.Once
+	// caseExamplesInst is the adjudicator's past-case store behind
+	// /api/adjudicator/self-tuning (self_tuning.go,
+	// hivecommons/hive#28823), opened on first use.
+	caseExamplesInst               *caseexamples.Store
+	caseExamplesOnce               sync.Once
 	starStoreInst, noticeStoreInst *starStore
 	starsOnce, noticesOnce         sync.Once
 	// acmmLinearBaseURL overrides the Linear GraphQL endpoint the ACMM

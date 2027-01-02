@@ -91,6 +91,12 @@ github.com/hivecommons/hive/pkg/autobalance
 github.com/hivecommons/hive/pkg/beads
 github.com/hivecommons/hive/pkg/blocker
 github.com/hivecommons/hive/pkg/buildcontains
+# caseexamples: the /api/adjudicator/self-tuning routes and the adjudicator's
+# kick sections read the pure past-case store the self-tuning adjudicator is
+# built on (selection bounds, held-out split, checked-before-use go/no-go);
+# beyond pkg/ioscan for the input scan the issue demands, the package
+# imports nothing from hive (hivecommons/hive#28823).
+github.com/hivecommons/hive/pkg/caseexamples
 github.com/hivecommons/hive/pkg/celtrigger
 # checkdrift: /api/health/deep and the health summary report a branch protection
 # that requires a context no workflow publishes (the hivecommons/pluk incident)
@@ -179,6 +185,7 @@ github.com/hivecommons/hive/pkg/hubbackup
 # /api/inbox* wrap the inbox service; no existing seam covers it.
 github.com/hivecommons/hive/pkg/inbox
 github.com/hivecommons/hive/pkg/inferencehealth
+
 # intent: the Evidence panel reads the durable intent counters from the
 # writer's own CountersPath instead of a private copy of the path, so moving
 # the file cannot leave the reader pointing at a stale location
@@ -190,6 +197,12 @@ github.com/hivecommons/hive/pkg/ioscan
 # identity) is sealed at rest through the keystore's WriteFile/ReadFile
 # (hivecommons/hive#18214); no existing seam carries a secret-file write.
 github.com/hivecommons/hive/pkg/keystore
+# kindtuning: the /api/adjudicator/self-tuning routes and the adjudicator's
+# kick sections read the pure per-kind posture store the self-tuning
+# adjudicator is built on (counting bounds, Wilson thresholds, one-step
+# cooldown); the package imports nothing from hive beyond the standard
+# library (hivecommons/hive#28821).
+github.com/hivecommons/hive/pkg/kindtuning
 github.com/hivecommons/hive/pkg/knowledge
 # lanehealth: the lane-health latch behind StatusPayload.laneHealth and the
 # Governor board's lane-health tile (hivecommons/hive#29294) — a pure state

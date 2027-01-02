@@ -397,6 +397,10 @@ func (s *Server) noteYourTurnHandOut(repo string, number int) {
 // the hive set, never from the item's own words.
 func adjudicationKind(rec adjudication.Record, row recommendationRow, change forge.ChangeFacts, trusted bool) adjudication.Kind {
 	k := adjudication.Kind{Type: rec.Type, Repo: rec.Repo}
+	// The author's login is a fact the board read: the self-tuning layers'
+	// per-author caps read it (hivecommons/hive#28821, #28823). It is a
+	// login, never text taken from the item.
+	k.AuthorLogin = row.Author
 	if row.Simple != nil {
 		k.Ask = row.Simple.Why
 	}
@@ -405,12 +409,17 @@ func adjudicationKind(rec adjudication.Record, row recommendationRow, change for
 			k.Size = size
 		}
 	}
-	if rec.Type != adjudication.TypeChange || change.Head == "" {
-		return k
-	}
+	// The author's trust is set for issues as well as changes: a kind that
+	// carries none would read as trusted downstream (the self-tuning layers'
+	// "not an untrusted author"), so an unread trust fails closed here. For
+	// an issue the caller reads it off the board's row; for a change whose
+	// read failed, trusted is false and the kind says untrusted.
 	k.Author = "untrusted"
 	if trusted {
 		k.Author = "trusted"
+	}
+	if rec.Type != adjudication.TypeChange || change.Head == "" {
+		return k
 	}
 	for _, p := range change.Paths {
 		area := pathArea(p)
