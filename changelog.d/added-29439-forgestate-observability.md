@@ -1,0 +1,1 @@
+- Added Prometheus alerts and Grafana panels for stale ForgeState snapshots and budget-denied reconciles so cache failures are visible to operators ([#29439](https://github.com/hivecommons/hive/issues/29439)).
