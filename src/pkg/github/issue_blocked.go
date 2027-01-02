@@ -41,12 +41,12 @@ package github
 // agents; the optional recheck date lifts the label like a recheck-after
 // deadline so the issue is re-triaged, and without one a human lifts it.
 //
-// A wait on a date, an outside event or an owner's action is a hold, not a
-// block (hivecommons/hive#29179): the sweep moves it once onto the plain
-// `hold` label with its reason recorded (blocked_wait_hold.go), so the item
-// follows the hold behaviour — a person releases it by removing the label —
-// while the row still says what it waits for, and the hive lifts its own
-// hold again on the wait's recheck date so the item is re-triaged.
+// A wait on a date, an outside event, an owner's action or a missing file is
+// a hold, not a block (hivecommons/hive#29179): the sweep moves it once onto
+// the plain `hold` label with its reason recorded (blocked_wait_hold.go), so
+// the item follows the hold behaviour — a person releases it by removing the
+// label — while the row still says what it waits for; the hive lifts its own
+// hold again on the wait's recheck date, or the link that ends a file wait.
 
 import (
 	"context"
@@ -598,10 +598,10 @@ func (c *Client) SweepBlockedIssues(ctx context.Context, opts BlockedSweepOption
 	}
 	c.retainBlockedRepairHeld(repos, targets)
 	res := c.reconcileBlockedTargets(ctx, targets, c.logger)
-	// The waits this sweep moved onto holds are looked at again on their
-	// date; a due one lifts its hold so the item is re-triaged
-	// (hivecommons/hive#29179).
+	// The waits this sweep moved onto holds are looked at again, on their
+	// date or for the link that ends a file wait (hivecommons/hive#29179).
 	c.recheckHeldWaits(ctx, repos, c.logger)
+	c.recheckHeldArtifacts(ctx, repos, c.logger)
 	return res, nil
 }
 
@@ -738,7 +738,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 		}
 		if !ok && artifact {
-			reconcileBlockedArtifact(ctx, c, t, artifactName, artifactLanded, &res, logger)
+			c.settleBlockedArtifactWait(ctx, t, artifactName, artifactLanded, scanned, &res, logger)
 			continue
 		}
 		if !ok && owner {

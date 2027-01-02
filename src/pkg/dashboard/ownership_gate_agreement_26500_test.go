@@ -225,6 +225,13 @@ func TestHeldWaitOwnership(t *testing.T) {
 	if o := decideIssueOwnershipGated(outside, ownershipEnv{}); o.YourTurn || !o.WaitingElsewhere || !strings.Contains(o.Reason, "an outside event: the first outside usage report") {
 		t.Fatalf("ownership = %+v, want a held outside event to wait", o)
 	}
+	artifact := base
+	artifact.holdWaitKind = github.BlockedKindArtifact
+	artifact.holdWaitReason = "c1-real.json"
+	if o := decideIssueOwnershipGated(artifact, ownershipEnv{}); o.YourTurn || !o.WaitingElsewhere ||
+		!strings.Contains(o.Reason, "an attached file: c1-real.json") || !strings.Contains(o.Reason, "the hive lifts the hold once a comment links it") {
+		t.Fatalf("ownership = %+v, want a held missing file to wait with its lift named", o)
+	}
 	// Every other hold keeps its own rules: a waitless hold is not this
 	// rule's business.
 	plain := base

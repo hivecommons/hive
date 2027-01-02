@@ -10,11 +10,15 @@ package github
 // an attached `c1-real.json` scorecard). The artifact form of the blocked-on
 // marker, `<!-- hive:blocked-on artifact=<file name> -->`, names a checkable
 // predicate instead: the issue is parked `blocked` (filtered, no stage, no
-// claim, not Needs human, so out of the decision queue), the relay refuses an
-// agent's `needs-human` on it while the predicate is unmet, and the blocked
-// sweep lifts `blocked` on its own once a comment after the marker links a
-// file with that exact name (a GitHub attachment or a release asset). A
-// `needs-human` a person applied is never touched.
+// claim, not Needs human, so out of the decision queue) and the relay refuses
+// an agent's `needs-human` on it while the predicate is unmet. A wait on a
+// missing file is a hold, not a block (hivecommons/hive#29179): the blocked
+// sweep moves a hive-applied one once onto the `hold` label with the file's
+// name recorded (blocked_wait_hold.go), and lifts its own hold once a
+// comment after the marker links a file with that exact name (a GitHub
+// attachment or a release asset) — recheckHeldArtifacts, the same
+// lift-by-itself the predicate always promised. A `needs-human` a person
+// applied is never touched.
 
 import (
 	"context"
@@ -24,6 +28,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // BlockedKindArtifact names the waiting-on-input form of the blocked-on
@@ -155,16 +160,34 @@ func blockedArtifactLandedNote(name string) string {
 	return blockedUnblockedMarker + "\nUnblocked: `" + name + "` is attached. This issue is actionable again."
 }
 
-// reconcileBlockedArtifact settles a block that waits on an artifact: once
-// the file has landed the label comes off with one unblocked note and the
-// next enumeration stages the issue 010 again; until then the block stays
-// quiet and only `help wanted` is stripped. It never lifts the block as
-// marker-less, and it never touches `needs-human`.
-func reconcileBlockedArtifact(ctx context.Context, c *Client, t blockedIssueTarget, name string, landed bool, res *BlockedIssueResult, logger *slog.Logger) {
-	if !landed {
-		stripBlockedHelpWanted(ctx, c, t, res, logger)
+// settleBlockedArtifactWait settles a blocked target whose newest marker
+// waits on a missing file. The file landed: the wait is over, the label
+// comes off with one unblocked note and the next enumeration stages the
+// issue 010 again. The file has not landed: the wait is a hold, not a block
+// (hivecommons/hive#29179), like a date, an outside event or an owner's
+// action — the move records the file's name as the reason, and
+// recheckHeldArtifacts lifts the hive's own hold once a comment links it,
+// the same lift-by-itself the artifact marker always promised
+// (hivecommons/hive#22011). Only a pass that read the comments moves it
+// (scanned); a person's block, a gate refusal or an ops-tracking checklist
+// keeps today's quiet wait. Neither path lifts a block as marker-less, and
+// neither ever touches `needs-human`.
+func (c *Client) settleBlockedArtifactWait(ctx context.Context, t blockedIssueTarget, name string, landed, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
+	if landed {
+		reconcileBlockedArtifact(ctx, c, t, name, res, logger)
 		return
 	}
+	// The scan that read the comments already told the waiting-label sync
+	// this issue waits on no open PR, whatever the move does here.
+	if scanned && !t.opsTracking {
+		c.holdBlockedWait(ctx, t, BlockedKindArtifact, name, time.Time{}, res, logger)
+	}
+	stripBlockedHelpWanted(ctx, c, t, res, logger)
+}
+
+// reconcileBlockedArtifact lifts a block that waited on an artifact whose
+// file has landed.
+func reconcileBlockedArtifact(ctx context.Context, c *Client, t blockedIssueTarget, name string, res *BlockedIssueResult, logger *slog.Logger) {
 	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -205,7 +228,7 @@ func (c *Client) waitingOnInputRefusal(ctx context.Context, repo string, number 
 		return "", false, nil
 	}
 	return fmt.Sprintf("%s#%d is `%s` waiting on input: `%s` has not been attached yet. "+
-		"The hive lifts the block by itself once a comment links that file, so there is no decision for a person to make; "+
+		"The hive ends this wait by itself once a comment links that file (the block lifts, or the hold it becomes), so there is no decision for a person to make; "+
 		"do not add `%s`. Leave the issue as it is.",
 		repo, number, BlockedLabel, artifact, issueNeedsHumanLabel), true, nil
 }

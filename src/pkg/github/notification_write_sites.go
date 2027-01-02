@@ -93,6 +93,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).PostTransientRetestComment":             {Class: NotificationClassStatus},
 	"github.(*Client).priorArtGateClose":                      {Class: NotificationClassStatus},
 	"github.(*Client).reconcileBlockedTargets":                {Class: NotificationClassStatus},
+	"github.(*Client).recheckHeldArtifacts":                   {Class: NotificationClassStatus},
 	"github.(*Client).recheckHeldWaits":                       {Class: NotificationClassStatus},
 	"github.(*Client).recordReviewEvidenceMerge":              {Class: NotificationClassStatus},
 	"github.SyncIssueStageLabelsWith":                         {Class: NotificationClassStatus},

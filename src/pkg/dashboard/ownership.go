@@ -674,8 +674,8 @@ type issueOwnershipInput struct {
 	holdSources []string
 	// holdWaitKind, holdWaitReason and holdWaitRecheck carry the wait a
 	// held issue's blocked_wait hold rests on (hivecommons/hive#29179):
-	// an owner's action, an outside event or a date. Empty on every other
-	// hold.
+	// an owner's action, an outside event, a date or a missing file. Empty
+	// on every other hold.
 	holdWaitKind    string
 	holdWaitReason  string
 	holdWaitRecheck time.Time
@@ -711,8 +711,8 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	}
 	// (1b) a hold the hive put on for a wait a blocked report named
 	// (hivecommons/hive#29179): an owner's action is the owner's turn, with
-	// the action; a date or an outside event waits, and the hive looks
-	// again on its date.
+	// the action; a date, an outside event or a missing file waits, and the
+	// hive looks again on its date or lifts its hold on the file's link.
 	if in.held && in.holdWaitKind != "" {
 		if o, ok := heldWaitOwnership(in); ok {
 			return o

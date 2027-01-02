@@ -1322,7 +1322,7 @@ approval that releases their hold.
 | `blocked` with an open GitHub blocked-by link | Not yours — waiting on the linked item | same | same | same |
 | Actionable `blocked` issue with no blocked-by link recorded | As the unclaimed row until it has had no activity for the stale period, then Yours — `REVIEW` (`blocked_unexplained`: name the blocker or lift the label). Held and filtered issues keep their earlier row: their links are not read | same | same | same |
 | `blocked` issue whose marker is an owner action (filtered `blocked owner-action: <reason>`) | Yours — `REVIEW` (`blocked_owner_action`, with the marker's reason line): the step is a person's alone, the row reads Needs human and its popover offers `Let hive decide`, which answers with the step the issue waits for and never lifts the block; the row then offers **Unblock** (lifts `blocked`) and **Put on hold** | same | same | same |
-| Held issue whose hold is the hive's record of a wait (`blocked_wait` source, decided by precedence rule 1b; the blocked sweep moved a hive-applied `blocked` waiting on a date, an outside event or an owner's action onto `hold` — never a maintainer's ops-tracking soak checklist, which keeps the blocked-until-evidence path — [#29179](https://github.com/hivecommons/hive/issues/29179)) | An owner's action: Yours — `REVIEW` (`blocked_owner_action`, with the recorded reason line), the same ask as the blocked owner-action row above. A date or an outside event: Not yours — "On hold, waiting on <the wait> (the hive looks again on <date>)"; the sweep lifts its own hold once the recheck date passes and the issue is re-triaged | same | same | same |
+| Held issue whose hold is the hive's record of a wait (`blocked_wait` source, decided by precedence rule 1b; the blocked sweep moved a hive-applied `blocked` waiting on a date, an outside event, an owner's action or a missing file onto `hold` — never a maintainer's ops-tracking soak checklist, which keeps the blocked-until-evidence path — [#29179](https://github.com/hivecommons/hive/issues/29179)) | An owner's action: Yours — `REVIEW` (`blocked_owner_action`, with the recorded reason line), the same ask as the blocked owner-action row above. A date or an outside event: Not yours — "On hold, waiting on <the wait> (the hive looks again on <date>)"; the sweep lifts its own hold once the recheck date passes and the issue is re-triaged. A missing file: Not yours — "On hold, waiting on an attached file: <the file> (the hive lifts the hold once a comment links it)"; the sweep lifts its own hold once the link arrives | same | same | same |
 | `Epic` · `2-discussing` · `needs-triage` on an issue | As the unclaimed row — still in the agent queue | same | same | same |
 | PR with a label that puts it in the Gated band (`needs-decision`, `2-discussing`, `needs-direction`, `needs-spec`, a renamed parking label, or a configured waiting label), no `needs-human`, unheld | Yours — `DECIDE` (`needs-decision`, `2-discussing`) / `STEER` / `SPEC` with the parking reason codes; any other gate label `REVIEW` (`pr_gate_label`) | same | same | same |
 | Non-draft, unheld PR (not this hive's App, agents or a contributor agent, not hive-attributed; the stage pass vetted the author as another bot before it wrote the reason, so a trusted bot or a machine user's login counts too) with no `needs-human`, `hold`, `do-not-merge` or `needs-rebase` label, no conflict and no required check reported red, whose stage record is at `stage/085-needs-decision` for its current head with reason `bot-author:optional-red:<check>` (the stage pass's park of a bot's PR that only a person merges, red only on failed checks the base does not require; see [stage-labels.md](labels-and-control-signals/stage-labels.md)) | Yours, `DECIDE` (`bot_pr_optional_red`: "Only the non-required check `<check>` is red; this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the hive won't fix a bot's branch. Merge it by hand if the failure is acceptable, or close or hold the update."). It is read from the stage record, never from the raw CI facts, so a bot's PR the lanes merge on their own is never in the inbox for it, and another 085 reason keeps its own row. It is decided ahead of the gate labels and stays the same while the park stands, check re-runs on that head included. Before, such a PR was `hand_merge_required` only while the check re-ran: where `auto_merge.required_checks` is not declared the merge classifier files a red head as CI failing, so the row left the inbox each time the check went red ([projectbluefin/dakota-iso#417](https://github.com/projectbluefin/dakota-iso/pull/417)) | same | same | same |
@@ -1349,7 +1349,10 @@ action is the owner's turn, `REVIEW` (`blocked_owner_action`, with the
 recorded reason line, the same reason code the blocked owner-action rule
 uses), and a date or an outside event is Not yours, reading "On hold, waiting
 on <the wait> (the hive looks again on <date>)", until the sweep lifts its
-own hold on the recorded recheck date and the issue is re-triaged;
+own hold on the recorded recheck date and the issue is re-triaged; a missing
+file is Not yours too, reading "On hold, waiting on an attached file: <the
+file> (the hive lifts the hold once a comment links it)", until the sweep
+lifts its own hold on that link;
 (2) sentinel-flagged → `INSPECT`; (3) a pull request the supersession
 sweep detected as superseded by a merged PR, without `hive/keep-open` →
 `CLOSE` (`superseded_recommended_close`), or `REVIEW`
@@ -1421,11 +1424,12 @@ level gate), `outreach` (the outreach lane's hold), `self_authorization`,
 older build applied to a PR touching a path only a person may merge; the rule
 now applies `needs-owner-merge`, which is not a hold), `standby_donation`, `dashboard_pause` (the
 dashboard's pause hold, label `hive-pause/<hive-id>`), `blocked_wait` (the
-hive's own hold for a wait no open item can settle — a date, an outside event
-or an owner's action — moved once off a `blocked` label the hive itself
-applied, [#29179](https://github.com/hivecommons/hive/issues/29179); the
+hive's own hold for a wait no open item can settle — a date, an outside event,
+an owner's action or a missing file — moved once off a `blocked` label the
+hive itself applied, [#29179](https://github.com/hivecommons/hive/issues/29179); the
 recorded wait also says what the item waits on and, for a date or an outside
-event, when the hive looks again), `person` (a person
+event, when the hive looks again, and for a missing file, that the hive lifts
+its hold once a comment links the file), `person` (a person
 applied or re-applied the hold) and `unknown` (Hive cannot establish who
 applied it). A hold can have several sources. For a PR, ownership follows the
 set: a set including `person` or `dashboard_pause` is Not yours; a set of only
