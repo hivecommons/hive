@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.3)
+
+### Fixed
+
+- Kicks withheld by provider-error backoff or key-level provider-budget suppression now release their undelivered review, CI-repair and adjudication work to opted-in clanker role-work lanes, while recovery probes, delivered kicks, occupied lanes and adjudication turns still mid-flight keep their work. An operator's edit of the review block in the config file now also wins over an older dashboard overlay's copy on reload, so a raised reviewer autoscale ceiling survives the persistence round trip instead of being silently reverted to the stale ceiling ([#29504](https://github.com/hivecommons/hive/issues/29504)).
+
 ## 2027-01-02 (v6.546.2)
 
 ### Fixed
