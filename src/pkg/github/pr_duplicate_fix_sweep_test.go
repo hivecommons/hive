@@ -54,6 +54,10 @@ type dupFixPR struct {
 	// its single-PR read with state closed (an announced keeper that has
 	// since closed without merging).
 	Closed bool
+	// HeadAt is the head commit's committer date the commits endpoint
+	// answers; zero serves a commit with no date. The mutual-hold
+	// arbitration's newest-head tie-break reads it.
+	HeadAt time.Time
 }
 
 func (p dupFixPR) baseRef() string {
@@ -69,6 +73,9 @@ type dupFixObs struct {
 	labels   map[int][]string
 	closed   []int
 	pulls    int
+	// edits maps a comment id to the body it was PATCHed to, so a second
+	// sweep reads the rewritten notice the way the forge serves it.
+	edits map[int]string
 }
 
 // dupFixClosed reports whether n was closed through the issues PATCH
@@ -87,7 +94,7 @@ func (o *dupFixObs) dupFixClosed(n int) bool {
 
 func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Server, *dupFixObs) {
 	t.Helper()
-	obs := &dupFixObs{comments: map[int][]string{}, labels: map[int][]string{}}
+	obs := &dupFixObs{comments: map[int][]string{}, labels: map[int][]string{}, edits: map[int]string{}}
 	byNum := map[int]dupFixPR{}
 	for _, pr := range prs {
 		byNum[pr.Number] = pr
@@ -176,6 +183,22 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 	mux.HandleFunc("/repos/o/r/issues/", func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/repos/o/r/issues/")
 		parts := strings.Split(rest, "/")
+		// A comment edit (the arbitration rewriting a notice in place):
+		// PATCH /repos/o/r/issues/comments/<id>. Comment ids are unique
+		// across PRs, so the edit lands on the one comment it names.
+		if parts[0] == "comments" && len(parts) == 2 && r.Method == http.MethodPatch {
+			var id int
+			fmt.Sscanf(parts[1], "%d", &id)
+			var body struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			obs.mu.Lock()
+			obs.edits[id] = body.Body
+			obs.mu.Unlock()
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
 		var n int
 		fmt.Sscanf(parts[0], "%d", &n)
 		switch {
@@ -202,19 +225,30 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 			obs.mu.Lock()
 			existing := append([]dupFixComment{}, byNum[n].Comments...)
 			posted := append([]string{}, obs.comments[n]...)
+			edits := map[int]string{}
+			for id, body := range obs.edits {
+				edits[id] = body
+			}
 			obs.mu.Unlock()
+			// ids are unique across PRs (n*10000 + index) so a comment edit
+			// can name exactly one comment.
 			for i, c := range existing {
 				author := c.Author
 				if author == "" {
 					author = "hive-app[bot]"
 				}
-				out = append(out, map[string]any{"id": i + 1, "body": c.Body,
+				id := n*10000 + i + 1
+				body := c.Body
+				if edited, ok := edits[id]; ok {
+					body = edited
+				}
+				out = append(out, map[string]any{"id": id, "body": body,
 					"created_at": c.CreatedAt.UTC().Format(time.RFC3339), "user": commentUser(author)})
 			}
 			// Comments the client posts land under the hive's own App login,
 			// the way the forge attributes them.
 			for i, body := range posted {
-				out = append(out, map[string]any{"id": 1000 + i, "body": body,
+				out = append(out, map[string]any{"id": 1000000 + i, "body": body,
 					"created_at": time.Now().UTC().Format(time.RFC3339), "user": commentUser("hive-app[bot]")})
 			}
 			_ = json.NewEncoder(w).Encode(out)
@@ -249,6 +283,17 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 		sha := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/o/r/commits/"), "/check-runs")
 		var n int
 		fmt.Sscanf(sha, "sha%d", &n)
+		// A bare commit read (the arbitration dating a head for its
+		// newest-head tie-break) answers the commit object; everything else
+		// on this path is the check-run rollup.
+		if !strings.HasSuffix(r.URL.Path, "/check-runs") {
+			commit := map[string]any{"message": "fix"}
+			if !byNum[n].HeadAt.IsZero() {
+				commit["committer"] = map[string]any{"date": byNum[n].HeadAt.UTC().Format(time.RFC3339)}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": sha, "commit": commit})
+			return
+		}
 		runs := []map[string]any{}
 		switch byNum[n].Checks {
 		case "green":

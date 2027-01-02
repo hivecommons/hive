@@ -62,7 +62,7 @@
 100644 5306d98c1e77ce692f532002166c6b4ede9816b8 src/scripts/lib/render-evidence.test.mjs
 100644 2a54c16e903968fbcc03ad1d2897a826b890f89c src/scripts/monthly-outcomes.py
 100755 4fe952ea1e431570944fd6d7cd1fec9f1999f51d src/scripts/move-unreleased-to-release.py
-100755 9a8f8bcbb00fb7fca40cb392fe328b6c52ba5703 src/scripts/mutation-report.sh
+100755 fb201ff12a947f2a6fd1db9ff7d5c73282178538 src/scripts/mutation-report.sh
 100755 2fbbe112879dd14f6aedfb7af2fb53f85223ce31 src/scripts/outcome-benchmark.sh
 100755 e1021627d8c314f9912e0bf1b51e345ed98b276f src/scripts/promote-stable.sh
 100755 8c5edc1708f2022b9395912546225569565a221f src/scripts/publish-image-tags.sh
@@ -104,7 +104,7 @@
 100755 837e1d2f784f8281ddb2b1b8dd68883cf6e45ea0 src/scripts/test-issue-coauthor.sh
 100755 cac5147fab2461f38159ad4ec2b97d3ec17ff8ee src/scripts/test-issue-confirm-fixed.sh
 100644 3dc9becc21b0ec59a941cd78fc22d3c370a25bce src/scripts/test-monthly-outcomes.py
-100755 186e62af6798e5309eafb17e67c1a07329c960d4 src/scripts/test-mutation-report.sh
+100755 130a4c8756bb917abdaaffd798333aee0369fa17 src/scripts/test-mutation-report.sh
 100755 52402978f718a13f0334a31781c914be7b6a949b src/scripts/test-no-image-attestations-guard.sh
 100755 c349097ec1e39027b6eb40617cd6353efa12b969 src/scripts/test-promote-stable.sh
 100755 6ccdf53d3269577858d694044f17ee949b7be0eb src/scripts/test-publish-image-tags.sh
