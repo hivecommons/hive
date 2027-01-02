@@ -2796,7 +2796,9 @@ taken and when a verdict arrives, so what the list missed is refused there.
   hands it over again. With both running, the in-pod adjudicator takes the
   oldest rows up to its cap and the farm takes the rest. The hold
   starts when the kick is delivered. A kick that was deferred or withheld holds
-  nothing.
+  nothing. A lane opted into `standby.kick_failover` can also end the hold
+  early: a kick-failover release ends it for the delivery that created it once
+  that delivery's turn is classified over.
 - Reviewer workers: a pull request under a live review claim cannot be claimed
   for adjudication, and one under adjudication cannot be claimed for review or
   offered to a relay for review.
