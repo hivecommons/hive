@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "label": "revised, then approved",
+  "message": "stale",
+  "color": "orange",
+  "cacheSeconds": 3600
+}
