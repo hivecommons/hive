@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.547.0)
+
+### Added
+
+- Added a repeatable cluster validation runbook for the Quorum pod mode (`src/deploy/quorum-pod-validate.sh` with `src/docs/quorum-pod-validation.md`): it deploys a disposable test hive with a stub model and runs the admission, lifecycle, restart, fallback and resource checks of [#27251](https://github.com/hivecommons/hive/issues/27251) slice 6 against a fake meeting, with a one-command real Discord step that reads the bot token from a namespace Secret.
+
 ## 2027-01-02 (v6.546.5)
 
 ### Fixed
