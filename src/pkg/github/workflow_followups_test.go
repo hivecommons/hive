@@ -42,6 +42,9 @@ func workflowFollowUpServer(t *testing.T, issue map[string]any) (*httptest.Serve
 		w.writes = append(w.writes, r.Method+" "+r.URL.Path)
 		var posted map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&posted)
+		if body, _ := posted["body"].(string); body != "" {
+			w.bodies = append(w.bodies, body)
+		}
 		posted["id"] = len(comments) + 1
 		comments = append(comments, posted)
 		_ = json.NewEncoder(rw).Encode(posted)
@@ -54,6 +57,7 @@ func workflowFollowUpServer(t *testing.T, issue map[string]any) (*httptest.Serve
 type workflowFollowUpWrites struct {
 	mu     sync.Mutex
 	writes []string
+	bodies []string
 }
 
 func (w *workflowFollowUpWrites) record(entry string) {
@@ -66,6 +70,12 @@ func (w *workflowFollowUpWrites) all() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return append([]string(nil), w.writes...)
+}
+
+func (w *workflowFollowUpWrites) commentBodies() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.bodies...)
 }
 
 func workflowFollowUpGate(t *testing.T, level int) *writeback.Gate {
@@ -186,5 +196,44 @@ func TestApplyWorkflowFollowUp_NeedsOptInLabel(t *testing.T) {
 	}
 	if got := w.all(); len(got) != 0 || strings.Contains(strings.Join(got, " "), "comments") {
 		t.Fatalf("an opted-out item was written to: %v", got)
+	}
+}
+
+// TestApplyWorkflowFollowUp_CommentSanitisedAtWrite: the compiler refuses
+// an over-long or @-mentioning comment body, and the executor re-checks
+// both at the write — the same defense in depth as its action-name switch —
+// so a journal entry that reached the forge past Compile can neither flood
+// an item nor ping a user or team with the hive's credentials
+// (hivecommons/hive#28727).
+func TestApplyWorkflowFollowUp_CommentSanitisedAtWrite(t *testing.T) {
+	srv, w := workflowFollowUpServer(t, map[string]any{
+		"number": 7, "state": "open", "created_at": "2027-01-01T12:00:00Z",
+		"user":   map[string]any{"login": "someone", "type": "User"},
+		"labels": []map[string]any{{"name": "hive-review"}},
+	})
+	c := newTestClient(t, srv, "testorg", []string{"testrepo"})
+	c.SetWritebackGate(workflowFollowUpGate(t, 5))
+
+	req := workflowFollowUpRequest(true)
+	req.Effect.Params["body"] = "ping @everyone and mail ops@example.com " + strings.Repeat("y", followUpCommentMaxBytes)
+	res, err := c.ApplyWorkflowFollowUp(context.Background(), req)
+	if err != nil {
+		t.Fatalf("ApplyWorkflowFollowUp: %v", err)
+	}
+	if res.Held {
+		t.Fatalf("result %+v, want the admitted write to run", res)
+	}
+	bodies := w.commentBodies()
+	if len(bodies) != 1 {
+		t.Fatalf("comment bodies %q, want exactly one", bodies)
+	}
+	if strings.Contains(bodies[0], "@") {
+		t.Fatalf("an @ survived into the posted body: %q", bodies[0])
+	}
+	if !strings.Contains(bodies[0], "(at)everyone") || !strings.Contains(bodies[0], "(at)example.com") {
+		t.Fatalf("mentions were not visibly neutralised: %q", bodies[0])
+	}
+	if got := len([]rune(bodies[0])); got > followUpCommentMaxBytes {
+		t.Fatalf("posted body is %d runes, want at most %d", got, followUpCommentMaxBytes)
 	}
 }

@@ -449,14 +449,18 @@ func (r *reconciler) retryFailedFollowUps(ctx context.Context, f Facts, profile 
 			}
 			continue
 		}
-		if err := r.opts.Store.NoteWorkflowFollowUpRan(f.Ref.Key(), entry.Key); err != nil {
-			return fmt.Errorf("workflow follow-up: record ran %s %s: %w", f.Ref, entry.Action, err)
-		}
 		if result.Held {
+			// Mark the hold before anything else could durably read the
+			// retry as one that ran — the same order runFollowUps uses, so
+			// a crash between the two flushes leaves the entry held, not
+			// silently completed (#28727).
 			if err := r.opts.Store.NoteWorkflowFollowUpHeld(f.Ref.Key(), entry.Key); err != nil {
 				return fmt.Errorf("workflow follow-up: record held %s %s: %w", f.Ref, entry.Action, err)
 			}
 			continue
+		}
+		if err := r.opts.Store.NoteWorkflowFollowUpRan(f.Ref.Key(), entry.Key); err != nil {
+			return fmt.Errorf("workflow follow-up: record ran %s %s: %w", f.Ref, entry.Action, err)
 		}
 		if result.Changed {
 			if err := r.opts.Store.NoteWorkflowFollowUpChange(f.Ref.Key(), entry.Action, entry.Params); err != nil {

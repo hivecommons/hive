@@ -1,10 +1,25 @@
 package workflowmodel
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
+
+// maxFollowUpCommentBody bounds a comment follow-up's body in bytes. The
+// compiler refuses a longer one, and pkg/github's executor re-checks the
+// same cap at write time (github/workflow_followups.go,
+// sanitizeFollowUpComment); keep the two in sync.
+const maxFollowUpCommentBody = 2000
+
+// bookkeepingLoginRe matches a GitHub account login the way the forge
+// adapter's reviewer pattern does (pkg/github githubLoginPattern):
+// alphanumerics and single hyphens, no leading hyphen, at most 39
+// characters, with a bot login's `[bot]` suffix kept. It is spelled out
+// here because workflowmodel cannot import pkg/github — the forge adapter
+// imports this package.
+var bookkeepingLoginRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$`)
 
 func (c *compiler) bookkeeping() {
 	ownedLabels := map[string]bool{}
@@ -37,13 +52,27 @@ func (c *compiler) bookkeeping() {
 			}
 		case EffectComment:
 			allowed["body"] = true
-			if strings.TrimSpace(effect.Params["body"]) == "" {
+			body := strings.TrimSpace(effect.Params["body"])
+			if body == "" {
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.body", effect.Action)
+			} else if len(body) > maxFollowUpCommentBody {
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q body is longer than %d bytes", effect.Action, maxFollowUpCommentBody)
+			} else if strings.Contains(body, "@") {
+				// The body is static workflow-authored text posted with the
+				// hive's credentials: a model — including an ingested one —
+				// must not ping an arbitrary user or team (#28727).
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q body must not contain an @-mention", effect.Action)
 			}
 		case EffectAssign:
 			allowed["login"] = true
-			if strings.TrimSpace(effect.Params["login"]) == "" {
+			login := strings.TrimSpace(effect.Params["login"])
+			if login == "" {
 				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q needs params.login", effect.Action)
+			} else if !bookkeepingLoginRe.MatchString(login) {
+				// The hive assigns with its own credentials: a model —
+				// including an ingested one — must not name an arbitrary
+				// string as the assignee (#28727).
+				c.errorf(CodeBadAction, effect.Action, "bookkeeping %q login %q is not a valid GitHub login", effect.Action, login)
 			}
 		default:
 			c.errorf(CodeBadAction, effect.Action, "bookkeeping action %q is not in the safe list", effect.Action)

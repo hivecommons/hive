@@ -15,6 +15,7 @@ func TestCompileSafeBookkeeping(t *testing.T) {
 		{On: "accepted", Action: EffectRemoveLabel, Params: map[string]string{"label": "techdocs/owned"}},
 		{On: "accepted", Action: EffectComment, Params: map[string]string{"body": "accepted"}},
 		{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "alice"}},
+		{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "hive-bot[bot]"}},
 	}
 	p, diags, err := Compile(m)
 	if err != nil {
@@ -218,11 +219,20 @@ func TestCompileRefusals(t *testing.T) {
 		{"bookkeeping comment needs a body", func(m *Model) {
 			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment}}
 		}, CodeBadAction},
+		{"bookkeeping comment body is bounded", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment, Params: map[string]string{"body": strings.Repeat("x", maxFollowUpCommentBody+1)}}}
+		}, CodeBadAction},
+		{"bookkeeping comment body must not mention", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectComment, Params: map[string]string{"body": "ping @everyone"}}}
+		}, CodeBadAction},
 		{"bookkeeping label is workflow owned", func(m *Model) {
 			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAddLabel, Params: map[string]string{"label": "someone-elses-label"}}}
 		}, CodeBadAction},
 		{"bookkeeping assignment needs a login", func(m *Model) {
 			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAssign}}
+		}, CodeBadAction},
+		{"bookkeeping assignment login is a GitHub login", func(m *Model) {
+			m.Spec.Bookkeeping = []Effect{{On: "accepted", Action: EffectAssign, Params: map[string]string{"login": "not a login!"}}}
 		}, CodeBadAction},
 	}
 	for _, tc := range cases {

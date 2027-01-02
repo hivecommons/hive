@@ -386,10 +386,16 @@ A compiled model may bind `bookkeeping` to an event with one of four actions:
 `add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
 that model's `labels.entries`; comments carry `params.body`; assignments carry
 `params.login`. Any other action, a missing parameter, a label the model does
-not own, a label a guarded event names as human-gated input, or a stage label
-(an item's stage is the stage engine's to write) is a
-`bad-bookkeeping-action` compile error — the same guard the engine's writer
-applies to state-bound labels. The runtime never interprets
+not own, a label a guarded event names as human-gated input, a stage label
+(an item's stage is the stage engine's to write), a comment body over 2000
+bytes or containing an `@` (a follow-up comment cannot ping a user or team),
+or an assignment `params.login` that is not a valid GitHub login is a
+`bad-bookkeeping-action` compile error — the label guards mirror what the
+engine's writer applies to state-bound labels, and the comment and login
+guards keep an ingested model from spending the hive's credentials on
+arbitrary text or assignees. The forge adapter re-checks the comment guards
+at write time — capping the body and neutralising any `@` as `(at)` — the
+same defense in depth as its action-name check. The runtime never interprets
 arbitrary commands or offers merge, close, release, or issue-creation operations.
 
 The stage reconciler runs the list only for the transition that declares the
@@ -409,7 +415,8 @@ action: it is journalled and logged as held (`held` on the journal entry), not
 run, so an operator reading the record can tell the two apart. A write that
 returns an error is journalled with its message (`failed` on the entry) and a
 later pass in the same state retries it, so a transient forge error neither
-drops the action nor reads as one that ran. Every admitted entry is journalled
+drops the action nor reads as one that ran; a retry the gate holds is
+journalled held like a first run, its failure mark cleared. Every admitted entry is journalled
 `pending` and the mark is cleared only when the action ran, was held or
 failed, so a crash between the journal flush and the forge write is retried
 after a restart instead of silently dropped; execution is serialized per item

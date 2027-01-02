@@ -333,6 +333,95 @@ func TestWorkflowFollowUpsRetriedAfterTransientError(t *testing.T) {
 	}
 }
 
+// holdingFollowUps fails while fail is set the way a transient forge error
+// does, and otherwise answers the way the write-back gate does below the
+// repository's level: the action is held, not run.
+type holdingFollowUps struct {
+	recordingFollowUps
+	fail bool
+}
+
+func (h *holdingFollowUps) ApplyWorkflowFollowUp(_ context.Context, req FollowUpRequest) (FollowUpResult, error) {
+	if h.fail {
+		return FollowUpResult{}, errors.New("transient forge error")
+	}
+	h.seen = append(h.seen, req)
+	return FollowUpResult{Held: true}, nil
+}
+
+// TestWorkflowFollowUpsHeldRetryJournalledAsHeld: a retried entry the gate
+// now holds is journalled held — the hold is noted before anything else
+// could durably read the retry as one that ran, and the failure mark the
+// earlier attempt left is cleared, because holding completes the entry —
+// and no later pass retries it again (#28727).
+func TestWorkflowFollowUpsHeldRetryJournalledAsHeld(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1000, 0).UTC()
+	writer := newFakeWriter()
+	followUps := &holdingFollowUps{recordingFollowUps{labels: writer}, true}
+	p := followUpProfile(t)
+	store := stagelabels.NewStore("", nil)
+	r := New(Options{
+		Mode: ModeEnforce, Store: store, Writer: writer,
+		Workflow: p, FollowUps: followUps,
+		Now:    func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
+	})
+	ref := Ref{Owner: "acme", Repo: "widgets", Number: 11, Kind: stagelabels.IssueItem}
+	key := ref.Key()
+	writer.labels[key] = []string{"techdocs/request"}
+	reconcile := func() error {
+		t.Helper()
+		now = now.Add(time.Minute)
+		labels, err := writer.Labels(ctx, ref.Owner, ref.Repo, ref.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := followUpFacts(ref, labels)
+		_, err = r.Reconcile(ctx, f)
+		return err
+	}
+
+	// The transition's follow-up fails its write and is journalled failed.
+	if err := reconcile(); err != nil {
+		t.Fatalf("initial pass: %v", err)
+	}
+	writer.labels[key] = append(writer.labels[key], "techdocs/accepted")
+	if err := reconcile(); err == nil || !strings.Contains(err.Error(), "transient forge error") {
+		t.Fatalf("failed apply: err = %v, want the forge error", err)
+	}
+	rec, _ := store.Get(key)
+	if len(rec.FollowUps) != 1 || !rec.FollowUps[0].Failed || rec.FollowUps[0].Error == "" {
+		t.Fatalf("journal %+v, want one failed entry with its error", rec.FollowUps)
+	}
+
+	// The retry is held by the gate: the entry must read held with its
+	// failure cleared, never as one that ran or one still owed a retry.
+	followUps.fail = false
+	if err := reconcile(); err != nil {
+		t.Fatalf("held retry pass: %v", err)
+	}
+	rec, _ = store.Get(key)
+	if len(rec.FollowUps) != 1 {
+		t.Fatalf("journal %+v, want the one entry", rec.FollowUps)
+	}
+	e := rec.FollowUps[0]
+	if !e.Held || e.Failed || e.Pending || e.Error != "" {
+		t.Fatalf("journal entry %+v, want held with the failure cleared", e)
+	}
+	if len(followUps.seen) != 2 {
+		t.Fatalf("requests %+v, want the failed apply and the one held retry", followUps.seen)
+	}
+
+	// A held entry is complete: no later pass retries it.
+	if err := reconcile(); err != nil {
+		t.Fatalf("later pass: %v", err)
+	}
+	if len(followUps.seen) != 2 {
+		t.Fatalf("a held entry was retried again: %+v", followUps.seen)
+	}
+}
+
 // TestWorkflowFollowUpsPendingEntryRetriedAfterRestart: a crash between the
 // journal flush and the forge write leaves the entry pending — journalled,
 // never completed, and before the pending mark indistinguishable from one

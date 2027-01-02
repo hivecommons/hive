@@ -217,7 +217,9 @@ func (s *Store) NoteWorkflowFollowUpChange(key, action string, params map[string
 // NoteWorkflowFollowUpHeld marks one journalled action as held by the
 // write-back gate, so the durable record tells an action that never ran
 // from one that did (#28727). Holding completes the entry: the pending
-// mark set at journal time is cleared.
+// mark set at journal time is cleared, and so is the failure mark an
+// earlier retry left — a retry the gate now holds is held, not still
+// failed.
 func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
 	if s == nil {
 		return nil
@@ -232,6 +234,8 @@ func (s *Store) NoteWorkflowFollowUpHeld(key, actionKey string) error {
 		if rec.FollowUps[i].Key == actionKey {
 			rec.FollowUps[i].Held = true
 			rec.FollowUps[i].Pending = false
+			rec.FollowUps[i].Failed = false
+			rec.FollowUps[i].Error = ""
 		}
 	}
 	s.items[key] = rec

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -59,7 +60,7 @@ func (c *Client) ApplyWorkflowFollowUp(ctx context.Context, req stageengine.Foll
 		err := c.RemoveLabelsFresh(ctx, repo, req.Ref.Number, label) // writeback:gated: the transition action passed KindStageLabel above
 		return stageengine.FollowUpResult{Changed: changed && err == nil}, err
 	case workflowmodel.EffectComment:
-		err := c.CreateIssueComment(ctx, repo, req.Ref.Number, req.Effect.Params["body"]) // writeback:gated: the transition action passed KindGateComment above
+		err := c.CreateIssueComment(ctx, repo, req.Ref.Number, sanitizeFollowUpComment(req.Effect.Params["body"])) // writeback:gated: the transition action passed KindGateComment above
 		return stageengine.FollowUpResult{}, err
 	case workflowmodel.EffectAssign:
 		login := strings.TrimSpace(req.Effect.Params["login"])
@@ -72,6 +73,30 @@ func (c *Client) ApplyWorkflowFollowUp(ctx context.Context, req stageengine.Foll
 	default:
 		return stageengine.FollowUpResult{}, fmt.Errorf("uncompiled workflow action %q", req.Effect.Action)
 	}
+}
+
+// followUpCommentMaxBytes bounds a comment follow-up's body at the write,
+// mirroring the compiler's cap (workflowmodel maxFollowUpCommentBody); keep
+// the two in sync.
+const followUpCommentMaxBytes = 2000
+
+// sanitizeFollowUpComment is the executor-side re-check of the compiler's
+// comment guards, the same defense in depth as the action-name switch
+// above: the compiler refuses an over-long or @-mentioning body, so one
+// that reaches the forge past Compile is already suspect. An @ is
+// neutralised visibly — as (at), never an invisible character — so the
+// hive's credentials cannot ping a user or team a workflow author named,
+// and only then is the body capped without splitting a UTF-8 rune (#28727).
+func sanitizeFollowUpComment(body string) string {
+	body = strings.ReplaceAll(body, "@", "(at)")
+	if len(body) > followUpCommentMaxBytes {
+		cut := followUpCommentMaxBytes
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+		body = body[:cut]
+	}
+	return body
 }
 
 func workflowFollowUpPreview(effect workflowmodel.Effect) string {
