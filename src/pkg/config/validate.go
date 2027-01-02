@@ -188,7 +188,7 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if c.Notifications.Discord != nil && !c.Notifications.Discord.RFCFormatValid() {
 		return fmt.Errorf("notifications.discord.rfc_format must be %q or %q", RFCFormatLine, RFCFormatCard)
 	}
-	if _, err := HeartbeatOmitClasses(c.HubView().HeartbeatOmit); err != nil {
+	if err := c.HubView().ValidateHubKeysAtLoad(); err != nil {
 		return err
 	}
 	if err := c.Governor.LiteLLM.Validate(); err != nil {

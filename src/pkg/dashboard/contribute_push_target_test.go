@@ -142,7 +142,7 @@ func TestForkArchived_StandbyFallsThroughToNextCandidate(t *testing.T) {
 		t.Fatalf("hold reason for the writable relay = %q, want none", reason)
 	}
 
-	cand, err := hub.pickStandbyCandidate(cfg, "quality", "myorg/repo", standbypkg.ItemMatch{})
+	cand, err := hub.pickStandbyCandidate(cfg, "quality", "myorg/repo", "", standbypkg.ItemMatch{})
 	if err != nil {
 		t.Fatalf("pickStandbyCandidate: %v", err)
 	}

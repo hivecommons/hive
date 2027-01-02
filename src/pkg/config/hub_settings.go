@@ -69,8 +69,8 @@ func (h HubConfig) EffectiveEvalJudgeMaxPerDay() int {
 // snapshot_interval_min of 0 or in [5, 1440], upgrade_drain_timeout_s at most
 // one day (negative disables draining), and an announcement expires_at that is
 // RFC3339, and the lent push key mode and tier (hivecommons/hive#25022)
-// among their accepted values. Unset (zero) fields pass, so callers can
-// validate just the keys they edit.
+// and the per-task push-token repository scope among their accepted values.
+// Unset (zero) fields pass, so callers can validate just the keys they edit.
 func ValidateHubSettings(h HubConfig) error {
 	if d := h.ContributeWallRetentionDays; d < 0 || d > MaxContributeWallRetentionDays {
 		return fmt.Errorf("hub.contribute_wall_retention_days must be between 0 and %d", MaxContributeWallRetentionDays)
@@ -104,5 +104,60 @@ func ValidateHubSettings(h HubConfig) error {
 	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); v != "" && !slices.Contains(FixLentPushMinTiers, v) {
 		return fmt.Errorf("hub.contribute_fix_lent_push_min_tier must be one of %s", strings.Join(FixLentPushMinTiers, ", "))
 	}
+	if err := h.ValidateTokenRepoScope(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// Lent push key modes and tiers (hivecommons/hive#25022).
+const (
+	FixLentPushOff      = "off"
+	FixLentPushFallback = "fallback"
+	FixLentPushAlways   = "always"
+
+	DefaultFixLentPushMode = FixLentPushOff
+	// trusted by default: a lent installation key covers the whole repository
+	// (only the relay's push command keeps it to the PR's branch), so it goes
+	// only to tiers a maintainer grants unless an owner lowers this.
+	DefaultFixLentPushMinTier = "trusted"
+)
+
+// FixLentPushModes and FixLentPushMinTiers are the accepted values of
+// hub.contribute_fix_lent_push and hub.contribute_fix_lent_push_min_tier,
+// in order.
+var (
+	FixLentPushModes    = []string{FixLentPushOff, FixLentPushFallback, FixLentPushAlways}
+	FixLentPushMinTiers = []string{"contributor", "trusted", "merger"}
+)
+
+// FixLentPushMode resolves hub.contribute_fix_lent_push: trimmed and
+// lower-cased; empty or unknown is off.
+func (h HubConfig) FixLentPushMode() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPush)); slices.Contains(FixLentPushModes, v) {
+		return v
+	}
+	return DefaultFixLentPushMode
+}
+
+// FixLentPushMinTier resolves hub.contribute_fix_lent_push_min_tier:
+// trimmed and lower-cased; empty or unknown is trusted.
+func (h HubConfig) FixLentPushMinTier() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); slices.Contains(FixLentPushMinTiers, v) {
+		return v
+	}
+	return DefaultFixLentPushMinTier
+}
+
+// ValidateHubKeysAtLoad bundles the hub-key checks Config.Validate runs at
+// boot and on every reload: the heartbeat omit classes (hub.heartbeat_omit)
+// and the per-task push-token repository scope
+// (hub.contribute_token_repo_scope, hivecommons/hive#29468 follow-on). One
+// bundled call keeps the check sites in validate.go from multiplying as hub
+// keys gain load-time shape rules.
+func (h HubConfig) ValidateHubKeysAtLoad() error {
+	if _, err := HeartbeatOmitClasses(h.HeartbeatOmit); err != nil {
+		return err
+	}
+	return h.ValidateTokenRepoScope()
 }

@@ -230,6 +230,7 @@ func TestParityBatch9SettingsRenderEveryKey(t *testing.T) {
 	body := extractJSFunction(t, html, "renderHubSettingsParity")
 	for _, c := range []struct{ yaml, key string }{
 		{"hub.contribute_require_explicit_accept", "contribute_require_explicit_accept"},
+		{"hub.contribute_token_repo_scope", "contribute_token_repo_scope"},
 		{"hub.contribute_already_done_label", "contribute_already_done_label"},
 		{"hub.contribute_already_done_hold_days", "contribute_already_done_hold_days"},
 		{"hub.contribute_wall_retention_days", "contribute_wall_retention_days"},

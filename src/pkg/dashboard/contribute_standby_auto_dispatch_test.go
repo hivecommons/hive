@@ -279,7 +279,10 @@ func TestStandbyDispatchPrivateRepoGate(t *testing.T) {
 func standbyRepoVisibilityClient(t *testing.T, private bool, fail bool) *ghpkg.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/alice/repo" {
+		// Any managed repository may be asked for: the visibility gate runs
+		// for the issue's repository and for a declared fix repository (#29478
+		// review), so the stand-in must answer both.
+		if !strings.HasPrefix(r.URL.Path, "/repos/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -287,7 +290,7 @@ func standbyRepoVisibilityClient(t *testing.T, private bool, fail bool) *ghpkg.C
 			http.Error(w, "try later", http.StatusInternalServerError)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"full_name":"alice/repo","private":%t}`, private)
+		_, _ = fmt.Fprintf(w, `{"full_name":%q,"private":%t}`, strings.TrimPrefix(r.URL.Path, "/repos/"), private)
 	}))
 	t.Cleanup(srv.Close)
 	return ghpkg.NewClientForTest(srv.URL, "alice", []string{"repo"}, nil)
@@ -318,5 +321,237 @@ func TestStandbyAutoDispatchApprovesViaClankerRegistration(t *testing.T) {
 	}
 	if msg.StandbyLane != "quality" {
 		t.Fatalf("standby lane = %q, want quality", msg.StandbyLane)
+	}
+}
+
+// standbyFixRepoStatus seeds one queued quality-lane item in alice/repo whose
+// body is body, so a test can drive the fix-repository declaration through
+// the standby dispatch path.
+func standbyFixRepoStatus(body string) *StatusPayload {
+	return &StatusPayload{Governor: FrontendGovernor{SuppressedLanes: []string{"quality"}}, Repos: []FrontendRepo{{
+		Name: "repo",
+		Full: "alice/repo",
+		ActionableIssues: []any{map[string]any{
+			"repo":   "alice/repo",
+			"number": float64(1),
+			"title":  "tiny standby item",
+			"lane":   "quality",
+			"labels": []any{"standby-e2e-t3"},
+			"body":   body,
+		}},
+	}}}
+}
+
+// TestStandbyDispatchScopesCredentialToDeclaredFixRepo: the standby dispatch
+// resolves the item's fix-repository declaration exactly as the selection
+// path does (#29478, the standby gap in #28829): the credential is minted for
+// the declared repository, the task_assign frame and the assignment carry the
+// target, the prompt sends the work there, and the lease records both the
+// target and the scope mode so a resume re-mints the same credential.
+func TestStandbyDispatchScopesCredentialToDeclaredFixRepo(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	cfg.Project.Repos = []string{"repo", "vexa"}
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	s.statusMu.Lock()
+	s.status = standbyFixRepoStatus("Fix repository: alice/vexa")
+	s.statusMu.Unlock()
+
+	s.contributeHub.AutoDispatchStandby([]string{"quality"})
+	msg := readMsg(t, conn)
+	if msg.Type != "task_assign" {
+		t.Fatalf("auto dispatch msg = %s: %s", msg.Type, msg.Reason)
+	}
+	if msg.FixRepo != "alice/vexa" || msg.FixForge != "github" {
+		t.Fatalf("task_assign fix target = %q (%q), want alice/vexa (github)", msg.FixRepo, msg.FixForge)
+	}
+	// The credential was minted for the fix repository alone (default task mode).
+	if len(*asked) != 1 || len((*asked)[0]) != 1 || (*asked)[0][0] != "vexa" {
+		t.Fatalf("expected exactly one mint scoped to [vexa], got %v", *asked)
+	}
+	// The prompt sends the work to the fix repository.
+	if !strings.Contains(msg.Prompt, "alice/vexa") {
+		t.Fatalf("the standby prompt must send the work to the fix repository: %q", msg.Prompt)
+	}
+	// The assignment pins the target and the scope mode, so the heartbeat
+	// refresh and a resume re-mint the same credential.
+	hub := s.contributeHub
+	hub.mu.RLock()
+	var held *ContributorConnection
+	for _, c := range hub.connections {
+		if c.currentTask != nil && c.currentTask.TaskID == msg.TaskID {
+			held = c
+		}
+	}
+	hub.mu.RUnlock()
+	if held == nil {
+		t.Fatalf("no connection holds task %s", msg.TaskID)
+	}
+	held.mu.Lock()
+	repo, forge := held.currentTask.taskCredentialTarget()
+	scope := held.currentTask.TokenRepoScope
+	held.mu.Unlock()
+	if repo != "alice/vexa" || forge != "github" {
+		t.Fatalf("assignment credential target = %s (%s), want alice/vexa (github)", repo, forge)
+	}
+	if scope != config.DefaultTokenRepoScope {
+		t.Fatalf("assignment pinned scope %q, want the default %q", scope, config.DefaultTokenRepoScope)
+	}
+	lease := hub.lookupLease(identityOf(held), msg.TaskID, "alice/repo", 1, msg.TaskGen, time.Now())
+	if lease == nil {
+		t.Fatalf("no lease for task %s", msg.TaskID)
+	}
+	if lrepo, _ := lease.leaseCredentialTarget(); lrepo != "alice/vexa" {
+		t.Fatalf("lease credential target = %s, want alice/vexa", lrepo)
+	}
+	if lease.scopeMode != config.DefaultTokenRepoScope {
+		t.Fatalf("lease scope mode = %q, want %q", lease.scopeMode, config.DefaultTokenRepoScope)
+	}
+}
+
+// TestStandbyDispatchRefusesUnhonourableFixRepoDeclaration: a declaration
+// naming a repository the hive does not manage refuses the dispatch before
+// any candidate is claimed or credential minted — the standby worker could
+// prepare the work but never push it, exactly the dead end the selection
+// path withholds the item for.
+func TestStandbyDispatchRefusesUnhonourableFixRepoDeclaration(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	s, conn := standbyAutoDispatchHarness(t, cfg)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	s.statusMu.Lock()
+	s.status = standbyFixRepoStatus("Fix repository: alice/notmanaged")
+	s.statusMu.Unlock()
+
+	s.contributeHub.AutoDispatchStandby([]string{"quality"})
+	_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("no task may be dispatched for a declaration the hive cannot honour")
+	}
+	if len(*asked) != 0 {
+		t.Fatalf("no credential may be minted for an unhonourable declaration, got %v", *asked)
+	}
+}
+
+// TestStandbyDispatchFixRepoHonorsAcknowledgedScope is the standby half of the
+// selection path's per-connection scope gate (#29478 review): a relay that
+// narrowed its acknowledged repository scope via repo_scope_v1 (#12805) must
+// not be leased or minted for a declared fix repository it opted out of — the
+// documented contract says the hub filters by the acknowledged scope before it
+// leases or mints — while a relay whose scope covers the fix repository is
+// dispatched normally.
+func TestStandbyDispatchFixRepoHonorsAcknowledgedScope(t *testing.T) {
+	narrowTheRelay := func(t *testing.T, s *Server, ids ...string) {
+		t.Helper()
+		hub := s.contributeHub
+		hub.mu.RLock()
+		var relay *ContributorConnection
+		for _, c := range hub.connections {
+			relay = c
+		}
+		hub.mu.RUnlock()
+		if relay == nil {
+			t.Fatal("no standby relay connected")
+		}
+		ackScope(relay, 1, repoScopeModeSelected, ids...)
+	}
+
+	t.Run("scope excludes the fix repository", func(t *testing.T) {
+		cfg := standbyAutoDispatchConfig(true, "T2", 1)
+		cfg.Project.Repos = []string{"repo", "vexa"}
+		s, conn := standbyAutoDispatchHarness(t, cfg)
+		auth, asked := recordingAppAuth(t)
+		s.deps.GHAppAuth = auth
+		narrowTheRelay(t, s, "github/github.com/alice/repo")
+		s.statusMu.Lock()
+		s.status = standbyFixRepoStatus("Fix repository: alice/vexa")
+		s.statusMu.Unlock()
+
+		s.contributeHub.AutoDispatchStandby([]string{"quality"})
+		_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		if _, _, err := conn.ReadMessage(); err == nil {
+			t.Fatal("a relay whose acknowledged scope excludes the fix repository must not be leased for it")
+		}
+		if len(*asked) != 0 {
+			t.Fatalf("no credential may be minted outside the acknowledged scope, got %v", *asked)
+		}
+	})
+
+	t.Run("scope covers the fix repository", func(t *testing.T) {
+		cfg := standbyAutoDispatchConfig(true, "T2", 1)
+		cfg.Project.Repos = []string{"repo", "vexa"}
+		s, conn := standbyAutoDispatchHarness(t, cfg)
+		auth, asked := recordingAppAuth(t)
+		s.deps.GHAppAuth = auth
+		narrowTheRelay(t, s, "github/github.com/alice/repo", "github/github.com/alice/vexa")
+		s.statusMu.Lock()
+		s.status = standbyFixRepoStatus("Fix repository: alice/vexa")
+		s.statusMu.Unlock()
+
+		s.contributeHub.AutoDispatchStandby([]string{"quality"})
+		msg := readMsg(t, conn)
+		if msg.Type != "task_assign" {
+			t.Fatalf("auto dispatch msg = %s: %s", msg.Type, msg.Reason)
+		}
+		if msg.FixRepo != "alice/vexa" {
+			t.Fatalf("task_assign fix target = %q, want alice/vexa", msg.FixRepo)
+		}
+		if len(*asked) != 1 || len((*asked)[0]) != 1 || (*asked)[0][0] != "vexa" {
+			t.Fatalf("expected exactly one mint scoped to [vexa], got %v", *asked)
+		}
+	})
+}
+
+// TestStandbyFixRepoScopeFallsThroughToNextCandidate: the acknowledged-scope
+// refusal skips the narrowed relay and the scan falls through to the next
+// candidate, the way the selection path rolls back and rescans — one narrowed
+// relay must not abort a dispatch another relay could serve.
+func TestStandbyFixRepoScopeFallsThroughToNextCandidate(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	cfg := standbyTestConfig()
+	cfg.Hub.StandbyContributors = []string{"walled", "other"}
+	addStandbyConnection(hub, "walled", true)
+	addStandbyConnection(hub, "other", true)
+	// walled acknowledged only the issue's repository; the item declares a
+	// fix repository walled opted out of.
+	ackScope(hub.connections["walled"], 1, repoScopeModeSelected, "github/github.com/myorg/repo")
+
+	cand, err := hub.pickStandbyCandidate(cfg, "quality", "myorg/repo", "myorg/vexa", standbypkg.ItemMatch{})
+	if err != nil {
+		t.Fatalf("pickStandbyCandidate: %v", err)
+	}
+	if got := cand.conn.profile.GitHubUsername; got != "other" {
+		t.Fatalf("standby candidate = %q, want other: the narrowed relay must be skipped before the lease", got)
+	}
+}
+
+// TestStandbyDispatchPrivateFixRepoGate is the fix-repository half of
+// TestStandbyDispatchPrivateRepoGate (#29478 review): the standby_private_repos
+// gate must hold for the repository the credential is scoped to — the declared
+// fix repository — not only the issue's own, or a private fix repository rides
+// past the gate.
+func TestStandbyDispatchPrivateFixRepoGate(t *testing.T) {
+	cfg := standbyAutoDispatchConfig(true, "T2", 1)
+	cfg.Project.Repos = []string{"repo", "vexa"}
+	s, _ := standbyAutoDispatchHarness(t, cfg)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		private := r.URL.Path == "/repos/alice/vexa"
+		_, _ = fmt.Fprintf(w, `{"full_name":%q,"private":%t}`, strings.TrimPrefix(r.URL.Path, "/repos/"), private)
+	}))
+	t.Cleanup(srv.Close)
+	s.deps.GHClient = ghpkg.NewClientForTest(srv.URL, "alice", []string{"repo"}, nil)
+	s.statusMu.Lock()
+	s.status = standbyFixRepoStatus("Fix repository: alice/vexa")
+	s.statusMu.Unlock()
+
+	_, err := s.contributeHub.DispatchStandby("quality", "")
+	if err == nil || !strings.Contains(err.Error(), taskUnavailablePrivateRepo) {
+		t.Fatalf("DispatchStandby private fix repository error = %v, want %s", err, taskUnavailablePrivateRepo)
+	}
+	if len(*asked) != 0 {
+		t.Fatalf("no credential may be minted for a private fix repository, got %v", *asked)
 	}
 }

@@ -2400,6 +2400,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	gen := h.nextTaskGen()
 	assignedAt := time.Now()
 
+	// #29478: the repo-scope mode this assignment's credential is minted
+	// under, read once here so the assignment's pin, the lease's record and
+	// the mint below cannot disagree. Later re-mints of this task (heartbeat
+	// refresh, resume) use the pinned mode, so flipping
+	// hub.contribute_token_repo_scope back to task narrows the NEXT
+	// assignment, never a credential an in-flight task already holds.
+	scopeMode := h.tokenRepoScopeMode()
+
 	// Commit the CLAIM under selectMu (#7775): currentTask is what the
 	// activeIssues scan above reads, so from here on no other selection can pick
 	// this item. The prompt and the scoped token are filled in below, after the
@@ -2407,25 +2415,26 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// either the mint or the send then fails, rollbackAssignment undoes exactly
 	// this claim.
 	assignment := &WSTaskAssign{
-		TaskID:       taskID,
-		Kind:         "issue",
-		Stage:        chosen.stage,
-		Role:         requestedRole,
-		Repo:         chosen.repoFull,
-		FixRepo:      chosen.fixRepo,
-		FixForge:     chosen.fixForge,
-		Number:       chosen.number,
-		Title:        chosen.title,
-		Labels:       chosen.labels,
-		Key:          chosen.ref.Key(),
-		SourceType:   chosen.ref.SourceType,
-		ExternalID:   chosen.ref.ExternalID,
-		URL:          chosen.url,
-		Forge:        chosen.forge,
-		Host:         chosen.host,
-		ForgeURL:     chosen.forgeURL,
-		Complexity:   taskComplexityFromLabels(chosen.labels),
-		IssueQuality: ghpkg.GradeIssueSpecification(chosen.body),
+		TaskID:         taskID,
+		Kind:           "issue",
+		Stage:          chosen.stage,
+		Role:           requestedRole,
+		Repo:           chosen.repoFull,
+		FixRepo:        chosen.fixRepo,
+		FixForge:       chosen.fixForge,
+		TokenRepoScope: scopeMode,
+		Number:         chosen.number,
+		Title:          chosen.title,
+		Labels:         chosen.labels,
+		Key:            chosen.ref.Key(),
+		SourceType:     chosen.ref.SourceType,
+		ExternalID:     chosen.ref.ExternalID,
+		URL:            chosen.url,
+		Forge:          chosen.forge,
+		Host:           chosen.host,
+		ForgeURL:       chosen.forgeURL,
+		Complexity:     taskComplexityFromLabels(chosen.labels),
+		IssueQuality:   ghpkg.GradeIssueSpecification(chosen.body),
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
 				return nil
@@ -2534,6 +2543,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// a reconnect or restart re-mints the credential for the repository the
 	// fix belongs to, not the issue's.
 	h.setLeaseFixTarget(identityOf(c), taskID, chosen.fixRepo, chosen.fixForge)
+	// #29478: the lease also carries the scope mode the assignment mints
+	// under, so a resume re-mints under it rather than the live config.
+	h.setLeaseTokenScopeMode(identityOf(c), taskID, scopeMode)
 	if chosen.bundle != nil {
 		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
 			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
@@ -2704,12 +2716,23 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// scoped to the chosen issue's REPOSITORY, not the whole installation.
 	// #28829: when the fix belongs in a different managed repository, the
 	// credential is scoped to THAT repository — the one the worker must be
-	// able to push to — still a single repository and still at this tier.
+	// able to push to — still a single repository and still at this tier,
+	// unless hub.contribute_token_repo_scope widens the mint (the #29468
+	// follow-on gate), in which case the issue's own repository rides along
+	// as the extra so task_and_fix_repo covers both.
 	credentialRepo, credentialForge := chosen.repoFull, chosen.forge
+	credentialExtra := ""
 	if chosen.fixRepo != "" {
 		credentialRepo, credentialForge = chosen.fixRepo, chosen.fixForge
+		credentialExtra = chosen.repoFull
 	}
-	ghToken, err := h.mintTaskToken(credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername)
+	// #29478: the mint runs under the scopeMode pinned on the assignment
+	// above, so pin and mint cannot disagree. repo_scope_v1 (#12805): the
+	// connection's acknowledged repository scope bounds the all_managed
+	// widening, so the mint never covers a repository the relay did not
+	// acknowledge — the same filter the repository loop applied to pick
+	// this item.
+	ghToken, err := h.mintTaskTokenUnder(scopeMode, credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername, acknowledgedRepoScope(c), credentialExtra)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown
@@ -3235,58 +3258,6 @@ func (h *ContributeWSHub) fixRepoConfig() *config.Config {
 		return nil
 	}
 	return h.server.deps.Config
-}
-
-// setLeaseFixTarget records on the lease that the task's credential targets
-// a managed repository other than the issue's, so a task resumed after a
-// reconnect or a hub restart is still minted for the repository the fix
-// belongs to (the resume path re-mints from the lease, and without this it
-// would hand the resumed session a credential for the issue's repository —
-// the original #28829 failure, recurring on every flap). A failed save is
-// only logged: the lease in memory keeps the target, like setLeaseFinishPR.
-func (h *ContributeWSHub) setLeaseFixTarget(identity, taskID, fixRepo, fixForge string) {
-	if h == nil || identity == "" || taskID == "" || strings.TrimSpace(fixRepo) == "" {
-		return
-	}
-	h.leaseMu.Lock()
-	defer h.leaseMu.Unlock()
-	l := h.leases[leaseKey(identity, taskID)]
-	if l == nil {
-		return
-	}
-	l.fixRepo = strings.TrimSpace(fixRepo)
-	l.fixForge = strings.TrimSpace(fixForge)
-	if err := h.saveLeasesLocked(); err != nil {
-		h.logger.Warn("[contribute-ws] lease fix-repository target not persisted", "task", taskID, "error", err)
-	}
-}
-
-// taskCredentialTarget reports the repository and forge a task's credential
-// must be scoped to: the declared fix repository when the assignment carries
-// one, the issue's own repository otherwise. It is the one reader every mint
-// path (assignment, heartbeat refresh, resume) resolves through, so all
-// three advertise credentials scoped the same way for one task.
-func (t *WSTaskAssign) taskCredentialTarget() (repo, forge string) {
-	if t == nil {
-		return "", ""
-	}
-	if t.FixRepo != "" {
-		return t.FixRepo, t.FixForge
-	}
-	return t.Repo, t.Forge
-}
-
-// leaseCredentialTarget is taskCredentialTarget for a lease: the persisted
-// fix-repository target when the task carries one, the lease's issue
-// repository otherwise.
-func (l *taskLease) leaseCredentialTarget() (repo, forge string) {
-	if l == nil {
-		return "", ""
-	}
-	if l.fixRepo != "" {
-		return l.fixRepo, l.fixForge
-	}
-	return l.repo, l.forge
 }
 
 // runStageWorktreePrompt tells a run-stage-capable relay to put the task's

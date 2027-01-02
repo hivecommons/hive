@@ -705,6 +705,7 @@
     "ContributeRejectUnknownEffort": false,
     "ContributeFixLentPush": "",
     "ContributeFixLentPushMinTier": "",
+    "ContributeTokenRepoScope": "",
     "WorkflowMode": "",
     "SimpleParkedFix": null,
     "PRWaitOwnDraftIdle": "",

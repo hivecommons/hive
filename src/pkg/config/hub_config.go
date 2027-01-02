@@ -539,6 +539,11 @@ type HubConfig struct {
 	// be lent a push key: contributor (default), trusted or merger. Resolved
 	// by FixLentPushMinTier.
 	ContributeFixLentPushMinTier string `yaml:"contribute_fix_lent_push_min_tier,omitempty"`
+	// ContributeTokenRepoScope selects how many repositories a per-task
+	// contributor push token is minted for: task (the default, the C4
+	// single-repo contract), task_and_fix_repo or all_managed. The modes,
+	// their resolver and the shape rule live in hub_token_repo_scope.go.
+	ContributeTokenRepoScope string `yaml:"contribute_token_repo_scope,omitempty"`
 	// WorkflowMode is the issue-to-merge workflow: detailed (default) or
 	// simple. Resolved by EffectiveWorkflowMode (workflow_mode.go).
 	WorkflowMode string `yaml:"workflow_mode,omitempty"`
@@ -921,45 +926,6 @@ func (h HubConfig) ContributeAlreadyDoneLabelOrDefault() string {
 // is withheld until the client accepts the assigned task.
 func (h HubConfig) IsContributeRequireExplicitAccept() bool {
 	return h.ContributeRequireExplicitAccept != nil && *h.ContributeRequireExplicitAccept
-}
-
-// Lent push key modes and tiers (hivecommons/hive#25022).
-const (
-	FixLentPushOff      = "off"
-	FixLentPushFallback = "fallback"
-	FixLentPushAlways   = "always"
-
-	DefaultFixLentPushMode = FixLentPushOff
-	// trusted by default: a lent installation key covers the whole repository
-	// (only the relay's push command keeps it to the PR's branch), so it goes
-	// only to tiers a maintainer grants unless an owner lowers this.
-	DefaultFixLentPushMinTier = "trusted"
-)
-
-// FixLentPushModes and FixLentPushMinTiers are the accepted values of
-// hub.contribute_fix_lent_push and hub.contribute_fix_lent_push_min_tier,
-// in order.
-var (
-	FixLentPushModes    = []string{FixLentPushOff, FixLentPushFallback, FixLentPushAlways}
-	FixLentPushMinTiers = []string{"contributor", "trusted", "merger"}
-)
-
-// FixLentPushMode resolves hub.contribute_fix_lent_push: trimmed and
-// lower-cased; empty or unknown is off.
-func (h HubConfig) FixLentPushMode() string {
-	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPush)); slices.Contains(FixLentPushModes, v) {
-		return v
-	}
-	return DefaultFixLentPushMode
-}
-
-// FixLentPushMinTier resolves hub.contribute_fix_lent_push_min_tier:
-// trimmed and lower-cased; empty or unknown is trusted.
-func (h HubConfig) FixLentPushMinTier() string {
-	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); slices.Contains(FixLentPushMinTiers, v) {
-		return v
-	}
-	return DefaultFixLentPushMinTier
 }
 
 func (h HubConfig) TaskMCPRelatedWorkRecencyDaysOrDefault() int {

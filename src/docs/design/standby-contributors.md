@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7957`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7945`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -99,8 +99,8 @@ phase map stays small.
   per-connection worker (`ws_inbox.go`), not the read goroutine, since
   [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
   types through its `default` case
-  (`src/pkg/dashboard/contribute_ws.go:4050-4057`) and the relay logs and
-  continues (`bin/contributor-relay.js:20784-20785`).
+  (`src/pkg/dashboard/contribute_ws.go:4153-4159`) and the relay logs and
+  continues (`bin/contributor-relay.js:20804-20805`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend
@@ -284,7 +284,7 @@ hub:
 `standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:112`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:382`) and
-`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:827`) with its two
+`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:832`) with its two
 neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch`,
 `failover_on_degraded` and `kick_failover` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
