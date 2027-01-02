@@ -1,0 +1,11 @@
+root-files +1
+stage_tracker_sentinel.go carries the sentinel gate that 17cc0659 restored
+verbatim from v6's #29505 copy after the racing dedups #29527/#29532 dropped
+both twins from the merge tree (incident #29546); it reads Server's sentinel
+state and unexported package helpers, so it stays beside the other
+stage_tracker_*.go files rather than a subpackage. This branch's merge base
+predates 29505-stage-tracker-sentinel.txt, so v6's entry covers the file only
+while v6 itself carries it: without this one the branch's own count is 1089
+root files against 1088 admitted, and the merge would turn red the moment v6
+cleans its orphaned entry up. With it the branch is in balance on its own and
+on the merge whichever way the incident heals.
