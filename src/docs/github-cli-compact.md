@@ -26,7 +26,8 @@ Two changes shrink that footprint without touching what the gates can see:
   `[bot]` suffix for apps), head SHA (`headRefOid` / `headSha`), `baseRefName`,
   `isDraft`, `state`, `mergeable`, `mergeStateStatus`, `reviewDecision`, and
   check **name + conclusion** (both CheckRun and legacy StatusContext kinds are
-  normalised to `{name,status,conclusion}`).
+  normalised to `{name,status,conclusion}`, folded to the newest attempt per
+  check name — see [Which check view is authoritative](#which-check-view-is-authoritative).
 - **Full fetch stays available on explicit demand.** `hive-gh --full <verb> …`
   (or `HIVE_GH_FULL=1`) hands the command to `gh` untouched. So does any call
   that already carries its own `--json`, `--jq`, `--template`, `--web`,
@@ -37,7 +38,11 @@ Two changes shrink that footprint without touching what the gates can see:
   surface-allowlist, write-surface and merge gate still runs. Writes and verbs
   outside the table pass through unchanged.
 - **The `--jq` filters only reshape.** They never `select()` rows away; a list
-  is the same set of items `gh` would have printed, each one smaller.
+  is the same set of items `gh` would have printed, each one smaller. One
+  exception, by design: `pr view`'s `statusCheckRollup` is folded to the newest
+  attempt per check name, because gh's raw rollup is a per-attempt union that
+  double-counts reruns — see [Which check view is
+  authoritative](#which-check-view-is-authoritative).
 
 ## Field-set table
 
@@ -46,7 +51,7 @@ source of truth.
 
 | Verb | Compact `--json` fields | Reshaping | Dropped (`--full` restores) |
 |---|---|---|---|
-| `pr view` | number, title, state, isDraft, url, author, headRefName, **headRefOid**, baseRefName, **labels**, **mergeable**, **mergeStateStatus**, **reviewDecision**, **statusCheckRollup**, additions, deletions, changedFiles, updatedAt, body | labels → names; author → login; checks → `{name,status,conclusion}` | comments, reviews, latestReviews, reviewRequests, commits, files, assignees, milestone, projectCards, reactionGroups |
+| `pr view` | number, title, state, isDraft, url, author, headRefName, **headRefOid**, baseRefName, **labels**, **mergeable**, **mergeStateStatus**, **reviewDecision**, **statusCheckRollup**, additions, deletions, changedFiles, updatedAt, body | labels → names; author → login; checks → `{name,status,conclusion}`, folded to the newest attempt per name | comments, reviews, latestReviews, reviewRequests, commits, files, assignees, milestone, projectCards, reactionGroups |
 | `pr list` | number, title, state, isDraft, url, author, headRefName, **headRefOid**, baseRefName, **labels**, **mergeable**, **mergeStateStatus**, **reviewDecision**, updatedAt | per item: labels → names; author → login | body, statusCheckRollup (use `hive-gh pr checks <n>`), comments, reviews, commits, files |
 | `pr checks` | name, **bucket**, **state**, workflow, link | — | description, event, startedAt, completedAt |
 | `issue view` | number, title, state, stateReason, url, author, **labels**, assignees, milestone, createdAt, updatedAt, body | labels → names; author → login; assignees → logins; milestone → title | comments (`--full`, or `gh issue view <n> --comments`), projectCards, reactionGroups, closedByPullRequestsReferences |
@@ -74,6 +79,44 @@ the work content; it is dropped from the `list` verbs.
 Note that `pr list` / `issue list` are still refused for staff agents by the
 wrapper's enumeration gate (the governor supplies the work queue in the kick);
 `hive-gh` does not change that — the denial is simply shorter now.
+
+## Which check view is authoritative
+
+`gh pr view --json statusCheckRollup` (GitHub's GraphQL
+`statusCheckRollup.contexts`) is a **per-attempt union, not a verdict**, and it
+made two green PRs read as stuck on 2027-01-02 (#29523: #29454 and #29427,
+~120 contexts whose `.state` read null while every workflow run was green).
+Three mechanisms diverge it from what a gate needs:
+
+1. **Kind-split verdict fields.** The rollup mixes `CheckRun`
+   (`name`/`status`/`conclusion`, `.state` null) with legacy `StatusContext`
+   (`context`/`state`, `.status` and `.conclusion` null). A consumer reading
+   one kind's verdict field on every entry reads null for the other kind —
+   114 of 118 entries on #29427.
+2. **Rerun duplicates.** A rerun leaves the older check run in the rollup
+   alongside the newer one (#29427's head carried `gate` twice,
+   `required context scope` three times, 118 contexts over 108 names), so a
+   raw count disagrees with the card and a stale failed attempt reads red
+   after its rerun passed.
+3. **Forever-pending legacy statuses.** A bot status such as Tide's `tide`
+   sits `PENDING` on the head forever (after merge too), so "every context
+   must resolve" never comes true.
+
+The authoritative view is the **newest attempt per check name on the head** —
+what GitHub's own merge box shows, and what the hive applies everywhere it
+decides: `enrichPRCI` folds the REST check-run listing through
+`dropSupersededMatrixPlaceholders` and `latestCheckRunsForPR`
+(`pkg/github/commit_ci.go`), which is why the dashboard card counted 102/103
+while the raw rollup served ~120 contexts. `gh pr checks` normalises the kinds
+but still prints one row per attempt; `gh pr view --json statusCheckRollup`
+serves the raw union. Consumers should either fold it the same way (newest
+attempt per name, `completedAt // startedAt` ordering), read the per-name
+check-run REST listing (`repos/<o>/<r>/commits/<sha>/check-runs`, newest
+attempt per name — the shape `bin/hive-baseline-check.sh` already uses), or
+use `hive-gh pr view`, whose projection folds the union to the newest attempt
+per name and reports a non-terminal state (`PENDING`/`EXPECTED`) as
+`conclusion: null` instead of a conclusion that never resolves. The raw union
+stays available via `hive-gh --full`.
 
 ## Denial format
 
@@ -136,8 +179,10 @@ docs; it is never set in agent images.
 
 - `bin/test_hive_gh.sh` — contract suite (stub `gh` applies the real `jq`
   filters): projection added, every gate field retained per verb, reshaping
-  keeps gate values, every escape hatch passes through untouched, unknown verbs
-  and writes untouched, `--fields` output.
+  keeps gate values, the statusCheckRollup fold (newest attempt per check
+  name, a PENDING legacy status is not a conclusion), every escape hatch
+  passes through untouched, unknown verbs and writes untouched, `--fields`
+  output.
 - `bin/test_gh_wrapper_gates.sh`, `bin/gh-wrapper.test.sh` — the existing gate
   suites, which pin the directive phrases the one-line denials keep.
 - `pkg/proxy/denial_message_test.go` — one-line body, trailing `reason=`,

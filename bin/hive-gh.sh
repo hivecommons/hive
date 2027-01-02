@@ -20,6 +20,11 @@
 #     (or HIVE_GH_FULL=1) hands the command to gh untouched, and so does any
 #     call that already carries its own --json / --jq / --template / --web /
 #     --comments — the caller chose a projection, this script does not override.
+#   * The jq filters only RESHAPE — they never select() rows away, so a list is
+#     the same set of items gh would have printed, each one smaller. One
+#     exception, by design: `pr view`'s statusCheckRollup is folded to the
+#     newest attempt per check name, because gh's raw rollup is a per-attempt
+#     union that double-counts reruns (see _jq_checks).
 #   * No new authority: this is argv rewriting in front of the gated `gh`.
 #
 # USAGE
@@ -57,8 +62,18 @@ _jq_assignees='.assignees |= (map(.login) // [])'
 _jq_milestone='.milestone |= (if . == null then null else .title end)'
 # statusCheckRollup mixes CheckRun {name,status,conclusion} and StatusContext
 # {context,state}; normalise both to name/status/conclusion so a gate reading
-# conclusions sees every check regardless of kind.
-_jq_checks='.statusCheckRollup |= (map({name: (.name // .context), status: (.status // .state), conclusion: (.conclusion // .state // null)}) // [])'
+# conclusions sees every check regardless of kind. The raw rollup is a
+# per-attempt union, not a verdict: a rerun leaves the older attempt in place
+# (a head carries `gate` twice, `required context scope` three times), and a
+# legacy status such as tide sits PENDING forever — which is how two green PRs
+# read as stuck to a consumer of `gh pr view --json statusCheckRollup`
+# (#29523). So the projection also folds the union to the NEWEST attempt per
+# check name — the rule the hive's own card and merge gate apply
+# (latestCheckRunsForPR) and GitHub's merge box shows — and reports a
+# non-terminal StatusContext state (PENDING/EXPECTED) as conclusion null
+# instead of a conclusion that never resolves. The raw union stays available
+# via --full.
+_jq_checks='.statusCheckRollup |= (map(. as $c | {name: ($c.name // $c.context), status: ($c.status // $c.state), conclusion: (if ($c.conclusion // "") != "" then $c.conclusion elif (["success","failure","error"] | index((($c.state // "") | ascii_downcase))) != null then $c.state else null end), attempt: ($c.completedAt // $c.startedAt // $c.createdAt // "")}) // [] | group_by(.name) | map(max_by(.attempt) | del(.attempt)))'
 _jq_jobs='.jobs |= (map({name, status, conclusion, failed_steps: [(.steps // [])[] | select(.conclusion == "failure") | .name]}) // [])'
 
 # _verb <subcmd> <action> sets FIELDS / JQ / DROPPED for a tabled verb and
