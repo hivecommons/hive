@@ -347,7 +347,15 @@ methods and fields of each such type (`pkg/hub`'s `HubServer`, `pkg/config`'s
 `Config`, …). The admitted shape is the sum of the package's own entries under
 `testdata/shape_admission.d/`, starting from the `29366-baseline.txt` each
 gated package received when the ratchet landed; a package that newly crosses
-the floor fails until its shape is admitted by such an entry.
+the floor fails until its shape is admitted by such an entry. Since
+hivecommons/hive#29576 the package-size ratchet
+(`scripts/check-go-package-size-ratchet.sh`, baseline
+`.go-package-size-ratchet.txt`) caps the five packages already over 200
+non-test root files — `pkg/dashboard`, `pkg/github`, `cmd/hive`, `pkg/hub`,
+`pkg/config` — so for those five a `root-files +N` entry no longer admits
+growth: the root-file count may only go down, and only an entry with a negative
+`root-files` count passes both gates; method and field counts, and the root
+files of every package under the cap, keep the entry path above.
 
 ---
 
