@@ -10,17 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // The flow history is what the Activity monitor's title bar needs beside the
@@ -127,10 +124,11 @@ type flowMovingSample struct {
 }
 
 type flowHistoryFile struct {
-	Version int                `json:"version"`
-	Issues  []flowOpenedIssue  `json:"issues"`
-	Moving  []flowMovingSample `json:"moving"`
-	Queue   *flowOpenSet       `json:"queue,omitempty"`
+	Version     int                     `json:"version"`
+	Issues      []flowOpenedIssue       `json:"issues"`
+	Moving      []flowMovingSample      `json:"moving"`
+	Queue       *flowOpenSet            `json:"queue,omitempty"`
+	RepoWeights []flowRepoWeightReading `json:"repo_weights,omitempty"`
 	// Hours are the hourly summaries, oldest first (hivecommons/hive#28750).
 	Hours []autobalance.FlowHour `json:"hours,omitempty"`
 	// Changes are the cadence and flow-target changes, oldest first
@@ -156,6 +154,7 @@ type flowHistory struct {
 	opened  func(flowOpenedIssue)
 	seen    map[string]bool
 	moving  []flowMovingSample       // oldest first
+	weights []flowRepoWeightReading  // oldest first, one per clock hour
 	queue   *flowOpenSet             // nil until a complete board was read
 	hours   []autobalance.FlowHour   // oldest first, one per hour
 	changes []autobalance.FlowChange // oldest first
@@ -184,6 +183,7 @@ func newFlowHistory(path string) *flowHistory {
 		h.addLocked(e)
 	}
 	h.moving, h.queue = f.Moving, f.Queue
+	h.weights = f.RepoWeights
 	h.hours, h.changes = f.Hours, f.Changes
 	h.sortLocked()
 	return h
@@ -202,6 +202,7 @@ func (h *flowHistory) addLocked(e flowOpenedIssue) bool {
 func (h *flowHistory) sortLocked() {
 	sort.SliceStable(h.issues, func(i, j int) bool { return h.issues[i].OpenedAt.Before(h.issues[j].OpenedAt) })
 	sort.SliceStable(h.moving, func(i, j int) bool { return h.moving[i].At.Before(h.moving[j].At) })
+	sort.SliceStable(h.weights, func(i, j int) bool { return h.weights[i].At.Before(h.weights[j].At) })
 	sort.SliceStable(h.hours, func(i, j int) bool { return h.hours[i].Start.Before(h.hours[j].Start) })
 	sort.SliceStable(h.changes, func(i, j int) bool { return h.changes[i].At.Before(h.changes[j].At) })
 }
@@ -332,6 +333,11 @@ func (h *flowHistory) settleLocked(now time.Time) {
 	}
 	h.moving = append([]flowMovingSample(nil), h.moving[drop:]...)
 	drop = 0
+	for drop < len(h.weights) && h.weights[drop].At.Before(cutoff) {
+		drop++
+	}
+	h.weights = append([]flowRepoWeightReading(nil), h.weights[drop:]...)
+	drop = 0
 	for drop < len(h.hours) && h.hours[drop].Start.Before(cutoff) {
 		drop++
 	}
@@ -344,7 +350,7 @@ func (h *flowHistory) settleLocked(now time.Time) {
 	if h.path == "" {
 		return
 	}
-	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving, Queue: h.queue, Hours: h.hours, Changes: h.changes})
+	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving, Queue: h.queue, RepoWeights: h.weights, Hours: h.hours, Changes: h.changes})
 	if err == nil {
 		err = writeFileAtomicUnique(h.path, data)
 	}
@@ -686,111 +692,4 @@ func hourlyEventSeries(n int, at func(int) time.Time, now time.Time) (buckets []
 		}
 	}
 	return buckets, found
-}
-
-// flowDefaultWorkflow names the workflow of a repository bound to none.
-var flowDefaultWorkflow = sync.OnceValue(func() string {
-	p := hivedefault.Profile()
-	return p.Name + "@" + p.Version
-})
-
-// flowRecordKey names an item in the long record.
-func flowRecordKey(kind, repo string, number int) string {
-	return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
-}
-
-// flowRecordItems are the board's open items as the long record keeps them: an
-// item drawn on another item's row has no stage of its own. A change that
-// closes an end user's issue is for that end user too.
-func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
-	workflow := func(repo string) string {
-		if resp.Workflows != nil {
-			if w, ok := resp.Workflows.Repos[repo]; ok && w.Error == "" {
-				return w.Name + "@" + w.Version
-			}
-		}
-		return flowDefaultWorkflow()
-	}
-	key := flowRecordKey
-	// The column of a workflow of its own. The monitor's are in Simple.Stage.
-	column := func(it StageTrackerItem) string {
-		if resp.Workflows == nil {
-			return ""
-		}
-		w := resp.Workflows.Repos[it.Repo]
-		if w.Error != "" || w.Hash == resp.Workflows.Default.Hash {
-			return ""
-		}
-		for _, c := range w.Columns {
-			if slices.Contains(c.Numbers, it.Stage) {
-				return c.Label
-			}
-		}
-		return ""
-	}
-	created := map[string]time.Time{}
-	for _, it := range resp.Items {
-		if it.Kind == "issue" && it.CreatedAt != nil {
-			created[key("issue", it.Repo, it.Number)] = *it.CreatedAt
-		}
-	}
-	// A change counts from when the issue it belongs to was opened.
-	opened := func(it StageTrackerItem) time.Time {
-		if at, ok := created[key("issue", it.Repo, it.NestedUnder)]; ok && it.Kind == "pr" {
-			return at
-		}
-		if it.CreatedAt == nil {
-			return time.Time{}
-		}
-		return *it.CreatedAt
-	}
-	endUser := map[string]bool{}
-	for _, it := range resp.Items {
-		if it.Kind == "issue" && it.EndUserIssue {
-			endUser[key("issue", it.Repo, it.Number)] = true
-		}
-	}
-	rows := map[int]bool{}
-	for _, i := range stageTrackerRowIndices(resp.Items) {
-		rows[i] = true
-	}
-	out := make([]autobalance.FlowItem, 0, len(resp.Items))
-	for i, it := range resp.Items {
-		item := autobalance.FlowItem{Key: key(it.Kind, it.Repo, it.Number), Tags: autobalance.FlowTags{Repo: it.Repo, Workflow: workflow(it.Repo), EndUser: endUser[key("issue", it.Repo, it.Number)] && it.Kind == "issue"}}
-		if it.Kind == "pr" {
-			item.Tags.EndUser = it.NestedUnder > 0 && endUser[key("issue", it.Repo, it.NestedUnder)]
-			for _, issue := range it.LinkedIssues {
-				item.Tags.EndUser = item.Tags.EndUser || endUser[key("issue", it.Repo, issue.Number)]
-			}
-		}
-		item.Tags.Author = flowRecordAuthor(it)
-		item.Opened = opened(it)
-		if rows[i] {
-			item.Working = it.HealthGroup == askpolicy.GroupMoving
-			if it.Simple != nil {
-				item.Stage = it.Simple.Stage
-			}
-			item.Column = column(it)
-		}
-		out = append(out, item)
-	}
-	return out
-}
-
-// flowRecordAuthor tells the hive's own items from a contributor's. A producer
-// may open an issue under a person's account, so an issue goes by the origin
-// its labels name; one filed for a person through the dashboard or the intake
-// is that person's. An issue of a bot without an origin is not known to be the
-// hive's.
-func flowRecordAuthor(it StageTrackerItem) string {
-	bot := strings.HasSuffix(strings.ToLower(it.Author), botLoginSuffix)
-	switch {
-	case it.Kind == "issue" && (it.Origin == config.OriginSourceDashboard || it.Origin == config.OriginSourceIntake):
-		return autobalance.FlowAuthorContributor
-	case it.Kind == "issue" && it.Origin != "", it.Kind == "pr" && it.AuthorKind == authorKindHive:
-		return autobalance.FlowAuthorHive
-	case !bot && (it.AuthorKind == authorKindHuman || it.AuthorKind == authorKindClanker):
-		return autobalance.FlowAuthorContributor
-	}
-	return ""
 }

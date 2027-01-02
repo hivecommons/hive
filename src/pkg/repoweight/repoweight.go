@@ -92,6 +92,11 @@ type Board struct {
 	Repos        []Input
 }
 
+// FigureKeyMergesPerHour names the merge-rate figure in an Answer's inputs.
+// The dashboard's Flow history reads the key back to keep one weighting
+// reading per clock hour, so the literal must not drift between the packages.
+const FigureKeyMergesPerHour = "merges_per_hour"
+
 // Figure is one input as the API states it: the value, and its source.
 type Figure struct {
 	Key string `json:"key"`
@@ -126,6 +131,17 @@ type Repo struct {
 	weight         float64
 }
 
+// Comparison summarizes the saved hourly readings used to judge whether
+// weighting is keeping the repositories with room moving.
+type Comparison struct {
+	From                  string  `json:"from"`
+	Until                 string  `json:"until"`
+	Hours                 int     `json:"hours"`
+	Complete              bool    `json:"complete"`
+	HeldBackMergesPerHour float64 `json:"held_back_merges_per_hour"`
+	OtherMergesPerHour    float64 `json:"other_merges_per_hour"`
+}
+
 // Answer is GET /api/producers/repo-weights.
 type Answer struct {
 	State               string `json:"state"`
@@ -136,6 +152,9 @@ type Answer struct {
 	// Settings are the ones in force.
 	Settings Settings `json:"settings"`
 	Repos    []Repo   `json:"repos"`
+	// Comparison is based on one saved reading per clock hour. It is complete
+	// after a contiguous day is on record.
+	Comparison *Comparison `json:"comparison,omitempty"`
 }
 
 // Applies reports whether producers follow the weights.
@@ -251,7 +270,7 @@ func figures(in Input, b Board) []Figure {
 	window := int(b.MergeWindow.Minutes())
 	out := []Figure{
 		{Key: "in_flight", Value: ptr(float64(in.InFlight)), Unit: "items", Measure: "open issues and changes the hive may work on", Record: recordBoard, AsOf: b.AsOf},
-		{Key: "merges_per_hour", Value: ptr(round(float64(in.Merged)/b.MergeWindow.Hours(), weightDecimals)), Unit: "per hour", Measure: "changes merged", WindowMinutes: window, Samples: ptr(in.Merged), Record: recordMerges, AsOf: b.AsOf},
+		{Key: FigureKeyMergesPerHour, Value: ptr(round(float64(in.Merged)/b.MergeWindow.Hours(), weightDecimals)), Unit: "per hour", Measure: "changes merged", WindowMinutes: window, Samples: ptr(in.Merged), Record: recordMerges, AsOf: b.AsOf},
 	}
 	for _, st := range []struct {
 		key, measure string

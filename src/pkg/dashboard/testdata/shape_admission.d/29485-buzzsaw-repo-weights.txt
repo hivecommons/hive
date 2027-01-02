@@ -1,0 +1,12 @@
+root-files +2
+flow_history_weights.go holds the repo-weight readings and their hourly
+held-back versus other comparison, and flow_record_items.go holds the long
+record's board mapping, both moved verbatim out of flow_history.go
+(hivecommons/hive#29485, refs #28991) so that file comes back under the
+800-line go-file-size limit after the Buzzsaw repo-weight readings grew it
+to 886 lines. The weighting readings read the same package-root flow
+history state as flow_history.go itself and the board mapping is called
+from its own record paths, so both follow the split-for-the-ratchet root
+pattern of hold_labels.go (hivecommons/hive#29248) and
+contribute_ws_presence.go (hivecommons/hive#29209) rather than a
+subpackage move.

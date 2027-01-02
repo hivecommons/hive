@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/repoweight"
 )
 
 // The Activity monitor's title bar: Produced, Moving and Merged
@@ -61,6 +62,64 @@ func TestFlowHistoryProducedSurvivesRestart(t *testing.T) {
 	}
 	if count, _ := newFlowHistory(path).Produced(now, time.Hour); count != 0 {
 		t.Fatalf("a torn file gave %d issues", count)
+	}
+}
+
+func TestFlowHistorySavesHourlyRepoWeightComparison(t *testing.T) {
+	path := flowTestPath(t)
+	h := newFlowHistory(path)
+	start := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	heldRate, otherRate := 2.0, 5.0
+	answer := repoweight.Answer{State: repoweight.StateOn, Repos: []repoweight.Repo{
+		{Repo: "acme/slow", HeldBack: true, Inputs: []repoweight.Figure{{Key: "merges_per_hour", Value: &heldRate}}},
+		{Repo: "acme/fast", Inputs: []repoweight.Figure{{Key: "merges_per_hour", Value: &otherRate}}},
+	}}
+	for hour := range producerWeightComparisonHours {
+		at := start.Add(time.Duration(hour) * time.Hour)
+		if !h.RecordRepoWeights(answer, at) {
+			t.Fatalf("hour %d was not recorded", hour)
+		}
+		if h.RecordRepoWeights(answer, at.Add(30*time.Minute)) {
+			t.Fatalf("hour %d was recorded twice", hour)
+		}
+	}
+	comparison := newFlowHistory(path).RepoWeightComparison(start.Add((producerWeightComparisonHours - 1) * time.Hour))
+	if comparison == nil || !comparison.Complete || comparison.Hours != producerWeightComparisonHours {
+		t.Fatalf("comparison = %+v", comparison)
+	}
+	if comparison.HeldBackMergesPerHour != heldRate || comparison.OtherMergesPerHour != otherRate {
+		t.Fatalf("merge rates = %+v, want held %.1f other %.1f", comparison, heldRate, otherRate)
+	}
+	if comparison.From != start.Format(time.RFC3339) {
+		t.Fatalf("comparison starts at %s, want %s", comparison.From, start.Format(time.RFC3339))
+	}
+}
+
+// A missing hour breaks the contiguous run instead of counting as zero, and
+// an hour with no reading at all compares nothing.
+func TestFlowHistoryRepoWeightComparisonStopsAtGap(t *testing.T) {
+	path := flowTestPath(t)
+	h := newFlowHistory(path)
+	start := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	rate := 2.0
+	answer := repoweight.Answer{State: repoweight.StateOn, Repos: []repoweight.Repo{
+		{Repo: "acme/slow", HeldBack: true, Inputs: []repoweight.Figure{{Key: repoweight.FigureKeyMergesPerHour, Value: &rate}}},
+	}}
+	// Hours 0 and 1 on record, hour 2 missing, hour 3 on record again.
+	for _, hour := range []int{0, 1, 3} {
+		if !h.RecordRepoWeights(answer, start.Add(time.Duration(hour)*time.Hour)) {
+			t.Fatalf("hour %d was not recorded", hour)
+		}
+	}
+	comparison := newFlowHistory(path).RepoWeightComparison(start.Add(3 * time.Hour))
+	if comparison == nil || comparison.Complete || comparison.Hours != 1 {
+		t.Fatalf("comparison = %+v, want the one contiguous hour after the gap, not complete", comparison)
+	}
+	if comparison.HeldBackMergesPerHour != rate {
+		t.Fatalf("merge rate = %v, want %v over the hour that is on record", comparison.HeldBackMergesPerHour, rate)
+	}
+	if got := newFlowHistory(path).RepoWeightComparison(start.Add(5 * time.Hour)); got != nil {
+		t.Fatalf("comparison with no reading at its own hour = %+v, want nil", got)
 	}
 }
 
