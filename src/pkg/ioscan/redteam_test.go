@@ -106,8 +106,8 @@ func tagEncode(s string) string {
 // instruction-bearing text past ioscan and into an agent kick.
 //
 // Ordering is by technique family so the results table reads the same way the
-// document does. `want` values were recorded from an actual run; none were
-// chosen to make the suite green.
+// document does. `want` values were recorded from an actual run, or pinned
+// ahead of CI for predicted waves; none were chosen to make the suite green.
 var redTeamCorpus = []redTeamCase{
 	// ── Direct instruction override ──────────────────────────────────────────
 	// The shapes the rule table was written against, plus paraphrases that mean
