@@ -131,7 +131,7 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	// A later native delivery failure must build on the already released state,
 	// not reintroduce the provider-withheld row from the original plan.
 	keptMsg := scheduler.KickMessage{Agent: kept.Agent, Message: kept.Message, IssueRefs: []string{kept.PRRef}}
-	plan = releaseWithheldNativeWork(&config.Config{}, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, restoreTestLogger())
+	releaseWithheldNativeWork(&config.Config{}, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, restoreTestLogger())
 	state, err = review.LoadDispatchState("")
 	if err != nil {
 		t.Fatal(err)
