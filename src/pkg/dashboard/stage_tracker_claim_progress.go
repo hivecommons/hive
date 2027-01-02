@@ -43,8 +43,10 @@ const (
 	// claimProgressStalled: the holder's relay renewed the claim and then
 	// lost its heartbeat — no live connection works the item any more. The
 	// claim's own TTL and the liveness reaper release it; the row says so
-	// instead of reading as a quiet worker, whose relay is still heartbeating
-	// (hivecommons/hive#29473).
+	// instead of reading as a quiet worker, whose relay is still heartbeating.
+	// Only a relay-backed claim reads this (claimProgressFacts.relay): an
+	// agent's or an external claim is renewed by work signs, not by a
+	// connection (hivecommons/hive#29473).
 	claimProgressStalled = "stalled"
 )
 
@@ -125,6 +127,12 @@ type claimProgressFacts struct {
 	// person: a person holds the claim, not a session. Nobody is asked before
 	// the release.
 	person bool
+	// relay: the holder is a relay contributor (claims.KindContributor), the
+	// only kind whose claim a relay renews by its heartbeat and whose
+	// connection can therefore be lost. An agent's or an external claim is
+	// renewed by signs of work (Claim.LastRenewed), so for one a silent
+	// stretch is quiet, never stalled.
+	relay bool
 }
 
 // claimProgressOf words the facts. Pure.
@@ -169,7 +177,7 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 		out.State, out.Text = claimProgressWorking, "the holder's live session is actively working: its transcript last changed "+ago(f.sessionActivity)+" ago"
 	case out.LastSignAt != nil && (f.window <= 0 || now.Sub(f.sign) < f.window):
 		out.State, out.Text = claimProgressWorking, "the holder is working: its last comment or commit the hive saw was "+ago(f.sign)+" ago"
-	case !f.person && f.renewed.After(f.claimedAt) && !f.working:
+	case f.relay && f.renewed.After(f.claimedAt) && !f.working:
 		out.State, out.Text = claimProgressStalled, "the holder's relay has not reported since "+ago(f.renewed)+"; the claim's own expiry takes it back"
 	case f.claimedAt.IsZero() || f.window <= 0 || now.Sub(f.claimedAt) < f.window:
 		out.State, out.Text = claimProgressStarting, "no comment, commit or pull request from the holder yet"
@@ -273,7 +281,7 @@ func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimP
 	// this builds and the release the hive makes cannot disagree.
 	targets, _ := h.connectionsWorkingClaimItem(c, now)
 	window := h.claimNoEvidenceWindowFor(claimTaskLabels(targets))
-	f := claimProgressFacts{claimedAt: c.ClaimedAt, renewed: c.LastRenewed(), working: len(targets) > 0, window: window, quietAfter: h.claimQuietAfterFor(window), hasPR: h.claimWorkEvidenceFor(c, targets), person: c.Kind == claims.KindHuman}
+	f := claimProgressFacts{claimedAt: c.ClaimedAt, renewed: c.LastRenewed(), working: len(targets) > 0, window: window, quietAfter: h.claimQuietAfterFor(window), hasPR: h.claimWorkEvidenceFor(c, targets), person: c.Kind == claims.KindHuman, relay: c.Kind == claims.KindContributor}
 	if f.person {
 		if !h.personClaimRuleApplies(c) {
 			f.window = 0 // the rule leaves this claim alone, so no release time is promised

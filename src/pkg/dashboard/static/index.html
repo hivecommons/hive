@@ -34260,14 +34260,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the server says it (work.claim, hivecommons/hive#27658): "working ·
     // updated 4m ago" from the holder's newest comment, commit or pull request,
     // "starting" before any, "quiet for 25m" once the window passed with
-    // nothing seen, "stalled" once the holder's relay lost its heartbeat — the
-    // claim's own expiry takes it back (hivecommons/hive#29473). '' for a
-    // payload without work.claim or with a state this page does not know: the
-    // chevron then keeps the claim's age.
+    // nothing seen. '' for a payload without work.claim or with a state this
+    // page does not know: the chevron then keeps the claim's age. The states
+    // of a claim nobody is live on — waiting, stalled (hivecommons/hive#29473,
+    // the holder's relay lost its heartbeat; the claim's own expiry takes it
+    // back), releasing — are simple.claim itself and stand after the stage
+    // without words from here.
     const STAGE_TRACKER_SIMPLE_CLAIM_STARTING = 'starting';
     const STAGE_TRACKER_SIMPLE_CLAIM_WORKING = 'working';
     const STAGE_TRACKER_SIMPLE_CLAIM_QUIET = 'quiet';
-    const STAGE_TRACKER_SIMPLE_CLAIM_STALLED = 'stalled';
     // The states of simple.claim in which the worker's session is connected.
     const STAGE_TRACKER_SIMPLE_CLAIM_ON = [STAGE_TRACKER_SIMPLE_CLAIM_STARTING, STAGE_TRACKER_SIMPLE_CLAIM_QUIET];
     function stageTrackerSimpleClaimWords(item, nowMs, age) {
@@ -34281,7 +34282,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const quiet = since && since !== 'now' ? since : age && age !== 'now' ? age : '';
         return state + (quiet ? ' for ' + quiet : '');
       }
-      if (state === STAGE_TRACKER_SIMPLE_CLAIM_STALLED) return state;
       return '';
     }
     // Pure: a fact as hover sentences: "red, decision deferred" is two.
@@ -48669,7 +48669,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'changes requested', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'changes requested', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'stalled', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -48690,6 +48690,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.claim === 'waiting') said = 'waiting';
       else if (state.claim === 'starting') said = 'starting';
       else if (state.claim === 'quiet') said = 'quiet';
+      else if (state.claim === 'stalled') said = 'stalled';
       else if (state.claim === 'releasing') said = 'releasing';
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
       // A draft's checks count stands in for "draft".

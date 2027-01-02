@@ -26,6 +26,12 @@ const (
 	// simpleClaimQuiet: the same, for longer than quiet_after_fraction of the
 	// no-evidence window.
 	simpleClaimQuiet = "quiet"
+	// simpleClaimStalled: its holder's relay renewed the claim and then lost
+	// its heartbeat — no live connection works the item any more, so it is
+	// neither waiting (no worker ever showed up) nor quiet (a quiet relay
+	// still heartbeats). The claim's own expiry and the liveness reaper take
+	// it back (hivecommons/hive#29473).
+	simpleClaimStalled = "stalled"
 	// simpleClaimReleasing: its no-evidence window is over with nothing to
 	// show, so the hive is taking it back.
 	simpleClaimReleasing = "releasing"
@@ -42,6 +48,10 @@ func stageTrackerClaimShown(it StageTrackerItem) string {
 		switch {
 		case p.State == claimProgressQuiet:
 			return simpleClaimReleasing
+		case p.State == claimProgressStalled:
+			// The holder's relay is gone, so neither the reporting nor the
+			// heartbeat the states below read is there to place it.
+			return simpleClaimStalled
 		case p.State == claimProgressWorking, p.person:
 			// A person has no session: claiming it was their own act, and
 			// they have the window to show more.
@@ -88,6 +98,8 @@ func stageTrackerSettleClaimed(it *StageTrackerItem, now time.Time) {
 	switch row.Claim {
 	case simpleClaimWaiting:
 		row.sayClaim("Handed to " + stageTrackerClaimHolder(*it) + "; no worker has started on it yet." + facts)
+	case simpleClaimStalled:
+		row.sayClaim("Held by " + stageTrackerClaimHolder(*it) + "; its relay renewed the claim and then lost its heartbeat, so no live connection works the item." + facts)
 	case simpleClaimReleasing:
 		row.Stage = simpleStageActionable
 		row.sayClaim("The claim of " + stageTrackerClaimHolder(*it) + " showed no work in time; the hive is taking it back." + facts)
@@ -120,6 +132,11 @@ func stageTrackerClaimFactsLine(it StageTrackerItem, now time.Time) string {
 	switch {
 	case p.State == claimProgressQuiet:
 		// Its time is up: the sentence before this one says so.
+	case p.State == claimProgressStalled:
+		// No live connection works the item, and the clock the row otherwise
+		// names may already have passed: the claim's own expiry and the
+		// liveness reaper end it, not the no-evidence rule's next pass.
+		line += " The claim's own expiry and the liveness reaper take it back."
 	case p.ReleaseAt != nil:
 		line += " The hive takes it back at " + p.ReleaseAt.UTC().Format(claimReleaseClock) + " unless more appears."
 	case p.hasPR:

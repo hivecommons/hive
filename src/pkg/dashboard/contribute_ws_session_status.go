@@ -37,9 +37,13 @@ func (c *ContributorConnection) rememberTaskProgressLocked(taskID string, output
 // the hub's clock, so a relay whose clock runs ahead can neither fake
 // freshness nor be penalized for skew — only the fact that the transcript
 // grew, reported while the session said it was working, moves the timestamp.
-// A state other than working records nothing: only a session that reports
-// working AND keeps writing its transcript is in-flight activity. The caller
-// holds c.mu.
+// The first value seen for a task only seeds the baseline: the mtime it
+// reports can predate the claim — a transcript untouched since before the
+// relay picked the item up, or since its connection was rebuilt — so it must
+// not read as activity; only a value that advances past a seeded baseline
+// stamps, one heartbeat later at the earliest. A state other than working
+// records nothing: only a session that reports working AND keeps writing its
+// transcript is in-flight activity. The caller holds c.mu.
 func (c *ContributorConnection) rememberSessionStatusLocked(taskID, state string, lastWriteUnix int64, at time.Time) {
 	if taskID == "" || state != sessionStateWorking || lastWriteUnix <= 0 {
 		return
@@ -49,8 +53,12 @@ func (c *ContributorConnection) rememberSessionStatusLocked(taskID, state string
 		c.headlessWriteUnix = 0
 		c.headlessWriteAt = time.Time{}
 	}
-	if lastWriteUnix > c.headlessWriteUnix {
-		c.headlessWriteUnix = lastWriteUnix
+	if lastWriteUnix <= c.headlessWriteUnix {
+		return
+	}
+	seeded := c.headlessWriteUnix > 0
+	c.headlessWriteUnix = lastWriteUnix
+	if seeded {
 		c.headlessWriteAt = at
 	}
 }

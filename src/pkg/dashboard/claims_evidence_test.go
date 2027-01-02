@@ -417,6 +417,9 @@ func TestClaimEvidence_HeadlessStatusPiggybackKeepsTheClaim(t *testing.T) {
 			hub, _, l, conn := evidenceHub(t, 29473, t0, now)
 			conn.mu.Lock()
 			conn.lastLeaseRenew = now
+			// One earlier heartbeat seeded the baseline, so the write under
+			// test is one that advanced past a value the hub already saw.
+			conn.rememberSessionStatusLocked(conn.currentTask.TaskID, sessionStateWorking, 1000, now.Add(-tc.writeAgo-time.Minute))
 			conn.rememberSessionStatusLocked(conn.currentTask.TaskID, tc.state, 2000, now.Add(-tc.writeAgo))
 			conn.mu.Unlock()
 
@@ -430,19 +433,21 @@ func TestClaimEvidence_HeadlessStatusPiggybackKeepsTheClaim(t *testing.T) {
 }
 
 // The piggyback is recorded conservatively: only a working state, only a
-// transcript write that ADVANCES for the same task, and the hub's own clock
-// stamps it — the relay's last_write_unix value is never trusted as a time,
-// only as proof the transcript grew.
+// transcript write that ADVANCES for the same task past a value the hub
+// already saw — the first write a task reports only seeds the baseline,
+// because its mtime can predate the claim — and the hub's own clock stamps
+// it: the relay's last_write_unix value is never trusted as a time, only as
+// proof the transcript grew.
 func TestClaimEvidence_SessionStatusRecording(t *testing.T) {
 	conn := &ContributorConnection{}
 	at := time.Now().Add(-2 * time.Minute)
 	conn.rememberSessionStatusLocked("task-1", sessionStateWorking, 1000, at)
-	if !conn.headlessWriteAt.Equal(at) || conn.headlessWriteUnix != 1000 {
-		t.Fatalf("first write recorded as (%v, %d), want (%v, 1000)", conn.headlessWriteAt, conn.headlessWriteUnix, at)
+	if !conn.headlessWriteAt.IsZero() || conn.headlessWriteUnix != 1000 {
+		t.Fatalf("first write recorded as (%v, %d), want it to seed the baseline only (zero, 1000)", conn.headlessWriteAt, conn.headlessWriteUnix)
 	}
 	// A write that does not advance does not move the timestamp.
 	conn.rememberSessionStatusLocked("task-1", sessionStateWorking, 1000, at.Add(time.Minute))
-	if !conn.headlessWriteAt.Equal(at) {
+	if !conn.headlessWriteAt.IsZero() {
 		t.Fatal("a non-advancing transcript write moved session activity")
 	}
 	// The relay's clock running backwards is not trusted: only the fact that
@@ -453,10 +458,11 @@ func TestClaimEvidence_SessionStatusRecording(t *testing.T) {
 		t.Fatalf("advancing write recorded as (%v, %d), want (%v, 3000)", conn.headlessWriteAt, conn.headlessWriteUnix, later)
 	}
 	// A new task resets the tracking, so one task's transcript cannot vouch
-	// for the next assignment.
+	// for the next assignment: its first write seeds a fresh baseline without
+	// stamping.
 	conn.rememberSessionStatusLocked("task-2", sessionStateWorking, 4000, later.Add(time.Minute))
-	if conn.headlessWriteTask != "task-2" || !conn.headlessWriteAt.Equal(later.Add(time.Minute)) {
-		t.Fatalf("task switch recorded as (%q, %v)", conn.headlessWriteTask, conn.headlessWriteAt)
+	if conn.headlessWriteTask != "task-2" || !conn.headlessWriteAt.IsZero() || conn.headlessWriteUnix != 4000 {
+		t.Fatalf("task switch recorded as (%q, %v, %d)", conn.headlessWriteTask, conn.headlessWriteAt, conn.headlessWriteUnix)
 	}
 }
 

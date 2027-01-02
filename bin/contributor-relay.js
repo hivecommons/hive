@@ -10662,10 +10662,17 @@ function createBoundedOutputCapture(maxBytes) {
 // and the truest actively-working proof: a heads-down session can stream
 // nothing to stdout while its transcript keeps growing (verified live: a
 // claim rendered quiet while its transcript was written seconds earlier).
-// Best-effort and read-only exactly like the model detection that shares the
-// same file set (#4117): a backend with no known transcripts, or an
-// unreadable transcript directory, reports 0 rather than failing the
-// heartbeat. Overridable only from the admission test block.
+// The file set is this task's own, not the machine's: auditTranscriptFile
+// reads only the sessions this relay itself launched in its launch
+// directory (claudeTranscriptFiles / copilotTranscriptFiles, #25107) — the
+// per-task workspace a headless child runs in — and only files written
+// since the relay started, so another CLI session on the machine (a
+// person's own interactive one) cannot move this signal. Best-effort and
+// read-only exactly like the model detection that shares the same file set
+// (#4117): a backend with no known transcripts, or an unreadable transcript
+// directory, reports 0 rather than failing the heartbeat; and the hub counts
+// only a value that ADVANCES, so a stale mtime first seen after the claim
+// reads as nothing. Overridable only from the admission test block.
 let transcriptWriteUnixOverride = 0;
 function newestTranscriptWriteUnix() {
   if (transcriptWriteUnixOverride) return transcriptWriteUnixOverride;
@@ -10681,6 +10688,10 @@ function newestTranscriptWriteUnix() {
 // newest session-transcript write. The hub treats a working state paired
 // with an advancing transcript write as in-flight session activity, pausing
 // the no-evidence take-back clock the way #29480's pane-output signal does.
+// task_state is 'working' because the heartbeat is about the task's own run
+// (a live headless child, or the pane the relay typed the prompt into): the
+// hub never takes the word alone, only a transcript write that advances
+// beside it, so a pane blocked on a human cannot read as activity.
 // Additive: an older hub ignores both fields, and a relay that cannot read
 // its transcripts still reports its state.
 function sessionLivenessFields() {

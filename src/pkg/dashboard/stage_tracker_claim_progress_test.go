@@ -46,13 +46,17 @@ func TestClaimProgressOf(t *testing.T) {
 			state: claimProgressWorking, text: "the holder's live session is actively working: its transcript last changed 3m ago. Its relay last reported 1m ago.",
 			release: 27 * time.Minute},
 		{name: "a relay that renewed the claim and then went silent",
-			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), renewed: ago(20 * time.Minute), window: claimProgressTestWindow},
+			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), renewed: ago(20 * time.Minute), relay: true, window: claimProgressTestWindow},
 			state: claimProgressStalled, text: "the holder's relay has not reported since 20m; the claim's own expiry takes it back.",
 			release: -15 * time.Minute},
 		{name: "a live report keeps a renewed claim out of stalled",
-			facts: claimProgressFacts{claimedAt: ago(25 * time.Minute), renewed: ago(time.Minute), report: ago(time.Minute), working: true, window: claimProgressTestWindow},
+			facts: claimProgressFacts{claimedAt: ago(25 * time.Minute), renewed: ago(time.Minute), report: ago(time.Minute), working: true, relay: true, window: claimProgressTestWindow},
 			state: claimProgressStarting, text: "no comment, commit or pull request from the holder yet; the hive takes the claim back after 30m without one. Its relay last reported 1m ago.",
 			release: 5 * time.Minute},
+		{name: "a claim no relay renews is never stalled",
+			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), renewed: ago(20 * time.Minute), window: claimProgressTestWindow},
+			state: claimProgressQuiet, text: "no comment, commit or pull request from the holder for 45m; the hive is asking the worker or taking the claim back.",
+			release: -15 * time.Minute},
 		{name: "a branch or pull request is recorded",
 			facts: claimProgressFacts{claimedAt: ago(3 * time.Hour), hasPR: true, window: claimProgressTestWindow},
 			state: claimProgressWorking, text: "the holder has a branch or pull request under way."},
@@ -167,6 +171,31 @@ func TestClaimProgressSeesHeadlessStatusPiggyback(t *testing.T) {
 	p := it.Work.Claim
 	if p == nil || p.State != claimProgressWorking || !p.Started ||
 		p.LastSessionActivityAt == nil || !p.LastSessionActivityAt.Equal(now.Add(-2*time.Minute)) {
+		t.Fatalf("work.claim = %+v", p)
+	}
+}
+
+// The first transcript write a task's heartbeats report only seeds the
+// baseline: its mtime can predate the claim — a transcript untouched since
+// before the relay picked the item up — so it must not read as session
+// activity; only a later value that advances does
+// (hivecommons/hive#29473).
+func TestClaimProgressFirstTranscriptWriteSeedsTheBaseline(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	// One heartbeat, the first to report a write for this task: without a
+	// seeded baseline its value stamped the hub's clock and read as activity
+	// whatever mtime it carried.
+	conn.rememberSessionStatusLocked(conn.currentTask.TaskID, sessionStateWorking, 1000, now.Add(-2*time.Minute))
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	if p := it.Work.Claim; p == nil || p.LastSessionActivityAt != nil || p.Started {
 		t.Fatalf("work.claim = %+v", p)
 	}
 }
