@@ -1309,7 +1309,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedHumanClaim, now)
 		c.info("stage labels: adoption due but a person holds a claim on the issue; not adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "claim", claim, "requested", requested)
 		return 0, nil
-	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(obs, rec, policy, presence, hasPresence, now) {
+	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(ctx, store, key, obs, rec, policy, presence, hasPresence, now) {
 		if held && !deferred {
 			// Recorded so the activity monitor says why (hivecommons/hive#14524):
 			// under ask the row offers Adopt, under never it names the policy.
@@ -2523,22 +2523,6 @@ func (c *Engine) maintainerHoldsAdoption(ctx context.Context, obs stageObservati
 		return false, true
 	}
 	return maintainer, false
-}
-
-// askWentUnanswered reports a maintainer's PR whose maintainer_policy: ask
-// question stood on this head for its whole wait with no answer: ask means
-// "tell me first", not "wait for me forever", so the hive adopts it as it
-// would any contributor's (hivecommons/hive#27329).
-func (c *Engine) askWentUnanswered(obs stageObservation, rec stagelabels.Record, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) bool {
-	if policy.maintainerPolicy() != config.AdoptionMaintainerPolicyAsk {
-		return false
-	}
-	at, ok := AskTakeoverAt(rec, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
-	if !ok || now.Before(at) {
-		return false
-	}
-	c.info("stage labels: the owner did not answer whether to adopt a maintainer's PR; adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "asked_at", rec.AdoptAskedAt)
-	return true
 }
 
 // maintainerReleasesAdoption is the settle-side twin: only under

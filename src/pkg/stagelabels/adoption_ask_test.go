@@ -78,3 +78,57 @@ func TestStoreAdoptionAsk(t *testing.T) {
 		t.Fatalf("dropping the question left it behind: %+v", r)
 	}
 }
+
+// The author's word on the pull request while the question stands
+// (hivecommons/hive#29407): the bounded wait an ask_wait "0" question gives a
+// connected but idle relay counts from the later of it and the question, and
+// a new head drops it with the old question's answer.
+func TestStoreAdoptionAskProgress(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	st := NewStore("", func() time.Time { return now })
+	key := Key("hivecommons/hive", 29407)
+	st.Observe(key, ReturnedToContributor, "check-failing:unit")
+	get := func() Record {
+		r, _ := st.Get(key)
+		return r
+	}
+	wantSince := func(step string, want time.Time) {
+		t.Helper()
+		if since, open := get().AdoptionAskSince("aaa"); !open || !since.Equal(want) {
+			t.Fatalf("%s: ask since = %s, %v; want %s: %+v", step, since, open, want, get())
+		}
+	}
+
+	// Nothing to note without a question, and only forward.
+	st.NoteAdoptionAskProgress(key, now)
+	if r := get(); !r.AdoptAskProgressAt.IsZero() {
+		t.Fatalf("progress without a question recorded one: %+v", r)
+	}
+	st.NoteAdoptionAsked(key, "aaa", now)
+	wantSince("asked", now)
+	st.NoteAdoptionAskProgress(key, now.Add(-time.Hour))
+	if r := get(); !r.AdoptAskProgressAt.IsZero() {
+		t.Fatalf("a word older than the question moved the clock: %+v", r)
+	}
+
+	st.NoteAdoptionAskProgress(key, now.Add(2*time.Hour))
+	wantSince("word after the question", now.Add(2*time.Hour))
+	st.NoteAdoptionAskProgress(key, now.Add(time.Hour))
+	wantSince("older word keeps the newest", now.Add(2*time.Hour))
+
+	// A new head is a new question: the old word does not move its clock.
+	st.NoteAdoptionAsked(key, "bbb", now.Add(3*time.Hour))
+	if r := get(); !r.AdoptAskProgressAt.IsZero() {
+		t.Fatalf("the word survived the new head's question: %+v", r)
+	}
+	if _, open := get().AdoptionAskSince("bbb"); !open {
+		t.Fatalf("the new head's question is not open: %+v", get())
+	}
+
+	st.NoteAdoptionAsked(key, "ccc", now.Add(4*time.Hour))
+	st.NoteAdoptionAskProgress(key, now.Add(5*time.Hour))
+	st.DropAdoptionAsk(key)
+	if r := get(); !r.AdoptAskProgressAt.IsZero() {
+		t.Fatalf("dropping the question kept the word: %+v", r)
+	}
+}

@@ -10,13 +10,30 @@ import "time"
 // (hivecommons/hive#27329).
 
 // NoteAdoptionAsked records that the question stands for head since now. A
-// question already recorded for the head keeps its time and its answer.
+// question already recorded for the head keeps its time and its answer; a
+// new head drops the author's noted progress with the old question's answer.
 func (s *Store) NoteAdoptionAsked(key, head string, now time.Time) {
 	s.updateAdoptionAsk(key, func(r *Record) bool {
 		if head == "" || r.AdoptAskedHead == head {
 			return false
 		}
 		r.AdoptAskedHead, r.AdoptAskedAt, r.AdoptAskAnswered = head, now, false
+		r.AdoptAskProgressAt = time.Time{}
+		return true
+	})
+}
+
+// NoteAdoptionAskProgress records that the PR's author said something on it
+// at now while the question stands: an ask_wait "0" question whose relay is
+// connected but idle counts its bounded wait from the later of that word and
+// the question, so an author who keeps talking keeps their pull request
+// (hivecommons/hive#29407).
+func (s *Store) NoteAdoptionAskProgress(key string, at time.Time) {
+	s.updateAdoptionAsk(key, func(r *Record) bool {
+		if r.AdoptAskedHead == "" || r.AdoptAskedAt.IsZero() || !at.After(r.AdoptAskedAt) || !at.After(r.AdoptAskProgressAt) {
+			return false
+		}
+		r.AdoptAskProgressAt = at
 		return true
 	})
 }
@@ -41,6 +58,7 @@ func (s *Store) DropAdoptionAsk(key string) {
 			return false
 		}
 		r.AdoptAskedHead, r.AdoptAskedAt, r.AdoptAskAnswered = "", time.Time{}, false
+		r.AdoptAskProgressAt = time.Time{}
 		return true
 	})
 }
@@ -64,4 +82,15 @@ func (r Record) AdoptionAskOpen(head string) (since time.Time, ok bool) {
 		return time.Time{}, false
 	}
 	return r.AdoptAskedAt, true
+}
+
+// AdoptionAskSince is where a question's bounded wait counts from: the later
+// of when it was put and the author's last word on the pull request while it
+// stands (NoteAdoptionAskProgress, hivecommons/hive#29407).
+func (r Record) AdoptionAskSince(head string) (since time.Time, ok bool) {
+	since, ok = r.AdoptionAskOpen(head)
+	if ok && r.AdoptAskProgressAt.After(since) {
+		since = r.AdoptAskProgressAt
+	}
+	return since, ok
 }

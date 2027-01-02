@@ -20,6 +20,7 @@ import (
 // recheck date must still lift the block. A relay marker posted much later is
 // a new wait and still wins.
 func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
+	holdTestPath(t)
 	now := time.Date(2026, 12, 26, 21, 0, 0, 0, time.UTC)
 	prev := blockedSweepNow
 	blockedSweepNow = func() time.Time { return now }
@@ -32,22 +33,29 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	relayFollowUp := "<!-- hive:blocked-on " + "issue=o/s#7 -->\nFiled for the change this issue needs there" + footer
 
 	type comment struct {
-		ID        int       `json:"id"`
-		Body      string    `json:"body"`
-		CreatedAt time.Time `json:"created_at"`
+		ID        int               `json:"id"`
+		Body      string            `json:"body"`
+		User      map[string]string `json:"user"`
+		CreatedAt time.Time         `json:"created_at"`
+	}
+	// The worker's marker must count as a trusted author's: the client can
+	// name its own accounts (appBotLogin below), so a known contributor's
+	// markers are the ones that survive the outside-event trust check.
+	byWorker := func(body string, at time.Time) comment {
+		return comment{ID: 1, Body: body, User: map[string]string{"login": "worker"}, CreatedAt: at}
 	}
 	comments := map[string][]comment{
 		"/repos/o/r/issues/95/comments": {
-			{1, BlockedOutsideEventMarker("the build run", past) + "\nSummary", worker},
-			{2, relayOwner, worker.Add(17 * time.Second)},
+			byWorker(BlockedOutsideEventMarker("the build run", past)+"\nSummary", worker),
+			{2, relayOwner, nil, worker.Add(17 * time.Second)},
 		},
 		"/repos/o/r/issues/96/comments": {
-			{1, BlockedOutsideEventMarker("the build run", future) + "\nSummary", worker},
-			{2, relayFollowUp, worker.Add(24 * time.Second)},
+			byWorker(BlockedOutsideEventMarker("the build run", future)+"\nSummary", worker),
+			{2, relayFollowUp, nil, worker.Add(24 * time.Second)},
 		},
 		"/repos/o/r/issues/97/comments": {
-			{1, BlockedOutsideEventMarker("the build run", past) + "\nSummary", worker.Add(-3 * time.Hour)},
-			{2, relayOwner, worker},
+			byWorker(BlockedOutsideEventMarker("the build run", past)+"\nSummary", worker.Add(-3*time.Hour)),
+			{2, relayOwner, nil, worker},
 		},
 	}
 	var mu sync.Mutex
@@ -60,10 +68,18 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/repos/o/s/issues/7":
 			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_ = json.NewEncoder(w).Encode(comments[r.URL.Path])
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied this one.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-12-26T17:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/labels"):
+			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 			_, _ = io.WriteString(w, `[]`)
 		default:
@@ -73,6 +89,10 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	// The worker's markers count now that the client can name its own
+	// accounts: a relay worker is a contributor the embedder knows.
+	c.SetParkTextContributor(func(login string) bool { return login == "worker" })
 	var issues []RepoWorkIssue
 	for _, n := range []int{95, 96, 97} {
 		issues = append(issues, RepoWorkIssue{Repo: "o/r", Number: n, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"})
@@ -88,8 +108,11 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	if got, want := blockedReasonRead(c, "o/r", 96, ""), "blocked outside-event: the build run (the hive checks again on "+future.UTC().Format(time.DateOnly)+")"; got != want {
 		t.Errorf("issue 96 reason = %q, want %q", got, want)
 	}
-	if strings.Contains(joined, "DELETE /repos/o/r/issues/97/labels/blocked") {
-		t.Errorf("issue 97 was lifted, but its relay marker is three hours newer and is a new wait")
+	// Issue 97's relay marker is three hours newer and is a new wait: it was
+	// not lifted as the worker's passed date, but moved onto the hold label
+	// as the owner action it names (hivecommons/hive#29179).
+	if !strings.Contains(joined, "DELETE /repos/o/r/issues/97/labels/blocked") || !strings.Contains(joined, "POST /repos/o/r/issues/97/labels") {
+		t.Errorf("issue 97 was not moved onto the hold label for its newer owner-action wait:\n%s", joined)
 	}
 	if got, want := blockedReasonRead(c, "o/r", 97, ""), blockedOwnerFilterReason("waiting on the build run"); got != want {
 		t.Errorf("issue 97 reason = %q, want %q", got, want)
