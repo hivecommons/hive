@@ -174,9 +174,12 @@ says what is true of it
 - **A pull request in progress, or one whose review has not passed,** asks
   nothing, whatever parks it. It says what the hive does next.
 - **A pull request whose review is finished, an issue at
-  `stage/045-needs-decision`, or a parked issue a worker reported on,** keeps
-  the question it was parked with. An approval can leave a parked issue at an
-  earlier stage, so the worker's report counts there too. Its
+  `stage/045-needs-decision`, or a parked issue a worker left an open question
+  on,** keeps the question it was parked with. An approval can leave a parked
+  issue at an earlier stage, so the worker's report counts there too — unless
+  the note names its next step ("…; recommended: …"), which is no choice for a
+  person: that park is the hive's to clear
+  ([#26111](https://github.com/hivecommons/hive/issues/26111)). Its
   outcome reads `parked`, and the hover says "Still parked on GitHub (<reason>).
   Once the park is lifted: <the next step>". A reason the rule does not know
   lands here, so an unknown reason on a finished pull request fails towards

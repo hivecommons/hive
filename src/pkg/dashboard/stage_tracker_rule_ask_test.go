@@ -116,7 +116,9 @@ func TestAParkedQuestionIsNotAHold(t *testing.T) {
 
 // An approved issue parked again with `needs-human` sits at its earlier stage,
 // not at 045. What the worker reported is still a question with buttons; the
-// same park with no report has nothing to answer and stays stuck.
+// same park with no report has nothing to answer and stays stuck, and a note
+// that names its next step is no choice either
+// (hivecommons/hive#26111).
 func TestAnApprovedIssueParkedEarlyKeepsTheWorkersQuestion(t *testing.T) {
 	report := "A worker says this issue is blocked: the two halves disagree. Say what to do next, or close it?"
 	asked := StageTrackerItem{Repo: "acme/api", Number: 27251, Kind: "issue", Stage: 5, NeedsHuman: true,
@@ -126,6 +128,9 @@ func TestAnApprovedIssueParkedEarlyKeepsTheWorkersQuestion(t *testing.T) {
 	silent.workerFinding = ""
 	held := asked
 	held.Hold = &StageTrackerHold{Pill: "On hold"}
+	advised := asked
+	advised.workerFinding = "A worker says a person has to decide: repeat the comparison?; recommended: yes."
+	advised.DecisionNeeded = decisionForWorkerFinding(advised, advised.workerFinding, false)
 	for _, mode := range ruleModes {
 		s := settledRow(mode, time.Now(), asked)
 		if !s.NeedsDecision || s.Outcome.State != string(askpolicy.StateParked) || s.Surface == nil || len(s.Surface.Buttons) == 0 {
@@ -136,6 +141,9 @@ func TestAnApprovedIssueParkedEarlyKeepsTheWorkersQuestion(t *testing.T) {
 		}
 		if s := settledRow(mode, time.Now(), held); s.NeedsDecision || s.Outcome.State == string(askpolicy.StateParked) {
 			t.Errorf("%s, on hold: %+v (outcome %+v), want a person's hold to stay a hold", mode, s, s.Outcome)
+		}
+		if s := settledRow(mode, time.Now(), advised); s.NeedsDecision || s.Outcome.State != string(askpolicy.StateStuck) {
+			t.Errorf("%s, note that names its step: %+v (outcome %+v), want it stuck", mode, s, s.Outcome)
 		}
 	}
 }
