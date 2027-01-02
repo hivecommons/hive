@@ -6385,17 +6385,6 @@ func (s *Server) hasRunningMeteredAgentWithoutLiveCapture() bool {
 // payload has been assigned. Callers must not hold statusMu (the readiness
 // and queue inputs are passed in instead of read here).
 func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]any {
-	type check struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-		Detail string `json:"detail,omitempty"`
-		// DocsURL links a check to the docs page that explains it (kick_refusal).
-		DocsURL string `json:"docs_url,omitempty"`
-		// Onboarding/GuideStep mark setup problems the Getting Started guide
-		// has a step for (see OnboardingIssue); the SPA renders a guide tip.
-		Onboarding bool   `json:"onboarding,omitempty"`
-		GuideStep  string `json:"guideStep,omitempty"`
-	}
 	checks := []check{}
 	fails := 0
 	warns := 0
@@ -6477,6 +6466,7 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		checks = append(checks, check{Name: "repo_target", Status: "warn", Detail: status.RepoTargetIssue, Onboarding: true, GuideStep: GuideStepRepos})
 		warns++
 	}
+	checks, warns = s.appendExternalVerdictGrantHealth(checks, warns)
 
 	// 3. Agents
 	if s.deps != nil && s.deps.AgentMgr != nil {
