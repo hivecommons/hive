@@ -234,7 +234,7 @@
 844 pkg/hub/top_repo.go
 810 pkg/hubbackup/backup.go
 819 pkg/inbox/recordings.go
-1507 pkg/ioscan/ioscan.go
+929 pkg/ioscan/ioscan.go
 2297 pkg/knowledge/api.go
 1224 pkg/knowledge/bead_synthesizer.go
 915 pkg/knowledge/codemap.go
