@@ -605,9 +605,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
 # Install ws for contributor-relay — version pinned to prevent supply-chain drift.
-# ws 8.18.0 is the stable LTS release of the WebSocket client library.
+# ws 8.23.4 is the stable LTS release of the WebSocket client library.
 # Bump deliberately after reviewing release notes.
-ARG WS_VERSION=8.18.0
+ARG WS_VERSION=8.23.4
 COPY src/deploy/ws/package.json src/deploy/ws/package-lock.json /opt/hive/
 RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive WS_VERSION
 RUN npm ci --ignore-scripts --no-fund --no-audit --install-strategy=nested --prefix /opt/hive

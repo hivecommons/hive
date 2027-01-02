@@ -65,7 +65,7 @@ func botPROptionalRedHandoff(pr github.PullRequest, stage stagelabels.Stage, rea
 	if pr.Draft || prAgentRole(pr) != "" || pr.AppAuthored || pr.HiveAttributed {
 		return "", false
 	}
-	if kind, _ := stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed); kind == authorKindHive || kind == authorKindClanker {
+	if kind, _ := stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed, stageTrackerRelayPushed(pr)); kind == authorKindHive || kind == authorKindClanker {
 		return "", false
 	}
 	labels := labelSet(pr.Labels)

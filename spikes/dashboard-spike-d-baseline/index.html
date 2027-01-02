@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" id="hive-theme-color" content="#0d1117">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐝</text></svg>">
+  <title>Hive Dashboard — Spike D baseline</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <style>
+:root {
+  --spike-tap-glyph: 16px;
+  --spike-tap-target-touch: 44px;
+  --spike-navbar-sticky-z: 9400;
+  --spike-bottom-bar-h: calc(var(--spike-tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+  --spike-topbar-h: calc(var(--spike-tap-target-touch) + var(--sp-3) + var(--safe-area-top));
+  --spike-bottom-chrome-h: calc(var(--spike-bottom-bar-h) + var(--sp-5));
+}
+html {
+  overflow-x: clip;
+  scroll-padding-bottom: var(--spike-bottom-chrome-h);
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--surface-0);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  padding-top: var(--spike-topbar-h);
+  padding-bottom: var(--spike-bottom-chrome-h);
+}
+button {
+  font-family: inherit;
+}
+.oc-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--spike-navbar-sticky-z);
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--spike-topbar-h);
+  padding: var(--sp-2) max(var(--sp-3), var(--safe-area-right)) var(--sp-2) max(var(--sp-3), var(--safe-area-left));
+  padding-top: calc(var(--sp-2) + var(--safe-area-top));
+  background: color-mix(in srgb, var(--bg-soft) 96%, transparent);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+.oc-topbar-left {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.oc-topbar-center {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.oc-topbar-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.spike-hive-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spike-main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--sp-5) max(var(--sp-4), var(--safe-area-right)) var(--sp-6) max(var(--sp-4), var(--safe-area-left));
+}
+.oc-bottom-bar {
+  display: none;
+}
+html[data-ff="phone"] .oc-bottom-bar {
+  display: flex;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--spike-navbar-sticky-z) + 2);
+  align-items: stretch;
+  justify-content: space-around;
+  gap: var(--sp-0);
+  height: var(--spike-bottom-bar-h);
+  padding: var(--sp-1) max(var(--sp-2), var(--safe-area-left)) calc(var(--sp-1) + var(--safe-area-bottom)) max(var(--sp-2), var(--safe-area-right));
+  background: var(--bg-soft);
+  border-top: 1px solid var(--line);
+  box-shadow: var(--shadow-bar);
+}
+.oc-bottom-bar-item {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-height: var(--spike-tap-target-touch);
+  padding: var(--sp-1) var(--sp-2);
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  text-decoration: none;
+  cursor: pointer;
+}
+.oc-bottom-bar-item .oc-nav-emoji {
+  font-size: var(--spike-tap-glyph);
+  line-height: 1;
+}
+.oc-bottom-bar-item.active,
+.oc-bottom-bar-item:active {
+  color: var(--text);
+  background: var(--panel-strong);
+}
+.spike-section-label {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--text);
+}
+.spike-section-sub {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.spike-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+}
+.ham-chip {
+  min-height: var(--spike-tap-target-touch);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--surface-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-pill);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.ham-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--brand) 18%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 58%, transparent);
+  color: var(--brand);
+}
+.spike-count-line {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.spike-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.spike-row {
+  padding: var(--sp-4);
+  background: var(--panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+}
+.spike-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.spike-row-id {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.spike-row-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.spike-row[data-ham-density="comfortable"] .spike-row-title {
+  font-size: var(--fs-lg);
+}
+.spike-pr-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.spike-row-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.spike-row-caption {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spike-decision {
+  padding: var(--sp-3);
+  background: color-mix(in srgb, var(--status-warn) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-warn) 42%, transparent);
+  border-radius: var(--r);
+  margin-top: var(--sp-2);
+}
+.spike-decision-q {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--status-warn);
+  overflow-wrap: anywhere;
+}
+.spike-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.spike-decision-actions .hv-btn {
+  flex: 1 1 calc(8rem - var(--sp-2));
+  min-height: var(--spike-tap-target-touch);
+  justify-content: center;
+}
+.spike-decision-resolved {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--status-ok);
+}
+.spike-agent-card {
+  padding: var(--sp-5);
+  background: var(--panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+}
+.spike-agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.spike-agent-id {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--text);
+}
+.spike-agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spike-dot {
+  flex: 0 0 auto;
+  width: var(--sp-4);
+  height: var(--sp-4);
+  border-radius: var(--r-pill);
+  background: var(--status-ok);
+}
+.spike-dot[data-status="paused"] {
+  background: var(--status-error);
+}
+.spike-dot[data-status="working"] {
+  background: var(--status-attention);
+}
+.spike-agent-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.spike-agent-field {
+  min-width: 0;
+  padding: var(--sp-3);
+  background: var(--surface-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r);
+}
+.spike-agent-field-label {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+}
+.spike-agent-field-value {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spike-agent-last {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spike-agent-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+.spike-agent-actions .hv-btn {
+  flex: 1 1 auto;
+  min-height: var(--spike-tap-target-touch);
+  justify-content: center;
+}
+.spike-more-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.spike-more-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--spike-tap-target-touch);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  cursor: pointer;
+  width: 100%;
+}
+.spike-more-note {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.spike-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--spike-navbar-sticky-z) + 3);
+  background: var(--overlay-scrim);
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+.spike-sheet {
+  position: fixed;
+  z-index: calc(var(--spike-navbar-sticky-z) + 4);
+  left: 50%;
+  right: auto;
+  top: auto;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(640px, 100%);
+  max-height: 80dvh;
+  overflow-y: auto;
+  padding: var(--sp-5) var(--sp-5) calc(var(--sp-5) + var(--safe-area-bottom));
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  box-shadow: var(--shadow-modal);
+}
+.spike-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.spike-sheet-title {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold, 600);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.spike-sheet-close {
+  flex: 0 0 auto;
+}
+.spike-sheet-section {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.spike-sheet-pr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line-subtle);
+  font-size: var(--fs-xs);
+}
+.spike-status-line {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--spike-bottom-chrome-h) + var(--sp-2));
+  z-index: calc(var(--spike-navbar-sticky-z) + 1);
+  max-width: calc(100% - var(--sp-6));
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--surface-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spike-dot[data-status="working"] {
+    background: var(--status-attention);
+  }
+}
+  </style>
+</head>
+<body>
+<script>
+// Spike D form-factor detection, trimmed from the production
+// static-src/js/form-factors.js (RFC #22969 S-18): writes <html data-ff> and
+// <html data-orient> before first paint. ?ff= wins, then the matchMedia
+// table. Phone (<640px, or coarse-pointer portrait under 820px) turns on the
+// bottom-bar phone shell from Part 1; everything else renders desktop.
+(function () {
+  var FF_ATTR = 'data-ff';
+  var ORIENT_ATTR = 'data-orient';
+  var FORM_FACTORS = ['phone', 'tablet', 'desktop', 'wide', 'tv'];
+  var PHONE_MAX_W = 640;
+  var PHONE_COARSE_PORTRAIT_MAX_W = 820;
+  var TABLET_MAX_W = 1366;
+  var WIDE_MIN_W = 1920;
+  var TV_MIN_W = 1280;
+  var TABLET_TOUCH_POINTS = 1;
+
+  function ffParam() {
+    try {
+      return new URL(window.location.href).searchParams.get('ff') || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function detect(m) {
+    m = m || {};
+    var width = Number(m.width || 0);
+    var height = Number(m.height || 0);
+    var coarse = !!m.coarse || (Number(m.maxTouchPoints || 0) > TABLET_TOUCH_POINTS);
+    var portrait = height > width;
+    if (m.pointerNone && m.tvUA && width >= TV_MIN_W) return 'tv';
+    if (m.displayTV) return 'tv';
+    if (width < PHONE_MAX_W) return 'phone';
+    if (coarse && portrait && width < PHONE_COARSE_PORTRAIT_MAX_W) return 'phone';
+    if (coarse && width <= TABLET_MAX_W) return 'tablet';
+    if (width >= WIDE_MIN_W) return 'wide';
+    return 'desktop';
+  }
+
+  function measured() {
+    var w = 0;
+    var h = 0;
+    try {
+      w = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+      h = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+    } catch (e) { /* keep zeros */ }
+    var coarse = false;
+    var points = 0;
+    var pointerNone = false;
+    try {
+      coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      pointerNone = window.matchMedia && window.matchMedia('(pointer: none)').matches;
+      points = (window.navigator && window.navigator.maxTouchPoints) || 0;
+    } catch (e) { /* defaults stand */ }
+    var tvUA = false;
+    try {
+      tvUA = /TV|SmartTV|AppleTV|CrKey|GoogleTV|Web0S|WebOS|Tizen|HbbTV|BRAVIA|NetCast|Viera|FireTV|AFT[BTSM]/i.test((window.navigator && window.navigator.userAgent) || '');
+    } catch (e) { /* not a TV */ }
+    return { width: w, height: h, coarse: coarse, maxTouchPoints: points, pointerNone: pointerNone, tvUA: tvUA };
+  }
+
+  function orientation() {
+    var m = measured();
+    return m.height > m.width ? 'portrait' : 'landscape';
+  }
+
+  function validFF(ff) {
+    return FORM_FACTORS.indexOf(String(ff || '')) !== -1;
+  }
+
+  var current = '';
+
+  function apply() {
+    var param = ffParam();
+    var ff = validFF(param) ? param : detect(measured());
+    current = ff;
+    var root = document.documentElement;
+    root.setAttribute(FF_ATTR, ff);
+    root.setAttribute(ORIENT_ATTR, orientation());
+    return ff;
+  }
+
+  window.spikeFormFactor = function () { return current; };
+  window.spikeFormFactorDetect = detect;
+
+  apply();
+
+  var queued = false;
+  function scheduleApply() {
+    if (queued) return;
+    queued = true;
+    (window.requestAnimationFrame || function (fn) { setTimeout(fn, 16); })(function () {
+      queued = false;
+      apply();
+    });
+  }
+  window.addEventListener('resize', scheduleApply, { passive: true });
+  window.addEventListener('orientationchange', scheduleApply, { passive: true });
+})();
+</script>
+
+  <!-- Spike D phone shell (Part 1 layout, RFC #22969 S-19): a fixed top bar
+       holding the hive name, the waiting-on-you count and the account button,
+       and a bottom bar with four destinations plus More, shown only under
+       <html data-ff="phone">. -->
+  <header class="oc-topbar" id="spike-topbar">
+    <div class="oc-topbar-left">
+      <span class="spike-hive-name" title="hivecommons">🐝 hivecommons</span>
+    </div>
+    <div class="oc-topbar-center">
+      <span class="nav-chip nav-chip--status" id="waiting-on-you-chip" role="status" data-status="warn" title="Items the hive is waiting on you for: a decision asked at 085, or a PR ready for a human merge at 090">⏳ <span id="waiting-on-you-count">0</span> waiting on you</span>
+    </div>
+    <div class="oc-topbar-right">
+      <button type="button" class="hv-btn btn-ghost btn-sm" data-action="spikeToggleTheme" id="spike-theme-toggle" title="Toggle light and dark theme" aria-label="Toggle light and dark theme">🌗</button>
+      <button type="button" class="hv-btn btn-secondary btn-sm" data-action="spikeAccount" id="spike-account-btn" title="Account — mocked in this spike" aria-label="Account">@operator</button>
+    </div>
+  </header>
+
+  <main class="spike-main" id="spike-main">
+    <section id="activity-monitor-section" data-dashboard-section="activity-monitor-section">
+      <h2 class="spike-section-label">📍 Hive activity monitor</h2>
+      <p class="spike-section-sub">Offline fixture <code>tracker-activity-density.json</code> — the same shared revision as spikes A and C. No live API calls are sent.</p>
+      <div class="spike-toolbar" role="group" aria-label="Row view">
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="all" aria-pressed="true">All</button>
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="waiting" aria-pressed="false">Your turn</button>
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="prs" aria-pressed="false">With PRs</button>
+        <button type="button" class="ham-chip" data-action="hamFilter" data-arg1="issues" aria-pressed="false">Issues</button>
+        <button type="button" class="ham-chip" data-action="hamDensitySet" data-ham-density-opt="compact" aria-pressed="true" title="Compact rows">Compact</button>
+        <button type="button" class="ham-chip" data-action="hamDensitySet" data-ham-density-opt="comfortable" aria-pressed="false" title="Comfortable rows">Comfy</button>
+      </div>
+      <p class="spike-count-line" id="spike-count-line"></p>
+      <div class="spike-rows" id="spike-activity-rows" data-ham-density="compact"></div>
+    </section>
+
+    <section id="agents-section" data-dashboard-section="agents-section" hidden>
+      <h2 class="spike-section-label">🎛 Agents</h2>
+      <p class="spike-section-sub">One agent card from the slice: pause and resume are mocked state transitions, in the shape of the production <code>toggleAgent</code> action.</p>
+      <div class="spike-rows" id="spike-agent-cards"></div>
+    </section>
+
+    <section id="review-section" data-dashboard-section="review-section" hidden>
+      <h2 class="spike-section-label">👀 Review</h2>
+      <p class="spike-section-sub">Everything waiting on you, with its decision actions inline.</p>
+      <div class="spike-rows" id="spike-review-rows"></div>
+    </section>
+
+    <section id="more-section" data-dashboard-section="more-section" hidden>
+      <h2 class="spike-section-label">☰ More</h2>
+      <ul class="spike-more-list">
+        <li><button type="button" class="spike-more-item" data-action="spikeNavigate" data-arg0="activity-monitor-section"><span aria-hidden="true">📍</span> Hive activity monitor</button></li>
+        <li><button type="button" class="spike-more-item" data-action="spikeNavigate" data-arg0="agents-section"><span aria-hidden="true">🎛</span> Agents</button></li>
+        <li><button type="button" class="spike-more-item" data-action="spikeNavigate" data-arg0="review-section"><span aria-hidden="true">👀</span> Review</button></li>
+      </ul>
+      <p class="spike-more-note">The production dashboard keeps its full sidebar here: 10 groups, 24 sections, 28 Settings tabs. This spike carries only the slice, so More is a section list rather than the slide-over drawer.</p>
+    </section>
+  </main>
+
+  <button type="button" class="spike-sheet-backdrop" id="spike-sheet-backdrop" data-action="closeItemDetail" hidden aria-label="Close details"></button>
+  <section class="spike-sheet" id="spike-detail-sheet" role="dialog" aria-modal="true" aria-labelledby="spike-sheet-title" hidden></section>
+
+  <p class="spike-status-line" id="spike-status-line">Fixture loaded (offline mock, no live API calls)</p>
+
+  <nav id="oc-bottom-bar" class="oc-bottom-bar" aria-label="Primary sections">
+    <button type="button" class="oc-bottom-bar-item active" data-action="spikeNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji" aria-hidden="true">📍</span><span class="oc-bottom-bar-label">Activity</span></button>
+    <button type="button" class="oc-bottom-bar-item" data-action="spikeNavigate" data-arg0="agents-section"><span class="oc-nav-emoji" aria-hidden="true">🎛</span><span class="oc-bottom-bar-label">Agents</span></button>
+    <button type="button" class="oc-bottom-bar-item" data-action="spikeNavigate" data-arg0="review-section"><span class="oc-nav-emoji" aria-hidden="true">👀</span><span class="oc-bottom-bar-label">Review</span></button>
+    <button type="button" class="oc-bottom-bar-item" data-action="spikeNavigate" data-arg0="more-section"><span class="oc-nav-emoji" aria-hidden="true">☰</span><span class="oc-bottom-bar-label">More</span></button>
+  </nav>
+<script>
+// Spike D embedded activity fixture: a byte-faithful copy of
+// fixtures/tracker-activity-density.json (shared revision with spikes A and C;
+// scripts/measure.mjs verifies the two stay deep-equal). Embedded as a JS
+// variable so the slice runs from file:// and any static server with no
+// fetch and no live API calls, the way build-snapshot.mjs inlines snapshot
+// data into the production document.
+window.SPIKE_ACTIVITY_FIXTURE = {
+  "source": "Screenshot 2026-11-03 at 12.01.36 PM.png",
+  "clock": "2026-11-03T17:01:36Z",
+  "provenance": "Screenshot-shaped acceptance data, not a live backend snapshot. Titles/authors/heads were read from GitHub at 17:04Z. Relationships follow the screenshot, including dashboard-only links under #16404. Stage/activity projections are deterministic test inputs; #16437 is also exercised as a PR-only view variant. Passing a fixture is not published-preview proof.",
+  "rows": [
+    {
+      "repo": "hivecommons/hive", "kind": "issue", "number": 16404, "stage": 40, "url": "https://github.com/hivecommons/hive/issues/16404",
+      "title": "[scanner] native-queue-policy cannot pass when the DCO app hits its 250-commit ceiling (forward-merge PRs)",
+      "linked_prs": [
+        {
+          "number": 16442, "stage": 85, "base_ref": "v5", "author": "thatguywob", "author_kind": "clanker", "url": "https://github.com/hivecommons/hive/pull/16442",
+          "title": "🐛 fix(ci): report unavailable DCO enumeration without weakening admission",
+          "head": "0ac19dfa36e6fbe46e50120ddced291fac3a7bdb",
+          "decision_needed": { "question": "Should this admission-workflow change land?", "blocker": "Workflow/admission policy edits need a maintainer's sign-off." },
+          "ci_activity": { "head": "0ac19dfa36e6fbe46e50120ddced291fac3a7bdb", "state": "passing", "caption": "CI passed", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" },
+          "review_activity": { "head": "0ac19dfa36e6fbe46e50120ddced291fac3a7bdb", "state": "changes_requested", "caption": "Review findings · human decision · adjudicator", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" }
+        },
+        {
+          "number": 16378, "stage": 71, "display_column": 30, "base_ref": "v6", "author": "clubanderson", "author_kind": "human", "url": "https://github.com/hivecommons/hive/pull/16378",
+          "title": "🌱 Top up v6 with the latest v5 snapshot",
+          "head": "670776c942dbed8c3e9d82cc5593599071675e67",
+          "caption": "Waiting for @clubanderson · not observed coding",
+          "reason": "CI failed: native-queue-policy; waits for a new author commit.",
+          "code_activity": { "head": "670776c942dbed8c3e9d82cc5593599071675e67", "state": "waiting_owner", "caption": "Waiting for @clubanderson · not observed coding", "source": "native-author-wait" },
+          "push": { "state": "waiting", "login": "clubanderson", "since": "2026-11-03T16:49:36Z", "next": "re-review" },
+          "rework": { "state": "pushed", "actor": "clubanderson", "since": "2026-11-03T16:49:36Z" }
+        }
+      ]
+    },
+    {
+      "repo": "hivecommons/hotshot", "kind": "issue", "number": 343, "stage": 40, "url": "https://github.com/hivecommons/hotshot/issues/343",
+      "title": "[scanner] injection-failure runbook omits injection.iterm2 events; runbook-events guard regex cannot validate them",
+      "linked_prs": [{
+        "number": 344, "stage": 60, "base_ref": "main", "author": "hivecommons-hive", "author_kind": "hive", "url": "https://github.com/hivecommons/hotshot/pull/344",
+        "title": "📖 docs: document injection.iterm2 runbook events and widen the runbook-events guard",
+        "head": "ece77aa02c477fe85875cb399decd3ecb00a2e85",
+        "push": { "state": "pushed", "login": "hivecommons-hive[bot]", "sha": "ece77aa02c477fe85875cb399decd3ecb00a2e85", "since": "2026-11-03T16:01:36Z", "next": "re-review" },
+        "ci_activity": { "head": "ece77aa02c477fe85875cb399decd3ecb00a2e85", "state": "queued", "caption": "CI queued", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" },
+        "review_activity": { "head": "ece77aa02c477fe85875cb399decd3ecb00a2e85", "state": "approved", "caption": "Review approved", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" }
+      }]
+    },
+    {
+      "repo": "hivecommons/hive", "kind": "issue", "number": 16438, "stage": 40, "url": "https://github.com/hivecommons/hive/issues/16438",
+      "title": "Boot from ConfigMap seed silently drops safety gates present in the prior runtime overlay",
+      "linked_prs": [
+        {
+          "number": 16446, "stage": 72, "display_column": 30, "base_ref": "v5", "author": "thatguywob", "author_kind": "clanker", "url": "https://github.com/hivecommons/hive/pull/16446",
+          "title": "🐛 fix: warn before boot recovery drops safety gates",
+          "head": "96d5ad5db1cf6989f118d78e60738d233f97b509",
+          "caption": "Waiting for @thatguywob · not observed coding",
+          "code_activity": { "head": "96d5ad5db1cf6989f118d78e60738d233f97b509", "state": "waiting_owner", "caption": "Waiting for @thatguywob · not observed coding", "source": "native-author-wait" },
+          "push": { "state": "waiting", "login": "thatguywob", "since": "2026-11-03T16:55:36Z", "next": "re-review" },
+          "rework": { "state": "acknowledged", "actor": "thatguywob", "since": "2026-11-03T16:55:36Z" },
+          "ci_activity": { "head": "96d5ad5db1cf6989f118d78e60738d233f97b509", "state": "failing", "caption": "CI failing · test", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" },
+          "review_activity": { "head": "96d5ad5db1cf6989f118d78e60738d233f97b509", "state": "queued", "caption": "Review queued · unassigned", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" }
+        },
+        {
+          "number": 16449, "stage": 71, "display_column": 30, "base_ref": "v5", "author": "clubanderson", "author_kind": "human", "url": "https://github.com/hivecommons/hive/pull/16449",
+          "title": "🐛 fix(config): warn, report and optionally refuse when a seed boot drops a safety gate the previous runtime overlay carried",
+          "head": "3b4c78cad27083e1e39b8e08460485d78102fdf4",
+          "caption": "Waiting for @clubanderson · not observed coding",
+          "reason": "CI failed: build-and-test; waits for a new author commit.",
+          "code_activity": { "head": "3b4c78cad27083e1e39b8e08460485d78102fdf4", "state": "waiting_owner", "caption": "Waiting for @clubanderson · not observed coding", "source": "native-author-wait" },
+          "push": { "state": "waiting", "login": "clubanderson", "since": "2026-11-03T16:57:36Z", "next": "re-review" },
+          "rework": { "state": "requested", "actor": "clubanderson", "since": "2026-11-03T16:57:36Z" },
+          "ci_activity": { "head": "3b4c78cad27083e1e39b8e08460485d78102fdf4", "state": "failing", "caption": "CI failing · golangci-lint", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" },
+          "review_activity": { "head": "3b4c78cad27083e1e39b8e08460485d78102fdf4", "state": "queued", "caption": "Review queued · unassigned", "observed_at": "2026-11-03T17:01:36Z", "source": "acceptance-fixture" }
+        }
+      ]
+    },
+    {
+      "repo": "hivecommons/hive", "kind": "issue", "number": 16420, "stage": 20, "url": "https://github.com/hivecommons/hive/issues/16420",
+      "title": "[v6] 🐛 standby tile counts an item for a lane that dispatch then refuses (lane split mismatch)",
+      "operator_action_count": 1
+    },
+    {
+      "repo": "hivecommons/hive", "kind": "pr", "number": 16437, "stage": 90, "base_ref": "v6", "url": "https://github.com/hivecommons/hive/pull/16437",
+      "title": "📖 docs: complete standby readiness prerequisites", "author": "thatguywob", "author_kind": "clanker",
+      "head": "13b859a8d5e8e434d6f708c75321265241493ac6",
+      "manual_merge": true, "human_merge_reason_text": "untrusted author"
+    }
+  ]
+};
+// Spike D state: the shared activity fixture plus one agent, held in plain
+// module-level objects the renderers read — the same imperative shape as the
+// production dashboard's window-level state. Decisions and pause/resume are
+// mocked here and never sent anywhere.
+(function () {
+  var STAGE_LABELS = {
+    0: 'On hold',
+    15: 'Triage',
+    20: 'Actionable',
+    40: 'PR in progress',
+    50: 'CI',
+    60: 'Review',
+    70: 'Rework',
+    71: 'Author wait',
+    72: 'Fixer wait',
+    74: 'Prep unverified',
+    80: 'Merge gate',
+    85: 'Needs decision',
+    90: 'Manual merge'
+  };
+
+  // Decision options reuse the production gate verbs from
+  // static-src/js/tracker-human-gate.js (decide:approve, gate:request-changes,
+  // decide:delegate), so the mocked actions have the same shape the real
+  // tracker dispatches.
+  var DECISION_OPTIONS = [
+    { action: 'decide:approve', label: 'Approve' },
+    { action: 'gate:request-changes', label: 'Request changes' },
+    { action: 'decide:delegate', label: 'Let hive decide' }
+  ];
+
+  function clone(v) {
+    return JSON.parse(JSON.stringify(v));
+  }
+
+  function initialRows() {
+    var rows = clone(window.SPIKE_ACTIVITY_FIXTURE.rows);
+    rows.forEach(function (row) {
+      if (row.decision_needed && !row.decision_needed.options) {
+        row.decision_needed.options = DECISION_OPTIONS;
+      }
+      (row.linked_prs || []).forEach(function (pr) {
+        if (pr.decision_needed && !pr.decision_needed.options) {
+          pr.decision_needed.options = DECISION_OPTIONS;
+        }
+      });
+    });
+    return rows;
+  }
+
+  function initialAgent() {
+    return {
+      name: 'scanner',
+      displayName: 'scanner',
+      emoji: '🔭',
+      paused: false,
+      enabled: true,
+      sandboxed: true,
+      state: 'running',
+      busy: 'idle',
+      cli: 'claude',
+      model: 'claude-sonnet-5',
+      interval: '5m',
+      nextKick: 'in 3m',
+      restarts: 0,
+      lastAction: 'Triaged #16420 (lane split mismatch)',
+      lastActionAt: '2m ago'
+    };
+  }
+
+  window.SPIKE_STATE = {
+    stageLabels: STAGE_LABELS,
+    rows: initialRows(),
+    agent: initialAgent(),
+    filter: 'all',
+    density: 'compact',
+    activeSection: 'activity-monitor-section',
+    detailNumber: null,
+    lastAction: 'Fixture loaded (offline mock, no live API calls)'
+  };
+
+  function rowKey(row) {
+    return row.repo + '#' + row.number;
+  }
+
+  function rowDecisionPr(row) {
+    var prs = row.linked_prs || [];
+    for (var i = 0; i < prs.length; i++) {
+      if (prs[i].decision_needed && !prs[i].decision_needed.resolved) return prs[i];
+    }
+    return null;
+  }
+
+  function rowNeedsPerson(row) {
+    if (row.manual_merge) return true;
+    if (row.decision_needed && !row.decision_needed.resolved) return true;
+    return !!rowDecisionPr(row);
+  }
+
+  function waitingOnYouRows() {
+    return window.SPIKE_STATE.rows.filter(rowNeedsPerson);
+  }
+
+  function findRow(number) {
+    var rows = window.SPIKE_STATE.rows;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].number === Number(number)) return rows[i];
+    }
+    return null;
+  }
+
+  function findDecisionTarget(repo, number) {
+    var rows = window.SPIKE_STATE.rows;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (row.repo === repo && row.decision_needed && !row.decision_needed.resolved) return row.decision_needed;
+      var prs = row.linked_prs || [];
+      for (var j = 0; j < prs.length; j++) {
+        if (row.repo === repo && prs[j].number === Number(number) && prs[j].decision_needed && !prs[j].decision_needed.resolved) {
+          return prs[j].decision_needed;
+        }
+      }
+    }
+    return null;
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function stageLabel(stage) {
+    return STAGE_LABELS[stage] || ('Stage ' + stage);
+  }
+
+  window.SPIKE_HELPERS = {
+    rowKey: rowKey,
+    rowDecisionPr: rowDecisionPr,
+    rowNeedsPerson: rowNeedsPerson,
+    waitingOnYouRows: waitingOnYouRows,
+    findRow: findRow,
+    findDecisionTarget: findDecisionTarget,
+    esc: esc,
+    stageLabel: stageLabel
+  };
+})();
+// Spike D activity monitor renderer. This is the production dashboard's
+// rendering idiom: row markup is built in a JS template string
+// (stageTrackerRowHtml in static-src/js/tracker-row.js) and assigned with
+// innerHTML, and behaviour hooks are data-action attributes dispatched from
+// one delegated click handler. The baseline keeps that idiom on purpose —
+// what Part 1's approach achieves is what A and C must beat.
+(function () {
+  var H = window.SPIKE_HELPERS;
+  var esc = H.esc;
+
+  function ciBadge(pr) {
+    var ci = pr.ci_activity;
+    if (!ci) return '';
+    var status = ci.state === 'passing' ? 'ok' : ci.state === 'failing' ? 'error' : 'neutral';
+    return '<span class="badge-status" data-status="' + status + '">CI ' + esc(ci.state) + '</span>';
+  }
+
+  function reviewBadge(pr) {
+    var rv = pr.review_activity;
+    if (!rv) return '';
+    var status = rv.state === 'approved' ? 'ok' : rv.state === 'changes_requested' ? 'error' : 'neutral';
+    return '<span class="badge-status" data-status="' + status + '">review ' + esc(rv.state.replace(/_/g, ' ')) + '</span>';
+  }
+
+  function decisionHtml(row, pr) {
+    var d = pr ? pr.decision_needed : row.decision_needed;
+    if (!d) return '';
+    var number = pr ? pr.number : row.number;
+    if (d.resolved) {
+      return '<div class="spike-decision"><p class="spike-decision-resolved">✓ You answered: ' + esc(d.resolved) + '</p></div>';
+    }
+    var buttons = (d.options || []).map(function (opt) {
+      return '<button type="button" class="hv-btn btn-sm ' + (opt.action === 'decide:approve' ? 'btn-primary' : 'btn-secondary') + '" data-action="decideItem" data-repo="' + esc(row.repo) + '" data-number="' + esc(number) + '" data-decision="' + esc(opt.action) + '" title="' + esc(opt.label) + ' on ' + esc(row.repo) + '#' + esc(number) + ' — mocked in this spike, nothing is sent">' + esc(opt.label) + '</button>';
+    }).join('');
+    return '<div class="spike-decision">'
+      + '<p class="spike-decision-q">PR #' + esc(number) + ': ' + esc(d.question) + '</p>'
+      + '<div class="spike-decision-actions">' + buttons
+      + '<button type="button" class="hv-btn btn-ghost btn-sm" data-action="openItemDetail" data-number="' + esc(row.number) + '" title="Open the row detail sheet">Options…</button>'
+      + '</div></div>';
+  }
+
+  function rowCaption(row) {
+    if (row.manual_merge) return 'Unblocked for manual merge';
+    var prs = row.linked_prs || [];
+    if (prs.length) return prs.length + (prs.length === 1 ? ' linked PR' : ' linked PRs');
+    return H.stageLabel(row.stage);
+  }
+
+  function filteredRows() {
+    var state = window.SPIKE_STATE;
+    var rows = state.rows;
+    if (state.filter === 'waiting') return rows.filter(H.rowNeedsPerson);
+    if (state.filter === 'prs') return rows.filter(function (r) { return r.kind === 'pr' || (r.linked_prs || []).length > 0; });
+    if (state.filter === 'issues') return rows.filter(function (r) { return r.kind === 'issue'; });
+    return rows;
+  }
+
+  function spikeRowHtml(row) {
+    var decisionPr = H.rowDecisionPr(row);
+    var statusChip = decisionPr || row.decision_needed
+      ? '<span class="badge-status" data-status="warn">Needs decision</span>'
+      : row.manual_merge
+        ? '<span class="badge-status" data-status="attention">Manual merge</span>'
+        : '<span class="badge-status" data-status="neutral">' + esc(H.stageLabel(row.stage)) + '</span>';
+    var prBadges = (row.linked_prs || []).map(function (pr) {
+      return '<span class="badge-status" data-status="' + (pr.decision_needed && !pr.decision_needed.resolved ? 'warn' : 'neutral') + '" title="PR #' + esc(pr.number) + ' · ' + esc(H.stageLabel(pr.stage)) + ' · base ' + esc(pr.base_ref) + ' · by ' + esc(pr.author) + ' (' + esc(pr.author_kind) + ')">PR #' + esc(pr.number) + ' · ' + esc(H.stageLabel(pr.stage)) + '</span>';
+    }).join('');
+    return '<article class="spike-row" id="spike-row-' + esc(row.repo.split('/')[1]) + '-' + esc(row.number) + '" data-number="' + esc(row.number) + '">'
+      + '<div class="spike-row-head">'
+      + '<span class="spike-row-id"><span class="chip-entity">' + esc(row.repo.split('/')[1] || row.repo) + '</span><span class="spike-row-num">#' + esc(row.number) + '</span></span>'
+      + statusChip
+      + '</div>'
+      + '<h3 class="spike-row-title">' + esc(row.title) + '</h3>'
+      + (prBadges ? '<div class="spike-pr-badges">' + prBadges + '</div>' : '')
+      + decisionHtml(row, decisionPr)
+      + '<div class="spike-row-foot">'
+      + '<span class="spike-row-caption">' + esc(rowCaption(row)) + '</span>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="openItemDetail" data-number="' + esc(row.number) + '" title="Inspect this row — linked PRs, CI and review state, decision options">Inspect</button>'
+      + '</div>'
+      + '</article>';
+  }
+
+  function renderActivity() {
+    var state = window.SPIKE_STATE;
+    var rows = filteredRows();
+    var mount = document.getElementById('spike-activity-rows');
+    mount.setAttribute('data-ham-density', state.density);
+    mount.innerHTML = rows.map(spikeRowHtml).join('');
+    var line = document.getElementById('spike-count-line');
+    line.textContent = 'Showing ' + rows.length + ' of ' + state.rows.length + ' rows · fixture clock ' + window.SPIKE_ACTIVITY_FIXTURE.clock;
+  }
+
+  function renderReview() {
+    var rows = H.waitingOnYouRows();
+    document.getElementById('spike-review-rows').innerHTML = rows.map(spikeRowHtml).join('');
+  }
+
+  function updateWaitingCount() {
+    var n = H.waitingOnYouRows().length;
+    var count = document.getElementById('waiting-on-you-count');
+    var chip = document.getElementById('waiting-on-you-chip');
+    count.textContent = String(n);
+    chip.setAttribute('data-status', n > 0 ? 'warn' : 'ok');
+    chip.setAttribute('title', n === 0
+      ? 'Nothing is waiting on you'
+      : n + (n === 1 ? ' item is' : ' items are') + ' waiting on you: a decision asked at 085, or a PR ready for a human merge at 090');
+  }
+
+  window.SPIKE_RENDER = {
+    renderActivity: renderActivity,
+    renderReview: renderReview,
+    updateWaitingCount: updateWaitingCount
+  };
+})();
+// Spike D agent card renderer and pause/resume patch. Markup and the
+// toggleAgent hook mirror static-src/js/agent-cards.js (agent-name, state dot,
+// hv-btn btn-toggle running/paused) and the optimistic in-place patch mirrors
+// static-src/js/plan-agent-controls.js toggleAgent(): the button's class,
+// label and data-paused flip without a re-render, so the data-action contract
+// a strangler-pattern island would keep is exercised here too.
+(function () {
+  var H = window.SPIKE_HELPERS;
+  var esc = H.esc;
+
+  function agentCardHtml(agent) {
+    var stateBadge = agent.paused
+      ? '<span class="badge-status" data-status="error">Paused</span>'
+      : agent.busy === 'working'
+        ? '<span class="badge-status" data-status="attention">Working</span>'
+        : '<span class="badge-status" data-status="ok">Idle</span>';
+    var toggleBtn = agent.paused
+      ? '<button type="button" class="hv-btn btn-danger btn-sm btn-toggle paused" data-action="toggleAgent" data-agent="' + esc(agent.name) + '" data-paused="true" title="Resume ' + esc(agent.displayName || agent.name) + ' — mocked in this spike, nothing is sent">▶ resume</button>'
+      : '<button type="button" class="hv-btn btn-secondary btn-sm btn-toggle running" data-action="toggleAgent" data-agent="' + esc(agent.name) + '" data-paused="false" title="Pause ' + esc(agent.displayName || agent.name) + ' — mocked in this spike, nothing is sent">⏸ pause</button>';
+    return '<article class="spike-agent-card" id="agent-card-' + esc(agent.name) + '">'
+      + '<div class="spike-agent-head">'
+      + '<span class="spike-agent-id"><span class="spike-dot" data-status="' + (agent.paused ? 'paused' : agent.busy) + '" aria-hidden="true"></span><span class="spike-agent-name">' + (agent.emoji ? esc(agent.emoji) + ' ' : '') + esc(agent.displayName || agent.name) + '</span></span>'
+      + stateBadge
+      + '</div>'
+      + '<div class="spike-agent-fields">'
+      + '<div class="spike-agent-field"><p class="spike-agent-field-label">CLI / model</p><p class="spike-agent-field-value">' + esc(agent.cli) + ' · ' + esc(agent.model) + '</p></div>'
+      + '<div class="spike-agent-field"><p class="spike-agent-field-label">Next kick</p><p class="spike-agent-field-value">' + (agent.paused ? 'paused' : esc(agent.nextKick) + ' (' + esc(agent.interval) + ')') + '</p></div>'
+      + '<div class="spike-agent-field"><p class="spike-agent-field-label">Restarts</p><p class="spike-agent-field-value">' + esc(agent.restarts) + '</p></div>'
+      + '</div>'
+      + '<p class="spike-agent-last">Last: ' + esc(agent.lastAction) + ' · ' + esc(agent.lastActionAt) + '</p>'
+      + '<div class="spike-agent-actions">' + toggleBtn + '</div>'
+      + '</article>';
+  }
+
+  function renderAgents() {
+    document.getElementById('spike-agent-cards').innerHTML = agentCardHtml(window.SPIKE_STATE.agent);
+  }
+
+  // Mocked pause/resume: flip the state, patch the card in place (button,
+  // dot, badges, fields), same optimistic discipline as the production
+  // toggleAgent. No fetch, no API call.
+  function toggleAgent(agentName) {
+    var agent = window.SPIKE_STATE.agent;
+    if (!agent || agent.name !== agentName) return;
+    agent.paused = !agent.paused;
+    agent.state = agent.paused ? 'paused' : 'running';
+    agent.lastAction = agent.paused ? 'Paused from the dashboard (mock)' : 'Resumed from the dashboard (mock)';
+    agent.lastActionAt = 'just now';
+    renderAgents();
+    window.SPIKE_STATE.lastAction = agent.paused
+      ? 'Mocked pause on ' + agentName
+      : 'Mocked resume on ' + agentName;
+  }
+
+  window.SPIKE_AGENT = {
+    renderAgents: renderAgents,
+    toggleAgent: toggleAgent
+  };
+})();
+// Spike D boot and the delegated data-action dispatcher, mirroring the
+// production pattern in static-src/js/tooltips-dialogs.js: one click listener
+// walks up to the nearest [data-action] element and switches on its verb.
+// Every action here is a mocked state transition — nothing is fetched, sent
+// or persisted outside localStorage (the theme pin).
+(function () {
+  var H = window.SPIKE_HELPERS;
+  var esc = H.esc;
+  var THEME_KEY = 'spike.d.theme';
+
+  function setStatus(text) {
+    document.getElementById('spike-status-line').textContent = text;
+  }
+
+  function navigate(sectionId) {
+    var state = window.SPIKE_STATE;
+    state.activeSection = sectionId;
+    var sections = document.querySelectorAll('[data-dashboard-section]');
+    for (var i = 0; i < sections.length; i++) {
+      sections[i].hidden = sections[i].getAttribute('data-dashboard-section') !== sectionId;
+    }
+    var items = document.querySelectorAll('.oc-bottom-bar-item');
+    for (var j = 0; j < items.length; j++) {
+      var active = items[j].getAttribute('data-arg0') === sectionId;
+      items[j].classList.toggle('active', active);
+    }
+    try { window.scrollTo({ top: 0 }); } catch (e) { window.scrollTo(0, 0); }
+  }
+
+  function sheetHtml(row) {
+    var decisionPr = H.rowDecisionPr(row);
+    var prs = row.linked_prs || [];
+    var prLines = prs.map(function (pr) {
+      return '<div class="spike-sheet-pr">'
+        + '<span class="chip-entity">PR #' + esc(pr.number) + '</span>'
+        + '<span class="badge-status" data-status="neutral">' + esc(H.stageLabel(pr.stage)) + '</span>'
+        + (pr.ci_activity ? '<span class="badge-status" data-status="' + (pr.ci_activity.state === 'passing' ? 'ok' : pr.ci_activity.state === 'failing' ? 'error' : 'neutral') + '">CI ' + esc(pr.ci_activity.state) + '</span>' : '')
+        + (pr.review_activity ? '<span class="badge-status" data-status="' + (pr.review_activity.state === 'approved' ? 'ok' : pr.review_activity.state === 'changes_requested' ? 'error' : 'neutral') + '">review ' + esc(pr.review_activity.state.replace(/_/g, ' ')) + '</span>' : '')
+        + '<span class="spike-row-caption">' + esc(pr.base_ref) + ' · ' + esc(pr.author) + ' (' + esc(pr.author_kind) + ')</span>'
+        + '</div>';
+    }).join('');
+    var decision = decisionHtmlForSheet(row, decisionPr);
+    return '<div class="spike-sheet-head">'
+      + '<h3 class="spike-sheet-title" id="spike-sheet-title">' + esc(row.repo) + '#' + esc(row.number) + ' — ' + esc(row.title) + '</h3>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm spike-sheet-close" data-action="closeItemDetail" title="Close details" aria-label="Close details">×</button>'
+      + '</div>'
+      + '<p class="spike-sheet-section">' + esc(H.stageLabel(row.stage)) + (row.kind === 'issue' ? ' · issue' : ' · pull request') + ' · ' + esc(rowCaptionForSheet(row)) + '</p>'
+      + (prLines || '')
+      + decision;
+  }
+
+  function decisionHtmlForSheet(row, decisionPr) {
+    var d = decisionPr ? decisionPr.decision_needed : row.decision_needed;
+    if (!d) return '<p class="spike-sheet-section">No decision is asked on this row.</p>';
+    var number = decisionPr ? decisionPr.number : row.number;
+    if (d.resolved) return '<div class="spike-decision"><p class="spike-decision-resolved">✓ You answered: ' + esc(d.resolved) + '</p></div>';
+    var buttons = (d.options || []).map(function (opt) {
+      return '<button type="button" class="hv-btn btn-sm ' + (opt.action === 'decide:approve' ? 'btn-primary' : 'btn-secondary') + '" data-action="decideItem" data-repo="' + esc(row.repo) + '" data-number="' + esc(number) + '" data-decision="' + esc(opt.action) + '" title="' + esc(opt.label) + ' — mocked in this spike, nothing is sent">' + esc(opt.label) + '</button>';
+    }).join('');
+    return '<div class="spike-decision">'
+      + '<p class="spike-decision-q">' + esc(d.question) + '</p>'
+      + '<p class="spike-sheet-section">' + esc(d.blocker || '') + '</p>'
+      + '<div class="spike-decision-actions">' + buttons + '</div></div>';
+  }
+
+  function rowCaptionForSheet(row) {
+    if (row.manual_merge) return 'Unblocked for manual merge';
+    var prs = row.linked_prs || [];
+    return prs.length ? prs.length + (prs.length === 1 ? ' linked PR' : ' linked PRs') : 'no linked PRs';
+  }
+
+  function openDetail(number) {
+    var row = H.findRow(number);
+    if (!row) return;
+    window.SPIKE_STATE.detailNumber = Number(number);
+    var sheet = document.getElementById('spike-detail-sheet');
+    sheet.innerHTML = sheetHtml(row);
+    sheet.hidden = false;
+    document.getElementById('spike-sheet-backdrop').hidden = false;
+    var close = sheet.querySelector('.spike-sheet-close');
+    if (close && close.focus) close.focus({ preventScroll: true });
+  }
+
+  function closeDetail() {
+    window.SPIKE_STATE.detailNumber = null;
+    document.getElementById('spike-detail-sheet').hidden = true;
+    document.getElementById('spike-sheet-backdrop').hidden = true;
+  }
+
+  function decideItem(repo, number, decision) {
+    var target = H.findDecisionTarget(repo, number);
+    if (!target) return;
+    var label = decision;
+    (target.options || []).forEach(function (opt) {
+      if (opt.action === decision) label = opt.label;
+    });
+    target.resolved = label;
+    window.SPIKE_STATE.lastAction = 'Mocked decision "' + label + '" on ' + repo + '#' + number;
+    window.SPIKE_RENDER.renderActivity();
+    window.SPIKE_RENDER.renderReview();
+    window.SPIKE_RENDER.updateWaitingCount();
+    if (window.SPIKE_STATE.detailNumber !== null) {
+      var row = H.findRow(window.SPIKE_STATE.detailNumber);
+      if (row) {
+        document.getElementById('spike-detail-sheet').innerHTML = sheetHtml(row);
+      }
+    }
+  }
+
+  function applyTheme(theme) {
+    var light = theme === 'light';
+    document.documentElement.classList.toggle('light-mode', light);
+    if (light) {
+      document.documentElement.setAttribute('data-theme', 'light');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    var meta = document.getElementById('hive-theme-color');
+    if (meta) meta.setAttribute('content', light ? '#f7f8fa' : '#0d1117');
+  }
+
+  function toggleTheme() {
+    var light = document.documentElement.getAttribute('data-theme') === 'light';
+    applyTheme(light ? 'dark' : 'light');
+    try { localStorage.setItem(THEME_KEY, light ? 'dark' : 'light'); } catch (e) { /* private mode */ }
+    window.SPIKE_STATE.lastAction = light ? 'Theme: dark' : 'Theme: light';
+  }
+
+  function account() {
+    window.SPIKE_STATE.lastAction = 'Account menu — mocked in this spike';
+  }
+
+  function onAction(el) {
+    switch (el.getAttribute('data-action')) {
+      case 'spikeNavigate': navigate(el.getAttribute('data-arg0')); break;
+      case 'hamFilter': setFilter(el.getAttribute('data-arg1')); break;
+      case 'hamDensitySet': setDensity(el.getAttribute('data-ham-density-opt')); break;
+      case 'openItemDetail': openDetail(el.getAttribute('data-number')); break;
+      case 'closeItemDetail': closeDetail(); break;
+      case 'decideItem': decideItem(el.getAttribute('data-repo'), el.getAttribute('data-number'), el.getAttribute('data-decision')); break;
+      case 'toggleAgent': window.SPIKE_AGENT.toggleAgent(el.getAttribute('data-agent')); break;
+      case 'spikeToggleTheme': toggleTheme(); break;
+      case 'spikeAccount': account(); break;
+      default: return false;
+    }
+    return true;
+  }
+
+  function setFilter(filter) {
+    window.SPIKE_STATE.filter = filter || 'all';
+    var chips = document.querySelectorAll('.spike-toolbar .ham-chip[data-action="hamFilter"]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].setAttribute('aria-pressed', chips[i].getAttribute('data-arg1') === window.SPIKE_STATE.filter ? 'true' : 'false');
+    }
+    window.SPIKE_RENDER.renderActivity();
+  }
+
+  function setDensity(density) {
+    window.SPIKE_STATE.density = density === 'comfortable' ? 'comfortable' : 'compact';
+    var chips = document.querySelectorAll('.spike-toolbar .ham-chip[data-action="hamDensitySet"]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].setAttribute('aria-pressed', chips[i].getAttribute('data-ham-density-opt') === window.SPIKE_STATE.density ? 'true' : 'false');
+    }
+    window.SPIKE_RENDER.renderActivity();
+  }
+
+  document.addEventListener('click', function (e) {
+    var node = e.target;
+    while (node && node !== document.body) {
+      if (node.getAttribute && node.getAttribute('data-action')) {
+        if (onAction(node)) {
+          setStatus(window.SPIKE_STATE.lastAction);
+          return;
+        }
+      }
+      node = node.parentNode;
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeDetail();
+  });
+
+  var storedTheme = null;
+  try { storedTheme = localStorage.getItem(THEME_KEY); } catch (e) { /* private mode */ }
+  if (storedTheme) applyTheme(storedTheme);
+
+  window.SPIKE_RENDER.renderActivity();
+  window.SPIKE_RENDER.renderReview();
+  window.SPIKE_RENDER.updateWaitingCount();
+  window.SPIKE_AGENT.renderAgents();
+  navigate('activity-monitor-section');
+  setStatus(window.SPIKE_STATE.lastAction);
+})();
+  </script>
+</body>
+</html>

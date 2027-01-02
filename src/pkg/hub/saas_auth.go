@@ -1296,88 +1296,6 @@ const proxyAuthHeader = "X-Hive-Proxy-Auth"
 // grant-less user is still refused there (403 below).
 const publicPathGuestRole = "read"
 
-// spokeProxyAuthCacheTTL bounds how long a hive's dashboard token is memoized
-// so the per-request auth-check subrequest avoids a kubectl exec on every call
-// while still picking up a re-provisioned token within a bounded window.
-const spokeProxyAuthCacheTTL = 5 * time.Minute
-
-// spokeProxyAuthStaleGrace is how long past its expiry a cached token is still
-// served when the refresh fails (kubectl slow, hung or pool-starved), so a
-// transient kubectl problem does not fail every signed-in request.
-const spokeProxyAuthStaleGrace = 30 * time.Minute
-
-// spokeProxyAuthEntry is a cached dashboard token with its expiry.
-type spokeProxyAuthEntry struct {
-	token   string
-	expires time.Time
-	// graceUntil is the last moment the token may still be served when
-	// refreshes keep failing. Zero means no grace (test fixtures).
-	graceUntil time.Time
-}
-
-// spokeProxyAuthRetryBackoff is how long a failed refresh is not retried while
-// the stale token is being served, so a hung kubectl costs one timeout per
-// window rather than one per request.
-const spokeProxyAuthRetryBackoff = 15 * time.Second
-
-// spokeProxyAuthToken returns the given hive's dashboard token — the shared
-// secret the spoke holds as its authToken (DASHBOARD_AUTH_TOKEN / the
-// "dashboard-token" key of the "hive-secrets" k8s secret). It memoizes the
-// value for spokeProxyAuthCacheTTL so the hot auth-check path does not exec
-// kubectl on every proxied request. Returns "" if the token cannot be
-// resolved (e.g. the hive isn't in the registry or its cluster is unreachable);
-// callers must then omit the proof header rather than send an empty one.
-func (s *HubServer) spokeProxyAuthToken(hiveID string) string {
-	now := time.Now()
-
-	s.spokeProxyAuthMu.Lock()
-	stale, hadEntry := s.spokeProxyAuthCache[hiveID]
-	if hadEntry && now.Before(stale.expires) {
-		tok := stale.token
-		s.spokeProxyAuthMu.Unlock()
-		return tok
-	}
-	s.spokeProxyAuthMu.Unlock()
-
-	// Resolve the registry entry (ID + ClusterID) that loadSpokeAuthToken needs.
-	var hive *RegistryEntry
-	s.mu.RLock()
-	for i := range s.registry.Hives {
-		if s.registry.Hives[i].ID == hiveID {
-			h := s.registry.Hives[i]
-			hive = &h
-			break
-		}
-	}
-	s.mu.RUnlock()
-	if hive == nil {
-		return ""
-	}
-
-	token := s.loadSpokeAuthToken(hive)
-	if token == "" {
-		// Refresh failed: keep serving the last good token for a bounded grace.
-		if hadEntry && stale.token != "" && now.Before(stale.graceUntil) {
-			s.logger.Warn("spoke auth token refresh failed; serving last good token", "hive", hiveID)
-			stale.expires = now.Add(spokeProxyAuthRetryBackoff)
-			s.spokeProxyAuthMu.Lock()
-			s.spokeProxyAuthCache[hiveID] = stale
-			s.spokeProxyAuthMu.Unlock()
-			return stale.token
-		}
-		return ""
-	}
-
-	s.spokeProxyAuthMu.Lock()
-	s.spokeProxyAuthCache[hiveID] = spokeProxyAuthEntry{
-		token: token, expires: now.Add(spokeProxyAuthCacheTTL),
-		graceUntil: now.Add(spokeProxyAuthCacheTTL + spokeProxyAuthStaleGrace),
-	}
-	s.spokeProxyAuthMu.Unlock()
-
-	return token
-}
-
 // handleSaaSWhoami resolves the hub session for a sibling first-party product
 // (#4171). Dibs (dibs.kubestellar.io) has no login of its own: it forwards the
 // browser's hive_hub_user cookie here server-to-server and expects
@@ -1511,7 +1429,7 @@ func (s *HubServer) handleSaaSAuthCheck(w http.ResponseWriter, r *http.Request) 
 	// cannot forge it because it never learns the token. If the token can't be
 	// resolved, omit the header (backward-compatible: the spoke half must fail
 	// open only until it is deployed — see the v3 spoke PR).
-	if proxyAuth := s.spokeProxyAuthToken(hiveID); proxyAuth != "" {
+	if proxyAuth := s.spokeProxyAuthTokenForCheck(hiveID); proxyAuth != "" {
 		w.Header().Set(proxyAuthHeader, proxyAuth)
 	} else {
 		// A spoke running proxyProofRequired refuses every identified request
@@ -1575,7 +1493,7 @@ func (s *HubServer) setPublicPathIdentity(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("X-Hive-User", username)
 	w.Header().Set("X-Hive-Role", role)
-	if proxyAuth := s.spokeProxyAuthToken(hiveID); proxyAuth != "" {
+	if proxyAuth := s.spokeProxyAuthTokenForCheck(hiveID); proxyAuth != "" {
 		w.Header().Set(proxyAuthHeader, proxyAuth)
 	} else {
 		// Same warning as the gated path (logSpokeProxyAuthUnresolved): a strict

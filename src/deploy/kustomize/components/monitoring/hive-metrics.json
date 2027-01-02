@@ -1,7 +1,7 @@
 {
   "uid": "hive-metrics",
   "title": "Hive",
-  "description": "Hive /metrics: estimated cost, tokens, PRs, reviews, follow-ups, stage engine and contribute SSE.",
+  "description": "Hive /metrics: estimated cost, tokens, PRs, reviews, follow-ups, stage engine, contribute SSE and ForgeState cache health.",
   "tags": [
     "hive"
   ],
@@ -917,6 +917,125 @@
           },
           "expr": "sum by (reason) (increase(hive_sse_streams_ended_total{hive_id=~\"$hive_id\"}[30m]))",
           "legendFormat": "{{reason}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "row",
+      "title": "ForgeState cache",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "panels": []
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Stale repository snapshots",
+      "description": "Repositories whose ForgeState snapshot is stale. The cache refuses stale reads until a later reconcile refreshes the snapshot.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 71
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(hive_forgestate_stale{hive_id=~\"$hive_id\"})",
+          "legendFormat": "stale",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Budget-denied calls",
+      "description": "ForgeState GitHub calls denied by the adaptive rate-limit budget per 30 minutes, by bucket. A denied reconcile also marks the repository's snapshot stale; other denials do not.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 8,
+        "y": 71
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (bucket) (increase(hive_forgestate_budget_denied_total{hive_id=~\"$hive_id\"}[30m]))",
+          "legendFormat": "{{bucket}}",
           "range": true
         }
       ]

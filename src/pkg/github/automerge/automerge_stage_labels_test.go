@@ -2896,6 +2896,23 @@ func TestApplyStageLabelsAuthorKind(t *testing.T) {
 	}
 }
 
+func TestStageAuthorKindRelayPushedApp(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	e, _, _ := newStageEngine(t, srv.URL, &contributorLaneClock{at: time.Now()})
+
+	kind, rule := e.stageAuthorKindRule(stageObservation{
+		Author:      testHiveAppBotLogin,
+		Body:        "Adds x.\n\n-- hive: backend=litellm model=glm-5-3\n",
+		Labels:      []string{"author/hive", "agent/scanner"},
+		RelayPushed: true,
+	}, StageLabelPolicy{}, false)
+	if kind != authorkind.Clanker || rule != authorkind.RuleRelayPushed {
+		t.Fatalf("stage author kind = %q/%q, want clanker/%s", kind, rule, authorkind.RuleRelayPushed)
+	}
+}
+
 // Configured author/<kind> names are written and provisioned instead of
 // the defaults, and a default-named label left from before the rename is
 // swapped out.

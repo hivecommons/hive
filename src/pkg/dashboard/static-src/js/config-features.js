@@ -1606,6 +1606,11 @@
             <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
             <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
           </div>
+          <div class="config-field mt-3">
+            <label>Large items: release after no work ${yamlHint('governor.claims.no_evidence_release_large_s')} ${settingHelpMark('settings', 'features', 'Large items: release after no work', `The same window for an issue whose assigned task wears a large size label (size/l, size/xl, size/xxl). Such work legitimately runs longer before its first pull request, commit or comment. An item that size is not taken back at the plain window while its session is heads-down. Blank follows the plain window above.`)}</label>
+            <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceReleaseLarge || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')} (follows the plain window)" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceReleaseLarge" data-arg-types="s,s,s">
+            <div class="config-help">A duration such as 60m, from 5m to 24h. Blank follows the plain window above. Applies immediately, also to claims already held.</div>
+          </div>
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Issue lifecycle ${settingHelpMark('settings', 'features', 'Issue lifecycle', `When a PR that fixes an issue merges, Hive posts a close marker. It closes the fixed issue as completed itself. GitHub only auto-closes keyword-linked PRs that target the repository default branch.`)}</div>
