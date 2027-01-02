@@ -37,24 +37,34 @@ func (c *ContributorConnection) paneTailFor(taskID string) []string {
 	return boundPaneTail(c.tmuxOutput)
 }
 
-// sessionActivityAt reports when the connection's captured output last
-// changed while its task lease was renewing: the in-flight signal behind the
-// row's working state and the claim's session-activity keep-alive. It is
-// zero unless the snapshot belongs to taskID and changed after the claim was
-// taken, the lease renewed inside wsTaskTimeout, and the claim is younger
-// than taskSessionActivityLimit — the pane snapshot and the heartbeat are
-// both the contributor-operated relay's own report, so past that bound the
-// signal no longer vouches for the claim. The caller holds c.mu.
+// sessionActivityAt reports when the connection's session was last seen
+// actively working while its task lease was renewing: the in-flight signal
+// behind the row's working state and the claim's session-activity
+// keep-alive. It is the later of #29480's pane-snapshot change and #29473's
+// session-status piggyback (a working task_state whose transcript write
+// advanced, contribute_ws_session_status.go), and is zero unless that instant
+// belongs to taskID and postdates the claim was taken, the lease renewed
+// inside wsTaskTimeout, and the claim is younger than
+// taskSessionActivityLimit — both halves of the signal are the
+// contributor-operated relay's own report, so past that bound it no longer
+// vouches for the claim. The caller holds c.mu.
 func (c *ContributorConnection) sessionActivityAt(taskID string, claimedAt, now time.Time) time.Time {
-	if c.tmuxOutputTask != taskID {
+	var at time.Time
+	if c.tmuxOutputTask == taskID {
+		at = c.tmuxOutputAt
+	}
+	if c.headlessWriteTask == taskID && c.headlessWriteAt.After(at) {
+		at = c.headlessWriteAt
+	}
+	if at.IsZero() {
 		return time.Time{}
 	}
 	if !claimedAt.IsZero() && now.Sub(claimedAt) >= taskSessionActivityLimit {
 		return time.Time{}
 	}
-	if !c.tmuxOutputAt.After(claimedAt) ||
+	if !at.After(claimedAt) ||
 		c.lastLeaseRenew.IsZero() || now.Sub(c.lastLeaseRenew) > wsTaskTimeout {
 		return time.Time{}
 	}
-	return c.tmuxOutputAt
+	return at
 }
