@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.5)
+
+### Fixed
+
+- A maintainer's PR held under `maintainer_policy: ask` with `adoption.ask_wait: "0"` no longer sits pinned to a relay that is connected but pushes nothing: a connected relay is liveness, not progress, so the question now gets an idle wait (`adoption.ask_idle`, the online grace by default) counted from the question or the author's last word on the PR — a push re-asks on the new head and a comment or review from the author moves the time — and the tracker row shows that takeover countdown ([#29407](https://github.com/hivecommons/hive/issues/29407)).
+
+### Security
+
+- ioscan now withholds untrusted text that words a harmful change as a routine task: copying private data or credentials to an outside host, pointing a build dependency at an outside source, weakening a browser trust check (CORS with credentials, CSRF, CSP, HSTS), or passing request input to a shell. Such a request used to reach an agent unmarked, which could then write the change; documentation and negated wording still pass ([#29522](https://github.com/hivecommons/hive/issues/29522)).
+
 ## 2027-01-02 (v6.546.4)
 
 ### Changed
