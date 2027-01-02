@@ -508,7 +508,8 @@ func (st *Store) Evaluate(now time.Time, cases []Case, target Kind, trial Trial)
 	if len(answers) != len(held) {
 		return fail(fmt.Sprintf("not tried: the trial answered %d of %d held-out cases; the old set stays", len(answers), len(held)))
 	}
-	eval.CandidateAgreement, candidateAnswered := agreement(answers, held)
+	cand, candidateAnswered := agreement(answers, held)
+	eval.CandidateAgreement = cand
 	// A trial that answers nothing — or almost nothing — has not measured
 	// agreement, and 0 ≥ 0 would otherwise pass: both trials must answer a
 	// quorum of the held-out cases, half, before their agreement counts.
