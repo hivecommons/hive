@@ -1399,6 +1399,7 @@
     .gh-auth-banner { background: var(--panel-strong); border-bottom: 1px solid var(--line); color: var(--text); padding: var(--sp-5) var(--sp-8); display: flex; align-items: center; justify-content: center; gap: var(--sp-5); font-size: 0.9rem; z-index: 200; }
     .agent-identity { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; }
     .gh-auth-banner .gh-auth-user { color: var(--blue); font-weight: 600; }
+    .gh-auth-banner.gh-auth-reconnecting { color: var(--muted); }
     .gh-app-install-banner { background: color-mix(in srgb, var(--red) 12%, var(--panel)); border: 1px solid var(--red); border-radius: 8px; padding: var(--sp-6); margin-bottom: var(--sp-6); display: flex; align-items: center; gap: var(--sp-5); }
     .gh-app-install-banner[hidden] { display: none !important; }
     .gh-app-install-banner .gh-app-title { font-weight: 600; margin-bottom: var(--sp-2); color: var(--text); }
@@ -1882,6 +1883,8 @@
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
+    .ham-owner-grace { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-2); font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--sp-2); border-radius: var(--r-pill); border: var(--line-width) solid color-mix(in srgb, var(--status-info) 45%, transparent); color: var(--status-info); white-space: nowrap; }
+    .ham-owner-grace .ham-ico { width: 10px; height: 10px; }
     .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
@@ -31073,6 +31076,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const detourText = incident && sg.detour.text.indexOf(incident) >= 0 ? esc(sg.detour.text).replace(esc(incident), `<a class="ham-incident-link" href="${esc(item.deferral.incident_url)}" target="_blank" rel="noopener" title="${esc('Shared-CI incident ' + incident)}">${esc(incident)}</a>`) : (sg.detour ? esc(sg.detour.text) : '');
         // A held / waived SHA requirement rides the lit chevron as a note (#18866).
         const shaHoldNote = active && !sg.cap && !sg.detour && !gateWord && typeof stageTrackerSHAHoldNoteHtml === 'function' ? stageTrackerSHAHoldNoteHtml(item) : '';
+        // The owner-grace timer chip rides the lit chevron beside the stage
+        // word (hivecommons/hive#29462): the row's countdown, not a pill.
+        const graceChip = active && !sg.cap && !sg.detour && !gateWord && !waitingOnTracks && typeof stageTrackerOwnerGraceChipHtml === 'function' ? stageTrackerOwnerGraceChipHtml(item, nowMs) : '';
         const word = sg.detour ? `<span class="ham-detour${detourHolder ? ' ham-has-holder' : ''}">${detourText}${detourHolder}${reasonHtml}</span>` : (gateWord || `<span class="ham-seg-t${progressHolderHtml ? ' ham-has-holder' : ''}">${esc(sg.short)}${claim && claim.age && !parked ? ' · ' + esc(claim.age) : ''}${progressHolderHtml}${reasonHtml}${shaHoldNote}</span>`);
         const gateCue = gateWord && typeof stageTrackerGateCueHtml === 'function' ? stageTrackerGateCueHtml(item, nowMs, trains) : '';
         // The agent-working spinner (tracker-cues) names the agent and what
@@ -31092,14 +31098,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const fullTip = hover(words, [tip, gateCaption || (sg.detour ? sg.detour.text : sg.short + (progressActor ? ' · ' + progressActor.who : '')), item.caption, item.reason,
             item.head ? 'head ' + item.head : '',
             item.hold ? (item.hold.pill || 'Held by @' + item.hold.by) + (item.hold.reason ? ' · ' + item.hold.reason : '') : '',
-            shaHoldTip].filter(Boolean).join(' · '));
+            shaHoldTip,
+            graceChip ? stageTrackerOwnerGraceTip(item, stageTrackerOwnerGraceOf(item), Number(nowMs) || Date.now()) : ''].filter(Boolean).join(' · '));
           tip = hover(words, tip);
           const text = decision ? stageTrackerDecisionTriggerHtml(decision, caption, fullTip) : caption;
           // Deferred to a running track: the icon alone. A decision's
           // popover rides the human-gate pill's status segment then, so no
           // dim "Needs human …" words sit in the PR-in-progress slot
           // (hivecommons/hive#17470).
-          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${claim ? stageTrackerClaimFaceHtml(item) : actorIco || holderIco || progressIco}${workMark}`;
+          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${graceChip}${claim ? stageTrackerClaimFaceHtml(item) : actorIco || holderIco || progressIco}${workMark}`;
           // A decision's dialog is its sole hover/focus detail surface.
           inner = decision ? `<span class="ham-chevron-info ham-chevron-decision">${content}</span>` : `<span class="ham-chevron-info config-info" tabindex="0" title="" aria-label="${esc(fullTip)}" aria-describedby="${esc(tipID)}">${content}<span id="${esc(tipID)}" class="config-tooltip ham-chevron-tip" role="tooltip">${typeof stageTrackerChevronTipHtml === 'function' ? stageTrackerChevronTipHtml(fullTip) : esc(fullTip)}</span></span>`;
         } else if (fixPushed) {
@@ -31314,8 +31321,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Plain words for author_kind in hover text (hivecommons/hive#15394).
       const akPlain = { human: 'person', clanker: 'agent', hive: 'hive', bot: 'bot' };
       // How the kind was read: author/<kind> label (said nothing), hive
-      // markers, or the author's contributor-hub profile (hivecommons/hive#16015).
-      const akSource = { inferred: ', inferred', registry: ', registered contributor' }[item.author_kind_source] || '';
+      // markers, the author's contributor-hub profile (hivecommons/hive#16015),
+      // or hub-verified relay evidence from the audit trail, which outranks
+      // the App login and stale author/* labels (hivecommons/hive#29474).
+      const akSource = { inferred: ', inferred', registry: ', registered contributor', relay: ', relay evidence' }[item.author_kind_source] || '';
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const sinceMs = Date.parse(item.stage_since || '');
       const trail = stageTrackerTrailText(item);
@@ -31433,6 +31442,43 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!text || item.linked_pr || (Array.isArray(item.linked_prs) && item.linked_prs.length)) return '';
       const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
       return `<span class="ham-badge ham-badge-withheld" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
+    }
+    // The owner-grace countdown (hivecommons/hive#29462): an actionable row
+    // the ladder withholds for owner_grace is not stalled — it waits out a
+    // clock the card never showed, and the operator read the quiet window as
+    // scanners idling. The server stamps the ladder's own deadline on the
+    // row (withheld.until, created_at + the configured contributor grace),
+    // so the chip never duplicates the window. Pure: { until } while the row
+    // is inside the grace, null otherwise.
+    function stageTrackerOwnerGraceOf(item) {
+      const w = item && item.withheld;
+      if (!w || w.reason !== 'owner_grace') return null;
+      const until = Date.parse(String(w.until || ''));
+      return Number.isFinite(until) && until > 0 ? { until } : null;
+    }
+    // Pure: the chip's hover sentence, in the tracker's own words — whose
+    // pick the row is, and when (or how much sooner) workers get it.
+    function stageTrackerOwnerGraceTip(item, g, nowMs) {
+      const filed = Date.parse(String((item && item.created_at) || ''));
+      const age = Number.isFinite(filed) && filed > 0 && typeof stageTrackerAgoWord === 'function' ? stageTrackerAgoWord(filed, nowMs) : 'moments ago';
+      const clock = typeof stageTrackerClockText === 'function' ? stageTrackerClockText(g.until) : new Date(g.until).toISOString();
+      return "Owner's first pick \u2014 filed by the owner " + age + "; workers are offered this at " + clock +
+        " (or immediately if a person adds `help wanted`)";
+    }
+    // The timer chip on the lit chevron of an owner-grace row: a clock glyph
+    // and what is left of the window ("7m"), "due" once it has passed (the
+    // next refresh moves the row on). The title and the accessible name
+    // carry the hover sentence, so a glance and a hover each answer the
+    // "why is nobody on it" question the stage word cannot.
+    function stageTrackerOwnerGraceChipHtml(item, nowMs) {
+      const g = typeof stageTrackerOwnerGraceOf === 'function' ? stageTrackerOwnerGraceOf(item) : null;
+      if (!g) return '';
+      const now = Number(nowMs) || Date.now();
+      const left = g.until - now;
+      const word = left > 0 ? ((typeof stageTrackerShortLeft === 'function' ? stageTrackerShortLeft(left) : '') || 'under 1m') : 'due';
+      const tip = stageTrackerOwnerGraceTip(item, g, now);
+      const clock = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('wait', 'ham-ico', tip) : '';
+      return `<span class="ham-owner-grace" role="timer" title="${esc(tip)}" aria-label="${esc(tip)}">${clock}${esc(word)}</span>`;
     }
     // Why a PR whose review is complete is not in the merge queue
     // (merge_blocker, stage_tracker_merge_blocker.go): one pill that names
@@ -32146,14 +32192,29 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // active one leads its word with the icon (hivecommons/hive#18033).
     // A merged item claims nothing past its terminal column: the columns
     // after Merged (Main CI, Release, Deploy, Done on an ingested model)
-    // draw dashed and read "not observed" on hover, never done, because
-    // the live sweep has no fact for them — pipeline.status stays
-    // unknown while only Simulate runs the post-merge observer
-    // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
+    // draw dashed and read "not observed" on hover, never done, until a
+    // post-merge fact covers them — the follow reads pipeline.status
+    // while the merged pull request's post-merge pipelines run
+    // (hivecommons/hive#28698, #28725). `item.post_merge.status` "green" is an
     // observer's evidence that every post-merge pipeline ran, and the
     // only thing that marks those columns done — the final terminal
     // Done column included, which the terminal-active rule below would
     // otherwise light a second time.
+    // Pure: what an unobserved post-merge column's hover says
+    // (hivecommons/hive#28725, #28698). While the follow reads the merged
+    // pull request's post-merge pipelines, the hover names the followed
+    // pipeline.status and why it is not green; with no observation yet it
+    // says nothing reports the column. What the row says once the follow
+    // window passes is the board's half (#28657).
+    function stageTrackerPostMergeTip(item) {
+      const pm = item && item.post_merge;
+      if (pm) {
+        const status = String(pm.status || 'unknown').trim().toLowerCase();
+        const why = String(pm.reason || '').trim();
+        return ` — followed: pipeline.status is ${status}${why ? ` (${why})` : ''}`;
+      }
+      return ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)';
+    }
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -32173,7 +32234,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const word = state !== 'active' ? c.label : (uncovered ? STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD : (st.short || st.label || c.label)) + (parked ? ' · ' + parked : '');
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
-          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)' : '');
+          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? stageTrackerPostMergeTip(item) : '');
         const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : '', unobserved ? 'ham-wf-unobserved' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
@@ -34485,7 +34546,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.grace || ''}${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -34550,9 +34611,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const offer = state.word && !(answer && answer.active) ? stageTrackerSimpleWaitWords(state, nowMs) : '';
       const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
       const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
-      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
+      // The owner-grace timer chip on the lit chevron
+      // (hivecommons/hive#29462), with its sentence in the chevron's hover.
+      const grace = typeof stageTrackerOwnerGraceChipHtml === 'function' ? stageTrackerOwnerGraceChipHtml(item, nowMs) : '';
+      const graceLine = grace && typeof stageTrackerOwnerGraceTip === 'function' && typeof stageTrackerOwnerGraceOf === 'function' ? stageTrackerOwnerGraceTip(item, stageTrackerOwnerGraceOf(item), nowMs) : '';
+      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : [], graceLine ? [graceLine] : []), parked: label.parked,
         face: (!label.parked && !state.checking ? stageTrackerChevronFaceHtml(state) : '') || (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
-        say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
+        say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '', grace: grace };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}${stageTrackerSimpleActiveHtml(item, nowMs)}</span></div>`;
     }
     // Pure: when the row last moved, as far as the server says: the holder's
@@ -40308,7 +40373,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "adopted": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "adopted-fixer": {"kind": "rule", "plain": "the hive adopted this PR; its own fixer addresses the finding", "detail": "The hive adopted this PR in place and owns its branch, so the reviewer's finding and any blocker go to the hive's own fixer — not back to the contributor and not to a person. No action is needed."},
       "adopted-security-finding": {"kind": "rule", "plain": "the hive adopted this PR, but the security finding is a person's call", "detail": "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
-      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
+      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold — a gate label `ready-for-review`/`decision-needed` counting only when a person applied it, since the hive's own gate does not hold its takeover (hivecommons/hive#29441) — or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
       "adoption-disabled": {"kind": "reason", "plain": "adoption is switched off on this hive", "detail": "Stage adoption is disabled on this hive (governor.labels.stage.adoption), so a request to take a PR over is never carried out."},
       "adoption-executing": {"kind": "reason", "plain": "the adoption engine is carrying it out", "detail": "The decision is recorded and the adoption engine picks it up on its next stage pass (a few minutes): it pushes the commits to a hive branch and opens the hive's copy. Nothing to do yet."},
       "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
@@ -46847,6 +46912,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const prior = _stageTrackerTerminalFacts[key] || {};
           _stageTrackerTerminalFacts[key] = Object.assign({}, prior, {
             merged_by: m.merged_by || prior.merged_by || '',
+            // The post-merge follow's fact for the merged pull request
+            // (hivecommons/hive#28725): the followed pipeline.status that
+            // lights the merged row's post-merge columns. Carried, not
+            // computed — absent while the follow has read nothing.
+            post_merge: m.post_merge || prior.post_merge || null,
           });
         }
       }
@@ -46857,6 +46927,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return Object.assign({}, item, {
         stage: STAGE_TRACKER_TERMINAL, stage_slug: 'merged', state: 'closed', terminal_merge: true,
         merged_by: fact.merged_by || item.merged_by || '', modifiers: [], deferred_modifiers: [],
+        post_merge: fact.post_merge || item.post_merge || null,
         caption: 'Merged', reason: '', preparation: null, merge_train: null, merge_gate: null,
         decision_needed: null, human_attention: null, decided: null, hold: null, adoption: null,
         manual_merge: false, human_merge_reason: '', human_merge_reason_text: '', human_approver: '',
@@ -100156,6 +100227,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Question auto-close', key: 'governor.question_autoclose.enabled', text: 'question auto close answered questions labels human objection window' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: release after no work', key: 'governor.claims.no_evidence_release_s', text: 'issue claims release after no work idle quiet no sign of work evidence window relay contributor agent governor.claims.no_evidence_release_s' },
+      { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: large items, release after no work', key: 'governor.claims.no_evidence_release_large_s', text: 'issue claims release after no work large items size size/l size/xl size/xxl epic chain link heads-down quiet no sign of work evidence window governor.claims.no_evidence_release_large_s' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: claim lifetimes', key: 'governor.claims.human_ttl_s', text: 'issue claims claim lifetime ttl expiry human agent contributor maximum governor.claims.human_ttl_s governor.claims.agent_ttl_s governor.claims.contributor_ttl_s governor.claims.max_ttl_s claim comments labels escalate stall needs-human governor.claims.comment governor.claims.label governor.claims.escalate_after_claims epic umbrella never claim governor.claims.never_claim_labels governor.claims.never_claim_labels[]' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Provider rotation thresholds', key: 'governor.rotation.threshold_pct', text: 'provider rotation threshold percent high volume cadence subscription exhausted governor.rotation.threshold_pct governor.rotation.high_volume_cadence_s headroom source ccleft builtin governor.rotation.headroom_source' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Trajectory review', key: 'governor.trajectory.enabled', text: 'trajectory review reviewer model interval endpoint transcript lines reasoning effort max tokens divergence pause alert governor.trajectory.enabled governor.trajectory.model governor.trajectory.interval_s governor.trajectory.endpoint governor.trajectory.transcript_lines governor.trajectory.reasoning_effort governor.trajectory.max_tokens governor.trajectory.on_divergence' },
@@ -121414,6 +121486,11 @@ function burnAreaChart() {
             <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
             <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
           </div>
+          <div class="config-field mt-3">
+            <label>Large items: release after no work ${yamlHint('governor.claims.no_evidence_release_large_s')} ${settingHelpMark('settings', 'features', 'Large items: release after no work', `The same window for an issue whose assigned task wears a large size label (size/l, size/xl, size/xxl). Such work legitimately runs longer before its first pull request, commit or comment. An item that size is not taken back at the plain window while its session is heads-down. Blank follows the plain window above.`)}</label>
+            <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceReleaseLarge || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')} (follows the plain window)" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceReleaseLarge" data-arg-types="s,s,s">
+            <div class="config-help">A duration such as 60m, from 5m to 24h. Blank follows the plain window above. Applies immediately, also to claims already held.</div>
+          </div>
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Issue lifecycle ${settingHelpMark('settings', 'features', 'Issue lifecycle', `When a PR that fixes an issue merges, Hive posts a close marker. It closes the fixed issue as completed itself. GitHub only auto-closes keyword-linked PRs that target the repository default branch.`)}</div>
@@ -129430,6 +129507,22 @@ function burnAreaChart() {
     const HIVE_ROLE_RETRY_BASE_MS = 500;
     const HIVE_ROLE_SERVER_ERROR_STATUS = 500;
     const GH_AUTH_SUCCESS_DISMISS_MS = 1500;
+    // While the hive boots or restarts (the readiness gate is still closed),
+    // the allowlist a session is checked against has not loaded yet, so
+    // /api/role and /api/gh-user-auth/status answer "signed out" for a session
+    // that is fine (#29446). The banner then says "Hive is restarting" instead
+    // of offering a sign-in, and the check runs again with a backoff that
+    // starts at 2 s and doubles up to 30 s.
+    const HIVE_READY_PATH = '/api/readyz';
+    const HIVE_NOT_READY_STATUS = 503;
+    // A sidecar outage alone also closes the gate, but it does not stop the
+    // session check from answering, so it is not a restart.
+    const HIVE_READY_NON_BOOT_REASONS = ['crux runtime unavailable'];
+    const HIVE_RECONNECT_BASE_MS = 2000;
+    const HIVE_RECONNECT_MAX_MS = 30000;
+    const HIVE_RECONNECTING_MSG = 'Hive is restarting. Reconnecting…';
+    let hiveReconnectDelayMs = 0;
+    let hiveReconnectTimer = null;
 
     function copyDeviceCode() {
       const el = document.getElementById('gh-device-code');
@@ -129480,7 +129573,68 @@ function burnAreaChart() {
       };
     }
 
+    /* True while the hive is booting, restarting or shutting down:
+       /api/readyz answers 503 for a reason other than a sidecar outage, or
+       does not answer at all. Any other answer (200, or a 404 from a static
+       host or an older hive without the endpoint) means the auth answer can
+       be trusted. */
+    async function hiveIsRestarting() {
+      let resp;
+      try { resp = await fetch(HIVE_READY_PATH, { cache: 'no-store' }); } catch (e) { return true; }
+      if (resp.status !== HIVE_NOT_READY_STATUS) return false;
+      let reasons = [];
+      try {
+        const body = await resp.json();
+        if (body && Array.isArray(body.reasons)) reasons = body.reasons;
+      } catch (e) { return true; }
+      if (!reasons.length) return true;
+      return reasons.some(function(r) { return HIVE_READY_NON_BOOT_REASONS.indexOf(String(r)) === -1; });
+    }
+
+    /* Show the restarting state in place of the sign-in prompt, keep the rest
+       of the page as it was, and check again after the next backoff step. */
+    function hiveShowReconnecting() {
+      const banner = document.getElementById('gh-auth-banner');
+      const msg = document.getElementById('gh-auth-msg');
+      const btn = document.getElementById('gh-auth-btn');
+      if (banner) {
+        banner.classList.add('gh-auth-reconnecting');
+        banner.setAttribute('role', 'status');
+        banner.style.display = 'flex';
+      }
+      if (msg) {
+        if (msg.dataset.signinText === undefined) msg.dataset.signinText = msg.textContent;
+        msg.textContent = HIVE_RECONNECTING_MSG;
+      }
+      if (btn) btn.style.display = 'none';
+      hiveReconnectDelayMs = hiveReconnectDelayMs
+        ? Math.min(hiveReconnectDelayMs * 2, HIVE_RECONNECT_MAX_MS)
+        : HIVE_RECONNECT_BASE_MS;
+      if (hiveReconnectTimer) clearTimeout(hiveReconnectTimer);
+      hiveReconnectTimer = setTimeout(function() {
+        hiveReconnectTimer = null;
+        checkGHAuth();
+      }, hiveReconnectDelayMs);
+    }
+
+    /* Leave the restarting state: the banner goes back to its sign-in text
+       and button, and the next check follows the normal schedule. */
+    function hiveClearReconnecting() {
+      hiveReconnectDelayMs = 0;
+      if (hiveReconnectTimer) { clearTimeout(hiveReconnectTimer); hiveReconnectTimer = null; }
+      const banner = document.getElementById('gh-auth-banner');
+      if (!banner || !banner.classList.contains('gh-auth-reconnecting')) return;
+      banner.classList.remove('gh-auth-reconnecting');
+      banner.removeAttribute('role');
+      banner.style.display = 'none';
+      const msg = document.getElementById('gh-auth-msg');
+      if (msg && msg.dataset.signinText !== undefined) msg.textContent = msg.dataset.signinText;
+      const btn = document.getElementById('gh-auth-btn');
+      if (btn) btn.style.display = '';
+    }
+
     function showGHAuthState(loggedIn, username, avatarURL, role, displayName, linkedLogin) {
+      if (typeof hiveClearReconnecting === 'function') hiveClearReconnecting();
       const repaintTracker = hiveAuthResolved();
       if (username) window._hiveUser = username;
       const login = String(username || '').replace(/^github:/i, '');
@@ -129903,7 +130057,15 @@ function burnAreaChart() {
       }
       try {
         const resp = await fetch('/api/gh-user-auth/status');
-        const data = await resp.json();
+        const data = resp.ok ? await resp.json() : null;
+        /* A "signed out" answer, or no answer, while the hive restarts says
+           nothing about the session (#29446): show the restarting state and
+           ask again once the hive is up. */
+        if ((!data || !data.logged_in) && await hiveIsRestarting()) {
+          hiveShowReconnecting();
+          return;
+        }
+        if (!data) throw new Error('HTTP ' + resp.status);
         showGHAuthState(data.logged_in, data.username, data.avatar_url);
       } catch (e) {
         /* Neither endpoint answered: the viewer is anonymous as far as the

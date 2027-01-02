@@ -112,6 +112,12 @@ type Spec struct {
 	Derivation  Derivation   `json:"derivation,omitzero"`
 	Events      []Event      `json:"events,omitempty"`
 	Gates       []Gate       `json:"gates,omitempty"`
+	// Streams are the model's branch or release streams (#28729): which
+	// base branches belong to one, and its own merge method and gates. An
+	// item follows the stream of its base branch; a model that declares
+	// none — every model shipped today — behaves exactly as before, and
+	// the spec hash of such a model does not change.
+	Streams     []Stream     `json:"streams,omitempty"`
 	Roles       []RoleDef    `json:"roles,omitempty"`
 	Agents      []AgentGrant `json:"agents,omitempty"`
 	Checks      []Check      `json:"checks,omitempty"`
@@ -124,6 +130,10 @@ type Spec struct {
 	// Time declares time conditions, schedules and freeze windows
 	// (timing.go). Nil on a workflow that declares none.
 	Time *TimeSpec `json:"time,omitempty"`
+	// Candidates declares release candidates, the third kind of work next
+	// to issues and pull requests (hivecommons/hive#28730). Nil — every
+	// model today — means the workflow declares none of it.
+	Candidates *Candidates `json:"candidates,omitzero"`
 }
 
 // Review declares the workflow's review perspectives and their focus text

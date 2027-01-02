@@ -195,6 +195,59 @@ the state is nonterminal; its model-state labels still apply. The stage store tr
 (preserving an unblock timestamp when present), rather than recording a regression. A later
 numbered state starts a new built-in stage record.
 
+## Branch and release streams (hivecommons/hive#28729)
+
+A workflow may declare **streams**: sets of base branches that belong to one release line, each
+with its own merge method and gates. Bluefin-shaped processes (`testing`, `next`, `lts`,
+`release/*`) get one document instead of several.
+
+```json
+"streams": [
+  {"id": "main",     "branches": ["main"],               "mergeMethod": "squash"},
+  {"id": "testing",  "branches": ["testing"],            "mergeMethod": "merge",  "gates": ["maintainer-approve"]},
+  {"id": "lts",      "branches": ["lts", "release/*"],   "mergeMethod": "rebase", "gates": ["maintainer-decision"]}
+]
+```
+
+- **Branches** are names or patterns (`release/*` matches any suffix, the same shape label
+  patterns use; names match exactly). A bare `*` is refused: a branch that matches no stream
+  follows the strictest rules in the workflow, and a catch-all would make that unreachable.
+- **Label** (`label`, optional) is the stream's human name, carried for the surfaces that name a
+  stream to a person; the `id` is the stable key, and diagnostics and resolution reasons cite the
+  `id` today.
+- **Merge method** is the forge-neutral vocabulary of `pkg/forge`'s merge strategies — `merge`,
+  `squash`, `rebase`; empty leaves the merge to a person. A method the target forge's adapter does
+  not offer is warned about at bind or import time (`stream-merge-method-unavailable`, the #28760
+  warning) and leaves the merge to a person; it never refuses.
+- **Gates** select from the model's own `spec.gates`; the stream only names them.
+
+**An item follows the stream of its base branch** (`Profile.StreamFor`): exactly one match gives
+the item that stream's gates and merge method; **no match — or two** — gives it the strictest
+rules in the workflow, the union of every stream's gates with no merge method, and the reason says
+which case it is, so a row can show it. A pull request to a release branch can therefore never
+silently follow a looser main-branch stream. An issue has no base branch and follows no stream.
+
+**A backport names the item it comes from**: the `pr.backport_of` fact carries the origin item
+(`owner/repo#number`, empty when the item is no backport), so a stream's gates can be read against
+the origin's evidence once the evaluator enforces merge rules from the bundle (#28660). The
+simulate surface fills it by hand (`backportOf` on the PR facts) and returns the stream resolution
+of the item's base branch; reading it from the item's text in the enumeration is follow-up wiring.
+
+**The ACMM cap holds for the whole repository** (#28660's owner decision): a stream can be
+stricter than the level, never looser, and a stream cannot name or raise a level — the field does
+not exist and a strict reader refuses it.
+
+`Compile` refuses: `duplicate-stream`, `stream-empty-id`, `stream-no-branches`, `stream-bad-branch`
+(blank entry or catch-all), `stream-bad-merge-method`, `stream-unknown-gate`,
+`stream-branch-overlap` (the same branch or pattern spelled in two streams). Two patterns that can meet only show up at resolution,
+failing closed. A stream that declares a merge method or gates compiles with a `stream-not-enforced`
+warning in the `gate-not-enforced` style (#28682): the resolution is computed and reported, but
+merging still follows the hive-wide `auto_merge` and `review` settings until #28660's evaluator
+lands. A model that declares no streams — every model shipped today, hive-default included —
+grows no `streams` key, keeps its spec hash and behaves exactly as before; the conformance suite
+pins that (`TestShippedWorkflowsDeclareNoStreams`) and runs the stream scenarios for every shipped
+workflow that declares them.
+
 ## Known gaps (phase 1)
 
 - Prow (`kubernetes/*`) is a third syntax not read; those repos render the default columns.
@@ -207,9 +260,14 @@ numbered state starts a new built-in stage record.
   still produces no *Release* column.
 - Bare Tekton `Pipeline` library files (catalogs) have no trigger and bind nowhere (`no-trigger`).
 - A Tekton post-merge PipelineRun observer exists (`tekton.Observe`, configured per pipeline by
-  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)) but
-  nothing calls it yet: `tektonRuns` is validated on compile and otherwise ignored, so Tekton
-  post-merge columns stay `unknown` even in Simulate.
+  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)). Since
+  [#28725](https://github.com/hivecommons/hive/issues/28725) the post-merge observation calls it:
+  a pipeline's runs are listed once and attributed into every post-merge state that binds it —
+  or, when its `tektonRuns.column` names one state, only into that state — and a column two
+  systems report on takes the better-evidenced verdict. The column walk itself
+  (`workflowmodel.ResolvePostMergeStatus`) is forge-neutral and shared with the GitHub Actions
+  half. A Tekton read that fails fails the whole observation, so `pipeline.status` stays
+  `unknown` rather than being derived from half the declared evidence.
 
 ## Store, bindings and engine wiring (RFC phase 2)
 
@@ -262,11 +320,17 @@ composes on top of it:
    guards carried over. The chain's transitions fire on `pipeline-succeeded` =
    `pipeline.status is green`. A GitHub Actions post-merge run observer exists
    (`githubactions.ObservePostMerge`, [#18645](https://github.com/hivecommons/hive/issues/18645)),
-   but it is only wired into Simulate: `POST /api/workflows/{name}/{version}/simulate` on a merged
-   PR read from the forge fills `pr.pipeline` from it. Live derivation (the stage engine and the
-   Activity Monitor) does not call it and still reports `unknown` for `pipeline.status`, so a bound
-   ingested model derives exactly like hive-default; the extra columns render, but nothing lands in
-   them yet.
+   wired into Simulate (`POST /api/workflows/{name}/{version}/simulate` on a merged PR read from
+   the forge fills `pr.pipeline` from it) and, since
+   [#28725](https://github.com/hivecommons/hive/issues/28725), into the Activity Monitor's
+   post-merge follow: the tracker build kicks a bounded background refresh (at most one every
+   five minutes, at most fifteen merged pull requests, newest first, each within a day of its
+   merge and only until its status reads green) that observes the merged pull requests of every
+   repository bound to a model with post-merge pipelines and carries the facts on the payload's
+   merged lists (`post_merge` on each entry) — the hook a merged row's column strip reads. The
+   stage engine itself still does not derive post-merge states (they carry no stage numbers), so
+   a bound ingested model derives exactly like hive-default until that half lands; the extra
+   columns render, and the follow's facts now land in them.
 
 The compiler warns once per inferred element; a human confirming them in the editor (phase 4)
 is what moves provenance to `local`/`curated`.
@@ -350,7 +414,7 @@ written; any logged-in role may simulate.
 `facts` is a lowerCamel JSON mirror of `stageengine.Facts` (`SimulateFacts` in
 `pkg/dashboard/api_workflows_simulate.go`): `labels`, `open`, `merged`, `draft`, `origin`,
 `author{login,kind,selfAuthored,role}`, `park{holds,needsHuman,…}`, `issue{bucket,…}` and
-`pr{checks,review,dco,conflicting,changesRequested,humanApprover,lane,…}`. Enumerations use the
+`pr{checks,review,dco,conflicting,changesRequested,humanApprover,lane,backportOf,…}`. Enumerations use the
 engine's name helpers so a response can be pasted back as a request: `author.kind`
 hive|clanker|human|unknown, `pr.checks` green|red|pending|unknown, `pr.review`
 approved|changes_requested|pending|unavailable|requires_human, `pr.dco` yes|no|unknown
@@ -371,7 +435,9 @@ calls `stageengine.Explain(profile, kind, facts)`, which returns the same `Decis
              { "id": "accepted", "state": "accepted", "evaluated": true, "matched": true, "predicates": [ … ] },
              { "id": "pr-review", "state": "review", "kind": "pr", "evaluated": false, "matched": false, "skipped": "kind pr" },
              { "id": "later", "state": "done", "evaluated": false, "matched": false } ],
-  "facts": { …normalized echo… }, "filled": [], "unknown": [], "notes": []
+  "facts": { …normalized echo… }, "filled": [], "unknown": [], "notes": [],
+  "stream": { "stream": { "id": "lts" }, "gates": ["maintainer-decision"], "mergeMethod": "rebase",
+              "strictest": false, "reason": "base branch release/6.1 follows stream lts" }
 }
 ```
 
@@ -697,6 +763,45 @@ Curated files are never edited in place, so `curated-2026.11.1` stays without th
 bound to it derives nothing. The fixture `pkg/refderive/testdata/techdocs-395.md` (trimmed
 `cncf/techdocs#395`) yields `hivecommons/docs`, `hivecommons/hivecommons.github.io` and
 `hivecommons/hive`.
+
+## Release candidates (hivecommons/hive#28730)
+
+A workflow can declare a third kind of item next to issues and pull requests: the release
+candidate, for workflows where the release itself is the work (Bluefin: the thing that is
+tested, waits and is promoted is an image). `spec.candidates` says which tags or releases count
+(glob patterns; an image digest a registry reports is a name like any other, so `sha256:*`
+counts digests and the registry stays a source of its own, separate from the forge that holds
+the code), carries the candidate rules — ordered, first match wins, over the same fact
+vocabulary, whose `candidate.*` entries a candidate record carries — and names the promoted
+state. A model with no `spec.candidates` (hive-default and every unedited copy of it) declares
+none of this and behaves exactly as before.
+
+A candidate is one record per image digest or tag, holding the change requests it contains
+(which follows from the commits between two builds, not from generated release notes) and its
+own test results, which count for the digest only if they name it. `stageengine.CandidateEngine`
+keeps the records and derives each one's state under the repository's workflow; observing a new
+digest ends every earlier candidate of the repository that is still open, promoted ones aside,
+so a newer digest replaces a candidate that is still being tested and a new digest starts again
+— results for one digest never count for another. A candidate is not a forge item, so it carries
+no stage label and no numbered state; its states sit in the model's columns like any others and
+are pinned by the conformance suite's release-candidate script, which runs for every shipped
+workflow and adds a section only to the transcripts of workflows that declare candidates.
+
+The ACMM cap: the hive promotes nothing by itself, at any level. The `candidate.promoted` fact
+is the observed evidence that a person promoted the digest (the release or stable tag points at
+it); nothing the hive does sets it. The compiler refuses a rule that reaches the promoted state
+without that fact (`candidate-promotion-not-human`), and a transition into the promoted state
+that no gate a human role releases. It also refuses a candidates section that names no tag or
+release (`candidate-no-sources`), one with no rules (`candidate-no-rules`), a state that says it
+is for candidates while the model declares no `spec.candidates`
+(`candidate-not-declared`), a candidate rule that puts candidates in a state that is not one of
+the candidate states (`candidate-not-candidate-state`), and a stage number on a candidate state
+(`candidate-numbered-state`): a candidate is not a forge item, so no stage label can be written
+to a digest.
+
+Nothing feeds the engine live yet: the registry observer is a later step, like the live
+post-merge sweep of [#28725](https://github.com/hivecommons/hive/issues/28725), so the records
+live for the engine's lifetime and the conformance scenarios are the proof.
 
 ## Label GC and model commands (RFC phase 4, follow-up)
 
@@ -1391,7 +1496,9 @@ Routes (`pkg/dashboard/api_workflows_marketplace.go`):
 - `POST /api/workflows/import` (owner) — body is a bundle; `Verify` → recompile → `store.Save`
   pinned to the bundle's version when free, else the next free version; `201 {entry,
   verified:true, assumptions[]}` where `assumptions` carries one warning per lineage assumption
-  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760));
+  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760))
+  and one `stream-merge-method-unavailable` warning per stream whose merge method that forge
+  does not offer ([#28729](https://github.com/hivecommons/hive/issues/28729));
   `422` when verification fails. Audit `workflow_import`.
 - `GET /api/marketplace/workflows` — proxy to the hub with `If-None-Match`; response
   `{index, stale, etag, fetchedAt, error?}`. Hub unreachable → `502` with the cached index

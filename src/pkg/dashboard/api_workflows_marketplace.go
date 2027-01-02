@@ -157,10 +157,11 @@ func (s *Server) handleWorkflowImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditFromRequest(r, "workflow_import", fmt.Sprintf("%s hash=%s tier=%s", e.Key(), shortHash(b.Hash), b.Tier), "")
-	// The imported model's lineage assumptions are checked against the
-	// hive's forge and warned about, never refused (#28760).
+	// The imported model's lineage assumptions and its streams' merge
+	// methods are checked against the hive's forge and warned about,
+	// never refused (#28760, #28729).
 	jsonStatusResponse(w, http.StatusCreated, map[string]interface{}{
-		"entry": e, "verified": true, "assumptions": workflowLineageWarnings(s.deps.Config, "", b.Model),
+		"entry": e, "verified": true, "assumptions": workflowForgeWarnings(s.deps.Config, "", b.Model),
 	})
 }
 
@@ -366,7 +367,7 @@ func (s *Server) handleMarketplaceImport(w http.ResponseWriter, r *http.Request)
 	s.auditFromRequest(r, "workflow_import", fmt.Sprintf("%s from marketplace %s@%s hash=%s tier=%s", e.Key(), name, version, shortHash(b.Hash), b.Tier), "")
 	jsonStatusResponse(w, http.StatusCreated, map[string]interface{}{
 		"entry": e, "verified": true, "source": name + "@" + version,
-		"assumptions": workflowLineageWarnings(s.deps.Config, "", b.Model),
+		"assumptions": workflowForgeWarnings(s.deps.Config, "", b.Model),
 	})
 }
 

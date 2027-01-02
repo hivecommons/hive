@@ -767,6 +767,7 @@ func (c *Engine) recordStage(lane, displayRepo, owner, repo string, pr *gh.PullR
 	obs.URL = pr.GetHTMLURL()
 	obs.Body = pr.GetBody()
 	obs.OpenedAt = pr.GetCreatedAt().Time
+	obs.RelayPushed = hgithub.OpenPRAuthorLookup("").Author(displayRepo, obs.Number, obs.OpenedAt).RelayPushed()
 	obs.Draft, obs.UpdatedAt = pr.GetDraft(), pr.GetUpdatedAt().Time
 	obs.SharedCIIncident = stageSharedCIIncident(policy, owner, repo, obs.Number, obs.HeadSHA)
 	obs.BaseRedChecks = stageBaseBranchRed(policy, owner, repo, obs.Number, obs.HeadSHA)
@@ -1538,7 +1539,7 @@ func (c *Engine) stageAuthorKindRule(obs stageObservation, policy StageLabelPoli
 			}
 		}
 	}
-	in := authorkind.Input{Author: obs.Author, AppLogin: appLogin, HiveID: policy.HiveID, Labels: labels, Body: obs.Body, RelayKnown: relayKnown, PRURL: obs.URL}
+	in := authorkind.Input{Author: obs.Author, AppLogin: appLogin, HiveID: policy.HiveID, Labels: labels, Body: obs.Body, RelayKnown: relayKnown, RelayPushed: obs.RelayPushed, PRURL: obs.URL}
 	if !in.RelayKnown && policy.RelayKnown != nil && obs.Author != "" {
 		in.RelayKnown = policy.RelayKnown(obs.Author)
 	}
