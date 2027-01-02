@@ -1,0 +1,14 @@
+root-files +1
+pr_duplicate_fix_kept_open.go is the kept-open half of the duplicate-fix
+settlement pr_duplicate_fix_sweep.go records: duplicateFixKeptOpen asks whether
+the sweep's superseded notice still binds a pull request — it carries
+SupersessionKeepOpenLabel, or a person reopened it after the notice — so the
+announced-close retry and the automerge duplicate hold (through the exported
+DuplicateFixOverruledKeeper) can both drop what was recorded behind the notice's
+keeper. Every read is a root-package Client read over the sweep's own comment
+format (the notice, the pull request, its timeline), so a subpackage would
+import the package that calls it; and pr_duplicate_fix_sweep.go is pinned at
+its file-size-ratchet baseline of 1121 lines (#29117; this PR lowers it from
+1155) and may not grow a line. A new root file is the only shape that fits both
+ratchets. No Client fields or Set* methods are added: the count that grows is
+the file alone.
