@@ -953,7 +953,9 @@ between. Two mechanisms close that gap
   settlement and leave each of the pair held behind the other. When that
   has already happened — a mutual hold, each of two or more PRs on the
   line carrying a notice naming another — the sweep no longer parks the
-  pair for a person: it arbitrates the hold itself. The vehicle is the
+  pair for a person: it arbitrates the hold even when another eligible PR
+  has no superseded notice. Announced close retries run before arbitration.
+  The vehicle is the
   member with the fewest surviving mutation mutants at its latest head
   (only when every member carries a usable mutation-report count at that
   head — a missing, stale or incomplete report orders nothing, because
@@ -975,8 +977,8 @@ between. Two mechanisms close that gap
   of keeper candidacy: the pair is not settled around a PR the operator may
   still reject), a PR already carrying one of the sweep's own
   `<!-- hive:duplicate-fix -->` notices is never re-commented (the
-  arbitration above rewrites such a notice in place rather than posting a
-  second one), and at most 10 writes are made per pass. A notice that
+  sweep edits the notice in place when it releases or re-points a cycle
+  member, or when a previously released vehicle loses a later pick), and at most 10 writes are made per pass. A notice that
   announced a close the later writes failed to finish is retried on later
   sweeps until it lands —
   with the same write-back gate the announcement itself passed — unless a

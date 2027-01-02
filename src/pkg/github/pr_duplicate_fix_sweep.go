@@ -579,26 +579,9 @@ func (c *Client) resolveDuplicateFixLine(ctx context.Context, repo, issueRepo st
 	if err != nil {
 		return nil, err
 	}
+	var events []DuplicateFixEvent
 	keeper := sel.keeper
 	if keeper == nil {
-		// Every eligible member was demoted. When the demotions form a
-		// mutual hold — a cycle of members each settled behind another, the
-		// flipped-pick deadlock of hivecommons/hive#29523 — the arbitration
-		// breaks it and this pass is done: members that also owe closes are
-		// finished on a later pass, the way any announced close is retried.
-		if cycle := duplicateFixMutualHoldCycle(sel.settledBehind); len(cycle) >= 2 {
-			var members []*gh.PullRequest
-			for _, pr := range eligible {
-				if slices.Contains(cycle, pr.GetNumber()) {
-					members = append(members, pr)
-				}
-			}
-			return c.arbitrateMutualDuplicateHold(ctx, repo, issueRepo, issueNumber, members, sel.notices)
-		}
-		// Otherwise every member already owes the sweep a close, so there is
-		// no keeper to resolve against: finish each announcement directly.
-		// The pick visited every member, so its notice cache is complete.
-		var events []DuplicateFixEvent
 		for _, pr := range eligible {
 			notice := sel.notices[pr.GetNumber()]
 			if notice == nil {
@@ -612,35 +595,54 @@ func (c *Client) resolveDuplicateFixLine(ctx context.Context, repo, issueRepo st
 				events = append(events, ev)
 			}
 		}
-		return events, nil
-	}
-	keeperFacts := facts[keeper.GetNumber()]
+	} else {
+		keeperFacts := facts[keeper.GetNumber()]
 
-	var events []DuplicateFixEvent
-	for _, pr := range eligible {
-		if pr.GetNumber() == keeper.GetNumber() {
-			continue
+		for _, pr := range eligible {
+			if pr.GetNumber() == keeper.GetNumber() {
+				continue
+			}
+			// A PR that also closes an issue the keeper does not close is not a
+			// duplicate: closing it would drop the only fix for that issue
+			// (hivecommons/hive#26308).
+			if extra := duplicateFixExtraIssues(closes[pr.GetNumber()], closes[keeper.GetNumber()]); len(extra) > 0 {
+				c.logger.Info("duplicate-fix sweep: PR also closes issues the keeper does not, left open",
+					slog.String("repo", repo), slog.Int("issue", issueNumber), slog.Int("keeper", keeper.GetNumber()),
+					slog.Int("pr", pr.GetNumber()), slog.String("other_issues", strings.Join(extra, ",")))
+				continue
+			}
+			event, err := c.resolveDuplicateFixPair(ctx, repo, keeper, pr, issueNumber, issueRepo, keeperFacts.checks, keeperFacts.stale, now, duplicateFixCommentSet{
+				close:    RenderDuplicateFixComment(keeper.GetNumber(), issueNumber, false),
+				human:    RenderDuplicateFixComment(keeper.GetNumber(), issueNumber, true),
+				relay:    RenderDuplicateFixRelayComment(keeper.GetNumber(), issueNumber),
+				escalate: duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(keeper.GetNumber(), issueNumber, keeperFacts.checks, keeperFacts.stale),
+			})
+			if err != nil {
+				return events, err
+			}
+			if event != nil {
+				events = append(events, *event)
+			}
 		}
-		// A PR that also closes an issue the keeper does not close is not a
-		// duplicate: closing it would drop the only fix for that issue
-		// (hivecommons/hive#26308).
-		if extra := duplicateFixExtraIssues(closes[pr.GetNumber()], closes[keeper.GetNumber()]); len(extra) > 0 {
-			c.logger.Info("duplicate-fix sweep: PR also closes issues the keeper does not, left open",
-				slog.String("repo", repo), slog.Int("issue", issueNumber), slog.Int("keeper", keeper.GetNumber()),
-				slog.Int("pr", pr.GetNumber()), slog.String("other_issues", strings.Join(extra, ",")))
-			continue
+	}
+	// Retry announced closes before arbitration so a refusal or a failed
+	// mutation-report read cannot starve independent close retries.
+	for {
+		cycle := duplicateFixMutualHoldCycle(sel.settledBehind)
+		if len(cycle) < 2 {
+			break
 		}
-		event, err := c.resolveDuplicateFixPair(ctx, repo, keeper, pr, issueNumber, issueRepo, keeperFacts.checks, keeperFacts.stale, now, duplicateFixCommentSet{
-			close:    RenderDuplicateFixComment(keeper.GetNumber(), issueNumber, false),
-			human:    RenderDuplicateFixComment(keeper.GetNumber(), issueNumber, true),
-			relay:    RenderDuplicateFixRelayComment(keeper.GetNumber(), issueNumber),
-			escalate: duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(keeper.GetNumber(), issueNumber, keeperFacts.checks, keeperFacts.stale),
-		})
+		var members []*gh.PullRequest
+		for _, pr := range eligible {
+			if slices.Contains(cycle, pr.GetNumber()) {
+				members = append(members, pr)
+				delete(sel.settledBehind, pr.GetNumber())
+			}
+		}
+		arbitrated, err := c.arbitrateMutualDuplicateHold(ctx, repo, issueRepo, issueNumber, members, sel.notices)
+		events = append(events, arbitrated...)
 		if err != nil {
 			return events, err
-		}
-		if event != nil {
-			events = append(events, *event)
 		}
 	}
 	return events, nil
@@ -702,7 +704,8 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 	if err != nil {
 		return nil, err
 	}
-	if notice != nil {
+	released := notice != nil && c.knowsOwnAccounts() && c.isHiveAccount(notice.GetUser()) && strings.HasPrefix(notice.GetBody(), duplicateFixArbitrationReleasePrefix)
+	if notice != nil && !released {
 		// The sweep already spoke on this PR (findDuplicateFixComment only
 		// returns one of the hive's own comments, so a forged marker neither
 		// suppresses the pair nor directs a close). When that notice
@@ -749,6 +752,13 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 		event.Reason = "write-back gate: " + d.Reason
 		return event, nil
 	}
+	writeNotice := func(body string) error {
+		if notice == nil {
+			return c.CreateIssueComment(ctx, repo, later.GetNumber(), body) // writeback:gated
+		}
+		_, _, err := c.client.Issues.EditComment(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repoName, notice.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}) // writeback:gated
+		return err
+	}
 	switch verdict {
 	case DuplicateFixVerdictEscalate:
 		event.Action = DuplicateFixActionEscalated
@@ -756,7 +766,7 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 		if earlierChecks != DuplicateFixChecksRed {
 			event.Reason = "keeper-stale-loser-green"
 		}
-		if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), comments.escalate); err != nil { // writeback:gated
+		if err := writeNotice(comments.escalate); err != nil {
 			return nil, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
 		}
 		if err := c.parkSupersededPR(ctx, repo, later.GetNumber()); err != nil {
@@ -769,13 +779,13 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 		if facts.LaterRelay {
 			body = comments.relay
 		}
-		if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), body); err != nil { // writeback:gated
+		if err := writeNotice(body); err != nil {
 			return nil, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
 		}
 	default:
 		event.Action = DuplicateFixActionClosed
 		event.Reason = fmt.Sprintf("duplicate-of:%d", keeper.GetNumber())
-		if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), comments.close); err != nil { // writeback:gated
+		if err := writeNotice(comments.close); err != nil {
 			return nil, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
 		}
 		if err := c.labelAndCloseSupersededPR(ctx, owner, repoName, later.GetNumber()); err != nil {

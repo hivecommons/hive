@@ -172,7 +172,12 @@ func (c *Client) duplicateFixMutationSurvivors(ctx context.Context, owner, repo 
 // member with no notice, or at one outside the settled set, is an ordinary
 // settled loser behind a real keeper, not a mutual hold.
 func duplicateFixMutualHoldCycle(settledBehind map[int]int) []int {
+	starts := make([]int, 0, len(settledBehind))
 	for start := range settledBehind {
+		starts = append(starts, start)
+	}
+	sort.Ints(starts)
+	for _, start := range starts {
 		cycle := []int{start}
 		cur := start
 		for {
@@ -204,85 +209,44 @@ type duplicateFixKeeperSelection struct {
 	// that owes a close is left out of it, because finishing that close
 	// dissolves a cycle the honest way.
 	settledBehind map[int]int
-	// notices caches the sweep's own notice on each eligible member the
-	// pick visited (nil where there is none). When keeper is nil the pick
-	// visited every member, so the cache is complete.
+	// notices caches the sweep's own notice for every eligible member.
 	notices map[int]*gh.IssueComment
 }
 
-// pickDuplicateFixKeeper runs the readiness pick over one base line's
-// eligible members (resolveDuplicateFixLine). A PR carrying one of the
-// sweep's own close-flavour notices already owes the sweep a close (or a
-// person reopened it, which the retry honours too): winning the pick would
-// settle the group around a PR the sweep has promised to close, and could
-// close the notice's keeper as a duplicate of its own announced duplicate,
-// so such a PR is demoted and the pick runs again without it. A PR the
-// sweep's own notice already settled behind another member of the line is
-// demoted too (hivecommons/hive#29523): the readiness pick re-decides every
-// pass from signals that flap — green checks, mergeability — and letting a
-// settled loser win the pick on a later pass flipped the settlement and
-// left each of the pair held behind the other (#29416/#29427).
+// pickDuplicateFixKeeper reads every eligible notice so a ready PR outside
+// a mutual hold cannot hide the cycle. A settled loser or a PR that owes
+// a close cannot be picked as the keeper.
 func (c *Client) pickDuplicateFixKeeper(ctx context.Context, owner, repoName string, eligible []*gh.PullRequest, facts map[int]duplicateFixMemberFacts, line []*gh.PullRequest) (*duplicateFixKeeperSelection, error) {
 	notices := map[int]*gh.IssueComment{}
-	noticeFor := func(pr *gh.PullRequest) (*gh.IssueComment, error) {
-		if n, ok := notices[pr.GetNumber()]; ok {
-			return n, nil
-		}
-		n, err := c.findDuplicateFixComment(ctx, owner, repoName, pr.GetNumber())
-		if err != nil {
-			return nil, err
-		}
-		notices[pr.GetNumber()] = n
-		return n, nil
-	}
 	inLine := map[int]bool{}
 	for _, pr := range line {
 		inLine[pr.GetNumber()] = true
 	}
 	settledBehind := map[int]int{}
-	demote := func(pr *gh.PullRequest) (bool, error) {
-		notice, err := noticeFor(pr)
-		if err != nil {
-			return false, err
-		}
-		if notice == nil {
-			return false, nil
-		}
-		if strings.Contains(notice.GetBody(), duplicateFixClosePhrase) {
-			return true, nil
-		}
-		named := duplicateFixAnnouncedKeeper(notice.GetBody())
-		if named <= 0 || named == pr.GetNumber() || !inLine[named] {
-			return false, nil
-		}
-		settledBehind[pr.GetNumber()] = named
-		return true, nil
-	}
 	sel := &duplicateFixKeeperSelection{settledBehind: settledBehind, notices: notices}
-	demoted := map[int]bool{}
-	for {
-		var best *gh.PullRequest
-		for _, pr := range eligible {
-			if demoted[pr.GetNumber()] {
-				continue
-			}
-			if best == nil || DuplicateFixBetter(facts[pr.GetNumber()].candidate, facts[best.GetNumber()].candidate) {
-				best = pr
-			}
-		}
-		if best == nil {
-			return sel, nil
-		}
-		demoteBest, err := demote(best)
+	for _, pr := range eligible {
+		number := pr.GetNumber()
+		notice, err := c.findDuplicateFixComment(ctx, owner, repoName, number)
 		if err != nil {
 			return nil, err
 		}
-		if !demoteBest {
-			sel.keeper = best
-			return sel, nil
+		notices[number] = notice
+		if notice != nil {
+			body := notice.GetBody()
+			if strings.Contains(body, duplicateFixClosePhrase) {
+				continue
+			}
+			named := duplicateFixAnnouncedKeeper(body)
+			if named > 0 && named != number && inLine[named] {
+				settledBehind[number] = named
+				continue
+			}
 		}
-		demoted[best.GetNumber()] = true
+		if sel.keeper == nil || DuplicateFixBetter(facts[number].candidate, facts[sel.keeper.GetNumber()].candidate) {
+			sel.keeper = pr
+		}
 	}
+	return sel, nil
 }
 
 // arbitrateMutualDuplicateHold breaks a mutual hold the sweep's flipped
@@ -338,6 +302,25 @@ func (c *Client) arbitrateMutualDuplicateHold(ctx context.Context, repo, issueRe
 			CreatedAt:     pr.GetCreatedAt().Time,
 		}
 	}
+	// Use the same evidence for every comparison in the cycle. Pairwise
+	// fallback can make A beat B, B beat C, and C beat A.
+	useMutants, useHeadDates, useCreationDates := true, true, true
+	for _, cand := range cands {
+		useMutants = useMutants && cand.MutantsAtHead
+		useHeadDates = useHeadDates && !cand.HeadAt.IsZero()
+		useCreationDates = useCreationDates && !cand.CreatedAt.IsZero()
+	}
+	for number, cand := range cands {
+		cand.MutantsAtHead = useMutants
+		if !useHeadDates {
+			cand.HeadAt = time.Time{}
+		}
+		if !useCreationDates {
+			cand.CreatedAt = time.Time{}
+		}
+		cands[number] = cand
+	}
+
 	var vehicle *gh.PullRequest
 	for _, pr := range members {
 		if vehicle == nil || DuplicateFixArbitrationBetter(cands[pr.GetNumber()], cands[vehicle.GetNumber()]) {
@@ -359,12 +342,24 @@ func (c *Client) arbitrateMutualDuplicateHold(ctx context.Context, repo, issueRe
 		slog.String("repo", repo), slog.Int("issue", issueNumber), slog.Int("vehicle", vehicle.GetNumber()),
 		slog.Any("members", memberNums))
 
-	var events []DuplicateFixEvent
+	// Walk the cycle backwards and release the vehicle last. Each
+	// successful re-point leaves a smaller cycle and directs the member
+	// removed from it at the vehicle, so a failed write leaves a cycle the
+	// next sweep can still find.
+	byNumber := make(map[int]*gh.PullRequest, len(members))
 	for _, pr := range members {
+		byNumber[pr.GetNumber()] = pr
+	}
+	ordered := []*gh.PullRequest{vehicle}
+	next := duplicateFixAnnouncedKeeper(notices[vehicle.GetNumber()].GetBody())
+	for next != vehicle.GetNumber() {
+		ordered = append(ordered, byNumber[next])
+		next = duplicateFixAnnouncedKeeper(notices[next].GetBody())
+	}
+	slices.Reverse(ordered)
+	var events []DuplicateFixEvent
+	for _, pr := range ordered {
 		notice := notices[pr.GetNumber()]
-		if notice == nil {
-			continue
-		}
 		relay := c.duplicateFixIsRelay(pr)
 		var body string
 		if pr.GetNumber() == vehicle.GetNumber() {
@@ -396,10 +391,9 @@ func (c *Client) arbitrateMutualDuplicateHold(ctx context.Context, repo, issueRe
 		if d := c.WritebackAllowed(repo, item, writeback.KindDuplicateFixNotice, body); !d.Allowed {
 			event.Action = DuplicateFixActionSuppressed
 			event.Reason = "write-back gate: " + d.Reason
-			events = append(events, event)
-			continue
+			return append(events, event), nil
 		}
-		if _, _, err := c.client.Issues.EditComment(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repoName, notice.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated: WritebackAllowed consulted above
+		if _, _, err := c.client.Issues.EditComment(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repoName, notice.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated
 			return events, fmt.Errorf("rewriting the duplicate-fix notice on %s#%d: %w", repo, pr.GetNumber(), err)
 		}
 		events = append(events, event)
@@ -407,14 +401,12 @@ func (c *Client) arbitrateMutualDuplicateHold(ctx context.Context, repo, issueRe
 	return events, nil
 }
 
-// renderDuplicateFixArbitrationReleaseComment is the body the vehicle's
-// notice is rewritten to. It keeps the sweep's marker — so a later sweep
-// sees it already spoke and neither re-comments nor re-decides the pair —
-// but names no keeper, because duplicateFixSupersededByRe reads "Superseded
-// by #<n>" out of any notice body and would re-settle the vehicle behind
-// the very member it is being released from. The wording therefore avoids
-// every phrase the settlement and escalation readers match: "Superseded by
-// #<n>", "The hive kept #<n>" and "#<n> is the survivor".
+const duplicateFixArbitrationReleasePrefix = duplicateFixMarker + "\nMutual-hold arbitration: "
+
+// renderDuplicateFixArbitrationReleaseComment keeps the marker so the sweep
+// can edit the notice in place if the vehicle later loses a different pick.
+// The wording avoids the supersession and escalation readers' keeper phrases.
+
 func renderDuplicateFixArbitrationReleaseComment(vehicle, issue int, losers []int, vehicleCand, loserCand DuplicateFixArbitrationCandidate) string {
 	rule := "fewest surviving mutation mutants at the latest head, then newest head, then earliest opened"
 	if vehicleCand.MutantsAtHead && loserCand.MutantsAtHead {
@@ -431,11 +423,11 @@ func renderDuplicateFixArbitrationReleaseComment(vehicle, issue int, losers []in
 		verb = "stays"
 		fold = "it carries"
 	}
-	return fmt.Sprintf("%s\nMutual-hold arbitration: this PR and %s both fix #%d, and each had been held behind the other by an earlier flip of the readiness pick. "+
+	return fmt.Sprintf("%sthis PR and %s both fix #%d, and each had been held behind the other by an earlier flip of the readiness pick. "+
 		"The automatic arbitration rule kept THIS PR as the vehicle (%s), so the hold naming it is released and this PR returns to its normal path. "+
 		"%s %s superseded by this PR: close %s, or fold anything %s that this branch lacks into it. "+
 		"A maintainer can override this pick by parking either PR with a hold label.",
-		duplicateFixMarker, list, issue, rule, list, verb, list, fold)
+		duplicateFixArbitrationReleasePrefix, list, issue, rule, list, verb, list, fold)
 }
 
 // renderDuplicateFixArbitrationRepointComment is the body a cycle member's

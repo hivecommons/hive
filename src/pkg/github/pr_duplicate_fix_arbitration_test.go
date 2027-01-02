@@ -36,6 +36,7 @@ func TestMutationSurvivorsAtHead(t *testing.T) {
 	}{
 		{"finding report at the head", mutationReportBody(head, 6), head, 6, true},
 		{"killed report counts as zero", mutationKilledReportBody(head), head, 0, true},
+		{"abbreviated head is not exact", mutationReportBody(head[:10], 6), head, 0, false},
 		{"report for an older head", mutationReportBody("ffffffffffffffffffffffffffffffffffffffff", 6), head, 0, false},
 		{"pass note names no head", mutationReportMarker + "\n### Mutation testing\n\n✅ Resolved: no surviving or uncovered mutants in changed files on the current head.\n", head, 0, false},
 		{"budget ran out", mutationReportMarker + "\nHead `" + head + "`.\n\n⏱️ **The 600s mutation budget ran out**, so 2 package(s) were not fully mutated.\n\ngremlins found **1 surviving mutant(s)** in changed files.\n", head, 0, false},
@@ -244,10 +245,9 @@ func TestSweepDuplicateFixPRs_ArbitratesMutualHold(t *testing.T) {
 	}
 }
 
-// Without a usable mutation report on either side the arbitration falls to
-// the newest head, then the earliest-opened PR — not to the readiness pick's
-// flapping signals.
-func TestSweepDuplicateFixPRs_MutualHoldWithoutReportsUsesNewestHead(t *testing.T) {
+// A ready PR without a notice cannot hide the cycle. Without usable
+// mutation reports, the cycle winner is the member with the newest head.
+func TestSweepDuplicateFixPRs_MutualHoldWithReadyOutsiderUsesNewestHead(t *testing.T) {
 	srv, obs := dupFixServer(t, []dupFixPR{
 		// Opened later and pushed later, so the newest-head rule keeps it;
 		// the earliest-opened rule would keep #20 instead.
@@ -255,6 +255,7 @@ func TestSweepDuplicateFixPRs_MutualHoldWithoutReportsUsesNewestHead(t *testing.
 			Comments: []dupFixComment{{Body: RenderDuplicateFixRelayComment(20, 1), CreatedAt: dupT0.Add(30 * time.Minute)}}},
 		{Number: 20, Body: "Fixes #1", Author: "clubanderson", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", HeadAt: dupT0.Add(time.Hour),
 			Comments: []dupFixComment{{Body: RenderDuplicateFixRelayComment(10, 1), CreatedAt: dupT0.Add(60 * time.Minute)}}},
+		{Number: 30, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Mergeable: true},
 	}, "open")
 	defer srv.Close()
 	c, _ := newSupersessionTestClient(t, srv, "o", "r")
@@ -325,5 +326,24 @@ func TestSweepDuplicateFixPRs_MutualHoldThreeCycleRepointsStrayLoser(t *testing.
 		if ev.KeeperPR != 20 {
 			t.Fatalf("event %+v names the wrong vehicle", ev)
 		}
+	}
+}
+
+func TestSweepDuplicateFixPRs_ReleasedVehicleCanLoseLaterPick(t *testing.T) {
+	release := renderDuplicateFixArbitrationReleaseComment(10, 1, []int{20}, DuplicateFixArbitrationCandidate{}, DuplicateFixArbitrationCandidate{})
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "kellyaa", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "red",
+			Comments: []dupFixComment{{Body: release, CreatedAt: dupT0.Add(time.Minute)}}},
+		{Number: 30, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Mergeable: true},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	c.SetRelayKnownFunc(func(login string) bool { return login == "kellyaa" })
+
+	if _, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow}); err != nil {
+		t.Fatal(err)
+	}
+	if got := duplicateFixAnnouncedKeeper(obs.edits[10*10000+1]); got != 30 || len(obs.comments[10]) != 0 {
+		t.Fatalf("keeper = #%d, new comments = %v, want the existing notice updated to #30", got, obs.comments[10])
 	}
 }
