@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.552.0)
+
+### Added
+
+- A `config_drift` sweep now reconciles the live settings against the persisted config layers every 15 minutes and surfaces every divergent field — live value, persisted value and the layer that carries the winner — as `/api/status`'s `config.drift` block, `config_drift:<field>` deep-health rows and a Governor board tile, so a hive running at odds with its own files (the 2027-01-02 reviewer-autoscale max=1 vs max=5 incident) is visible without reading pod logs. An overlay neither the reload nor a restart would apply — unparsable, implausible, or stale under the `hive-overlay-base` who-edited-last rule — is ignored with the reason logged, so a hand-edited config file is not reported as drift against the overlay it superseded. Refs #29523.
+
 ## 2027-01-02 (v6.551.1)
 
 ### Security
