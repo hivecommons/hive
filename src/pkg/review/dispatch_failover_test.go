@@ -11,7 +11,6 @@ func TestReleaseUndeliveredReleasesOnlyWithheldNativeWork(t *testing.T) {
 		Kind: "review", Agent: "reviewer", Repo: "acme/widgets", Number: 7, HeadSHA: "withheld",
 		Perspective: PerspectiveCorrectness, Perspectives: []Perspective{PerspectiveCorrectness, PerspectiveSecurity},
 	}
-	kept := DispatchKick{Kind: "review", Agent: "reviewer-2", Repo: "acme/widgets", Number: 8, HeadSHA: "kept", Perspective: PerspectiveCorrectness}
 	withheldFix := DispatchKick{Kind: "fix", Agent: "ci-maintainer", Repo: "acme/widgets", Number: 9, HeadSHA: "red"}
 	state := DispatchState{
 		Pending: []PendingReview{
