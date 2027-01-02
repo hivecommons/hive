@@ -34,6 +34,10 @@ type blockedOnForge struct {
 	blockerStatus      int
 	blockerPullRequest bool
 	blockerBody        string
+	// comments, when not nil, is what a read of #7's comments answers: the
+	// marker scan a stale-marker test rests on. nil keeps the unreadable
+	// answer every other test gets.
+	comments []string
 	// failKind makes the forge answer 500 to that write on #7 ("comment" or
 	// "label") and record nothing for it.
 	failKind string
@@ -62,6 +66,14 @@ func (f *blockedOnForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var answer any = map[string]any{"id": 1, "number": 7, "name": "blocked", "state": "open"}
+	if r.Method == http.MethodGet && r.URL.Path == issue+"/comments" && f.comments != nil {
+		out := []map[string]any{}
+		for i, body := range f.comments {
+			out = append(out, map[string]any{"id": i + 1, "body": body})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, issue+"/") {
 		kind := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, issue+"/"), "s")
 		if kind == f.failKind {
@@ -701,4 +713,42 @@ func TestABlockedVerdictsWaitIsHeldOnTheTaskIssue(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The report's words are read before the issue's markers: a marker an earlier
+// block left behind — the relay posted an owner-action marker on every blocked
+// report once — is stale evidence once a new report arrives, so it neither
+// decides the new wait's kind and reason nor defeats the relay path's
+// person-wait guard (the review of hivecommons/hive#29179).
+func TestABlockedVerdictsWaitIsReadFromTheReportBeforeTheMarkers(t *testing.T) {
+	const staleMarker = `<!-- hive:blocked-on kind=owner-action reason="rotate the signing token" -->`
+	t.Run("a lane report's words win over a stale owner-action marker", func(t *testing.T) {
+		laneWaitHoldPath(t)
+		s, forge, it := blockedOnServer(t)
+		forge.comments = []string{staleMarker}
+		reason := "waiting on the first outside usage report"
+		s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1")
+		writes := forge.all()
+		if len(writes) != 2 || !strings.HasPrefix(writes[0], "label ") || !strings.Contains(writes[0], `"hold"`) ||
+			!strings.HasPrefix(writes[1], "comment ") || !strings.Contains(writes[1], "hive:held-wait") {
+			t.Fatalf("writes = %v, want the hold label and the held-wait note", writes)
+		}
+		kind, recorded, ok := laneWaitRecord(t, it.Repo, it.Number)
+		if !ok || kind != ghpkg.BlockedKindOutsideEvent || recorded != reason {
+			t.Fatalf("record = %s/%s, ok=%v, want the report's outside event, not the marker's owner action", kind, recorded, ok)
+		}
+	})
+	t.Run("a relay person-wait is not held beside a stale owner-action marker", func(t *testing.T) {
+		laneWaitHoldPath(t)
+		s, forge, it := blockedOnServer(t)
+		forge.comments = []string{staleMarker}
+		task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+		s.contributeHub.recordVerdictWaitHold(task, "needs the owner's signing key")
+		if writes := forge.all(); len(writes) != 0 {
+			t.Fatalf("writes = %v, want none: the relay routed the person-wait to needs-human, and the stale marker must not hold beside it", writes)
+		}
+		if _, _, ok := laneWaitRecord(t, it.Repo, it.Number); ok {
+			t.Fatal("a person-wait was recorded as a held wait beside a stale marker")
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -276,6 +277,20 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	return true
 }
 
+// blockedWaitLeadRE matches the leading wait clause a report's reason often
+// carries — "waiting on ", "waiting for ", "blocked on " — while the note's
+// sentence already names the waiting: it reads "waits on an outside event
+// (the first outside usage report)", not "... (waiting on the first outside
+// usage report)". Only the note's parenthesis folds the redundancy; the
+// recorded reason keeps the worker's words verbatim.
+var blockedWaitLeadRE = regexp.MustCompile(`(?i)\A(?:waiting|waits|blocked)\s+(?:on|for|to)\s+`)
+
+// blockedWaitNoteWords is reason with that leading clause taken off, for the
+// note's parenthesis alone.
+func blockedWaitNoteWords(reason string) string {
+	return strings.TrimSpace(blockedWaitLeadRE.ReplaceAllString(strings.TrimSpace(reason), ""))
+}
+
 // blockedWaitHoldNote is the note the move posts. It names the wait, the
 // label that holds the item and what releases it, so a person reading the
 // issue knows what the hold is and how it ends.
@@ -286,12 +301,12 @@ func blockedWaitHoldNote(kind, reason string, recheck time.Time) string {
 	switch kind {
 	case BlockedKindOwnerAction:
 		wait = "an owner's action"
-		if r := strings.TrimSpace(reason); r != "" {
+		if r := blockedWaitNoteWords(reason); r != "" {
 			wait += " (" + r + ")"
 		}
 	case BlockedKindOutsideEvent:
 		wait = "an outside event"
-		if r := strings.TrimSpace(reason); r != "" {
+		if r := blockedWaitNoteWords(reason); r != "" {
 			wait += " (" + r + ")"
 		}
 	case BlockedKindArtifact:

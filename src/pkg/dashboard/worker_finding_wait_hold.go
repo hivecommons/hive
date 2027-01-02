@@ -36,12 +36,17 @@ var blockedReasonNamesTargetRE = regexp.MustCompile(`#\d+|/(?:issues|pull)/\d+`)
 var blockedVerdictOutsideRE = regexp.MustCompile(`(?i)\b(?:outside|external|vendor(?:s|ed)?|third[-\s]party|upstream|release[sd]?|publish(?:es|ed|ing)?)\b`)
 
 // blockedVerdictWait classifies a blocked report's reason into the wait no
-// open item can settle. The issue's own markers are read first — the same scan
-// the sweep's move rests on, so a hold this returns and the sweep's move are
-// one answer — and the report's words second. lane says which path is asking:
-// a lane worker's person-wait has no relay to route it to needs-human
-// (hivecommons/hive#12376), so the hold is its recording, while the relay path
-// already applied needs-human and the hub must not hold beside it.
+// open item can settle. The report's words are read first and the issue's own
+// markers second — the same scan the sweep's move rests on, so what the
+// markers settle here and the sweep's move are one answer. The report is the
+// newer evidence: a marker an earlier block left behind (the relay posted an
+// owner-action marker on every blocked report once) must not decide the kind
+// and reason of a new wait, nor defeat the person-wait guard below, so the
+// words class first and the markers only name a wait the words leave open.
+// lane says which path is asking: a lane worker's person-wait has no relay to
+// route it to needs-human (hivecommons/hive#12376), so the hold is its
+// recording, while the relay path already applied needs-human and the hub must
+// not hold beside it.
 func (s *Server) blockedVerdictWait(ctx context.Context, repo string, number int, reason string, lane bool) (ghpkg.IssueWait, bool) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || s.deps == nil || s.deps.GHClient == nil || s.deps.Config == nil || !s.deps.Config.IsManagedRepo(repo) {
@@ -56,9 +61,6 @@ func (s *Server) blockedVerdictWait(ctx context.Context, repo string, number int
 	// block the verdict-blocker path records, never a hold.
 	if blockedReasonNamesTargetRE.MatchString(reason) {
 		return ghpkg.IssueWait{}, false
-	}
-	if wait, ok := s.deps.GHClient.ClassifyIssueWait(ctx, repo, number); ok {
-		return wait, true
 	}
 	if isPersonBlockedReason(reason) {
 		if !lane {
@@ -76,6 +78,13 @@ func (s *Server) blockedVerdictWait(ctx context.Context, repo string, number int
 		if every := s.deps.Config.Hub.EffectiveBlockedRecheck(); every > 0 {
 			wait.Recheck = time.Now().Add(every)
 		}
+		return wait, true
+	}
+	// The words leave the wait open: the issue's own markers name it — an
+	// artifact, a dated recheck or the outside-event marker a worker left on
+	// its own comment (hivecommons/hive#26504) — the same scan the sweep's
+	// move rests on.
+	if wait, ok := s.deps.GHClient.ClassifyIssueWait(ctx, repo, number); ok {
 		return wait, true
 	}
 	// The catch-all the relay's owner-action marker used to carry: a wait the

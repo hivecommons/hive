@@ -478,6 +478,13 @@ func TestBlockedWaitHoldNote(t *testing.T) {
 	if !strings.Contains(outside, "an outside event (an upstream release)") || !strings.Contains(outside, "the hive looks again on 2027-03-01") {
 		t.Fatalf("outside note = %q", outside)
 	}
+	// A report's reason often opens with its own wait clause ("waiting on the
+	// first outside usage report"); the note's sentence already names the
+	// waiting, so the parenthesis folds that clause instead of repeating it.
+	folded := blockedWaitHoldNote(BlockedKindOutsideEvent, "waiting on the first outside usage report", recheck)
+	if !strings.Contains(folded, "an outside event (the first outside usage report)") || strings.Contains(folded, "(waiting on") {
+		t.Fatalf("folded outside note = %q", folded)
+	}
 	date := blockedWaitHoldNote(BlockedWaitKindDate, "", recheck)
 	if !strings.Contains(date, "the date 2027-03-01") || !strings.Contains(date, "the hive looks again on 2027-03-01") {
 		t.Fatalf("date note = %q", date)
@@ -1072,6 +1079,48 @@ func TestHoldIssueOnWaitRefreshesAnExistingHold(t *testing.T) {
 	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
 	if !ok || wait.Kind != BlockedKindArtifact || wait.Reason != "forecast.csv" {
 		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+}
+
+// A person's hold may be adopted for its recorded wait — the report did name
+// what the item waits on, and the row keeps saying it — but it is never lifted
+// by the recheck: the newest hold-label event names the person, so their
+// instruction stands and only the record is forgotten (the review of
+// hivecommons/hive#29179).
+func TestHoldIssueOnWaitAdoptsAPersonsHoldWithoutLiftingIt(t *testing.T) {
+	holdTestPath(t)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = "maintainer"
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	recheck := now.Add(-time.Hour)
+	if !c.HoldIssueOnWait(context.Background(), "o/r", 30, IssueWait{
+		Kind: BlockedKindOutsideEvent, Reason: "an upstream release", Recheck: recheck,
+	}) {
+		t.Fatal("hold reported failure")
+	}
+	if got := strings.Count(f.joined(), "POST /repos/o/r/issues/30/labels"); got != 0 {
+		t.Fatalf("label added %d times, want none beside the person's", got)
+	}
+	if notes := f.notes(); len(notes) != 0 {
+		t.Fatalf("note = %q, want none beside the person's hold", notes)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Kind != BlockedKindOutsideEvent || !wait.Recheck.Equal(recheck) {
+		t.Fatalf("record = %+v, ok=%v, want the adopted wait", wait, ok)
+	}
+	c.recheckHeldWaits(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("a person's hold was lifted after its wait was adopted")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("the adopted wait record survived the recheck of a person's hold")
 	}
 }
 
