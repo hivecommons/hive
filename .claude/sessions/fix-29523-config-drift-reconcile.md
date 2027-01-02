@@ -63,3 +63,14 @@
   `.claude/sessions/<branch>.md` is this repo's own convention (28 files
   tracked on v6) and the telemetry policy's required location for per-PR
   notes; this entry extends the file rather than replacing it.
+
+# Rework on #29596, cont. (2027-01-02, CI on head 1cb2e136)
+
+- CI `test (dashboard 6/7)` and `test (dashboard 7/7)`: the two dashboard
+  ratchets the feature trips. Fixed by adding the reviewed-growth entries
+  the tests ask for: `testdata/shape_admission.d/29523-config-drift-status.txt`
+  (methods +1 for configDriftDeepCheck, root-files +1 for
+  config_drift_status.go, split out of server.go at its file-size baseline)
+  and the `maxDashboardInternalImports` 118 → 119 bump for pkg/configdrift
+  in `import_count_test.go`, same justification as the allowlist entry
+  1cb2e136 already carries.
