@@ -593,8 +593,7 @@ func (s *Server) commitsBehindStableTip(base, head string) (int, bool) {
 		}
 		s.commitBehindFailedAt[key] = time.Now()
 		s.versionMu.Unlock()
-		s.logger.Warn("failed to compare commits behind stable tip; not retrying for a while", "base", base, "head", head, "retry_after", commitBehindRetryAfter.String(), "error", err)
-		return 0, false
+		return s.logCommitBehindFailure(base, head, err)
 	}
 	s.versionMu.Lock()
 	if s.commitBehindCache == nil {

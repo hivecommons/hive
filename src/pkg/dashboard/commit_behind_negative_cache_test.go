@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,5 +57,50 @@ func TestCommitsBehindStableTip_FailureIsNotRetriedEveryBuild(t *testing.T) {
 	s.commitsBehindStableTip("5e7d2a9aaaaaaa", "1620526bbbbbbb")
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("after the retry window GitHub was asked %d times total, want 2", got)
+	}
+}
+
+// #29593: a 404 on the stable-tip compare (a sha GitHub does not know, e.g. a
+// locally built commit) is expected for a cosmetic badge and must not log at
+// Warn, while any other failure still does. Both are negatively cached.
+func TestCommitsBehindStableTip_NotFoundLogsQuietly(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		wantWarn bool
+	}{
+		{"not found", http.StatusNotFound, false},
+		{"bad gateway", http.StatusBadGateway, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"message":"x"}`))
+			}))
+			defer srv.Close()
+
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			s := NewServer(0, logger)
+			s.deps = &Dependencies{
+				GHClient: github.NewClientForTest(srv.URL, "hivecommons", []string{"hive"}, logger),
+				Ctx:      context.Background(),
+				Logger:   logger,
+			}
+			if n, ok := s.commitsBehindStableTip("5e7d2a9aaaaaaa", "1620526bbbbbbb"); ok || n != 0 {
+				t.Fatalf("compare reported (%d, %v) against a failing API", n, ok)
+			}
+			s.versionMu.RLock()
+			cached := len(s.commitBehindFailedAt)
+			s.versionMu.RUnlock()
+			if cached != 1 {
+				t.Fatalf("negative cache entries = %d, want 1", cached)
+			}
+			gotWarn := strings.Contains(buf.String(), "level=WARN") && strings.Contains(buf.String(), "failed to compare commits behind stable tip")
+			if gotWarn != tc.wantWarn {
+				t.Fatalf("warn logged = %v, want %v; log:\n%s", gotWarn, tc.wantWarn, buf.String())
+			}
+		})
 	}
 }

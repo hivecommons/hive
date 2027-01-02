@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.551.0)
+
+### Added
+
+- `decisions.worker_verdict` (`legacy` by default, `report`, `evaluate`) lets the worker lanes read the one verdict for whether an issue is offered to a contributor: `report` logs each issue the verdict would offer differently from the admission ladder, and `evaluate` withholds an issue the verdict hands to nobody or to any other worker — a bound workflow's own agent profile, or another hive worker the verdict names, such as the reviewer or the closer — on every surface that offers work, the board's withheld rows included, so contributors are no longer offered work the verdict gave to another worker ([#28659](https://github.com/hivecommons/hive/issues/28659)).
+
+## 2027-01-02 (v6.550.1)
+
+### Fixed
+
+- A 404 from the stable-tip commit compare (a sha GitHub does not know, such as a locally built commit) is now logged at debug instead of warn, so it is no longer reported as an unclassified error; other compare failures still warn ([#29593](https://github.com/hivecommons/hive/issues/29593)).
+
 ## 2027-01-02 (v6.550.0)
 
 ### Added
