@@ -666,10 +666,10 @@ SEGMENT_SEQ=0
 REPLY_TEXT=""
 
 send_segment() {
-  local text="$1" start="$2" end="$3" body expected i
+  local text="$1" start="$2" end="$3" body expected
   # A replaced Quorum starts the segment counter at zero again, so a stale
   # cursor answers 409 with the seq it expects: follow it and resend.
-  for i in 1 2 3; do
+  for _ in 1 2 3; do
     body="$(api POST "/api/companion/meetings/${MEETING_ID}/segments?channel=call&seq=${SEGMENT_SEQ}" \
       "{\"start_ms\":${start},\"end_ms\":${end},\"speech_end_ms\":$((end - 100)),\"text\":\"${text}\"}")"
     if printf '%s' "$body" | jq -e '.seq != null' >/dev/null 2>&1; then
@@ -740,7 +740,7 @@ check_fake_meeting() {
   local live
   live="$(api GET "/api/meetings/${MEETING_ID}")"
   if printf '%s' "$live" | grep -q 'please say hello'; then
-    record_pass "Join, listen, speak (fake meeting)" "joined the companion meeting, heard the segment, and a spoken reply was delivered and reported played."
+    record_pass "Join, listen, speak (fake meeting)" "joined the companion meeting, heard the segment, and a spoken reply was delivered and reported played: ${REPLY_TEXT:-<no reply text captured>}"
   else
     record_fail "Join, listen, speak (fake meeting)" "the reply came back but the transcript does not hold the segment that was sent"
   fi
