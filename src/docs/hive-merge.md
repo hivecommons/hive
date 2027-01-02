@@ -4728,10 +4728,14 @@ next lane pass records the duplicate-of hold, and without the notice read
 the 07x pass would nudge its relay into a fix session that keeps pushing
 heads to a superseded PR (hivecommons/pluk#714,
 [#26367](https://github.com/hivecommons/hive/issues/26367)). A remembered
-notice only stands while the keeper it named is still open — the keeper's
-live state is re-read each pass, so a settlement voided by its keeper
-closing lifts the suppression on an unchanged head exactly as the gate's
-fresh read un-settles the pair. Upstream of
+notice only stands while the keeper it named is still open and the loser
+was not kept open after it. The keeper's live state is re-read each
+pass, so a settlement voided by its keeper closing lifts the suppression
+on an unchanged head exactly as the gate's fresh read un-settles the
+pair; a loser a person reopened, or labelled `hive/keep-open`, is no
+longer held by the notice either — the duplicate hold recorded behind
+the keeper clears on the next stage pass and drops the remembered
+settlement with it, so the same head is not held again. Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
 [operator-reference.md § Open-PR dispatch guard](operator-reference.md#open-pr-dispatch-guard-and-duplicate-fix-sweep-scanner)),

@@ -915,9 +915,16 @@ between. Two mechanisms close that gap
   settlement binds the merge train's same-issue claim gate too, so a pair
   the lanes split (the hive's PR in the self lane, the relay's or a
   person's in another) is not parked `claim-conflict` at 085 for a person
-  to re-decide — the keeper the notice named is admitted, the loser is
-  held out as the sweep's duplicate behind it whatever its gate readiness,
-  and the 07x interrupt guard reads the notice directly (once per head,
+  to re-decide — the keeper the notice named is admitted and the loser is
+  held out as the sweep's duplicate behind it whatever its gate readiness.
+  A loser kept open after the notice — a person reopened it, or it wears
+  `hive/keep-open` — is no longer the sweep's duplicate: the notice
+  settles nothing for the merge queue or the fix dispatch, and a
+  duplicate hold already recorded behind that keeper clears on the next
+  stage pass, taking the remembered settlement with it so the same head
+  is not held again
+  ([#29460](https://github.com/hivecommons/hive/issues/29460)). The
+  07x interrupt guard reads the notice directly (once per head,
   its remembered keeper re-checked against the keeper's live state each
   pass so a settlement voided by its keeper closing lifts on an unchanged
   head) when the loser's lane reason still names an older state such as

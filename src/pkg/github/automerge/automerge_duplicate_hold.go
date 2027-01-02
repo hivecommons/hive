@@ -48,7 +48,7 @@ func (c *Engine) trackDuplicateHold(ctx context.Context, store *stagelabels.Stor
 	if hold.Winner <= 0 {
 		return 0
 	}
-	if !c.duplicateHoldStands(ctx, obs, hold) || !laneNames && c.duplicateHoldOverruled(ctx, obs, hold) {
+	if !c.duplicateHoldStands(ctx, obs, hold) || (!laneNames && c.duplicateHoldOverruled(ctx, obs, hold)) {
 		c.info("stage labels: duplicate hold lifted", "repo", obs.Display, "pr", obs.Number, "winner", hold.Winner, "issue", hold.Issue)
 		store.SetDuplicateHold(key, stagelabels.DuplicateHold{})
 		return 0
