@@ -170,7 +170,9 @@ mkdir -p "$out_dir"
 out_abs=$(cd "$out_dir" && pwd)
 # On a pull_request checkout HEAD is the synthetic merge commit; HEAD^2 is the
 # PR head the comment should name so a reader can tell a stale report apart.
-head_sha=$(git rev-parse HEAD^2 2>/dev/null || git rev-parse HEAD)
+# -q --verify: a plain rev-parse echoes the unresolved "HEAD^2" on stdout when
+# HEAD has no second parent, which would land in the comment body.
+head_sha=$(git rev-parse -q --verify HEAD^2 || git rev-parse HEAD)
 
 changed=$(git diff --name-only --diff-filter=d "origin/${base_ref}...HEAD" -- 'src/*.go' \
   | grep -vE '(_test\.go$|(^|/)testdata/|\.pb\.go$|_gen\.go$|_generated\.go$|(^|/)mock)' || true)
