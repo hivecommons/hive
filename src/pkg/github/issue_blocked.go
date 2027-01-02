@@ -768,14 +768,11 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		if !ok && outside {
 			// An outside event holds this block: nobody in the project can
 			// bring it about, so no PR or issue closing and no owner action
-			// lifts it. A recheck date re-triaged it above; without one a
-			// human lifts it. Like an owner's action the wait is a hold
-			// (hivecommons/hive#29179), and its recheck date — the marker's
-			// own, or the bounded look of hub.blocked_recheck — is when the
-			// hive lifts its hold again. A maintainer's soak checklist
-			// (ops-tracking) stays blocked, as the date branch below keeps
-			// it: its date ends in evidence, not a lift
-			// (hivecommons/hive#13311).
+			// lifts it. The wait is a hold (hivecommons/hive#29179): the
+			// recheck date — the marker's own, or the bounded look of
+			// hub.blocked_recheck — is when the hive lifts its hold again.
+			// A maintainer's soak checklist (ops-tracking) stays blocked:
+			// its date ends in evidence, not a lift (hivecommons/hive#13311).
 			if scanned && !t.opsTracking && c.holdBlockedWait(ctx, t, BlockedKindOutsideEvent, outsideReason, recheckAfter, &res, logger) {
 				verdicts[i] = waitNo
 			}
