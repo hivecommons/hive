@@ -1,1 +1,0 @@
-- The merge relay's target binding now keys on the full `owner/repo`: a bare request repo resolves against the hive's org, and an eligible PR in one owner no longer authorizes a merge request naming another owner's same-named repo (including nested-slash spellings), which multi-owner hubs could otherwise hit ([#29553](https://github.com/hivecommons/hive/issues/29553)).
