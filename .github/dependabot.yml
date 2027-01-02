@@ -70,6 +70,19 @@ updates:
     commit-message:
       prefix: "🌱 build(deps)"
 
+  # The contributor relay and fake hub share this shipped WebSocket lockfile.
+  - package-ecosystem: "npm"
+    directory: "/src/deploy/ws"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "no-changelog"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "🌱 build(deps)"
+
   # dashboard/ ships in the v2 image (/opt/hive/dashboard, build-snapshot.mjs)
   # and its lockfile pins express's transitive deps (qs, proxy-addr,
   # body-parser) that have each needed a hand bump; let Dependabot own them.

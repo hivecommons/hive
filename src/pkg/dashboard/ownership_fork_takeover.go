@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -9,6 +10,43 @@ import (
 	"github.com/hivecommons/hive/pkg/review/pipeline"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
+
+// stageTrackerForkTakeoverHeld is the row's held fact for the fork takeover
+// rule (automerge's ForkTakeoverFacts.Held, hivecommons/hive#29441): a hold a
+// person stands behind. Every hold-class label counts, except the hive's own
+// gate labels (`ready-for-review`, `decision-needed`) the store's provenance
+// proves the hive itself applied — the hold guard's re-hold after a branch
+// moved under an approval, a decision gate's park. Those are the hive's own
+// parks: the engine takes the fork over through them (the takeover only opens
+// a copy PR; the copy still goes through review), so the row must not ask a
+// person to clear what the hive no longer reads. A gate label the record
+// cannot attribute to the hive stays a person's (fail toward the person), and
+// so does every other hold-class label, matching the engine's actor read
+// (automerge forkTakeoverHeld).
+func stageTrackerForkTakeoverHeld(labels []string, hiveID string, rec stagelabels.Record, hasRec bool) bool {
+	// The draft mirror is a bot's park, never a person's hold; the engine's
+	// own hold predicate does not count it either.
+	holds := slices.DeleteFunc(holdLabels(labels, hiveID), func(l string) bool {
+		return strings.EqualFold(strings.TrimSpace(l), prowWIPLabel)
+	})
+	if len(holds) == 0 {
+		return false
+	}
+	var hiveGate string
+	if hasRec && rec.Hold != nil && rec.Hold.SelfImposed() && github.IsHiveGateLabel(rec.Hold.LabelOrHold()) &&
+		slices.ContainsFunc(holds, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), rec.Hold.LabelOrHold()) }) {
+		hiveGate = strings.TrimSpace(rec.Hold.LabelOrHold())
+	}
+	for _, l := range holds {
+		if !github.IsHiveGateLabel(l) {
+			return true
+		}
+		if hiveGate == "" || !strings.EqualFold(strings.TrimSpace(l), hiveGate) {
+			return true
+		}
+	}
+	return false
+}
 
 // forkTakeoverGuard is the guard the adoption engine refuses this fork's
 // takeover for (automerge.ForkTakeoverFacts, the engine's own rule), as far as

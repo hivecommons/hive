@@ -31,13 +31,13 @@ const StateFile = "stage-labels.json"
 // operator can redirect it.
 var StatePath = filepath.Join(DefaultStateDir, StateFile)
 
-// Record is what the hive remembers about one item's stage: when it entered
-// the stage and when it last saw activity (for stalled detection, kept
-// locally so no GitHub timeline GET is needed), its recent transitions and
-// any unresolved regression (narrated in a comment, no longer a label).
+// Record is what the hive remembers about one item's stage: entry and last
+// activity for stalled detection, recent transitions and unresolved
+// regression (narrated in a comment, no longer a label).
 type Record struct {
 	Stage     Stage     `json:"stage"`
 	EnteredAt time.Time `json:"entered_at"`
+	WorkflowRecord
 	// RegressedFrom is the stage the item fell back from; None when the item
 	// has not regressed or has since recovered.
 	RegressedFrom Stage     `json:"regressed_from,omitempty"`
@@ -3757,14 +3757,14 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	if r.Stage != None {
 		s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
 	}
-	// The answered-direction mark outlives the stage like the lift does:
-	// an issue that derives no stage for a while (likely-done, blocked)
-	// must not come back offering a direction that was already worked.
-	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+	// The answered-direction mark outlives the stage like the lift does, and so
+	// does the workflow journal of a stageless state's visit (#28727): an issue
+	// that derives no stage for a while must not re-offer a worked direction.
+	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() && r.WorkflowState == "" {
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, BlockerClosedAt: r.BlockerClosedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
+		s.items[key] = stagelessRemnant(r, s.now())
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)

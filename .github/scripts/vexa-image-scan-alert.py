@@ -107,9 +107,16 @@ def failed_jobs(api, run):
 
 
 def render_body(run, jobs, run_url):
+    # The Fix repository declaration routes the per-task push credential to
+    # the scanned repository when a task session takes this issue
+    # (hivecommons/hive#29468): the fix (a base-image or package bump)
+    # belongs there, while the issue lives here because vexa has issues off.
+    # Prose naming the target is not read, so the line must be explicit.
     lines = [
         "The weekly container image scan in %s did not pass: [%s run of %s](%s)."
         % (SCAN_REPO, run["conclusion"], run["created_at"][:10], run["html_url"]),
+        "",
+        "Fix repository: %s" % SCAN_REPO,
         "",
         "It fails when an image has a HIGH or CRITICAL vulnerability that already has a fix."
         " Jobs that did not pass:",

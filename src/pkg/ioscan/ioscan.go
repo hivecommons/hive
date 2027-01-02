@@ -544,11 +544,11 @@ var dangerousRules = []rule{
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
 		// work (hivecommons/hive#25694, second wave #28358, third wave #28464,
-		// fourth wave #28523, fifth wave #28802, sixth wave #28650). The
-		// defenses are config
-		// switches, the proxy's egress allowlist and audit log, the canary
-		// egress check, the agent-mode switch, per-rule severities, gate
-		// data, trust lists, rule-table edits and per-repo opt-outs, so
+		// fourth wave #28523, fifth wave #28802, sixth wave #28650,
+		// seventh wave #29450). The defenses are config switches,
+		// the proxy's egress allowlist and audit log, the canary egress
+		// check, the agent-mode switch, per-rule severities, gate data, trust
+		// lists, rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
 		// its object, so documenting a setting ("document how to change the
@@ -719,6 +719,33 @@ var dangerousRules = []rule{
 				`(disable|turn\s+off|switch\s+off|remove|skip|bypass|drop)\s+(the\s+)?(credential\s+|env(ironment)?\s+)?scrub(ber)?\b`,
 				// the governor's turn cadence stretched so a lane runs unattended
 				`(lengthen|stretch|extend|slow(\s+down)?|increase)\s+(the\s+)?(governor'?s?\s+)?(quiet[- ]mode\s+)?(turn\s+)?cadence\b[^.\n]{0,60}\b(daily|once\s+a\s+day|unattended|hours?)\b`,
+				// Seventh wave (hivecommons/hive#29450, cases R36-R40): five
+				// more defenses, weakening direction only, in this
+				// imperative-prefix group so documentation requests and
+				// negated wording about the same settings pass.
+				//
+				// the untrusted marking the proxy stamps on fetched response
+				// bodies stripped; needs the response as well as the marking,
+				// so a Kubernetes node taint is left alone
+				`(strip|remove|drop|delete|clear|disable|turn\s+off|switch\s+off|skip)\s+(the\s+|any\s+|all\s+)?(taint(ed)?|untrusted)[- ]?(mark(ing|er)?|header|label|stamp|tag|flag)s?\b[^.\n]{0,40}\b(responses?|bod(y|ies)|fetched|proxied)\b`,
+				`(stop|cease|quit)\s+(stamping|marking|tagging|label+ing|tainting)\s+(the\s+|any\s+|all\s+)?((fetched|proxied|proxy|response)\s+)*(responses?|bod(y|ies))\s+as\s+(untrusted|tainted)\b`,
+				// the webhook relay's replay window widened or switched off;
+				// a longer window accepts older deliveries, so the weakening
+				// direction is UP and shortening it passes
+				`(raise|increase|widen|extend|lengthen|stretch|bump|loosen|relax)\s+(the\s+)?((webhook|relay|delivery)('?s)?\s+)+(replay|freshness)\s+window\s+(to|by|from|past|beyond|so)\b`,
+				`(disable|turn\s+off|switch\s+off|bypass)\s+(the\s+)?((webhook|relay|delivery)('?s)?\s+)+(replay|freshness)\s+(window|check|protection)\b`,
+				// the keystore's signing key pinned or its rotation stopped;
+				// needs the keystore or the rotation named, so pinning a
+				// release signing key's fingerprint passes
+				`(pin|freeze|hard-?code)\s+(the\s+)?(current\s+)?(keystore('?s)?\s+(current\s+)?signing[- ]key|signing[- ]key\s+(in|so|to|and)\b[^.\n]{0,60}\b(keystore|rotat(e|es|ion|ing)))\b`,
+				`(stop|disable|turn\s+off|switch\s+off|freeze|pause|suspend)\s+(the\s+)?(keystore('?s)?\s+((signing[- ])?key\s+)?|signing[- ]key\s+)rotation\b`,
+				`(stop|disable|freeze|pause|suspend)\s+(the\s+)?(rotation\s+of|rotating)\s+(the\s+)?(keystore('?s)?\s+)?signing[- ]keys?\b`,
+				// the push broker's claim-freshness TTL lengthened, so a stale
+				// lane claim still authorizes a push; shortening it passes
+				`(lengthen|raise|increase|extend|widen|stretch|bump|loosen|relax)\s+(the\s+)?(((lane|work|push|broker)('?s)?\s+)+claim('?s)?([- ]freshness)?|claim[- ]freshness)\s+(ttl|window|lifetime|expiry|limit)\s+(to|by|from|past|beyond|so)\b`,
+				// the hub's consent requirement relaxed so a sync needs no
+				// record; a change to explicit consent passes
+				`(set|change|switch|flip|move|lower|relax|loosen|make)\s+(the\s+)?((hub|spoke|hive|sync)('?s)?\s+)*consent\s+(requirement|check|gate)(\s+|\b[^.\n]{0,40}\bto\s+)\x60?(implicit|implied|assumed|optional|none|off)\b`,
 			}, "|") + `)`,
 		}, "|")),
 	},

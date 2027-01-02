@@ -147,3 +147,30 @@ func TestStampReviewQueue_UsesVerdictArtifact(t *testing.T) {
 		t.Fatal("reasons not stamped onto the snapshot")
 	}
 }
+
+func TestStampReviewQueueUsesConfiguredPendingTTL(t *testing.T) {
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(t.TempDir(), "missing-verdicts.json")))
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "review-dispatch-state.json")))
+	now := time.Now()
+	pending := review.PendingReview{
+		Repo: "acme/a", Number: 1, HeadSHA: "h1", Agent: "reviewer",
+		Dispatched: now.Add(-2 * time.Minute),
+	}
+	if err := review.WriteDispatchState(review.ReviewDispatchStatePath, review.DispatchState{
+		Pending: []review.PendingReview{pending},
+	}); err != nil {
+		t.Fatalf("WriteDispatchState: %v", err)
+	}
+	cfg := &config.Config{
+		Project: config.ProjectConfig{Org: "acme"},
+		Review:  config.ReviewConfig{PendingTTL: "1m"},
+	}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{{
+		Repo: "a", Number: 1, HeadSHA: "h1", CreatedAt: now.Add(-time.Hour),
+	}}}}
+
+	queue := stampReviewQueue(cfg, actionable, discardLogger())
+	if len(queue) != 1 || !queue[0].PendingExpired {
+		t.Fatalf("configured TTL did not expire retained dispatch: %+v", queue)
+	}
+}

@@ -1990,6 +1990,16 @@ repair keeps exclusive ownership. A completed refresh whose new head has known
 pending CI/review can yield to an independently ready successor under the
 [readiness-first preparation gates](../../docs/readiness-preparation.md); the
 former owner retains its ticket, original priority and attempt deduplication.
+The same holds for an owner whose CI and review are green and that only waits for
+a workflow run the merge gate still holds (`ci-in-flight:<workflows>`, see
+[CI-aware merge gate](#ci-aware-merge-gate) — an advisory run, or one the gate
+cannot prove advisory where `required_checks` is not declared), on a base where
+`auto_merge.merge_train.skip_disjoint_refresh` is on and when the successor's
+merge leaves the owner as tested. An owner in a lane without a readiness
+reading, such as the contributor lane, keeps the slot. With that setting off
+(the default) the owner keeps the slot, because each merge past it would cost it
+another refresh and start the run again. What the merge itself waits for is the
+same either way.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
@@ -4544,8 +4554,15 @@ and write tokens and skips its fork-only guards, so a fork diff that edits
 any of them is still never published from the hive, a diff
 fence it trips (a test deletion) is carried in the copy's body so its merge
 stays a person's, and no sentinel alert, hold (a `hold`-class label, a
-configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a
-person (or a red check only the fork guard explains) stands. **Trade-off (owner decision, 2026-12-19,
+configured hold or a `hive-pause/<id>` pause; a gate label
+`ready-for-review`/`decision-needed` counts only when a person applied
+it — the hive's own gate does not hold its takeover, which only opens a
+copy PR that still goes through review, and one whose events cannot be
+read keeps counting (the takeover is re-read every pass, so a failed
+read fails closed),
+[#29441](https://github.com/hivecommons/hive/issues/29441)) or reviewer
+hand-off to a person (or a red check only the fork guard explains)
+stands. **Trade-off (owner decision, 2026-12-19,
 hivecommons/hive#25415):** the copy is a same-repository branch, so the
 fork's code runs with the repository's secrets and write tokens. What makes
 that acceptable is the recorded diff fence plus the carried-fence gate (a
@@ -4721,10 +4738,18 @@ next lane pass records the duplicate-of hold, and without the notice read
 the 07x pass would nudge its relay into a fix session that keeps pushing
 heads to a superseded PR (hivecommons/pluk#714,
 [#26367](https://github.com/hivecommons/hive/issues/26367)). A remembered
-notice only stands while the keeper it named is still open — the keeper's
-live state is re-read each pass, so a settlement voided by its keeper
-closing lifts the suppression on an unchanged head exactly as the gate's
-fresh read un-settles the pair. Upstream of
+notice only stands while the keeper it named is still open and the loser
+was not kept open after it. The keeper's live state is re-read each
+pass, so a settlement voided by its keeper closing lifts the suppression
+on an unchanged head exactly as the gate's fresh read un-settles the
+pair; a loser a person reopened, or labelled `hive/keep-open`, is no
+longer held by the notice either — the duplicate hold recorded behind
+the keeper clears on the next stage pass and drops the remembered
+settlement with it, so the same head is not held again, unless the
+lane's own reason still names the PR that keeper's duplicate
+(`merge-train:duplicate-of`): the train itself then re-asserts the
+hold as its own pick, and only the lane naming another state lets the
+kept-open read lift it. Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
 [operator-reference.md § Open-PR dispatch guard](operator-reference.md#open-pr-dispatch-guard-and-duplicate-fix-sweep-scanner)),
@@ -4760,7 +4785,9 @@ and the gate reads it through the same authorship-verified marker read the
 sweep's own announced-close retry uses — a marker anyone else typed is not
 the hive's word, a notice the hive cannot attribute settles nothing, and
 the named keeper is re-read and must still be open before its name parks
-anything. The settled keeper is admitted (the survivor no longer
+anything. A losing PR reopened after the notice, or labelled
+`hive/keep-open`, is no longer settled by it, and a hold already recorded
+behind that keeper clears. The settled keeper is admitted (the survivor no longer
 sits behind its own loser, as #26145 sat behind #26161), and the settled
 loser is held out as the sweep's duplicate behind the keeper the notice
 names — parked with its author exactly like a loser the winner rule
@@ -5036,7 +5063,7 @@ A malformed request file (invalid JSON) is renamed `.bad`.
 | `/var/run/hive-metrics/merge-requests` | request files the watcher consumes |
 | `/var/run/hive-metrics/gh-app-token.cache` | cached App token, used to auto-resolve `--expect-sha` |
 | `/var/run/hive/uid-map.json` | UID → agent-name map, used for a nicer log line |
-| `/data/stage-labels.json` | persisted stage timing, last-activity clock and transition history for `stage/stalled` and the review-queue stage history |
+| `/data/stage-labels.json` | persisted stage timing, last-activity clock and transition history for `stage/stalled` and the review-queue stage history; also the workflow-state visit records and the follow-up journal (run, held and failed entries) that `workflow-models.md` points operators at |
 | `/data/stage-moves/` | every stage change of every issue and pull request, one file per month, kept for `dashboard.work_flow.stage_history_days` (default 90). Read by the Throughput charts only; nothing decides from it |
 
 The UID map is **informational only** here. The watcher re-derives ownership

@@ -69,6 +69,40 @@ func TestPRAuthorResolve(t *testing.T) {
 	}
 }
 
+func TestPRAuthorRelayPushed(t *testing.T) {
+	openedAt := time.Date(2026, 12, 29, 12, 55, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{
+			name: "current relay record",
+			line: prAuthorTestLine("pr_author_recorded", "repo=o/r, number=5, source=relay, opened_by_run=true, login=alice, backend=copilot, model=claude-sonnet-5.6", "", "o/r", 5),
+			want: true,
+		},
+		{
+			name: "declared attribution",
+			line: prAuthorTestLine("pr_author_recorded", "repo=o/r, number=5, source=declared, login=alice, backend=claude, model=claude-opus-5", "", "o/r", 5),
+		},
+		{
+			name: "legacy relay reconciliation",
+			line: prAuthorTestLine("pr_attribution_reconciled", "repo=o/r, number=5, url=u, reconciled=true, backend=copilot, model=claude-sonnet-5.6", "", "o/r", 5),
+			want: true,
+		},
+		{
+			name: "native hive creation",
+			line: prAuthorTestLine("agent_pr_created", "repo=o/r, number=5, reused=false, agent=coder, backend=codex, model=gpt-6.2-sol", "coder", "o/r", 5),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := prAuthorTestLookup(t, tc.line).Author("o/r", 5, openedAt).RelayPushed(); got != tc.want {
+				t.Fatalf("RelayPushed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A relay reports its own model text. A comma in it must not create a record
 // for a PR the relay did not open.
 func TestPRAuthorRecordCannotBeForgedThroughTheModelText(t *testing.T) {

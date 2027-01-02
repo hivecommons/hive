@@ -22,6 +22,7 @@ func TestExplainRulesInOrder(t *testing.T) {
 	}{
 		{"app login", Input{Author: "app/acme-hive[bot]", AppLogin: "app/acme-hive", Body: appBody}, Hive, RuleAppLogin},
 		{"app login case and suffix", Input{Author: "App/Acme-Hive", AppLogin: "app/acme-hive[bot]"}, Hive, RuleAppLogin},
+		{"relay-pushed app login", Input{Author: "app/acme-hive[bot]", AppLogin: "app/acme-hive", RelayPushed: true, Labels: []string{"agent/scanner", "author/hive"}}, Clanker, RuleRelayPushed},
 		{"agent label without app login", Input{Author: "someone", Labels: []string{"size/M", "agent/scanner"}, Body: appBody}, Hive, RuleAgentLabel},
 		{"origin marker local", Input{Author: "mendezr", HiveID: "acme hive", Body: "x\n<!-- hive:origin hive=acme-hive at=2026-10-16T00:00:00Z -->"}, Hive, RuleOriginLocal},
 		{"origin marker foreign", Input{Author: "mendezr", HiveID: "acme-hive", Body: "x\n<!-- hive:origin hive=mendezr-hive -->"}, Clanker, RuleOriginForeign},

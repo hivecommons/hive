@@ -170,6 +170,82 @@ list means the hive's own `review.perspectives` setting applies; `hive-default` 
 built-ins for display, and resolution ignores them, since the built-in workflow always reviews with
 the hive-wide setting. Operator-facing behaviour: [Review swarm](../review-swarm.md#perspectives).
 
+### Worker mode, clocks, cadences and role policies (hivecommons/hive#28663)
+
+A workflow may declare the settings its repositories' worker lane, agents and prompts run with.
+Each field mirrors one hub or governor setting; a workflow that declares none of them keeps the
+hive's settings, so its hash does not change and `hive-default`'s golden file and transcript do
+not move.
+
+```json
+"worker": {
+  "mode": "simple",
+  "simpleParkedFix": true,
+  "prWaitOwnDraftIdle": "45m",
+  "prWaitOfferLimit": "20m",
+  "prWaitRecheck": "2h",
+  "prCopyAfter": "15m",
+  "prStuckAfter": "45m",
+  "prRetryPauseMax": "12h",
+  "prTakeoverLimit": 2
+},
+"cadences": {
+  "modes": {
+    "idle": {"scanner": "30m", "guide": "pause"},
+    "busy": {"scanner": {"times": ["09:00"], "days": ["mon"], "tz": "UTC"}}
+  }
+},
+"rolePolicies": {
+  "policies": {"scanner": "scanner-holdgated.md", "quality": "quality-measured.md"}
+}
+```
+
+- **`spec.worker`** is the worker lane: `mode` is `simple` or `detailed` (`hub.workflow_mode`),
+  `simpleParkedFix` mirrors `hub.simple_parked_fix`, and the `pr*` fields mirror the hold and
+  takeover clocks of the same names — a Go duration, or `off` where the hub setting accepts it
+  (`prWaitOwnDraftIdle`, `prCopyAfter`, `prStuckAfter`). An unreadable mode or clock fails with
+  `bad-worker`. The clocks keep the hub settings' coupling: a copy clock that is off, or a
+  takeover limit below zero, switches the clocks after it off.
+- **`spec.cadences`** mirrors `governor.modes`: per governor mode (`surge`, `busy`, `quiet`,
+  `idle`), the cadence each agent runs on, in the same lexical forms the governor setting takes —
+  an interval (`"15m"`), a pause (`"pause"`, `"off"`), `"continuous"`, or an object with `times`,
+  `days`, `tz` or `cron`. An unknown governor mode or an unreadable cadence fails with
+  `bad-cadence`; a cadence the hive's governor refuses falls back to the hive's own for that
+  agent. Within a declared mode the cadence is looked up for the agent, else for its base agent
+  (a replica shares its base's cadence), else for the agent in the `idle` mode.
+- **`spec.rolePolicies`** names the policy template each agent runs with, resolved by the hive's
+  own lookup (the writable override directory, the user-saved copy the dashboard's prompt editor
+  writes, the cloned policy repository, a configured local directory, then the embedded
+  defaults). A name that is empty, not a `.md` template, or not a plain file
+  name (it contains a directory separator or `..`) fails with
+  `bad-role-policy`, and a workflow that names a policy the hive does not have does not run for
+  its repositories — the engine stops them, as it does for any unusable binding, rather than let
+  an agent run without its rules.
+
+Two caps hold over every bundle (the owner's decision of 2026-12-30): a cadence or a role policy
+from a bundle never gives an agent more than its mode at the repository's ACMM level — a cadence
+may only change when an agent wakes, and never summons an agent the hive's own cadence table does
+not run (a table entry that pauses or switches an agent off cannot be un-paused by a bundle
+either); a role policy that names a rung of the mode ladder above the agent's mode in force does
+not apply — a rung is named by the template's filename suffix (`-advisory`, `-issues`,
+`-holdgated`, `-automerge` or `-full`, as in `scanner-holdgated.md`), and a name with no known
+suffix, like the `quality-measured.md` example above, names no rung and applies uncapped: the
+write-mode seams around the prompt hold whatever the template says. The hive's budget limits stay
+above any bundle: the governor's budget gate vetoes a due kick whatever declared its cadence. For
+one kick of an agent that serves repositories on two workflows, the least frequent cadence among
+them applies — a cadence with no period to rank by, `continuous` above all, counts as the most
+frequent — and a workflow that pauses the agent pauses the shared kick; a repository's own kick
+(governor `cadence_scope: per_repo`) uses its own workflow's cadence alone.
+
+The worker lanes (the listing, the claim check and the fix queue), the governor's timer and the
+scheduler's kick-template resolution still read the hive-wide settings until they read the
+workflow's own answers
+([#28659](https://github.com/hivecommons/hive/issues/28659)); the resolvers above
+(`config.Config.SimpleWorkflowFor`, `PRWaitOwnDraftIdleAfterFor` and the other clock resolvers,
+`CadenceFor`, `RolePolicyFor`) are the seam that change reads. The conformance suite runs the
+worker-lane scenarios for every shipped workflow at every ACMM level and for the scenario
+table's openers (`pkg/workflowmodel/conformance/worker_lane_test.go`).
+
 Built-in stage numbers in a model come from `stagelabels.Table`, so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item
 kind is not covered. Models are whole (no inheritance) through phase 4.
@@ -195,6 +271,59 @@ the state is nonterminal; its model-state labels still apply. The stage store tr
 (preserving an unblock timestamp when present), rather than recording a regression. A later
 numbered state starts a new built-in stage record.
 
+## Branch and release streams (hivecommons/hive#28729)
+
+A workflow may declare **streams**: sets of base branches that belong to one release line, each
+with its own merge method and gates. Bluefin-shaped processes (`testing`, `next`, `lts`,
+`release/*`) get one document instead of several.
+
+```json
+"streams": [
+  {"id": "main",     "branches": ["main"],               "mergeMethod": "squash"},
+  {"id": "testing",  "branches": ["testing"],            "mergeMethod": "merge",  "gates": ["maintainer-approve"]},
+  {"id": "lts",      "branches": ["lts", "release/*"],   "mergeMethod": "rebase", "gates": ["maintainer-decision"]}
+]
+```
+
+- **Branches** are names or patterns (`release/*` matches any suffix, the same shape label
+  patterns use; names match exactly). A bare `*` is refused: a branch that matches no stream
+  follows the strictest rules in the workflow, and a catch-all would make that unreachable.
+- **Label** (`label`, optional) is the stream's human name, carried for the surfaces that name a
+  stream to a person; the `id` is the stable key, and diagnostics and resolution reasons cite the
+  `id` today.
+- **Merge method** is the forge-neutral vocabulary of `pkg/forge`'s merge strategies — `merge`,
+  `squash`, `rebase`; empty leaves the merge to a person. A method the target forge's adapter does
+  not offer is warned about at bind or import time (`stream-merge-method-unavailable`, the #28760
+  warning) and leaves the merge to a person; it never refuses.
+- **Gates** select from the model's own `spec.gates`; the stream only names them.
+
+**An item follows the stream of its base branch** (`Profile.StreamFor`): exactly one match gives
+the item that stream's gates and merge method; **no match — or two** — gives it the strictest
+rules in the workflow, the union of every stream's gates with no merge method, and the reason says
+which case it is, so a row can show it. A pull request to a release branch can therefore never
+silently follow a looser main-branch stream. An issue has no base branch and follows no stream.
+
+**A backport names the item it comes from**: the `pr.backport_of` fact carries the origin item
+(`owner/repo#number`, empty when the item is no backport), so a stream's gates can be read against
+the origin's evidence once the evaluator enforces merge rules from the bundle (#28660). The
+simulate surface fills it by hand (`backportOf` on the PR facts) and returns the stream resolution
+of the item's base branch; reading it from the item's text in the enumeration is follow-up wiring.
+
+**The ACMM cap holds for the whole repository** (#28660's owner decision): a stream can be
+stricter than the level, never looser, and a stream cannot name or raise a level — the field does
+not exist and a strict reader refuses it.
+
+`Compile` refuses: `duplicate-stream`, `stream-empty-id`, `stream-no-branches`, `stream-bad-branch`
+(blank entry or catch-all), `stream-bad-merge-method`, `stream-unknown-gate`,
+`stream-branch-overlap` (the same branch or pattern spelled in two streams). Two patterns that can meet only show up at resolution,
+failing closed. A stream that declares a merge method or gates compiles with a `stream-not-enforced`
+warning in the `gate-not-enforced` style (#28682): the resolution is computed and reported, but
+merging still follows the hive-wide `auto_merge` and `review` settings until #28660's evaluator
+lands. A model that declares no streams — every model shipped today, hive-default included —
+grows no `streams` key, keeps its spec hash and behaves exactly as before; the conformance suite
+pins that (`TestShippedWorkflowsDeclareNoStreams`) and runs the stream scenarios for every shipped
+workflow that declares them.
+
 ## Known gaps (phase 1)
 
 - Prow (`kubernetes/*`) is a third syntax not read; those repos render the default columns.
@@ -207,9 +336,14 @@ numbered state starts a new built-in stage record.
   still produces no *Release* column.
 - Bare Tekton `Pipeline` library files (catalogs) have no trigger and bind nowhere (`no-trigger`).
 - A Tekton post-merge PipelineRun observer exists (`tekton.Observe`, configured per pipeline by
-  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)) but
-  nothing calls it yet: `tektonRuns` is validated on compile and otherwise ignored, so Tekton
-  post-merge columns stay `unknown` even in Simulate.
+  `tektonRuns` on the model, [#18646](https://github.com/hivecommons/hive/issues/18646)). Since
+  [#28725](https://github.com/hivecommons/hive/issues/28725) the post-merge observation calls it:
+  a pipeline's runs are listed once and attributed into every post-merge state that binds it —
+  or, when its `tektonRuns.column` names one state, only into that state — and a column two
+  systems report on takes the better-evidenced verdict. The column walk itself
+  (`workflowmodel.ResolvePostMergeStatus`) is forge-neutral and shared with the GitHub Actions
+  half. A Tekton read that fails fails the whole observation, so `pipeline.status` stays
+  `unknown` rather than being derived from half the declared evidence.
 
 ## Store, bindings and engine wiring (RFC phase 2)
 
@@ -246,6 +380,56 @@ numbered state starts a new built-in stage record.
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
   abstentions. Settings → Repos has a per-repo Workflow select that PUTs the binding.
 
+### Follow-up actions
+
+A compiled model may bind `bookkeeping` to an event with one of four actions:
+`add-label`, `remove-label`, `comment`, or `assign`. Label actions name a label in
+that model's `labels.entries`; comments carry `params.body`; assignments carry
+`params.login`. Any other action, a missing parameter, a label the model does
+not own, a merge-control label (`lgtm`, `approved`, `hold`, `do-not-merge/*`,
+`needs-human`, `ready-for-review` and the rest of `stagelabels.IsMergeControl`,
+even when the model lists it), a label a guarded event names as human-gated input, a stage label
+(an item's stage is the stage engine's to write), a comment body over 2000
+bytes or containing an `@` (a follow-up comment cannot ping a user or team),
+or an assignment `params.login` that is not a valid GitHub login is a
+`bad-bookkeeping-action` compile error — the label guards mirror what the
+engine's writer applies to state-bound labels, and the comment and login
+guards keep an ingested model from spending the hive's credentials on
+arbitrary text or assignees. The forge adapter refuses merge-control labels
+again and re-checks the comment guards at write time (capping the body and
+neutralising any `@` as `(at)`), the same defense in depth as its action-name
+check. The runtime never interprets
+arbitrary commands or offers merge, close, release, or issue-creation operations.
+
+The stage reconciler runs the list only for the transition that declares the
+effect's event. Each declaration is journalled in the stage store before the
+forge adapter runs it, keyed to the item's model-state visit: duplicate observations
+and restarts do not repeat it, while leaving the state and entering it again gets
+a new visit. A label change made by a follow-up is remembered so the resulting
+state is not itself an action source: a transition counts as the action's echo
+only when the event that fires it is the label the action changed or the claim
+it left, so a transition an unrelated fact fires still runs its follow-ups, and
+two actions cannot trigger a loop.
+
+Every real write uses the write-back kind for the operation: `stage_label` for
+labels, `gate_comment` for comments and `claim_comment` for assignment, with the
+repository's effective policy and level. Below that level the gate holds the
+action: it is journalled and logged as held (`held` on the journal entry), not
+run, so an operator reading the record can tell the two apart. A write that
+returns an error is journalled with its message (`failed` on the entry) and a
+later pass in the same state retries it, so a transient forge error neither
+drops the action nor reads as one that ran; a retry the gate holds is
+journalled held like a first run, its failure mark cleared. Every admitted entry is journalled
+`pending` and the mark is cleared only when the action ran, was held or
+failed, so a crash between the journal flush and the forge write is retried
+after a restart instead of silently dropped; execution is serialized per item
+across the sweeps' and the stage-facts reconcilers, so a racing observer
+cannot run one action twice. The hive-wide
+`workflow.follow_up_actions: false` is the rollback switch: actions are still
+journalled and logged but nothing is written, on the sweeps' reconcilers and the
+out-of-cycle stage facts both. The same key can be set below
+`workflow.per_workflow.<name>` to stop one workflow only.
+
 ## Ingest → lifecycle (RFC phase 3a)
 
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
@@ -262,11 +446,17 @@ composes on top of it:
    guards carried over. The chain's transitions fire on `pipeline-succeeded` =
    `pipeline.status is green`. A GitHub Actions post-merge run observer exists
    (`githubactions.ObservePostMerge`, [#18645](https://github.com/hivecommons/hive/issues/18645)),
-   but it is only wired into Simulate: `POST /api/workflows/{name}/{version}/simulate` on a merged
-   PR read from the forge fills `pr.pipeline` from it. Live derivation (the stage engine and the
-   Activity Monitor) does not call it and still reports `unknown` for `pipeline.status`, so a bound
-   ingested model derives exactly like hive-default; the extra columns render, but nothing lands in
-   them yet.
+   wired into Simulate (`POST /api/workflows/{name}/{version}/simulate` on a merged PR read from
+   the forge fills `pr.pipeline` from it) and, since
+   [#28725](https://github.com/hivecommons/hive/issues/28725), into the Activity Monitor's
+   post-merge follow: the tracker build kicks a bounded background refresh (at most one every
+   five minutes, at most fifteen merged pull requests, newest first, each within a day of its
+   merge and only until its status reads green) that observes the merged pull requests of every
+   repository bound to a model with post-merge pipelines and carries the facts on the payload's
+   merged lists (`post_merge` on each entry) — the hook a merged row's column strip reads. The
+   stage engine itself still does not derive post-merge states (they carry no stage numbers), so
+   a bound ingested model derives exactly like hive-default until that half lands; the extra
+   columns render, and the follow's facts now land in them.
 
 The compiler warns once per inferred element; a human confirming them in the editor (phase 4)
 is what moves provenance to `local`/`curated`.
@@ -350,7 +540,7 @@ written; any logged-in role may simulate.
 `facts` is a lowerCamel JSON mirror of `stageengine.Facts` (`SimulateFacts` in
 `pkg/dashboard/api_workflows_simulate.go`): `labels`, `open`, `merged`, `draft`, `origin`,
 `author{login,kind,selfAuthored,role}`, `park{holds,needsHuman,…}`, `issue{bucket,…}` and
-`pr{checks,review,dco,conflicting,changesRequested,humanApprover,lane,…}`. Enumerations use the
+`pr{checks,review,dco,conflicting,changesRequested,humanApprover,lane,backportOf,…}`. Enumerations use the
 engine's name helpers so a response can be pasted back as a request: `author.kind`
 hive|clanker|human|unknown, `pr.checks` green|red|pending|unknown, `pr.review`
 approved|changes_requested|pending|unavailable|requires_human, `pr.dco` yes|no|unknown
@@ -371,7 +561,9 @@ calls `stageengine.Explain(profile, kind, facts)`, which returns the same `Decis
              { "id": "accepted", "state": "accepted", "evaluated": true, "matched": true, "predicates": [ … ] },
              { "id": "pr-review", "state": "review", "kind": "pr", "evaluated": false, "matched": false, "skipped": "kind pr" },
              { "id": "later", "state": "done", "evaluated": false, "matched": false } ],
-  "facts": { …normalized echo… }, "filled": [], "unknown": [], "notes": []
+  "facts": { …normalized echo… }, "filled": [], "unknown": [], "notes": [],
+  "stream": { "stream": { "id": "lts" }, "gates": ["maintainer-decision"], "mergeMethod": "rebase",
+              "strictest": false, "reason": "base branch release/6.1 follows stream lts" }
 }
 ```
 
@@ -619,7 +811,7 @@ of these inputs produce the byte-identical model as before (`TestLifecyclePipeli
 | `MAINTAINERS`, `MAINTAINERS.md` (root, `.github/`, `docs/`) | `@handle` and `github.com/handle` spellings (plain list, markdown table or prose; names and e-mail addresses are not identities) | The hive-default permission-based `maintainer` role becomes kind `members` listing those handles (`source: path:line`); when no `approver` role exists, the review gate is released by `maintainer`. |
 | `kind/*`, `priority/*`, `type/*`, `area/*`, `severity/*`, `size/*` labels declared in `labels.yml`, `settings.yml`, `labeler.yml`, templates or backticked in `CONTRIBUTING.md` | Classification vocabulary triage applies | Plain `labels.entries` rows (no state), sorted by name, so the triage gate's vocabulary is visible in the editor. |
 | Any `approver` role | | Gate `review` released by `approver` (condition `pr.review is approved`) attached to the hive-default edges from CI / Review into the admitted Merge-queue states (`awaiting-merge-admission`, `ready-for-human-merge`, `pre-merge-soak`, `merge-queue`), so the compiler's "gate with no owner role" refusal is satisfied by a real role. |
-| Branch rules: `GET /repos/{o}/{r}/branches/{b}/protection`, falling back to `GET /repos/{o}/{r}/rules/branches/{b}` (repository and organisation rulesets); or probot `.github/settings.yml` `branches[].protection` when the API gave nothing | required status checks, required approving reviews, code-owner review, dismiss stale reviews, enforce admins, linear history, signed commits | `checks` entries `check-<slug>` of kind `ci`, `required: true`; guard `required-checks` (params `contexts`) on the same merge edges; `review.minApprovals: N`; gate `codeowner-review`; bookkeeping effects on `merged` (`enforce-admins`, `require-linear-history`, `require-signed-commits`, `dismiss-stale-reviews`) with the source in their params. |
+| Branch rules: `GET /repos/{o}/{r}/branches/{b}/protection`, falling back to `GET /repos/{o}/{r}/rules/branches/{b}` (repository and organisation rulesets); or probot `.github/settings.yml` `branches[].protection` when the API gave nothing | required status checks, required approving reviews, code-owner review, dismiss stale reviews, enforce admins, linear history, signed commits | `checks` entries `check-<slug>` of kind `ci`, `required: true`; guard `required-checks` (params `contexts`) on the same merge edges; `review.minApprovals: N`; gate `codeowner-review`; safe `comment` bookkeeping effects on `merged` for the other merge-shape facts, with the source in their params. |
 
 The forge half arrives as a synthetic file at `ingest.BranchRulesPath` (`.hive/branch-rules.json`,
 `ingest.BranchRules`): `cmd/hive`'s `workflowRepoFiles` fills it through `Client.FetchBranchRules`
@@ -793,9 +985,9 @@ bound workflow at once and the built-in engine derives their stages, as before a
 - **Binding writes true.** `SetWorkflowBinding` writes `enabled: true` on a hive with no value, so
   a binding made after the upgrade is not mistaken at the next load for one made while the switch
   was off. It never lifts an explicit `false`: binding under the stop records the binding only.
-- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`
-  and `handoff_retry` for one workflow (keyed by the bound model's name, without `@version`); a
-  setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
+- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`,
+  `follow_up_actions` and `handoff_retry` for one workflow (keyed by the bound model's name, without
+  `@version`); a setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
   /api/workflows` lists what each bound or configured workflow runs with as `per_workflow`.
 - **Roll back.** Setting `workflow.enabled` by hand works as it did: `false` stops, `true` runs.
 
@@ -1430,7 +1622,9 @@ Routes (`pkg/dashboard/api_workflows_marketplace.go`):
 - `POST /api/workflows/import` (owner) — body is a bundle; `Verify` → recompile → `store.Save`
   pinned to the bundle's version when free, else the next free version; `201 {entry,
   verified:true, assumptions[]}` where `assumptions` carries one warning per lineage assumption
-  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760));
+  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760))
+  and one `stream-merge-method-unavailable` warning per stream whose merge method that forge
+  does not offer ([#28729](https://github.com/hivecommons/hive/issues/28729));
   `422` when verification fails. Audit `workflow_import`.
 - `GET /api/marketplace/workflows` — proxy to the hub with `If-None-Match`; response
   `{index, stale, etag, fetchedAt, error?}`. Hub unreachable → `502` with the cached index

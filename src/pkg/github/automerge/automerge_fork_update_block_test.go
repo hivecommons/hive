@@ -61,6 +61,19 @@ func TestForkRehomeBlockerTextNamesTheUpdate(t *testing.T) {
 			notWant: []string{"yourself (", "If GitHub reports a conflict", "otherwise close it"},
 		},
 		{
+			// hivecommons/hive#29441: the workflow-file case used to mask
+			// the takeover guard, so the note read as a categorical refusal
+			// while the takeover was held by one liftable guard.
+			name:  "base workflow change with a takeover guard names both blockers",
+			obs:   forkUpdateObs("conflicting"),
+			block: forkUpdateBlock{WorkflowFile: forkUpdateWorkflowFile, TakeoverGuard: "a hold or `hive-pause/<id>` pause is on this PR"},
+			want: []string{
+				"`main` has changed `" + forkUpdateWorkflowFile + "` since this branch was cut",
+				"The hive's own takeover onto `hive/adopt-7` is held besides that: a hold or `hive-pause/<id>` pause is on this PR",
+				"An owner's adopt request (the dashboard row's Adopt) rehomes this pull request at once",
+			},
+		},
+		{
 			name:    "no maintainer edits, no workflow change",
 			obs:     forkUpdateObs("check-failing:unit"),
 			block:   forkUpdateBlock{NoMaintainerEdits: true},

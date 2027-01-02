@@ -68,6 +68,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).WithdrawPersonClaimNoting":              {Class: NotificationClassStatus},
 	"github.codeScanningForge.CloseIssue":                     {Class: NotificationClassStatus},
 	"github.(*Client).ApproveIssueRelease":                    {Class: NotificationClassStatus},
+	"github.(*Client).ApplyWorkflowFollowUp":                  {Class: NotificationClassStatus},
 	"github.(*Client).DropAlreadyDoneForFailingCheck":         {Class: NotificationClassStatus},
 	"github.(*Client).PostFleetReportCleared":                 {Class: NotificationClassStatus},
 	"github.(*Client).PostFleetReportRecovery":                {Class: NotificationClassStatus},

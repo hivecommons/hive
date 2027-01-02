@@ -28,6 +28,35 @@ func NewTmux() *TmuxBackend {
 
 func (b *TmuxBackend) Kind() Kind { return KindTmux }
 
+// cmd runs tmux on the private socket with a scrubbed client
+// environment. The client that starts the server seeds the server's
+// global environment, which every pane inherits on top of its -e pairs,
+// so passing the supervisor's full environ here would leak its secrets
+// into agent sessions no matter what Spawn passes with -e.
+func (b *TmuxBackend) cmd(args ...string) *exec.Cmd {
+	c := exec.Command(tmux.Binary, append([]string{"-L", b.socket}, args...)...) // #nosec G204 -- tmux.Binary is LookPath-resolved and the socket is the backend's own generated path; args come from internal callers
+	c.Env = tmuxClientEnv()
+	return c
+}
+
+// tmuxClientEnv is scrubbedEnv plus what the tmux client itself needs to
+// find the private socket.
+func tmuxClientEnv() []string {
+	env := scrubbedEnv(nil)
+	if v, ok := os.LookupEnv("TMUX_TMPDIR"); ok {
+		env = append(env, "TMUX_TMPDIR="+v)
+	}
+	return env
+}
+
+type tmuxSession struct {
+	backend *TmuxBackend
+	id      string
+	mu      sync.Mutex
+	last    string
+	lastAt  time.Time
+}
+
 // drainOnExit is the sh script every pane runs its argv under. tmux closes
 // a pane's PTY as soon as it reaps the pane's process, without reading what
 // is still queued there, so a command run as that process loses its last
@@ -51,64 +80,14 @@ if old=$(stty -g) && stty -icanon -echo min 0 time 20; then
 fi
 exit "$st"`
 
-// A server whose last session was just killed exits, and drops a client
-// that connected meanwhile. The new session was never created, and the next
-// attempt starts a fresh server.
-const (
-	serverExitedMsg    = "server exited"
-	newSessionAttempts = 10
-	newSessionBackoff  = 20 * time.Millisecond
-)
-
-// newSession runs a new-session command list, retrying while it lands on a
-// server that is exiting.
-func (b *TmuxBackend) newSession(args []string) error {
-	for attempt := 1; ; attempt++ {
-		out, err := b.cmd(args...).CombinedOutput()
-		if err == nil {
-			return nil
-		}
-		if attempt == newSessionAttempts || !strings.Contains(string(out), serverExitedMsg) {
-			return fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))
-		}
-		time.Sleep(newSessionBackoff)
-	}
-}
-
-// cmd runs tmux on the private socket with a scrubbed client
-// environment. The client that starts the server seeds the server's
-// global environment, which every pane inherits on top of its -e pairs,
-// so passing the supervisor's full environ here would leak its secrets
-// into agent sessions no matter what Spawn passes with -e.
-func (b *TmuxBackend) cmd(args ...string) *exec.Cmd {
-	c := tmux.Command(append([]string{"-L", b.socket}, args...)...)
-	c.Env = tmuxClientEnv()
-	return c
-}
-
-// tmuxClientEnv is scrubbedEnv plus what the tmux client itself needs to
-// find the private socket.
-func tmuxClientEnv() []string {
-	env := scrubbedEnv(nil)
-	if v, ok := os.LookupEnv("TMUX_TMPDIR"); ok {
-		env = append(env, "TMUX_TMPDIR="+v)
-	}
-	return env
-}
-
-type tmuxSession struct {
-	backend *TmuxBackend
-	id      string
-	mu      sync.Mutex
-	last    string
-	lastAt  time.Time
-}
+// spawnTries bounds how often Spawn runs into an exiting server.
+const spawnTries = 5
 
 func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	if err := opts.defaults(); err != nil {
 		return nil, err
 	}
-	if _, err := tmux.LookPath(); err != nil {
+	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		return nil, fmt.Errorf("tmux backend: %w", err)
 	}
 	id := opts.ID
@@ -137,8 +116,24 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	// argv is passed as positional parameters, never parsed by the shell.
 	args = append(args, "--", "sh", "-c", drainOnExit, "sh")
 	args = append(args, opts.Argv...)
-	if err := b.newSession(args); err != nil {
-		return nil, err
+	if opts.PipeCommand != "" {
+		// Same command list as new-session, so the pipe is open before the
+		// server reads the pane's first output.
+		args = append(args, ";", "pipe-pane", "-t", exact(id), tmuxLiteral(opts.PipeCommand))
+	}
+	for try := 1; ; try++ {
+		out, err := b.cmd(args...).CombinedOutput()
+		if err == nil {
+			break
+		}
+		// A tmux server exits with its last session. A client that reaches
+		// it while it is exiting gets this error and no session; a new
+		// client starts a new server.
+		if try < spawnTries && strings.Contains(string(out), "server exited unexpectedly") {
+			time.Sleep(time.Duration(try) * 10 * time.Millisecond)
+			continue
+		}
+		return nil, fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return &tmuxSession{backend: b, id: id, lastAt: time.Now()}, nil
 }
@@ -146,7 +141,7 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 func (s *tmuxSession) ID() string { return s.id }
 
 func (s *tmuxSession) Capture() (string, error) {
-	out, err := s.backend.cmd("capture-pane", "-t", s.id, "-p", "-J", "-S", fmt.Sprintf("-%d", captureHistoryRows)).Output()
+	out, err := s.backend.cmd("capture-pane", "-t", exact(s.id), "-p", "-J", "-S", fmt.Sprintf("-%d", captureHistoryRows)).Output()
 	if err != nil {
 		return "", fmt.Errorf("tmux capture-pane: %w", err)
 	}
@@ -175,19 +170,80 @@ func (s *tmuxSession) Send(text string) error {
 	if out, err := s.backend.cmd("load-buffer", "-b", buf, filepath.Clean(f.Name())).CombinedOutput(); err != nil {
 		return fmt.Errorf("tmux load-buffer: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	if out, err := s.backend.cmd("paste-buffer", "-b", buf, "-t", s.id, "-p", "-d").CombinedOutput(); err != nil {
+	if out, err := s.backend.cmd("paste-buffer", "-b", buf, "-t", exact(s.id), "-p", "-d").CombinedOutput(); err != nil {
 		return fmt.Errorf("tmux paste-buffer: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
+// exact targets one session by its full name; a bare -t matches prefixes.
+func exact(id string) string { return "=" + id + ":" }
+
+// tmuxLiteral escapes a pipe-pane command, which tmux expands as a format
+// and through strftime before running it.
+func tmuxLiteral(command string) string {
+	command = strings.ReplaceAll(command, "%", "%%")
+	command = strings.ReplaceAll(command, "#", "##")
+	// tmux keeps runs of # before '[' as style syntax.
+	return tmuxArg(strings.ReplaceAll(command, "##[", "#{l:#[}"))
+}
+
+// tmuxArg protects a trailing ';', which tmux takes as a command separator.
+func tmuxArg(arg string) string {
+	if strings.HasSuffix(arg, ";") {
+		return arg[:len(arg)-1] + "\\;"
+	}
+	return arg
+}
+
+func (s *tmuxSession) run(args ...string) error {
+	if out, err := s.backend.cmd(args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (s *tmuxSession) Screen() (string, error) {
+	out, err := s.backend.cmd("capture-pane", "-t", exact(s.id), "-p").Output()
+	if err != nil {
+		return "", fmt.Errorf("tmux capture-pane: %w", err)
+	}
+	return string(out), nil
+}
+
+func (s *tmuxSession) Type(text string) error {
+	return s.run("send-keys", "-l", "-t", exact(s.id), "--", tmuxArg(text))
+}
+
 func (s *tmuxSession) SendKeys(keys ...string) error {
-	args := append([]string{"send-keys", "-t", s.id}, keys...)
-	return s.backend.cmd(args...).Run()
+	args := []string{"send-keys", "-t", exact(s.id), "--"}
+	for _, k := range keys {
+		args = append(args, tmuxArg(k))
+	}
+	return s.run(args...)
+}
+
+func (s *tmuxSession) Pipe(command string) error {
+	if command == "" {
+		return s.run("pipe-pane", "-t", exact(s.id))
+	}
+	return s.run("pipe-pane", "-t", exact(s.id), tmuxLiteral(command))
+}
+
+func (s *tmuxSession) Piped() bool {
+	out, err := s.backend.cmd("list-panes", "-t", exact(s.id), "-F", "#{pane_pipe}").Output()
+	return err == nil && strings.TrimSpace(string(out)) == "1"
+}
+
+func (s *tmuxSession) Resize(cols, rows int) error {
+	if err := checkSize(cols, rows); err != nil {
+		return err
+	}
+	return s.run("resize-window", "-t", exact(s.id), "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows))
 }
 
 func (s *tmuxSession) Exited() bool {
-	out, err := s.backend.cmd("list-panes", "-t", s.id, "-F", "#{pane_dead}").Output()
+	out, err := s.backend.cmd("list-panes", "-t", exact(s.id), "-F", "#{pane_dead}").Output()
 	return err != nil || strings.TrimSpace(string(out)) == "1"
 }
 
@@ -214,6 +270,6 @@ func (s *tmuxSession) WaitIdle(ctx context.Context, idleFor time.Duration) error
 }
 
 func (s *tmuxSession) Kill() error {
-	_ = s.backend.cmd("kill-session", "-t", s.id).Run()
+	_ = s.backend.cmd("kill-session", "-t", exact(s.id)).Run()
 	return nil
 }

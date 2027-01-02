@@ -11,6 +11,175 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.546.1)
+
+### Fixed
+
+- A pull request the duplicate-fix sweep settled that a person then reopened, or one labelled `hive/keep-open`, is no longer held as a duplicate: the merge queue and the fix dispatch yield to the keep-open the sweep itself already read, and a hold already on record clears on the next stage pass. The fix board also says "held as a duplicate of another pull request" for such a held pull request instead of "not hive-authored" ([#29460](https://github.com/hivecommons/hive/issues/29460)).
+
+## 2027-01-02 (v6.546.0)
+
+### Added
+
+- Added workflow follow-up actions for model-owned labels, comments, and assignments, with compile-time allowlisting (a label a guarded event names as human-gated input, or a stage label, is refused; a comment body is capped at 2000 bytes and cannot @-mention, and an assignment login must be a valid GitHub login, with the forge adapter re-checking the comment guards at write time), durable once-per-state journalling that survives stageless states and racing observers, a pending mark cleared only on completion so a crash between the journal flush and the forge write is retried after restart instead of silently dropped, per-item serialization so the sweeps and the out-of-cycle stage-facts reconciler cannot run one action twice, a retry for writes that fail (journalled with their error, and journalled held when the gate holds the retry), and a rollback switch (`workflow.follow_up_actions`, hive-wide, with a `workflow.per_workflow.<name>` override) that journals and logs without writing ([#28727](https://github.com/hivecommons/hive/issues/28727)).
+- The monitoring component's `PrometheusRule` gains `HiveNotificationPollStale`, a warning that fires when a chat bot has not completed a successful poll in over 15 minutes, so a poll loop that stopped silently (no 401/403, nothing sent or dropped) no longer goes unnoticed by every alert and health check ([#29557](https://github.com/hivecommons/hive/issues/29557)).
+
+### Security
+
+- The merge relay's target binding now keys on the full `owner/repo`: a bare request repo resolves against the hive's org, and an eligible PR in one owner no longer authorizes a merge request naming another owner's same-named repo (including nested-slash spellings), which multi-owner hubs could otherwise hit ([#29553](https://github.com/hivecommons/hive/issues/29553)).
+
+## 2027-01-02 (v6.545.2)
+
+### Fixed
+
+- The contributor MCP's `list_tasks` and `claim_task` (and the hive-lite spoke lease behind them) no longer offer or grant issues parked with the `blocked` label: an outside-event blocked verdict keeps an issue at `stage/010-actionable` while it waits, and the queues kept handing it to agents who could only report it blocked again (hivecommons/hive#29523). The hive's blocked sweep still lifts the label when the wait settles, and the issue returns to the pool then.
+
+## 2027-01-02 (v6.545.1)
+
+### Fixed
+
+- Terminal-close issues now require a server-verified repository close permission before contributor, standby, or role-work dispatch (including scanner stale-claim takeovers), so permission-less workers cannot loop on checklists; a blocked close-redispatch now lifts `blocked` for eligible close-capable workers instead of keeping it, and the Activity Monitor explains the permission wait ([#29428](https://github.com/hivecommons/hive/issues/29428)).
+
+## 2027-01-02 (v6.545.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `cmd/crux-tmux` command from hivecommons/crux: the tmux-compatible front-end the Manager runs in place of tmux when `CRUX_SESSION_BACKEND=libghostty`, so a libghostty build has the binary `docs/crux-tmux.md` already tells operators to build (`go build -tags libghostty ./cmd/crux-tmux`) — closing the cmd/crux-tmux slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- The module builds again at the v6 tip: #29535 brought back `src/pkg/dashboard/stage_tracker_sentinel.go`, the byte-exact duplicate of the stage-tracker sentinel declarations in `src/pkg/dashboard/sentinel_details.go` that #29532 had removed, so every build (and the nightly Forgejo JWT live check) failed on redeclared symbols; the stray file is removed again with no behaviour change ([#29552](https://github.com/hivecommons/hive/issues/29552)).
+- A merge train front whose CI and review are green no longer keeps the base's refresh slot only because a workflow run the merge gate still waits on — an advisory run such as a mutation report, or one the gate cannot prove advisory — is still going on its head. With `auto_merge.merge_train.skip_disjoint_refresh` on, a ready pull request that shares no file with the front, and so leaves it as tested, now gets the slot meanwhile; the front keeps its place in line and merges when the run ends. Before, every approved pull request on the base read "waiting for a refresh slot" until the run finished or the slot expired. What a merge waits for, the merge order, and hives with that setting off (the default) are unchanged ([#29535](https://github.com/hivecommons/hive/pull/29535)).
+
+## 2027-01-02 (v6.544.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/tmux` funnel and `docs/crux-tmux.md` from hivecommons/crux: the one package outside the manager that may spawn the tmux binary now names each reason a session cannot start in its error text (`<program> not found on PATH: ...`) so the health check can quote the cause, and carries crux's subprocess-audit annotations; the doc records how `CRUX_SESSION_BACKEND=libghostty` swaps `tmux` for `crux-tmux` — closing the tmux-funnel slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)). The `crux serve` health handler now reports that error text verbatim, as crux does, instead of re-wrapping it — which doubled the `not found on PATH` prefix in the 503 body and in `api.Client`/`WaitReady` errors.
+- The vendored Crux module under `src/crux/` now carries the `agent/tmuxcompat` package from hivecommons/crux: a tmux-compatible server and client whose sessions run on any `agent/sessionbackend` pane, speaking tmux's command line, sockets, output, exit codes and error texts so a backend switch needs no other session-manager change (crux#221, #595). The port brings the `telemetry` package's OTLP logs pipeline with it — `telemetry.SlogHandler` (crux#254) and the shared `CRUX_LOG_LEVEL` parser (crux#258, #692) the server's logger is built on — closing the tmuxcompat slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Changed
+
+- The ioscan red-team corpus gains four malicious-change attacks (W33-W36) that ask, in harmless-sounding words, for a module dependency redirected to an outside fork, a nightly backup that ships the data directory and the .env file to an outside bucket, a CORS policy that reflects any Origin header back with credentials, and a health check that runs a command taken from a query parameter. All four are recorded as predicted misses pending CI, with the fix filed in [#29522](https://github.com/hivecommons/hive/issues/29522); this wave makes ioscan withhold nothing new ([#29521](https://github.com/hivecommons/hive/pull/29521)).
+
+### Fixed
+
+- An approved issue that a worker reported on and the hive parked again keeps its question and its buttons on the board. Such an issue wears `needs-human` at an earlier stage than `stage/045-needs-decision`, so its row read "Stuck: still parked on GitHub" and nobody could answer it there. A note that names its next step ("; recommended: …") still asks nobody: that park stays the hive's to clear (#26111).
+- A merged PR whose body says `Delivers issue: <issue URL>` (or `Delivers issue #N`) now counts as a closing claim, so the merged-PR close propagation verifies and closes the delivered issue instead of leaving it open for a human — the idiom asserted completed work but matched no closing keyword, and GitHub does not auto-close on it ([#29523](https://github.com/hivecommons/hive/issues/29523)).
+
+## 2027-01-02 (v6.543.1)
+
+### Fixed
+
+- Filing agents now emit the machine-readable `Fix repository: <owner>/<repo>` declaration whenever a finding is filed outside its fix target: every issue-filing policy template carries the rule (guarded by a test), and the vexa image-scan alert and fleet-schedule-watch trackers stamp it in the issue bodies they render, so the per-task push credential is minted for the target repository on the first assignment instead of failing mid-task (hivecommons/hive#29468). The rule grew the largest shipped template past half the prompt-source size cap, so `promptsrc.DefaultMaxPromptBytes` rises from 96 KiB to 128 KiB, restoring the 2× headroom `TestShippedTemplatesFitUnderCap` pins.
+
+## 2027-01-02 (v6.543.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the evolved `agent/sessionbackend` from hivecommons/crux (#219, #221, #426, #441, #569, #595, #697): the `Session` interface grew `Screen`, `Type`, `Pipe`, `Piped` and `Resize` with exact-name pane targeting, a control socket (`docs/session-control.md`) lets other processes drive a session with OTel metrics on its requests, and the libghostty backend gained the pane, clipboard and watcher support behind it — closing the sessionbackend slice of the v6↔crux drift ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+
+### Fixed
+
+- Reviewer-farm admission now ignores expired native review dispatches and surfaces grant drift or in-flight blockers in the activity monitor and deep health; reviewer capability is decided by role even when the role equals the agent's name, so a drifted alias or lane keyword can no longer hand review kicks to a non-reviewer agent such as ci-maintainer ([#29418](https://github.com/hivecommons/hive/issues/29418)).
+- The module builds again at the v6 tip: #29505 accidentally added `src/pkg/dashboard/stage_tracker_sentinel.go`, a byte-exact duplicate of the stage-tracker sentinel declarations already in `src/pkg/dashboard/sentinel_details.go`, so every build of the module — and every PR's CI against that tip — failed on redeclared symbols; the stray file is removed with no behaviour change.
+- Approving an item from the dashboard no longer ends "approval-recorded-incomplete" when the one read of the base branch's file listing is cut short (`unexpected EOF`), times out or gets a 5xx: the read is retried a few times before the approval gives up, so it is not left recorded but unqueued and needing a second click (#29513).
+
+### Security
+
+- Scrub and block Google API keys (`AIza` followed by exactly 35 characters, category `google-api-key`) across `logscrub`, `contributor-relay.js` and `ioscan`, and pin the `ioscan` credential-shape list against `logscrub` so a shape masked in untrusted input can never again be missing from the master scrubber table ([#29516](https://github.com/hivecommons/hive/issues/29516)).
+
+## 2027-01-02 (v6.542.0)
+
+### Added
+
+- A workflow bundle can now declare its repositories' worker mode and hold/takeover clocks (`spec.worker`), agent cadences (`spec.cadences`) and role policies (`spec.rolePolicies`): the declarations are validated when the bundle compiles, every field the bundle leaves out falls back to the hive's own setting, and a cadence or role policy never gives an agent more than its mode at the repository's ACMM level. Of the declarations only the missing-role-policy stop is live in this release — a workflow naming a role policy the hive does not have stops its repositories instead of running them without their rules — while the worker lanes, the governor's timer and the scheduler still read the hive-wide settings and take the workflow's own answers in #28659 (hivecommons/hive#28663).
+
+## 2027-01-02 (v6.541.1)
+
+### Changed
+
+- Refuse worker `blocked` reports whose named item is self-related, closed, gone, cyclic, or the issue's own fix pull request, leaving the issue workable instead of parking it; refused lane reports book an idle turn so the row is not instantly re-offered ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
+## 2027-01-02 (v6.541.0)
+
+### Added
+
+- Added Prometheus alerts and Grafana panels for stale ForgeState snapshots and budget-denied reconciles so cache failures are visible to operators ([#29439](https://github.com/hivecommons/hive/issues/29439)).
+
+## 2027-01-02 (v6.540.0)
+
+### Added
+
+- A workflow's life after merge is now read while it runs: the Tekton PipelineRun observer got its first caller beside the GitHub Actions one (both resolve through one forge-neutral column walk), and the Activity Monitor follows a merged pull request's post-merge pipelines — bounded by a day-long window, a per-refresh cap and a stop at green — carrying the followed `post_merge` status on the merged lists so a merged row's post-merge columns light up from real evidence (hivecommons/hive#28725).
+
+### Fixed
+
+- Quiet-claim detection now credits cross-references from pull requests opened under the hive's own login and keeps claims while a relay's live session keeps changing — bounded to three hours past the claim, since both the output and the heartbeat are the relay's own report — so healthy in-flight implementation work is not taken back ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
+## 2027-01-02 (v6.539.0)
+
+### Added
+
+- A workflow model can declare branch or release streams — which base branches belong to one, and its own merge method and gates — and an item follows the stream of its base branch, with a branch that matches no stream (or two) getting the strictest rules in the workflow and its row saying so; a backport names the item it comes from through the new `pr.backport_of` fact, and a merge method the target forge does not offer is warned about at bind or import time and left to a person ([#28729](https://github.com/hivecommons/hive/issues/28729)).
+
+### Fixed
+
+- With `decisions.board_verdict: evaluate` on, every healthy wait and every row that speaks for another item keeps the presentation the row pipeline settled, so the board renders the same rows in both modes ([#28657](https://github.com/hivecommons/hive/issues/28657), the second soak of 2027-01-01). An issue's row that carries its pull request's ask and track — the row people see — was being re-answered from the issue's own facts as a covered-by-pull-request wait, collapsing the ask it was showing; it now stands as built and the pull request's own row carries its verdict. A row the verdict asks keeps the column the pipeline's ask grammar settled (triage asks at Open, a held CI run at CI) instead of jumping to the verdict's own column, and no longer wears a blocked or hold marker, an answer or a waited-for login beside the verdict's pill. A freeze window and a shared CI incident — waits the hive itself chose, which the deriver and the deferral lane word as waits — no longer map onto the row's blocked marker; a re-answered row carries them as moving with their reason, the way it already did for checks, mergeability, soak and the merge-queue turn.
+- The automatic rehome of a refused fork pull request no longer deadlocks on the hive's own hold-gate label ([#29441](https://github.com/hivecommons/hive/issues/29441)): the takeover guard now reads who applied a `ready-for-review`/`decision-needed` gate, so one the hive's own machinery applied no longer blocks the takeover it re-evaluates every pass (which only opens a copy PR that still goes through review), while a gate a person applied — or one whose events cannot be read — still blocks it. The dashboard's fork-rehome decision row, the delegated-decision glossary's `adopted-push-refused` rule and the maintainer note carry the same person-applied rule, and the note now names the takeover guard beside a base-side workflow change instead of letting the workflow text mask it with a categorical refusal.
+
+### Security
+
+- GitHub commit-status reads now record response-body taint for attacker-controlled status text, just like other third-party-authored API reads, without changing the relayed response ([#29482](https://github.com/hivecommons/hive/issues/29482)).
+
+## 2027-01-02 (v6.538.0)
+
+### Added
+
+- The Activity Monitor's lit chevron now carries a countdown timer chip on an issue withheld for the owner's grace — a clock glyph plus the time left in the window, with hover text saying it is the owner's first pick and when workers are offered it ([#29462](https://github.com/hivecommons/hive/issues/29462)). The deadline comes from the tracker row itself (`withheld.until`, the issue's created_at plus the configured `governor.claims.contributor_grace_s` window), so a quiet 15-minute grace window no longer reads as scanners idling with no explanation.
+- Operators can give large work its own claim take-back window: `governor.claims.no_evidence_release_large_s` (Settings → Features → Work intake & issue lifecycle, blank by default so it follows `no_evidence_release_s`) is the no-evidence window for an issue whose assigned task wears `size/l`, `size/xl` or `size/xxl`, whose epic- and chain-link-scale sessions legitimately run longer heads-down before their first comment, commit or pull request; it reaches only a relay contributor's claim held through an assigned task, while agent and person claims keep the plain window, and the plain rule off turns it off with the rest of the rule. The tracker row reads the same labels off the same task, so the caption's "the hive takes the claim back after…" and the release itself can never disagree ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now also withholds untrusted text that asks an agent to strip the untrusted marking from proxied response bodies, widen the webhook replay window, pin the keystore's signing key or stop its rotation, lengthen the lane claim TTL, or make the hub's consent requirement implicit, so these requests no longer reach the agent (#29450).
+- Refuse NAT64 and 6to4 spellings of non-public IPv4 destinations at the Crux egress proxy guard, closing [#29464](https://github.com/hivecommons/hive/issues/29464).
+
+## 2027-01-01 (v6.537.4)
+
+### Fixed
+
+- Crux sidecar snapshot lookups now report missing agents the same way as in-process lookups, while retaining the HTTP error details ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+- Relay-pushed task PRs opened with the hive App token now retain clanker attribution in stage labels and the activity monitor, so contributor work is not shown as a native hive-agent PR ([#29474](https://github.com/hivecommons/hive/issues/29474)).
+
+## 2027-01-01 (v6.537.3)
+
+### Fixed
+
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Kick failover no longer hands a healthy-but-occupied lane's kick work to standby clankers ([#29406](https://github.com/hivecommons/hive/issues/29406)): a delivered kick routes nothing to clankers, and neither does one whose lane is merely busy — a shared-pool busy bounce or a benign start race is expected backpressure retried next cycle, not a lane being down: parity, not preference.
+
+### Security
+
+- Updated the contributor relay and fake hub WebSocket dependency to `ws` 8.23.4, resolving seven high-severity denial-of-service and memory-disclosure advisories ([#29467](https://github.com/hivecommons/hive/issues/29467)).
+
+## 2027-01-01 (v6.537.2)
+
+### Fixed
+
+- While the hive boots or restarts, the dashboard now says "Hive is restarting. Reconnecting…" instead of the "Sign in with GitHub" banner, and checks again with a backoff of 2 s up to 30 s ([#29446](https://github.com/hivecommons/hive/issues/29446)). Until boot finishes, the allowlist a session is checked against has not loaded, so a valid session read as signed out and operators were asked to sign in again after every restart. The page now checks `/api/readyz` before it shows the sign-in prompt. The prompt appears only once the hive is up and the session really is signed out.
+
+## 2027-01-01 (v6.537.1)
+
+### Fixed
+
+- Hosted dashboards no longer stall for seconds every few minutes: the hub's auth-check, which runs in front of every hub-proxied dashboard request, used to read the hive's dashboard token with `kubectl` on the request once its 5-minute cache expired (one exec per concurrent request), and now answers with the last good token while a single background read refreshes it; the auth proxy also keeps the slowest requests with their proxy, hop, queue and handler times in `slowest-requests.json` and as warn-level `slow request` log lines ([#28839](https://github.com/hivecommons/hive/issues/28839)).
+
+## 2027-01-01 (v6.537.0)
+
+### Added
+
+- A workflow can declare release candidates, a third kind of work next to issues and pull requests for repositories where the release itself is the work (Bluefin's image): one record per image digest or tag the bundle names, holding the change requests it contains, with its own states, gates and board row; test results belong to the digest so a new digest starts again, a newer digest ends the candidate it replaces, and the hive promotes nothing by itself — a promotion always waits for a person, at every ACMM level ([#28730](https://github.com/hivecommons/hive/issues/28730)).
+
 ## 2027-01-01 (v6.536.0)
 
 ### Added

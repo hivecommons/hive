@@ -373,6 +373,9 @@ assert.ok(!stageTrackerTooltip({ kind: 'pr', number: 1, stage: 50, history: [{ n
 assert.ok(stageTrackerTooltip({ kind: 'pr', number: 15998, stage: 74, author: 'Karibhou', author_kind: 'clanker', author_kind_source: 'registry' }, now).includes('Author: @Karibhou (agent, registered contributor)'), 'registry source named in the tooltip');
 assert.ok(stageTrackerTooltip({ kind: 'pr', number: 1, stage: 50, author: 'pat', author_kind: 'human', author_kind_source: 'inferred' }, now).includes('Author: @pat (person, inferred)'), 'inferred source still named');
 assert.ok(stageTrackerTooltip({ kind: 'pr', number: 1, stage: 50, author: 'pat', author_kind: 'human', author_kind_source: 'label' }, now).includes('Author: @pat (person)'), 'label source says nothing');
+// hivecommons/hive#29474: hub-verified relay evidence decides the kind even
+// on a PR GitHub attributes to the App, and the tooltip names the source.
+assert.ok(stageTrackerTooltip({ kind: 'pr', number: 102, stage: 72, author: 'mendezr', author_kind: 'clanker', author_kind_source: 'relay' }, now).includes('Author: @mendezr (agent, relay evidence)'), 'relay source named in the tooltip');
 const savedStages = _stageTracker;
 _stageTracker = null;
 assert.strictEqual(stageTrackerTrailText(live14787), 'review-pending → needs-author → review-pending → needs-decision', 'the slug stands in before the stage table loads');

@@ -29,7 +29,10 @@ import (
 // This file is that bound. A KindContributor claim whose holder's own
 // connection is working the item is released once it has outlived
 // governor.claims.no_evidence_release_s (default 30m; negative turns the rule
-// off) with no sign of work on the item inside that window:
+// off) with no sign of work on the item inside that window — or, for an item
+// whose assigned task wears a large size label (size/l, size/xl, size/xxl),
+// governor.claims.no_evidence_release_large_s, which follows the plain window
+// while unset (hivecommons/hive#29473):
 //
 //   - the claim carries pull-request evidence (PRStarted, or a PR hold), or
 //   - the duplicate-PR ledger records an OPEN pull request by the holder that
@@ -88,13 +91,75 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceRelease()
 }
 
-// claimQuietAfter is how long a worker's claim may show nothing before its row
-// says "quiet" (governor.claims.quiet_after_fraction of the window above).
-func (h *ContributeWSHub) claimQuietAfter() time.Duration {
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
-		return config.ClaimsConfig{}.EffectiveQuietAfter()
+// claimLargeSizes are the size classes whose items count as large for the
+// no-evidence window's per-size override: work that legitimately runs long
+// heads-down before its first visible output (hivecommons/hive#29473).
+var claimLargeSizes = map[string]bool{"l": true, "xl": true, "xxl": true}
+
+// claimSizeLabelPrefix is the prefix the size classes wear on an item.
+const claimSizeLabelPrefix = "size/"
+
+// claimLabelsReadLarge reports whether an item's labels mark it size/l,
+// size/xl or size/xxl.
+func claimLabelsReadLarge(labels []string) bool {
+	for _, raw := range labels {
+		if size, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(raw)), claimSizeLabelPrefix); ok && claimLargeSizes[size] {
+			return true
+		}
 	}
-	return h.server.deps.Config.Governor.Claims.EffectiveQuietAfter()
+	return false
+}
+
+// claimNoEvidenceLargeWindow is governor.claims.no_evidence_release_large_s,
+// which follows no_evidence_release_s while unset, read per tick the same
+// way. Zero means the rule is off — the plain window's off gates this one
+// too, so a large override set while no_evidence_release_s is off promises
+// nothing on the row.
+func (h *ContributeWSHub) claimNoEvidenceLargeWindow() time.Duration {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.DefaultClaimNoEvidenceRelease
+	}
+	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceReleaseLarge()
+}
+
+// claimNoEvidenceWindowFor is the no-evidence window for one item, from the
+// labels its assigned task carried at dispatch: an item marked size/l,
+// size/xl or size/xxl may hold its claim longer before the first sign of
+// work (governor.claims.no_evidence_release_large_s, following
+// no_evidence_release_s while unset), because epic- and chain-link-scale
+// work runs long heads-down (hivecommons/hive#28663 was taken back at
+// exactly the default 30m while its session was actively writing). The row
+// (stage_tracker_claim_progress.go) reads the same labels off the same task,
+// so the caption it renders and the release this rule makes cannot disagree.
+func (h *ContributeWSHub) claimNoEvidenceWindowFor(labels []string) time.Duration {
+	if !claimLabelsReadLarge(labels) {
+		return h.claimNoEvidenceWindow()
+	}
+	return h.claimNoEvidenceLargeWindow()
+}
+
+// claimTaskLabels is what the holder's assigned task knew about the item:
+// its labels as of dispatch. Every target is the same holder working the
+// same item (connectionsWorkingClaimItem keeps only connections whose
+// current task is this claim's item), so the first target's task speaks for
+// the item — its labels are a dispatch-time snapshot of the same issue's
+// labels whichever target is read.
+func claimTaskLabels(targets []evidencelessTarget) []string {
+	if len(targets) == 0 {
+		return nil
+	}
+	return targets[0].task.Labels
+}
+
+// claimQuietAfterFor is how long a worker's claim may show nothing before its
+// row says "quiet" (governor.claims.quiet_after_fraction of the window it is
+// measured against), so a claim on an item with its own window (a large one)
+// goes quiet on the same fraction of it.
+func (h *ContributeWSHub) claimQuietAfterFor(window time.Duration) time.Duration {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.ClaimsConfig{}.QuietAfterFractionOf(window)
+	}
+	return h.server.deps.Config.Governor.Claims.QuietAfterFractionOf(window)
 }
 
 // claimEvidenceRetry is how long a claim is kept after the forge could not be
@@ -344,24 +409,29 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		}
 		// For the row only: it releases nothing (stage_tracker_claim_progress.go).
 		h.lookForWorkSign(c, now)
-		// The clock runs from ClaimedAt, which a renewal does not move, so a
-		// claim kept alive by pings cannot reset it. A claim younger than the
-		// window is a working holder's ordinary quiet stretch.
-		if now.Sub(c.ClaimedAt) < window {
-			continue
-		}
 		// Only a claim its holder is demonstrably on falls under this rule:
 		// the absent and connected-idle cases belong to the liveness reaper.
 		targets, parked := h.connectionsWorkingClaimItem(c, now)
 		if parked || len(targets) == 0 {
 			continue
 		}
-		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) {
+		// The item's own window: a task marked size/l, size/xl or size/xxl
+		// runs on no_evidence_release_large_s when the operator set one,
+		// because such work legitimately goes longer heads-down before its
+		// first visible output.
+		itemWindow := h.claimNoEvidenceWindowFor(claimTaskLabels(targets))
+		// The clock runs from ClaimedAt, which a renewal does not move, so a
+		// claim kept alive by pings cannot reset it. A claim younger than the
+		// window is a working holder's ordinary quiet stretch.
+		if now.Sub(c.ClaimedAt) < itemWindow {
+			continue
+		}
+		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, itemWindow) || h.recentTaskSessionActivity(c, now, itemWindow) {
 			h.forgetWorkQuestion(c)
 			continue
 		}
 		// Ask the worker before taking its task away (work_question.go).
-		if h.keepForWorkAnswer(c, targets, window, now) {
+		if h.keepForWorkAnswer(c, targets, itemWindow, now) {
 			continue
 		}
 		// Re-check the exact revision immediately before releasing: a renewal
@@ -413,7 +483,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 			}
 			h.logger.Info("[claims] no-evidence claim released: the holder's task is revoked and the item cooled down for that worker",
 				"issue", key, "holder", c.Holder, "holder_id", c.HolderID,
-				"task", tgt.task.TaskID, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String())
+				"task", tgt.task.TaskID, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", itemWindow.String())
 			h.recordTaskDecision(username, decisionNoEvidenceRelease, &tgt.task,
 				"claim held "+now.Sub(c.ClaimedAt).String()+" with no sign of work on the item; task released and the item cooled down for this contributor")
 			h.addActivity(username, "released: no sign of work on the item", tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID, tgt.conn.modelSourceInfo())

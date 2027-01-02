@@ -32,7 +32,7 @@ var secretRules = []rule{
 		name:     "secret.google_api_key",
 		kind:     KindSecret,
 		severity: SeverityHigh,
-		re:       regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
+		re:       regexp.MustCompile(logscrub.GoogleAPIKeyPattern),
 	},
 	{
 		name:     "secret.openai_key",

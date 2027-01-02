@@ -56,6 +56,14 @@ Publishing is monotonic by workflow run number. Every successful multi-arch buil
 
 Short-SHA tags are retained as a bounded rollback/debug window, not forever. The scheduled GHCR pruning workflow deletes only old package versions whose complete tag set is one or more 7-hex short-SHA tags, after 90 days. Versions still carrying any moving tag (`v4-latest`, `latest`, `stable`, `candidate`, `edge`, or future channel names) are never deleted by that cleanup.
 
+In the `hivecommons` org that 90-day window is a steady-state target, not a
+deadline. The prune there is batch-capped — each daily run covers one of the
+three images and deletes at most 1,000 short-SHA versions in it — and it
+stays in dry-run, logging its candidate list without deleting anything,
+until #28459 flips `DRY_RUN`. While a backlog is draining, `hivecommons`
+short-SHA tags can therefore outlive 90 days; the `kubestellar` twin keeps
+the unthrottled daily window.
+
 Pinning a hive back to one of those short-SHA builds for all three images, and verifying by digest that the pin landed on the running spoke, is the [digest-verifiable rollback](release-rollback.md) runbook. Switching channels (below) is not a rollback: a channel is a moving tag, and the switch is judged complete when the heartbeat reports a matching *tag* — or, for spokes that report the digest their pod actually runs, a matching *digest* against the channel's currently resolved one, once the hub has sent the switch instruction (#26127).
 
 ## Switching a hive to a channel

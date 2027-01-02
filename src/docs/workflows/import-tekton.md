@@ -245,10 +245,13 @@ modelled), `pipelineref-external` (a `PipelineRun` names a pipeline not in the i
 | Reading Tekton definitions and building the DAG | Hive, at ingest time only |
 | Reporting the last run per pipeline | Hive, at cluster ingest time only, as an annotation |
 | Deriving an item's lifecycle state | Hive, from facts it observes (checks, reviews, labels), once the model is bound and derivation is on |
-| Moving merged PRs through Main CI and Release | Not yet: live derivation reports `pipeline.status` as unknown for Tekton pipelines, so these columns render but stay empty |
+| Reading merged PRs through Main CI and Release | Hive, through the Activity Monitor's post-merge follow ([#28725](https://github.com/hivecommons/hive/issues/28725)): a pipeline with a `tektonRuns` block has its PipelineRuns listed and attributed, so a merged row's post-merge columns fill from the followed `pipeline.status` |
+| Deriving an item's state past Merged | Not yet: the stage engine assigns no post-merge stage numbers, so the follow's facts light the columns but move no item ([#28664](https://github.com/hivecommons/hive/issues/28664)) |
 
 Where Pipelines-as-Code reports pull-request runs back to GitHub as checks, hive's CI / Review
-derivation sees them the way it sees any other check on the pull request's head.
+derivation sees them the way it sees any other check on the pull request's head. Post-merge,
+the same PipelineRuns (read through the pipeline's `tektonRuns` block) attribute onto the merged
+pull requests the follow reads; **Simulate** on a merged PR fills `pr.pipeline` from them too.
 
 ## How it shows in the dashboard
 

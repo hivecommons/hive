@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -52,6 +51,18 @@ const (
 	// does not enforce yet: merging follows the hive-wide auto_merge and
 	// review settings (#28660).
 	CodeGateNotEnforced = "gate-not-enforced"
+	// Stream codes (#28729): a stream with no branches, a blank or
+	// catch-all branch pattern, a merge method outside the neutral
+	// vocabulary, a gate the model does not declare, an empty or duplicate
+	// stream id, or one branch claimed by two streams refuse the compile;
+	CodeStreamNoBranches    = "stream-no-branches"
+	CodeStreamBadBranch     = "stream-bad-branch"
+	CodeStreamBadMethod     = "stream-bad-merge-method"
+	CodeStreamUnknownGate   = "stream-unknown-gate"
+	CodeStreamEmptyID       = "stream-empty-id"
+	CodeStreamDuplicate     = "duplicate-stream"
+	CodeStreamBranchOverlap = "stream-branch-overlap"
+	CodeStreamNotEnforced   = "stream-not-enforced"
 	// CodeDuplicateDispatch refuses two profiles dispatched in one state;
 	// CodeDispatchReply warns that a dispatch reply is not a state reply.
 	CodeDuplicateDispatch = "duplicate-dispatch"
@@ -65,6 +76,21 @@ const (
 	// CodeBadTime is a spec.time declaration or time predicate the engine
 	// cannot read.
 	CodeBadTime = "bad-time"
+	// CodeBadAction refuses a follow-up action the executor does not know
+	// how to perform safely, or one missing the bounded parameters it needs.
+	CodeBadAction = "bad-bookkeeping-action"
+	// CodeBadWorker refuses a spec.worker declaration the engine cannot
+	// read: an unknown mode or a clock that is neither a positive
+	// duration nor "off" (#28663).
+	CodeBadWorker = "bad-worker"
+	// CodeBadCadence refuses a spec.cadences declaration the engine cannot
+	// read: an unknown governor mode or a cadence value that is neither a
+	// positive interval, a pause keyword, nor a readable times or cron
+	// form (#28663).
+	CodeBadCadence = "bad-cadence"
+	// CodeBadRolePolicy refuses an invalid role policy name in
+	// spec.rolePolicies (#28663).
+	CodeBadRolePolicy = "bad-role-policy"
 )
 
 // CurrentEngineContract changes when a shipped workflow needs a new
@@ -107,6 +133,8 @@ type Profile struct {
 	// Events and transitions retain the intake edges of ingested models.
 	Events      []Event      `json:"-"`
 	Transitions []Transition `json:"-"`
+	// Bookkeeping is the safe follow-up list to run on model state entry.
+	Bookkeeping []Effect `json:"-"`
 	// Columns in display order with their states resolved.
 	Columns []Column `json:"columns"`
 	// States by id, flattened (regions included).
@@ -125,6 +153,11 @@ type Profile struct {
 	Labels LabelSet `json:"labels,omitzero"`
 	// Agents are the model's agent grants, as declared.
 	Agents []AgentGrant `json:"agents,omitempty"`
+	// Streams are the model's branch or release streams, as declared
+	// (#28729); empty on every model that declares none, so the JSON of
+	// an existing profile does not change. StreamFor resolves an item's
+	// base branch against them.
+	Streams []Stream `json:"streams,omitempty"`
 	// Dispatch maps a state id to the profile the hive hands items in that
 	// state to (dispatch.go). Empty for hive-default and for a model with
 	// no agent grants.
@@ -142,6 +175,19 @@ type Profile struct {
 	replyEffects map[string]map[string]ReplyEffect
 	// Time is the compiled spec.time; nil when the workflow declares none.
 	Time *Timing `json:"-"`
+	// Worker is the compiled spec.worker (#28663); nil when the workflow
+	// declares none, and each field the workflow leaves out means the
+	// hive's own setting applies.
+	Worker *Worker `json:"-"`
+	// Cadences is the compiled spec.cadences (#28663); nil when the
+	// workflow declares none, and each agent the workflow leaves out
+	// means the hive's own governor.modes setting applies.
+	Cadences map[string]map[string]CadenceValue `json:"-"`
+	// RolePolicies is the compiled spec.rolePolicies (#28663); nil when
+	// the workflow declares none, and each agent the workflow leaves out
+	// means the hive's own choice of policy applies. The names are
+	// resolved against the hive's own lookup when the workflow is bound.
+	RolePolicies map[string]string `json:"-"`
 	// stopped is Stopped; set by StoppedProfile only.
 	stopped string
 }
@@ -202,7 +248,7 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Lineage: m.Metadata.Lineage, Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn && m.Spec.Derivation.Mode != DerivationOverrides, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, Bookkeeping: m.Spec.Bookkeeping, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
 	c.p.Engine = CurrentEngineContract
 	switch m.Spec.Engine {
 	case "", CurrentEngineContract:
@@ -253,67 +299,18 @@ func (c *compiler) run() {
 	c.exits()
 	c.roles()
 	c.events()
+	c.bookkeeping()
 	c.timing()
+	c.worker()
+	c.cadences()
+	c.rolePolicies()
 	c.derivation()
 	c.candidates()
 	c.dispatch()
 	c.review()
 	c.inferred()
 	c.gatesNotEnforced()
-}
-
-// ReviewPerspectives returns the workflow's declared perspective names and
-// focus overrides, and reports whether the workflow declares any.
-func (p *Profile) ReviewPerspectives() (names []string, focus map[string]string, ok bool) {
-	if p == nil || len(p.Review.Perspectives) == 0 {
-		return nil, nil, false
-	}
-	names = make([]string, 0, len(p.Review.Perspectives))
-	focus = make(map[string]string, len(p.Review.Perspectives))
-	for _, rp := range p.Review.Perspectives {
-		names = append(names, rp.Name)
-		if rp.Focus != "" {
-			focus[rp.Name] = rp.Focus
-		}
-	}
-	return names, focus, true
-}
-
-func (c *compiler) review() {
-	ps := c.m.Spec.Review.Perspectives
-	if len(ps) == 0 {
-		return
-	}
-	names := make([]string, 0, len(ps))
-	focus := make(map[string]string, len(ps))
-	seen := make(map[string]bool, len(ps))
-	out := make([]ReviewPerspective, 0, len(ps))
-	for _, rp := range ps {
-		name := strings.ToLower(strings.TrimSpace(rp.Name))
-		if name == "" {
-			c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives entry has an empty name")
-			return
-		}
-		if seen[name] {
-			c.errorf(CodeBadReviewPerspective, name, "duplicate review perspective %q", name)
-			return
-		}
-		seen[name] = true
-		names = append(names, name)
-		if strings.TrimSpace(rp.Focus) != "" {
-			focus[name] = rp.Focus
-		}
-		out = append(out, ReviewPerspective{Name: name, Focus: rp.Focus})
-	}
-	// The perspective rules live in pkg/perspectives (a leaf package) rather
-	// than pkg/review: review imports pkg/config, config imports
-	// pkg/stageengine and stageengine imports this package, so importing
-	// review from here would close an import cycle.
-	if _, err := perspectives.NewPerspectiveSet(names, focus); err != nil {
-		c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives: %v", err)
-		return
-	}
-	c.p.Review = Review{Perspectives: out}
+	c.streams()
 }
 
 // columns checks every top-level state sits in exactly one column and

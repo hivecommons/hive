@@ -139,12 +139,16 @@ func RecentDispatchedAt(r RecentReview) time.Time {
 // DefaultPendingReviewTTL, negative never expires), on a head whose redispatch
 // budget is not spent. It is what the queue-mode reviewer's dispatched mark
 // is drawn from.
-func (p *DispatchPlan) LiveReviews(pendingTTL time.Duration, now time.Time) []PendingReview {
+func (p *DispatchPlan) LiveReviews(pendingTTL time.Duration, now time.Time, agentBlocked ...func(string) bool) []PendingReview {
 	if p == nil {
 		return nil
 	}
 	var out []PendingReview
-	for _, e := range p.inFlight(DispatchOptions{PendingTTL: pendingTTL}, now) {
+	opts := DispatchOptions{PendingTTL: pendingTTL}
+	if len(agentBlocked) > 0 {
+		opts.AgentBlocked = agentBlocked[0]
+	}
+	for _, e := range p.inFlight(opts, now) {
 		if !e.Dispatched.IsZero() {
 			out = append(out, e)
 		}

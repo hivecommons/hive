@@ -408,6 +408,24 @@ func TestStageTrackerDecisionForHumanMerge(t *testing.T) {
 		}
 	})
 
+	// hivecommons/hive#28704: the adopt-signed answer rides the same
+	// workflow fence as the decision park's Adopt now — a head the hive will
+	// not supersede is offered it disabled with the reason, not enabled.
+	t.Run("workflow-fenced head disables adopt-signed with the reason", func(t *testing.T) {
+		agent := it
+		agent.Author, agent.AuthorKind, agent.DCOUnsigned, agent.DCOTotal = "hive[bot]", "hive", 2, 3
+		agent.AdoptFenced = true
+		d := stageTrackerDecisionNeeded(agent, nil, "")
+		o := decisionOptionByAction(t, d, decisionActionAdopt)
+		if o.Enabled || o.ReasonIfDisabled != takeoverAdoptNowDisabledWorkflowPath {
+			t.Fatalf("adopt-signed on a fenced head = %+v, want disabled with the workflow fence reason", o)
+		}
+		agent.AdoptFenced = false
+		if o := decisionOptionByAction(t, stageTrackerDecisionNeeded(agent, nil, ""), decisionActionAdopt); !o.Enabled {
+			t.Fatalf("an unfenced head must keep the enabled adopt-signed answer: %+v", o)
+		}
+	})
+
 	t.Run("admitted head names the approver and drops the second approve", func(t *testing.T) {
 		admitted := it
 		admitted.AdmittedBy = stagelabels.OperatorApprovalAdmission("octo")

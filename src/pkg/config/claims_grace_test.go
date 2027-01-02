@@ -87,6 +87,42 @@ func TestClaimQuietAfter(t *testing.T) {
 	}
 }
 
+func TestEffectiveNoEvidenceReleaseLarge(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg  ClaimsConfig
+		want time.Duration
+	}{
+		"unset follows the plain default":          {ClaimsConfig{}, DefaultClaimNoEvidenceRelease},
+		"unset follows a configured window":        {ClaimsConfig{NoEvidenceReleaseS: 2700}, 45 * time.Minute},
+		"unset follows the rule off":               {ClaimsConfig{NoEvidenceReleaseS: -1}, 0},
+		"explicit is off with the rule off":        {ClaimsConfig{NoEvidenceReleaseS: -1, NoEvidenceReleaseLargeS: 3600}, 0},
+		"negative follows the plain window":        {ClaimsConfig{NoEvidenceReleaseS: 2700, NoEvidenceReleaseLargeS: -1}, 45 * time.Minute},
+		"explicit":                                 {ClaimsConfig{NoEvidenceReleaseLargeS: 3600}, time.Hour},
+		"explicit outlives a shorter plain window": {ClaimsConfig{NoEvidenceReleaseS: 1800, NoEvidenceReleaseLargeS: 3600}, time.Hour},
+	} {
+		if got := tc.cfg.EffectiveNoEvidenceReleaseLarge(); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestQuietAfterFractionOf(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg    ClaimsConfig
+		window time.Duration
+		want   time.Duration
+	}{
+		"a third of a large window":     {ClaimsConfig{}, time.Hour, 20 * time.Minute},
+		"a configured fraction":         {ClaimsConfig{QuietAfterFraction: 0.5}, time.Hour, 30 * time.Minute},
+		"out of range uses the default": {ClaimsConfig{QuietAfterFraction: 2}, time.Hour, 20 * time.Minute},
+		"the rule off keeps a measure":  {ClaimsConfig{}, 0, 10 * time.Minute},
+	} {
+		if got := tc.cfg.QuietAfterFractionOf(tc.window); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestEffectiveIdleDraftRelease(t *testing.T) {
 	for name, tc := range map[string]struct {
 		s    int

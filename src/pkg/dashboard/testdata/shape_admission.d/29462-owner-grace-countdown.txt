@@ -1,0 +1,10 @@
+methods +1
+stageTrackerOwnerGraceUntil (stage_tracker_withheld.go) stamps the
+owner-grace deadline on a withheld row (withheld.until, #29462): it reads
+Server state — deps.Config's governor.claims.contributor_grace_s through
+EffectiveContributorGrace, the same window the forge's
+ContributorGraceGuard enforces — so the row carries the ladder's own
+deadline and no client duplicates the configurable constant. It sits in
+stage_tracker_withheld.go beside the stageTrackerApplyWithheld pass it
+serves, and the config read it needs is Server state, so it cannot move
+to a subpackage without dragging that read along.

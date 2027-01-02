@@ -65,6 +65,12 @@ func TestOfferableRules(t *testing.T) {
 		// fixed — the current spelling used to fall through to stage-advanced).
 		pooled(21, "stage/090-ready-for-human-merge"),
 		pooled(22, "stage/090-needs-human"),
+		// The full hive's blocked park: the label a blocked verdict's relay
+		// applies while the issue keeps its actionable label
+		// (hivecommons/hive#29523), and the park outranking an advanced
+		// stage on the same issue.
+		pooled(23, "blocked"),
+		pooled(24, "blocked", "stage/030-pr-in-progress"),
 	}, now)
 
 	var got []int
@@ -82,6 +88,7 @@ func TestOfferableRules(t *testing.T) {
 	wantReason := map[int]string{
 		2: ExcludeHold, 3: ExcludeHold, 16: ExcludeHold, 20: ExcludeHold,
 		4: ExcludeNeedsHuman, 5: ExcludeNeedsHuman, 21: ExcludeNeedsHuman, 22: ExcludeNeedsHuman,
+		23: ExcludeBlocked, 24: ExcludeBlocked,
 		6: ExcludeClaimedLabel, 7: ExcludeClaimedLabel,
 		8: ExcludeStage, 9: ExcludeClaimed, 10: ExcludeClaimed, 12: ExcludeClaimed, 17: ExcludeClaimed,
 		14: ExcludeNotPooled,

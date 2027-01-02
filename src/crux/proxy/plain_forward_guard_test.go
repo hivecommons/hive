@@ -71,6 +71,41 @@ func TestPlainForwardDenyReasonClassifiesDestinations(t *testing.T) {
 		"198.51.100.1:80":        plainForwardReasonDocumentation,
 		"203.0.113.1:80":         plainForwardReasonDocumentation,
 		"[2001:db8::1]:443":      plainForwardReasonDocumentation,
+		// NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 destination
+		// in their own address bits; each row's comment names the embedded
+		// IPv4 it decodes to, as netguard_test.go does for the same shapes.
+		// The mirror is deliberately a subset of netguard's rows: netguard
+		// also refuses the 6to4 relay anycast 192.88.99.0/24 (RFC 7526) as
+		// special-purpose, a class this guard has never refused for native
+		// IPv4 either, so embeddings of it stay outside #29464's scope.
+		"[64:ff9b::7f00:1]:80":    plainForwardReasonLoopback,      // NAT64 of 127.0.0.1
+		"[64:ff9b::a9fe:a9fe]:80": plainForwardReasonLinkLocal,     // NAT64 of 169.254.169.254
+		"[64:ff9b::a00:1]:80":     plainForwardReasonPrivate,       // NAT64 of 10.0.0.1
+		"[64:ff9b::6440:1]:80":    plainForwardReasonCGNAT,         // NAT64 of 100.64.0.1
+		"[64:ff9b::e000:1]:80":    plainForwardReasonLinkLocal,     // NAT64 of 224.0.0.1
+		"[64:ff9b::efff:fffa]:80": plainForwardReasonMulticast,     // NAT64 of 239.255.255.250
+		"[64:ff9b::]:80":          plainForwardReasonUnspecified,   // NAT64 of 0.0.0.0
+		"[64:ff9b::1:203]:80":     plainForwardReasonUnspecified,   // NAT64 of 0.1.2.3
+		"[64:ff9b::c612:1]:80":    plainForwardReasonBenchmark,     // NAT64 of 198.18.0.1
+		"[64:ff9b::f000:1]:80":    plainForwardReasonReserved,      // NAT64 of 240.0.0.1
+		"[64:ff9b::ffff:ffff]:80": plainForwardReasonBroadcast,     // NAT64 of 255.255.255.255
+		"[64:ff9b::c000:201]:80":  plainForwardReasonDocumentation, // NAT64 of 192.0.2.1
+		"[2002:7f00:1::]:80":      plainForwardReasonLoopback,      // 6to4 of 127.0.0.1
+		"[2002:a9fe:a9fe::]:80":   plainForwardReasonLinkLocal,     // 6to4 of 169.254.169.254
+		"[2002:a00:1::]:80":       plainForwardReasonPrivate,       // 6to4 of 10.0.0.1
+		"[2002:6440:1::]:80":      plainForwardReasonCGNAT,         // 6to4 of 100.64.0.1
+		"[2002:e000:1::]:80":      plainForwardReasonLinkLocal,     // 6to4 of 224.0.0.1
+		"[2002:efff:fffa::]:80":   plainForwardReasonMulticast,     // 6to4 of 239.255.255.250
+		"[2002::]:80":             plainForwardReasonUnspecified,   // 6to4 of 0.0.0.0
+		"[2002:1:203::]:80":       plainForwardReasonUnspecified,   // 6to4 of 0.1.2.3
+		"[2002:c612:1::]:80":      plainForwardReasonBenchmark,     // 6to4 of 198.18.0.1
+		"[2002:f000:1::]:80":      plainForwardReasonReserved,      // 6to4 of 240.0.0.1
+		"[2002:ffff:ffff::]:80":   plainForwardReasonBroadcast,     // 6to4 of 255.255.255.255
+		"[2002:c000:201::]:80":    plainForwardReasonDocumentation, // 6to4 of 192.0.2.1
+		// A zone does not lift the guard: netip.Prefix.Contains reports
+		// false for a zoned address, so the classifier strips it first.
+		"[64:ff9b::7f00:1%eth0]:80":  plainForwardReasonLoopback,  // zoned NAT64 of 127.0.0.1
+		"[2002:a9fe:a9fe::%eth0]:80": plainForwardReasonLinkLocal, // zoned 6to4 of 169.254.169.254
 		// Allowed: globally routable.
 		"93.184.216.34:80":        "",
 		"[2606:2800:220:1::1]:80": "",
@@ -79,6 +114,8 @@ func TestPlainForwardDenyReasonClassifiesDestinations(t *testing.T) {
 		"198.20.0.1:80":           "",
 		"1.1.1.1:443":             "",
 		"8.8.8.8:53":              "",
+		"[64:ff9b::808:808]:80":   "", // NAT64 of 8.8.8.8
+		"[2002:808:808::]:80":     "", // 6to4 of 8.8.8.8
 	}
 	for address, want := range cases {
 		if got := plainForwardDenyReason(address); got != want {

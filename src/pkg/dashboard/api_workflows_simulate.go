@@ -115,6 +115,10 @@ type SimulatePRFacts struct {
 	// why it is not green.
 	Pipeline       string `json:"pipeline,omitempty"`
 	PipelineReason string `json:"pipelineReason,omitempty"`
+	// BackportOf names the item this change request is a backport of
+	// ("owner/repo#number"), "" when it is none (#28729); it fills the
+	// pr.backport_of fact.
+	BackportOf string `json:"backportOf,omitempty"`
 }
 
 // SimulateLane is one automerge lane opinion (stageengine.LaneFact).
@@ -143,6 +147,12 @@ type SimulateResponse struct {
 	Filled   []string                `json:"filled"`
 	Unknown  []string                `json:"unknown"`
 	Notes    []string                `json:"notes,omitempty"`
+	// Stream is the stream the item's base branch follows and the merge
+	// rules that gives it (#28729): the matched stream, or the strictest
+	// rules in the workflow when no single stream matched, with the
+	// reason a row would show. Present on a change request under a model
+	// that declares streams; a model without streams says so.
+	Stream *workflowmodel.StreamResolution `json:"stream,omitempty"`
 }
 
 func (s *Server) handleWorkflowSimulate(w http.ResponseWriter, r *http.Request) {
@@ -237,14 +247,19 @@ func (s *Server) handleWorkflowSimulate(w http.ResponseWriter, r *http.Request) 
 	if unknown == nil {
 		unknown = []string{}
 	}
-	jsonResponse(w, SimulateResponse{
+	resp := SimulateResponse{
 		Decision: simulateDecision(profile, dec),
 		Trace:    trace,
 		Facts:    norm,
 		Filled:   filled,
 		Unknown:  unknown,
 		Notes:    notes,
-	})
+	}
+	if ref.Kind == stagelabels.PRItem {
+		res := profile.StreamFor(ef.PR.BaseRef)
+		resp.Stream = &res
+	}
+	jsonResponse(w, resp)
 }
 
 // simulatePostMerge fills a merged PR's pr.pipeline from the observed
@@ -467,6 +482,7 @@ func (f SimulateFacts) toEngine(ref stageengine.Ref) stageengine.Facts {
 			HeadSHA:          f.PR.HeadSHA,
 			HeadFresh:        f.PR.HeadFresh,
 			BaseRef:          f.PR.BaseRef,
+			BackportOf:       f.PR.BackportOf,
 			Conflicting:      f.PR.Conflicting,
 			ChangesRequested: f.PR.ChangesRequested || review == stagelabels.VerdictChangesRequested,
 			Checks:           stageengine.ParseChecks(f.PR.Checks),

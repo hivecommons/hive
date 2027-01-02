@@ -20,7 +20,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/agentaudit"
-	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
@@ -339,6 +338,10 @@ type ContributorConnection struct {
 	// reported for.
 	tmuxOutput     []string
 	tmuxOutputTask string
+	// tmuxOutputAt is the newest time the relay output snapshot changed for
+	// tmuxOutputTask. A progress heartbeat alone is presence; changing output
+	// plus a fresh heartbeat is in-flight session activity.
+	tmuxOutputAt time.Time
 	// tokenMintedAt is when the scoped GitHub token for currentTask was last
 	// minted. The heartbeat loop uses it to re-mint and push a token_refresh
 	// once wsTokenRefreshPeriod has elapsed, before the token expires. Zero when
@@ -1883,6 +1886,11 @@ type ContributeWSHub struct {
 	verdictDisproofRead func(repoFull string, number int, claim ghpkg.IssueClaim) bool
 	connections         map[string]*ContributorConnection
 	mu                  sync.RWMutex
+	// closeCapabilities memoizes the server-verified repository permission
+	// read that gates terminal issue-close work. A denied worker must not send
+	// a close-only item through the generic queue again.
+	closeCapabilitiesMu sync.Mutex
+	closeCapabilities   map[string]closeCapabilityObservation
 	// releasedClaims remembers contributor claims that were released on
 	// purpose (a person's DELETE /api/claims, a takeover, a lease end), keyed
 	// by releasedClaimKey, so a progress renewal does not re-record a claim
@@ -3237,17 +3245,6 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 	rec.RunConfig = h.runConfigLocked(c, task.TaskID, false)
 	c.mu.Unlock()
 	h.appendTaskRun(rec)
-}
-
-// paneTailFor returns a bounded, redacted copy of the relay's last pane
-// snapshot if the relay reported it for taskID, and nil when the snapshot
-// belongs to another task (or there is none) — see tmuxOutputTask. The
-// caller holds c.mu.
-func (c *ContributorConnection) paneTailFor(taskID string) []string {
-	if taskID == "" || c.tmuxOutputTask != taskID {
-		return nil
-	}
-	return boundPaneTail(c.tmuxOutput)
 }
 
 // The operator YANK (the repurposed manual requeue, kubestellar/hive#2568 + follow-up)
@@ -5150,239 +5147,6 @@ func (s *wsSession) handleReviewRound(msg WSMessage) {
 	}
 }
 
-func normalizeStandbyLanes(lanes []string) []string {
-	if len(lanes) == 0 {
-		return []string{"all"}
-	}
-	out := make([]string, 0, len(lanes))
-	seen := map[string]struct{}{}
-	for _, lane := range lanes {
-		lane = strings.ToLower(strings.TrimSpace(lane))
-		if lane == "" {
-			continue
-		}
-		if len(lane) > 64 {
-			lane = lane[:64]
-		}
-		if _, ok := seen[lane]; ok {
-			continue
-		}
-		seen[lane] = struct{}{}
-		out = append(out, lane)
-	}
-	if len(out) == 0 {
-		return []string{"all"}
-	}
-	return out
-}
-
-func standbyDispatchKey(contributor, lane string) string {
-	return strings.ToLower(strings.TrimSpace(contributor)) + "\x00" + strings.ToLower(strings.TrimSpace(lane))
-}
-
-func (h *ContributeWSHub) standbyDispatchWindow(contributor, lane string, now time.Time) []time.Time {
-	if h == nil {
-		return nil
-	}
-	key := standbyDispatchKey(contributor, lane)
-	cutoff := now.Add(-rateLimitDayWindow)
-	h.standbyMu.Lock()
-	defer h.standbyMu.Unlock()
-	if h.standbyDispatches == nil {
-		h.standbyDispatches = map[string][]time.Time{}
-	}
-	times := h.standbyDispatches[key]
-	kept := times[:0]
-	for _, at := range times {
-		if !at.Before(cutoff) {
-			kept = append(kept, at)
-		}
-	}
-	if len(kept) == 0 {
-		delete(h.standbyDispatches, key)
-		return nil
-	}
-	h.standbyDispatches[key] = kept
-	return append([]time.Time(nil), kept...)
-}
-
-func (h *ContributeWSHub) recordStandbyDispatch(contributor, lane string, at time.Time) {
-	if h == nil {
-		return
-	}
-	key := standbyDispatchKey(contributor, lane)
-	h.standbyMu.Lock()
-	if h.standbyDispatches == nil {
-		h.standbyDispatches = map[string][]time.Time{}
-	}
-	h.standbyDispatches[key] = append(h.standbyDispatches[key], at)
-	h.standbyMu.Unlock()
-}
-
-// QualifiedStandbyCounts is the M in each paused lane's "N waiting, M qualify".
-//
-// laneItems carries each lane's queued work, keyed by lane, so the count can
-// honour the item tiers of RFC #7629 S7. It may be nil: with the owner's
-// item-tier list empty — the shipped state — item-tier matching is not in
-// force, the queue is not consulted at all, and this is the S4 count unchanged.
-func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[string][]standbypkg.Item) map[string]int {
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil || len(lanes) == 0 {
-		return nil
-	}
-	cfg := h.server.deps.Config
-	tiers := standbyTierMapFromConfig(cfg.HubView().StandbyModelTiers)
-	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
-	out := make(map[string]int, len(lanes))
-	now := time.Now()
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, lane := range lanes {
-		agentCfg := cfg.Agents[lane]
-		standbyCfg := agentCfg.Standby
-		if standbyCfg == nil || !standbyCfg.IsStandbyEnabled() {
-			continue
-		}
-		policy := standbypkg.LanePolicy{
-			Floor:    standbypkg.NormalizeTier(standbyCfg.StandbyFloor()),
-			DailyCap: standbyCfg.StandbyDailyCap(),
-		}
-		candidates := make([]standbypkg.Candidate, 0, len(h.connections))
-		for _, conn := range h.connections {
-			if conn == nil || conn.profile == nil {
-				continue
-			}
-			conn.mu.Lock()
-			state, ok := conn.standby[lane]
-			if !ok {
-				state, ok = conn.standby["all"]
-			}
-			conn.mu.Unlock()
-			if !ok {
-				continue
-			}
-			candidateConfig := standbyConfigFromState(state)
-			suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
-			candidate := standbypkg.Candidate{
-				Contributor: conn.profile.GitHubUsername,
-				Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
-				Suspended:   suspended,
-				Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
-				Config:      candidateConfig,
-			}
-			candidates = append(candidates, candidate)
-		}
-		queue := itemTiers.LaneQueue(laneItems[lane], standbyProposeItemTier)
-		out[lane] = standbypkg.QualifiedCountForQueue(candidates, policy, queue, tiers, now)
-	}
-	return out
-}
-
-// standbyItemTiersFromConfig builds the owner's authoritative item-tier list.
-//
-// A list that does not validate yields the EMPTY list, matching
-// standbyTierMapFromConfig: the config loader rejects such a list at boot, so
-// reaching here means a Config assembled some other way, and an empty list is
-// the safe reading of "the owner has not said which items are donatable".
-func standbyItemTiersFromConfig(entries []config.StandbyItemTier) standbypkg.ItemTiers {
-	itemEntries := make([]standbypkg.ItemTierEntry, 0, len(entries))
-	for _, entry := range entries {
-		itemEntries = append(itemEntries, standbypkg.ItemTierEntry{
-			Repo:   entry.Repo,
-			Label:  entry.Label,
-			Tier:   standbypkg.NormalizeTier(entry.Tier),
-			Signal: entry.Signal,
-		})
-	}
-	items, err := standbypkg.NewItemTiers(itemEntries)
-	if err != nil {
-		return standbypkg.ItemTiers{}
-	}
-	return items
-}
-
-// standbyProposeItemTier is the classifier's non-authoritative tier candidate
-// for an item. It is carried into the match for logging and decides nothing:
-// ItemTiers.Match answers from the owner's list alone.
-func standbyProposeItemTier(item standbypkg.Item) standbypkg.Tier {
-	return standbypkg.NormalizeTier(classify.ProposeStandbyItemTierFromLabels(item.Labels).Tier)
-}
-
-// standbyLaneItems projects the dispatchable admission queue into the per-lane
-// item lists QualifiedStandbyCounts takes. Its lane and held-item filters match
-// standbyDispatchItem so the tile counts only work dispatch can offer.
-func standbyLaneItems(lanes []string, queue []ReadyQueueItem) map[string][]standbypkg.Item {
-	if len(lanes) == 0 || queue == nil {
-		return nil
-	}
-	out := make(map[string][]standbypkg.Item, len(lanes))
-	for _, lane := range lanes {
-		items := make([]standbypkg.Item, 0, len(queue))
-		for _, item := range queue {
-			if item.Held || !strings.EqualFold(strings.TrimSpace(item.Lane), lane) {
-				continue
-			}
-			items = append(items, standbypkg.Item{Repo: item.Repo, Labels: item.Labels})
-		}
-		out[lane] = items
-	}
-	return out
-}
-
-func (h *ContributeWSHub) SuspendedStandbyCounts(lanes []string) map[string]int {
-	if h == nil || len(lanes) == 0 {
-		return nil
-	}
-	out := make(map[string]int, len(lanes))
-	laneSet := map[string]bool{}
-	for _, lane := range lanes {
-		laneSet[lane] = true
-	}
-	byKey := map[string][]standbypkg.Outcome{}
-	keyLane := map[string]string{}
-	h.completedMu.Lock()
-	for _, rec := range h.standbyOutcomes {
-		if rec.Key == "" {
-			continue
-		}
-		byKey[rec.Key] = append(byKey[rec.Key], rec)
-		if rec.Lane != "" {
-			keyLane[rec.Key] = rec.Lane
-		}
-	}
-	h.completedMu.Unlock()
-	for key, rows := range byKey {
-		lane := keyLane[key]
-		if !laneSet[lane] {
-			continue
-		}
-		if suspended, _ := standbypkg.SuspendState(rows, standbypkg.DefaultSuspendThreshold); suspended {
-			out[lane]++
-		}
-	}
-	return out
-}
-
-func standbyTierMapFromConfig(entries []config.StandbyModelTier) standbypkg.TierMap {
-	tierEntries := make([]standbypkg.TierEntry, 0, len(entries))
-	for _, entry := range entries {
-		tierEntries = append(tierEntries, standbypkg.TierEntry{
-			Config: standbypkg.Configuration{
-				Backend:         entry.Backend,
-				Model:           entry.Model,
-				ReasoningEffort: entry.ReasoningEffort,
-				AdvisorModel:    entry.AdvisorModel,
-				AdvisorEffort:   entry.AdvisorReasoningEffort,
-			},
-			Tier: standbypkg.NormalizeTier(entry.Tier),
-		})
-	}
-	tiers, err := standbypkg.NewTierMap(tierEntries)
-	if err != nil {
-		return standbypkg.TierMap{}
-	}
-	return tiers
-}
-
 func (s *wsSession) handleKnowledgeState(msg WSMessage) {
 	if s.contributor == nil || msg.KnowledgeLoaded == nil {
 		return
@@ -6311,8 +6075,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// written before it recorded that time leaves the start unknown.
 			s.contributor.adoptedOnResume = true
 			s.contributor.resumedAssignedAt = lease.assignedAt
-			s.contributor.tmuxOutput = msg.TmuxOutput
-			s.contributor.tmuxOutputTask = lease.taskID
+			s.contributor.rememberTmuxOutputLocked(lease.taskID, msg.TmuxOutput, time.Now())
 			s.contributor.mu.Unlock()
 			if forgejoResume {
 				h.selectMu.Unlock()
@@ -6422,8 +6185,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			_ = s.contributor.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: msg.TaskID, Reason: "stale task generation; the task was released or reassigned"})
 			return
 		}
-		s.contributor.tmuxOutput = msg.TmuxOutput
-		s.contributor.tmuxOutputTask = msg.TaskID
+		s.contributor.rememberTmuxOutputLocked(msg.TaskID, msg.TmuxOutput, time.Now())
 		// #4117: the relay re-detects the running model from the CLI's own
 		// session transcript on every progress tick and piggybacks it here, so
 		// a mid-session model switch (claude `/model`) is reflected instead of
@@ -6820,8 +6582,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		// confused relay was doing when it reported the wrong task. Tagged
 		// with the task the relay NAMED, so a completion's final screen is
 		// never mistaken for the next assignment's (#7605).
-		s.contributor.tmuxOutput = msg.TmuxOutput
-		s.contributor.tmuxOutputTask = msg.TaskID
+		s.contributor.rememberTmuxOutputLocked(msg.TaskID, msg.TmuxOutput, time.Now())
 		s.contributor.mu.Unlock()
 
 		if hasTask {

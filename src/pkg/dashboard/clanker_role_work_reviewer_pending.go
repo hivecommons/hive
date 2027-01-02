@@ -11,9 +11,9 @@ const reviewerLaneDispatchPendingDetail = "A review of this head is already disp
 
 // reviewerLaneDispatchPending reports whether the review swarm has a
 // still-pending dispatch for the entry's current head (pending_since on the
-// review queue). Such a head is not reviewer work: a second review would
-// duplicate the one in flight, which is why the relay's review selection
-// (clankerReviewTaskFor) and the local reviewer farm both pass it over.
+// review queue). The queue marks ledger rows the planner has already expired,
+// so PendingSince alone is not enough: a stale native kick must not continue
+// to hide the head from the farm.
 //
 // The reviewer lane applies the rule HERE, once, for listing, offerable_total
 // and claiming alike, so the count the autoscaler scales the reviewer pool on
@@ -22,7 +22,7 @@ const reviewerLaneDispatchPendingDetail = "A review of this head is already disp
 // whether the head still owes a verdict, this one says somebody is already
 // producing it.
 func reviewerLaneDispatchPending(entry ghpkg.ReviewQueueEntry) bool {
-	return !entry.PendingSince.IsZero()
+	return !entry.PendingSince.IsZero() && !entry.PendingExpired
 }
 
 // reviewerLaneDispatchPendingRow explains a head the reviewer lane withholds

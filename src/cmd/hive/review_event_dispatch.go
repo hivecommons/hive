@@ -6,10 +6,32 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/review/eventdispatch"
 )
+
+// reviewFixerAvailability adds runtime liveness only for opted-in hives.
+func reviewFixerAvailability(cfg *config.Config, mgr crux.Runtime) func(string) bool {
+	if cfg.Review.EffectiveFixerFallbackAfterUndeliverable() == 0 {
+		return nil
+	}
+	return agentAvailability(cfg, mgr)
+}
+
+func reviewDispatchAgentBlocked(mgr crux.Runtime) func(string) bool {
+	if mgr == nil {
+		return nil
+	}
+	return func(name string) bool {
+		proc, err := mgr.GetStatusFast(name)
+		return err == nil && proc != nil &&
+			(proc.Paused || proc.State == crux.StatePaused ||
+				proc.QuotaExhausted || proc.NeedsLogin)
+	}
+}
 
 // activeReviewEvents is the boot's webhook review dispatcher, read by
 // planReviewDispatch, which runs inside runEvalCycle with no *boot of its own.

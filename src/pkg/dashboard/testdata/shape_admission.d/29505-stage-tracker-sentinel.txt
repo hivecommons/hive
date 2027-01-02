@@ -1,0 +1,7 @@
+root-files +1
+stage_tracker_sentinel.go holds the sentinel gate moved verbatim out of
+stage_tracker.go so the tracker stays under its .go-file-size-ratchet.txt
+baseline during the sessionbackend port (hivecommons/hive#29505). This is a
+code move with no behaviour change; the method reads Server sentinel state
+and unexported package helpers, so it remains beside the other
+stage_tracker_*.go files rather than moving to a subpackage.

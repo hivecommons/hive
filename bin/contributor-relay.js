@@ -10627,6 +10627,11 @@ function writeHeadlessStatus(state, extra) {
 
 // Reference to the in-flight headless child, so a revoke/shutdown can kill it.
 let headlessChild = null;
+// Bounded streaming output for the current headless task. Progress frames
+// carry its redacted tail so the hub can distinguish output growth from a
+// heartbeat-only child.
+let headlessOutputCapture = null;
+let headlessOutputTaskID = '';
 
 // runHeadlessTask drives a single task to completion WITHOUT tmux: it spawns the
 // one-shot CLI, captures (bounded) output, and on exit reports task_complete
@@ -10654,11 +10659,20 @@ function createBoundedOutputCapture(maxBytes) {
 
 // headlessProgressFrame is the task_progress a headless run sends — once when
 // the child starts, and then on every progress tick while it is alive (#7778).
-// Nothing is scraped: a live child IS the progress signal in this mode, exactly
-// as the hub's lease model needs ("still reporting" means "still alive").
+// A live child keeps the lease alive; when it streams output, the bounded,
+// redacted tail travels too so the hub can distinguish active work from a
+// heartbeat-only child.
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields() };
+  const streamed = headlessOutputTaskID === String(task.task_id) && headlessOutputCapture
+    ? redactTokens(headlessOutputCapture.text()) : '';
+  const output = streamed ? streamed.split('\n').slice(-TMUX_TAIL_LINES) : [];
+  return {
+    type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen,
+    kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working',
+    ...(output.length ? { tmux_output: output } : {}),
+    ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(),
+  };
 }
 
 function taskDisplay(task) {
@@ -12893,12 +12907,14 @@ function runHeadlessTask(task, admittedModel) {
   const { bin, args } = built;
   console.log(`Headless: running ${bin} (one-shot) for ${task.repo}#${task.number}`);
   writeHeadlessStatus(HEADLESS_STATE_WORKING, { task_id: task.task_id, task_gen: task.task_gen, repo: task.repo, number: task.number, result: 'working' });
-  send(headlessProgressFrame(task));
 
   let settled = false;
   const finish = (fn) => { if (settled) return; settled = true; fn(); };
 
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
+  headlessOutputCapture = output;
+  headlessOutputTaskID = String(task.task_id);
+  send(headlessProgressFrame(task));
   let timedOut = false;
   let spawnError = null;
   // Both budgets stop while `hivectl relay pause` holds the child frozen
@@ -12952,6 +12968,10 @@ function runHeadlessTask(task, admittedModel) {
     const ownsSlot = !!currentTask && currentTask.task_id === task.task_id && currentTask.task_gen === task.task_gen;
     if (ownsSlot && progressInterval) { clearInterval(progressInterval); progressInterval = null; }
     if (headlessChild === child) headlessChild = null;
+    if (headlessOutputTaskID === String(task.task_id) && headlessOutputCapture === output) {
+      headlessOutputCapture = null;
+      headlessOutputTaskID = '';
+    }
     // Tokens can appear in agent output; redact before the tail leaves the host.
     const outText = output.truncated()
       ? `[relay: captured output truncated to the last ${HEADLESS_MAX_OUTPUT_BYTES} bytes]\n${output.text()}`
@@ -14938,6 +14958,9 @@ const RELAY_SECRET_PATTERNS = [
   // floor and underscore support match pkg/logscrub.
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
   { category: 'gitlab-token', pattern: /glpat-[A-Za-z0-9_-]{20,}/g },
+  // A Google API key (AIza + exactly 35 token characters); same shape as
+  // GoogleAPIKeyPattern in pkg/logscrub.
+  { category: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   // A task MCP launch token (taskmcp.LeaseTokenPrefix); same shape as the
   // leaseTokenRedactor in pkg/logscrub, signature capped at 43 chars.
   { category: 'hive-mcp-lease', pattern: /hive_mcp_v1\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]{0,43})?/g },
@@ -15656,6 +15679,7 @@ function isToolingFailureBlockedReason(reason) {
 // verdict is routed to the parking path a person answers (NEEDS_HUMAN_LABEL).
 // BLOCKED_ON_ITEM_RE wins over it: a reason that names another issue/PR, an
 // upstream or a release is waiting on that item, so it keeps `blocked`.
+// Keep in sync with blockedPersonRolePattern in src/pkg/dashboard/worker_finding_blocked_on.go.
 const BLOCKED_PERSON_ROLE = String.raw`(?:human|person|(?:org(?:anization)?\s+|repo(?:sitory)?\s+)?(?:admin(?:istrator)?|owner|maintainer|operator)s?)`;
 const BLOCKED_ON_PERSON_RE = new RegExp([
   String.raw`\b${BLOCKED_PERSON_ROLE}\b.{0,40}\b(?:must|needs? to|has to|have to|is required to)\b`,
@@ -15667,7 +15691,13 @@ const BLOCKED_ON_ITEM_RE = /\b[\w.-]+\/[\w.-]+#\d+\b|(?:^|[\s(])#\d+\b|\bupstrea
 
 // isPersonBlockedReason says whether a blocked verdict's reason waits on a
 // person rather than on another item. Tooling failures are classified first
-// (isToolingFailureBlockedReason) and never reach this.
+// (isToolingFailureBlockedReason) and never reach this. It is not a copy of
+// the hub's same-named isPersonBlockedReason in
+// src/pkg/dashboard/worker_finding_blocked_on.go: this one excludes a reason
+// that also names an item, upstream or release (BLOCKED_ON_ITEM_RE wins, so
+// needs-human routing never wins over a named item), while the hub's includes
+// owner-settings prose and does not exclude item-naming reasons. Do not sync
+// one onto the other.
 function isPersonBlockedReason(reason) {
   reason = String(reason || '').trim();
   return !!reason && BLOCKED_ON_PERSON_RE.test(reason) && !BLOCKED_ON_ITEM_RE.test(reason);
@@ -21925,6 +21955,7 @@ if (CHECK_ADMISSION) {
     EVAL_PR_URL_RE,
     // #7778: the headless lease-renewal tick and whether its timer is armed.
     headlessProgressTick,
+    appendHeadlessOutput: chunk => { if (headlessOutputCapture) headlessOutputCapture.append(chunk); },
     getProgressIntervalArmed: () => progressInterval !== null,
     // #7841: the verdict fast path and whether its watch is armed.
     verdictWatchTick,

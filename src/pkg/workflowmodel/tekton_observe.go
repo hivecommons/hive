@@ -36,8 +36,10 @@ type TektonObserve struct {
 	// "tekton.dev/pipeline=release"); required, so an unrelated run is
 	// never attributed.
 	LabelSelector string `json:"labelSelector"`
-	// Column is the pipeline/environment column the runs are attributed
-	// to; empty means the pipeline id.
+	// Column is the post-merge column (the state id) the runs are
+	// attributed to; empty means the id of the state the pipeline is
+	// bound into. Set it when the pipeline is bound into several states
+	// but its runs only report into one of them.
 	Column string `json:"column,omitempty"`
 	// RevisionAnnotation names the annotation tried first; empty means
 	// DefaultTektonRevisionAnnotation.
@@ -63,12 +65,13 @@ func (o TektonObserve) Param() string {
 	return DefaultTektonRevisionParam
 }
 
-// ColumnFor is the column the runs land in for pipeline id.
-func (o TektonObserve) ColumnFor(pipelineID string) string {
+// ColumnFor is the column the runs land in for the state the pipeline is
+// bound into (stateID); the pipeline's own Column override wins when set.
+func (o TektonObserve) ColumnFor(stateID string) string {
 	if o.Column != "" {
 		return o.Column
 	}
-	return pipelineID
+	return stateID
 }
 
 // Validate checks the config is explicit enough to observe without

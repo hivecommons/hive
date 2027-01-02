@@ -182,6 +182,9 @@ type Observation struct {
 	// and the Closes lines to carry over); both come from the list payload.
 	BaseRef string
 	Body    string
+	// RelayPushed is trusted audit evidence that a contributor relay opened
+	// or pushed this PR, including PRs GitHub attributes to the App token.
+	RelayPushed bool
 	// HeadRepo is the head's owner/repo (differs from Display on a fork).
 	HeadRepo string
 	// HeadRef is the head branch name; with HeadRepo it names the ref an

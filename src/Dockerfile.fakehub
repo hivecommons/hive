@@ -44,9 +44,9 @@ FROM ${BASE_REGISTRY}/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64ef
 # script, not a rewrite in POSIX sh — one dialect, one set of quirks.
 RUN apk add --no-cache bash
 
-# The relay's `ws` version (src/Dockerfile.contributor pins ws@8.18.0): the
+# The relay's `ws` version (src/Dockerfile.contributor pins ws@8.23.4): the
 # fake hub must resolve the same package the relay protocol rides on.
-ARG WS_VERSION=8.18.0
+ARG WS_VERSION=8.23.4
 COPY src/deploy/image-npm-tool.cjs /usr/local/share/hive/image-npm-tool.cjs
 COPY src/deploy/ws/package.json src/deploy/ws/package-lock.json /opt/hive/fakehub/
 RUN node /usr/local/share/hive/image-npm-tool.cjs check /opt/hive/fakehub WS_VERSION

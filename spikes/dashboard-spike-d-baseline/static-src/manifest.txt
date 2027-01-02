@@ -1,0 +1,13 @@
+head.html
+css/spike.css
+glue/style-close-body-open.html
+js/spike-form-factors.js
+glue/boot-script-close.html
+html/shell.html
+glue/main-script-open.html
+js/spike-data.js
+js/spike-state.js
+js/spike-activity.js
+js/spike-agent-card.js
+js/spike-boot.js
+glue/main-script-close.html

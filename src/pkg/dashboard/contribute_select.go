@@ -379,6 +379,9 @@ const (
 	filterRoleMismatch               = "role_mismatch"
 	filterConfigFilter               = "denied_by_filter"
 	filterAssignedToOthers           = "assigned_to_others"
+	// filterClosePermission: the issue's terminal action is closing, and the
+	// connected worker has no verified repository permission to perform it.
+	filterClosePermission = "close_permission"
 	// filterRepoOutOfScope (the silent-drop half of the 2026-12-20 role-work
 	// incident): the connection's
 	// acknowledged repo scope excludes the repository. Counted so a scoped
@@ -554,51 +557,6 @@ func (h *ContributeWSHub) tierDisabled(tier string) bool {
 		}
 	}
 	return false
-}
-
-// mintFailureRepoCooldown is how long a repository stays excluded from selection
-// after the App refused to mint a token scoped to it (#7869). A renamed repo
-// stays broken until the operator fixes the repo list, so the block is long
-// enough that the fleet is not re-discovering it on every 30 s retry; it is short
-// enough that the fix takes effect without a restart.
-const mintFailureRepoCooldown = 10 * time.Minute
-
-// maxUnmintableRepoRetries bounds how many repo-scoped mint failures one
-// selectTask call will absorb by moving to the next candidate before it gives up
-// and reports the pass as unavailable. Each retry costs one GitHub round-trip.
-const maxUnmintableRepoRetries = 3
-
-// markRepoUnmintable records that a token scoped to repo could not be minted, so
-// selection skips the repo's items until the cooldown lapses (#7869).
-func (h *ContributeWSHub) markRepoUnmintable(repo string, now time.Time) {
-	h.unmintableMu.Lock()
-	defer h.unmintableMu.Unlock()
-	if h.unmintableRepos == nil {
-		h.unmintableRepos = make(map[string]time.Time)
-	}
-	h.unmintableRepos[repo] = now.Add(mintFailureRepoCooldown)
-}
-
-// repoUnmintable reports whether repo is inside its post-mint-failure cooldown,
-// dropping the record once it has lapsed so a fixed repo is re-offered.
-func (h *ContributeWSHub) repoUnmintable(repo string, now time.Time) bool {
-	return !h.repoUnmintableUntil(repo, now).IsZero()
-}
-
-// repoUnmintableUntil shares the recorded exclusion and its expiry with the
-// read-only queue projection. It never attempts a token mint.
-func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.Time {
-	h.unmintableMu.Lock()
-	defer h.unmintableMu.Unlock()
-	until, ok := h.unmintableRepos[repo]
-	if !ok {
-		return time.Time{}
-	}
-	if !now.Before(until) {
-		delete(h.unmintableRepos, repo)
-		return time.Time{}
-	}
-	return until
 }
 
 func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
@@ -1928,7 +1886,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// first, then any full-repo override.
 			if h.server.deps != nil && h.server.deps.Config != nil {
 				hub := h.server.deps.Config.HubView()
-				if !hub.EvaluateContributeFiltersFor(repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)).Admitted() {
+				if !rejectingContributorFilter(hub, repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)).Admitted() {
 					filtered[filterConfigFilter]++
 					return
 				}
@@ -2327,6 +2285,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issue,
 				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
 				filtered[turn.Reason]++
+				continue
+			}
+		}
+		if h.closeCapabilityRequired(cand.labels, cand.unparkDecision, h.standingDirectionAt(cand.repoFull, cand.number)) {
+			allowed, closeErr := h.contributorCanCloseIssue(gateCtx, cand.repoFull, c.profile.GitHubUsername)
+			if !allowed {
+				filtered[filterClosePermission]++
+				h.logger.Info("[contribute-ws] skip: issue requires an issue-close permission this contributor does not have",
+					"repo", cand.repoFull, "number", cand.number,
+					"username", c.profile.GitHubUsername, "error", closeErr)
 				continue
 			}
 		}

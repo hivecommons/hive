@@ -324,6 +324,13 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		}
 		return &issueLaneClaimRefusal{withheld: w}
 	}
+	if outcome.offered != nil && outcome.offered.requiresClose {
+		login, _, _ := strings.Cut(holder, "#")
+		if allowed, _ := hub.contributorCanCloseIssue(hub.standalonePermissionCtx(), repoFull, login); !allowed {
+			w := newWithheldItem(cand, withheldReasonClosePermission)
+			return &issueLaneClaimRefusal{withheld: &w}
+		}
+	}
 	if reason := s.issueLaneCoverRefusal(ctx, hub, repoFull, number, cand.ref.Key()); reason != "" {
 		code := withheldReasonLiveGate
 		if strings.HasPrefix(reason, ghpkg.ClaimBlockReasonOpenPRPrefix) {
@@ -507,4 +514,43 @@ func (s *Server) LaneIssueHolder(repo string, number int) (string, bool) {
 		return "", false
 	}
 	return laneIssueHoldName(claim), true
+}
+
+// filterCloseIncapableRoleWork compacts items in place and appends withheld rows.
+func filterCloseIncapableRoleWork(h *ContributeWSHub, username string, items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	if username == "" {
+		return items, withheld
+	}
+	kept := items[:0]
+	for _, item := range items {
+		if !h.closeCapabilityRequired(item.priorityLabels, item.OwnerDirection,
+			h.standingDirectionAt(item.Repo, item.Number)) {
+			kept = append(kept, item)
+			continue
+		}
+		allowed := false
+		if h != nil {
+			allowed, _ = h.contributorCanCloseIssue(h.standalonePermissionCtx(), item.Repo, username)
+		}
+		if !allowed {
+			w := AdmissionWithheldItem{
+				Repo: item.Repo, Number: item.Number, Title: item.Title, URL: item.URL,
+				Reason: withheldReasonClosePermission, Detail: withheldReasonLabel(withheldReasonClosePermission),
+			}
+			withheld = append(withheld, clankerWithheldRow(w))
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, withheld
+}
+
+func closeCapableRoleWorkPage(s *Server, username string, snap *clankerLaneSnapshot, role string, limit int) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	items, withheld := s.issueLanePage(snap, role, limit)
+	return filterCloseIncapableRoleWork(s.contributeHub, username, items, withheld)
+}
+
+func closeCapableRoleWorkTotal(h *ContributeWSHub, username string, snap *clankerLaneSnapshot) int {
+	items, _ := filterCloseIncapableRoleWork(h, username, append([]clankerRoleWorkItem(nil), snap.items...), nil)
+	return len(items)
 }

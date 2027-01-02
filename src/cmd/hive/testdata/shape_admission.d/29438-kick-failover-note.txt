@@ -1,0 +1,9 @@
+root-files +1
+kick_failover_note.go (#29406): the "which delivery failures are a lane
+being down" rule — kickDeliveryFailoverReason and the onFailed wiring it
+guards — pulled out of main_eval_cycle.go, which the file-size ratchet
+caps two lines from its current size. A subpackage cannot hold it: it
+reads package-main error classifiers (isSharedPoolBusyErr,
+stoppedAgentStartErrorIsBenign) that a separate package cannot import,
+so it sits in the root beside the quota hold's gate seam (#18112). Pure
+functions; no new methods on the everything-types.

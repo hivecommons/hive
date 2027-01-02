@@ -1,0 +1,26 @@
+root-files +1
+Config.methods +15
+HubConfig.methods +3
+The worker-lane bundle resolvers (hivecommons/hive#28663) have to live on
+Config: SimpleWorkflowFor, the clock resolvers (PRWaitOwnDraftIdleAfterFor,
+EffectivePRWaitOfferLimitFor, EffectivePRWaitRecheckFor,
+EffectivePRTakeoverLimitFor, PRCopyAfterWaitFor, PRStuckAfterWaitFor,
+EffectivePRRetryPauseMaxFor, DraftTakeoverEnabledFor,
+SimpleParkedFixEnabledFor, EffectiveWorkerModeFor), the cadence resolvers
+(CadenceFor, CadenceAcrossRepos) and RolePolicyFor each read the hive's own
+setting (HubView, Governor.Modes, the agents' modes and the repository's
+effective ACMM level) to fall back to it and to cap the bundle by it, which
+no type outside Config can reach. They live together in the new
+workflow_bundle_settings.go so the bundle's settings own one file, and the
+worker lanes read them through these resolvers alone (#28659).
+
+The three HubConfig methods are the raw single-setting readers those
+resolvers fall back to (the correctness rework on this pull request):
+rawSimpleParkedFixEnabled, rawPRCopyAfterWait and rawPRStuckAfterWait each
+read one hub.* setting alone (simple_parked_fix, pr_copy_after,
+pr_stuck_after) without the coupling their same-named resolvers in
+workflow_mode.go apply, because the Config resolver's gate has already
+composed the clocks above it with the workflow's declarations. They sit on
+HubConfig beside the coupled readings of the very settings they uncouple:
+the settings are HubConfig fields, so no subpackage reads them more cleanly
+than the type that declares them.

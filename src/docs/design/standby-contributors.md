@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7967`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7728`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -86,7 +86,7 @@ phase map stays small.
   its own mapping (below).
 - **The relay's configuration report.** `auth_response` already carries
   `cli_backend`, `model`, `reasoning_effort` and, since #7760, `advisor_model`
-  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:870-871`;
+  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:876`;
   sent at `bin/contributor-relay.js:6992`). Those five fields *are* the
   configuration standby matches on. Nothing new needs to be invented to report
   it.
@@ -100,7 +100,7 @@ phase map stays small.
   [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
   types through its `default` case
   (`src/pkg/dashboard/contribute_ws.go:4050-4057`) and the relay logs and
-  continues (`bin/contributor-relay.js:18966-18967`).
+  continues (`bin/contributor-relay.js:20784-20785`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend
@@ -728,8 +728,22 @@ Since [#29406](https://github.com/hivecommons/hive/issues/29406), a fourth
 trigger is the governor observing that a kick could not reach its native
 agent. The `kick_failover` switch permits the work list of that kick to be
 matched against same-lane admission-queue rows and dispatched through the
-same tail. A delivered kick is not a trigger, and the released probe from the
-quota hold is never offered.
+same tail. Since [#29504](https://github.com/hivecommons/hive/issues/29504)
+the trigger also covers provider-error backoff and key-level provider-budget
+suppression; a released native recovery probe is never offered. Reviewer,
+CI-maintainer and adjudication work uses its existing direct role-work lane
+instead of the issue admission queue: only the withheld native pending rows
+are released, and an adjudication hold ends only for the delivery that
+created it once that delivery's turn is classified over, while native kicks
+still awaiting delivery stay pending. Cadence work is routed the same way — to the cadence
+lane that serves the role's due turns — but nothing is released for it: a
+withheld cadence kick holds no pending row and no adjudication hold, so the
+lane's own turn listing is all a clanker needs. A delivered kick is not a
+trigger, and the released
+probe from either provider hold is never offered. Neither is a
+healthy-but-occupied lane: a shared-pool busy bounce or a benign start race is
+expected backpressure retried next cycle, not a lane being down, so it never
+fails a lane over.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 
@@ -797,11 +811,24 @@ completion all behave exactly as the manual path does.
 
 Kick-shaped work has a distinct opt-in trigger rather than pretending the
 lane was paused or degraded. With `kick_failover` enabled, the governor offers
-work only from messages the quota hold actually withheld, plus kicks whose
-delivery to the native agent failed. Matching is constrained to the target
-lane's admission rows; each offer takes at most one row. The shared dispatch
-tail preserves the same qualification and safety controls, while
-`auto_dispatch` remains independent and may stay off.
+work only from messages a provider-error, provider-budget or quota hold
+actually withheld, plus kicks whose delivery to the native agent failed. For
+issue lanes, matching is constrained to the target lane's admission rows and
+each offer takes at most one row. PR-shaped roles use their direct role-work
+lanes instead: review and CI pending rows are released only for the withheld or
+undeliverable kicks, and adjudication holds are released for the work the native kick
+carried — a hold only for the delivery that created it and only once that
+delivery's turn is classified over, so a failover never drops the holds of a
+turn the in-pod adjudicator is still working — so the existing claim, grant
+and verdict protocol takes over without an issue-shaped task. On the
+issue-offer path the shared dispatch tail preserves the same qualification
+and safety controls. The direct role-work path does not pass through that
+tail: the standby mode ceiling, daily cap, suspension and item tiers do not
+govern it, and released work is claimable by whoever the role-work protocol's
+own gates admit (a verified identity holding the role through
+`hub.clanker_agent_roles` / `hub.clanker_agent_grants` at the role's trust
+floor, plus the claims ledger and per-worker claim capacity). `auto_dispatch`
+remains independent and may stay off.
 
 ## Test plan
 

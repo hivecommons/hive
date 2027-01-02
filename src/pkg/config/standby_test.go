@@ -619,3 +619,26 @@ func TestStandby_ItemTierTupleIsRepoAndLabel(t *testing.T) {
 		keys[entry.TupleKey()] = true
 	}
 }
+
+// kick_failover (hivecommons/hive#29406) is default-off like every standby
+// switch: it parses from the lane's block, resolves off through a nil block,
+// and an omitted key never turns itself on.
+func TestStandby_KickFailoverSwitchParsesAndResolves(t *testing.T) {
+	cfg := mustLoadStandby(t, `    standby:
+      enabled: true
+      kick_failover: true
+`, "  standby_contributors: [alice]\n")
+	if !cfg.Agents["quality"].Standby.StandbyKickFailover() {
+		t.Error("StandbyKickFailover() = false, want true")
+	}
+	var nilBlock *StandbyConfig
+	if nilBlock.StandbyKickFailover() {
+		t.Error("(nil).StandbyKickFailover() = true, want false")
+	}
+	off := mustLoadStandby(t, `    standby:
+      enabled: true
+`, "  standby_contributors: [alice]\n")
+	if off.Agents["quality"].Standby.StandbyKickFailover() {
+		t.Error("an omitted kick_failover resolved on; default off, like every standby switch")
+	}
+}

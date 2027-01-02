@@ -325,7 +325,10 @@ teaches, would put two of them on a build `stable` never served.
 digest keeps registry protection only through whatever moving tag it still
 carries. For the row above there is none: `stable` left for v5 and `v4-latest`
 has advanced past both v4 commits, so all three "before" digests are held only by
-their short-SHA tags and enter the 90-day GHCR prune window
-([release-channels.md](release-channels.md#how-channels-are-published)). An
-emergency exception whose follow-up issue stays open past that window has no
-rollback left. Close the follow-up, or pin the target with a durable tag.
+their short-SHA tags and enter the 90-day GHCR prune eligibility window
+([release-channels.md](release-channels.md#how-channels-are-published)). That
+is a steady-state target, not a guaranteed expiry: the `hivecommons` cleanup
+is batch-capped and remains in dry-run until #28459 changes that setting, while
+the `kubestellar` twin runs daily without those caps. Do not rely on an old
+short-SHA tag remaining available indefinitely; close the follow-up, or pin
+the target with a durable tag.

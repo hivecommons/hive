@@ -37,10 +37,14 @@ for f in glob.glob(sys.argv[2] + "/*.go"):
         # survives in a comment does not count as exported.
         exported |= set(re.findall(r'"(hive_[a-z0-9_]+)[{"]', open(f).read()))
 
-# The stage engine defines its counters without the prefix; the dashboard
-# package exports them as hive_<name> (writeStageEngineMetrics).
-engine = open(sys.argv[2] + "/../stageengine/metrics.go").read()
-exported |= {"hive_" + n for n in re.findall(r'Metric\w+\s*=\s*"([a-z_]+_total)"', engine)}
+# Some emitters render constants from other packages without the hive_ prefix.
+# Include those names exactly as the dashboard exporters do.
+for relative in ("../stageengine/metrics.go", "../forgestate/metrics.go"):
+    source = open(sys.argv[2] + "/" + relative).read()
+    exported |= {
+        "hive_" + n
+        for n in re.findall(r'Metric\w+\s*=\s*"([a-z][a-z0-9_]*)"', source)
+    }
 
 if not any(v["type"] == "datasource" for v in dash["templating"]["list"]):
     sys.exit("no datasource variable")

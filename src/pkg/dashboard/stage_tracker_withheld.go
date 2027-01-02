@@ -30,6 +30,12 @@ type StageTrackerWithheld struct {
 	// it. Empty when the row already shows that, above all by drawing the
 	// covering PR (hivecommons/hive#26485).
 	Pill string `json:"pill,omitempty"`
+	// Until is when an owner_grace refusal lapses — the issue's created_at
+	// plus governor.claims.contributor_grace_s, the window the forge's
+	// ContributorGraceGuard applies — as RFC3339 in UTC. Set only on
+	// owner_grace rows, so a client can render the countdown without
+	// duplicating the (configurable) window (hivecommons/hive#29462).
+	Until string `json:"until,omitempty"`
 }
 
 // stageTrackerWithheldPill words the pill of a withheld issue in plain
@@ -139,6 +145,9 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			Short:    withheldShortPhrase(w),
 			Detail:   w.Detail,
 			Pill:     stageTrackerWithheldPill(*it, w),
+		}
+		if w.Reason == contributorAdmissionReasonOwnerGrace {
+			it.Withheld.Until = s.stageTrackerOwnerGraceUntil(it)
 		}
 		// The presentation rewrites the caption the not-on-offer pass below
 		// would otherwise take first (#26501): it names what holds the row
@@ -255,6 +264,27 @@ func stageTrackerWithheldPresentation(it *StageTrackerItem, w AdmissionWithheldI
 		kind = StageActorHuman
 	}
 	it.StageActor = &StageTrackerActor{Since: it.StageSince, Kind: kind, Why: release}
+}
+
+// stageTrackerOwnerGraceUntil computes when an owner-grace refusal lapses:
+// the issue's created_at plus the contributor grace window the forge's
+// ContributorGraceGuard applies (governor.claims.contributor_grace_s, 15m by
+// default), as RFC3339 in UTC. The deadline is stamped on the row rather
+// than left for a client to derive, because the window is configurable and
+// the row must not duplicate it (hivecommons/hive#29462). "" when nothing
+// says: no created_at on the row, no config to read, or the grace off.
+func (s *Server) stageTrackerOwnerGraceUntil(it *StageTrackerItem) string {
+	if it == nil || it.CreatedAt == nil || it.CreatedAt.IsZero() {
+		return ""
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return ""
+	}
+	grace := s.deps.Config.Governor.Claims.EffectiveContributorGrace()
+	if grace <= 0 {
+		return ""
+	}
+	return it.CreatedAt.Add(grace).UTC().Format(time.RFC3339)
 }
 
 // stageTrackerWithheldActor names who moves a withheld issue, for the

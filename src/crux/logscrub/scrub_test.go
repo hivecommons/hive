@@ -20,12 +20,14 @@ var (
 	fakeSlackAppToken   = "xa" + "pp-123456789012-abcdefghijklmnop"
 	fakeSlackUserToken  = "xox" + "p-123456789012-abcdefghijklmnop"
 	fakeGitLabToken     = "glp" + "at-" + strings.Repeat("a", 20)
+	fakeGoogleAPIKey    = "AIza" + strings.Repeat("A", 35) // AIza + exactly 35 chars
 )
 
 func TestScrubStringCredentialPatterns(t *testing.T) {
 	cases := []string{
 		"github ghp_abcdefghijklmnopqrstuvwxyz123456",
 		"gitlab " + fakeGitLabToken,
+		"google key gkey " + fakeGoogleAPIKey,
 		"oauth gho_abcdefghijklmnopqrstuvwxyz123456",
 		"oauth underscore gho_ab_cdEF1234",
 		"server ghs_abcdefghijklmnopqrstuvwxyz123456",
@@ -141,6 +143,34 @@ func TestScrubStringSlackTokenWithoutDigitIsProse(t *testing.T) {
 		if got := ScrubString(in); got != in {
 			t.Fatalf("ScrubString(%q) = %q, want unchanged", in, got)
 		}
+	}
+}
+
+// A Google API key is AIza plus exactly 35 token characters — the shape
+// pkg/ioscan masks as secret.google_api_key and the parity pin in
+// src/pkg/ioscan/secret_rules_test.go holds to this table. The exact bound
+// cuts both ways: prose mentions and shorter fragments are not keys, and a
+// longer run is not that shape either (both sides use the same regex).
+func TestScrubStringGoogleAPIKeyShape(t *testing.T) {
+	if got, want := ScrubString("gkey "+fakeGoogleAPIKey), "gkey "+redacted; got != want {
+		t.Fatalf("ScrubString = %q, want %q", got, want)
+	}
+	if got, want := ScrubString("gkey "+fakeGoogleAPIKey, WithMarkers()), "gkey <redacted:google-api-key>"; got != want {
+		t.Fatalf("ScrubString marked = %q, want %q", got, want)
+	}
+	for _, in := range []string{
+		"AIza in prose",
+		"AIza" + strings.Repeat("A", 20),
+		"AIza" + strings.Repeat("A", 40),
+	} {
+		t.Run(in, func(t *testing.T) {
+			if got := ScrubString(in); got != in {
+				t.Fatalf("ScrubString(%q) = %q, want unchanged", in, got)
+			}
+			if got := ScrubString(in, WithMarkers()); got != in {
+				t.Fatalf("ScrubString marked(%q) = %q, want unchanged", in, got)
+			}
+		})
 	}
 }
 

@@ -97,6 +97,9 @@ func (s *Server) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 		"handoff_retry": workflowHandoffRetryStatusFor(s.deps.Config),
 		// workflow.sticky_label_removal (hivecommons/hive#20979).
 		"sticky_label_removal": s.deps.Config == nil || s.deps.Config.Workflow.StickyLabelRemovalEnabled(),
+		// The follow-up rollback switch (hivecommons/hive#28727); allowlisted
+		// in settings_parity_allowlist.txt rather than given a Settings control.
+		"follow_up_actions": s.deps.Config == nil || s.deps.Config.Workflow.FollowUpActionsEnabled(),
 	})
 }
 
@@ -267,10 +270,11 @@ func (s *Server) handleWorkflowBindingPut(w http.ResponseWriter, r *http.Request
 	}
 	if body.Name != "" {
 		s.emitBoundWorkflowChecks(r.Context(), body, resp)
-		// The bound model's lineage assumptions are checked against the
-		// repository's forge and warned about, never refused (#28760).
+		// The bound model's lineage assumptions and its streams' merge
+		// methods are checked against the repository's forge and warned
+		// about, never refused (#28760, #28729).
 		if m, _, err := s.deps.WorkflowStore.Get(body.Name, body.Version); err == nil {
-			resp["assumptions"] = workflowLineageWarnings(s.deps.Config, body.Repo, m)
+			resp["assumptions"] = workflowForgeWarnings(s.deps.Config, body.Repo, m)
 		}
 	}
 	jsonResponse(w, resp)

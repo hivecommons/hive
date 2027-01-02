@@ -241,9 +241,13 @@ func ObservePostMerge(in PostMergeInput) map[int]PostMergeStatus {
 		}
 	}
 
+	chain := make([]string, 0, len(cols))
+	for _, c := range cols {
+		chain = append(chain, c.ID)
+	}
 	for _, pr := range in.PRs {
 		st := PostMergeStatus{Status: PipelineGreen}
-		settled := false
+		verdicts := make(map[string]workflowmodel.PostMergeColumnVerdict, len(cols))
 		for _, c := range cols {
 			a := attr[pr.Number][c.ID]
 			if a.Status == "" {
@@ -264,26 +268,28 @@ func ObservePostMerge(in PostMergeInput) map[int]PostMergeStatus {
 				}
 			}
 			st.Columns = append(st.Columns, cs)
-			if settled || cs.Status == workflowmodel.AttributionSuccess {
-				continue
-			}
-			settled = true
-			st.Column = c.ID
-			switch {
-			case cs.Status == workflowmodel.AttributionFailed:
-				st.Status = PipelineRed
-				st.Reason = fmt.Sprintf("%s: run %s failed", c.ID, cs.RunID)
-			case cs.Running:
-				st.Status = PipelineRunning
-				st.Reason = fmt.Sprintf("%s: %s", c.ID, cs.Reason)
-			default:
-				st.Status = PipelineUnknown
-				st.Reason = fmt.Sprintf("%s: %s", c.ID, cs.Reason)
+			verdicts[c.ID] = workflowmodel.PostMergeColumnVerdict{
+				Status:  cs.Status,
+				Running: cs.Running,
+				Reason:  postMergeColumnReason(cs),
 			}
 		}
+		// The same forge-neutral walk every observer system resolves
+		// through (workflowmodel.ResolvePostMergeStatus, #28725): the
+		// first column in chain order that has not succeeded decides.
+		st.Status, st.Column, st.Reason = workflowmodel.ResolvePostMergeStatus(chain, verdicts)
 		out[pr.Number] = st
 	}
 	return out
+}
+
+// postMergeColumnReason is a column's why-not-green detail without the
+// column prefix: the run that failed, else the recorded reason.
+func postMergeColumnReason(cs ColumnStatus) string {
+	if cs.Status == workflowmodel.AttributionFailed {
+		return fmt.Sprintf("run %s failed", cs.RunID)
+	}
+	return cs.Reason
 }
 
 // postMergeEvent reports whether run r is a post-merge run for column c.

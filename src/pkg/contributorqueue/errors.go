@@ -140,6 +140,20 @@ type ErrHeld struct {
 
 func (e *ErrHeld) Error() string { return fmt.Sprintf("%s is held by label %q", e.Ref, e.Label) }
 
+// ErrBlocked is a claim on an issue the `blocked` label parks: it waits on
+// something no claim here can move (an outside event, another item, a
+// person's lift). The hive's blocked sweep lifts the label when the wait
+// settles — for an outside event, on its recheck date — and a person may
+// lift it at any time.
+type ErrBlocked struct {
+	Ref   Ref
+	Label string
+}
+
+func (e *ErrBlocked) Error() string {
+	return fmt.Sprintf("%s is blocked by label %q; the hive or a person lifts it when what it waits on settles", e.Ref, e.Label)
+}
+
 // ErrNotApproved is a claim on an issue without approved-direction when the
 // service requires it.
 type ErrNotApproved struct{ Ref Ref }
@@ -171,6 +185,7 @@ func IsRefusal(err error) bool {
 		errors.As(err, new(*ErrTier)) || errors.As(err, new(*ErrNoteRequired)) ||
 		errors.As(err, new(*ErrClosed)) || errors.As(err, new(*ErrNoIssue)) ||
 		errors.As(err, new(*ErrRepoReadOnly)) || errors.As(err, new(*ErrHeld)) ||
+		errors.As(err, new(*ErrBlocked)) ||
 		errors.As(err, new(*ErrNotApproved)) || errors.As(err, new(*ErrPR)) ||
 		errors.As(err, new(*ErrIllegalTransition)) || errors.As(err, new(*ErrSpokeExcluded)) ||
 		errors.As(err, new(*ErrLeaseElsewhere)) || errors.As(err, new(*hivelitequeue.ErrNotOffered))

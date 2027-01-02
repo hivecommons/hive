@@ -91,6 +91,18 @@ class Tracking(unittest.TestCase):
         self.assertNotIn("vexa-bot", body["body"])
         self.assertNotIn("built image list", body["body"])
 
+    def test_the_issue_declares_the_fix_repository_so_the_task_token_targets_vexa(self):
+        # The fix belongs in vexa while the issue lives here, so the body
+        # must carry the machine-readable declaration a task session's push
+        # credential is minted from (#29468); prose naming vexa is not read.
+        api = FakeApi([run(28, "failure")])
+        code, out, _ = run_main(api)
+        self.assertEqual(code, 0)
+        self.assertIn("tracking issue: opened #4242", out)
+        [(method, path, body)] = api.writes
+        self.assertEqual((method, path), ("POST", ISSUES))
+        self.assertIn("Fix repository: hivecommons/vexa\n", body["body"])
+
     def test_every_other_unsuccessful_end_alerts_too(self):
         for conclusion in ("cancelled", "timed_out", "startup_failure"):
             api = FakeApi([run(28, conclusion)])

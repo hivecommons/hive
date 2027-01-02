@@ -718,6 +718,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
+| `github.(*Client).ApplyWorkflowFollowUp` | `status` | a bound workflow model's compiled bookkeeping action (label, comment or assignment) on state entry, journalled before it runs and admitted by the write-back gate (#28727) |
 | `github.(*Client).ReleaseFiledForHelpByOperator` | `status` | solicited maintainer release of a filed-for-help issue |
 | `github.(*Client).WithdrawPersonClaimNoting` | `status` | one notice that a person's claim with no activity, or only an idle draft, was released, posted once per released claim |
 | `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |

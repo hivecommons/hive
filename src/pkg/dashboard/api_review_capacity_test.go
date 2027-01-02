@@ -17,6 +17,7 @@ import (
 )
 
 func TestBuildReviewCapacity(t *testing.T) {
+	now := time.Now()
 	reading := func(provider string, pct int) rotation.Headroom {
 		return rotation.Headroom{Provider: provider, Available: true, PctRemaining: pct, CapturedAt: time.Now()}
 	}
@@ -47,6 +48,8 @@ func TestBuildReviewCapacity(t *testing.T) {
 		{name: "slots count distinct heads, not perspectives", in: reviewCapacityInput{ReviewerProviders: reviewers, MaxParallelReviews: 3, Pending: []review.PendingReview{pending(1, "a"), pending(1, "a"), pending(2, "b")}}, wantTotal: 3, wantFree: 1, wantPersp: 5},
 		{name: "free slots never go negative", in: reviewCapacityInput{ReviewerProviders: reviewers, MaxParallelReviews: 1, Pending: []review.PendingReview{pending(1, "a"), pending(2, "b")}}, wantTotal: 1, wantFree: 0, wantPersp: 5},
 		{name: "a new head of the same PR is another review", in: reviewCapacityInput{ReviewerProviders: reviewers, Pending: []review.PendingReview{pending(1, "a"), pending(1, "b")}}, wantTotal: 5, wantFree: 3, wantPersp: 5},
+		{name: "expired pending heads free their slots", in: reviewCapacityInput{ReviewerProviders: reviewers, Now: now, PendingTTL: time.Minute, Pending: []review.PendingReview{{Repo: "o/r", Number: 1, HeadSHA: "a", Dispatched: now.Add(-2 * time.Minute)}}}, wantTotal: 5, wantFree: 5, wantPersp: 5},
+		{name: "blocked assigned agents free their slots", in: reviewCapacityInput{ReviewerProviders: reviewers, Now: now, Pending: []review.PendingReview{{Repo: "o/r", Number: 1, HeadSHA: "a", Agent: "r1", Dispatched: now}}, AgentBlocked: func(agent string) bool { return agent == "r1" }}, wantTotal: 5, wantFree: 5, wantPersp: 5},
 		{name: "configured perspectives and enabled autoscale band", in: reviewCapacityInput{ReviewerProviders: reviewers, PerspectivesPerHead: 3, Autoscale: &autoscale.Status{Enabled: true, Min: 1, Max: 5, Current: 2}}, wantTotal: 5, wantFree: 5, wantPersp: 3, wantBand: true},
 		{name: "disabled autoscale is omitted", in: reviewCapacityInput{ReviewerProviders: reviewers, Autoscale: &autoscale.Status{Min: 1, Max: 5}}, wantTotal: 5, wantFree: 5, wantPersp: 5},
 	}

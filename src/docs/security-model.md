@@ -410,9 +410,11 @@ tunnelled without inspection. See
 only, so plain HTTP reaches the proxy through its explicit proxy port. The
 proxy identifies the agent and checks the resolved address at dial time for
 plain-HTTP forwards, uninspected CONNECT tunnels and transparent-TLS
-passthrough. The same rules apply to hostnames, literal IPs and IPv4-mapped
-IPv6 addresses. For example, the guard refuses `CONNECT 169.254.169.254:80`
-and an SNI hostname that resolves to a cluster address.
+passthrough. The same rules apply to hostnames, literal IPs, IPv4-mapped IPv6
+addresses, and NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) addresses, which
+are judged by the IPv4 address they carry. For example, the guard refuses
+`CONNECT 169.254.169.254:80` and an SNI hostname that resolves to a cluster
+address.
 
 By default, the guard refuses loopback, link-local (including cloud metadata),
 private (RFC 1918 and IPv6 unique local), carrier-grade NAT (`100.64.0.0/10`)

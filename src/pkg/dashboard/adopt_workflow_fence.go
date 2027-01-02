@@ -19,8 +19,8 @@ import (
 // (automerge.AdoptionWorkflowRefusedComment), and parks the PR at 085 with
 // adoption-stalled:contributor-lane:workflow-path. The decision endpoint
 // reads the PR's files and refuses the decision up front instead of
-// answering "adoption-queued", and the row stops offering Adopt now for a
-// head known to carry such edits.
+// answering "adoption-queued", and the row offers Adopt now disabled with
+// the reason on a head known to carry such edits.
 
 // adoptWorkflowRefusedReason is the engine's 085 reason for the refusal.
 const adoptWorkflowRefusedReason = stagelabels.LaneReasonAdoptionStalledPrefix + stageengineprstage.ContributorLaneReasonWorkflowPath
@@ -108,11 +108,15 @@ func repoItemAdoptWorkflowRefusedResult(repoFull string, number int) *RowActionR
 }
 
 // stageTrackerAdoptWorkflowFenced reports whether the row's current head is
-// known to edit workflow files: the engine refused its adoption for that
-// reason, or the decision endpoint read it in the PR's files.
+// known to edit workflow files: the row wears the workflow-path mark or a
+// reason/record lineage that names it, the engine refused its adoption for
+// that reason, or the decision endpoint read it in the PR's files.
 func (s *Server) stageTrackerAdoptWorkflowFenced(it StageTrackerItem, rec stagelabels.Record, hasRec bool) bool {
 	if it.Kind != "pr" || it.Head == "" {
 		return false
+	}
+	if it.WorkflowPath || stageTrackerWorkflowPathHeld(it.Reason, rec, hasRec) {
+		return true
 	}
 	if hasRec && rec.AdoptionEscalated(it.Head) && rec.AdoptEscalatedReason == adoptWorkflowRefusedReason {
 		return true

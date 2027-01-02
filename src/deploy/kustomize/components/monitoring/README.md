@@ -30,7 +30,7 @@ It provides:
   `kube_cronjob_status_last_successful_time` and
   `kube_pod_container_status_restarts_total` series rather than Hive's own
   `/metrics`. Without kube-state-metrics those seven alerts simply never fire;
-  the seven `hive` group alerts are unaffected.
+  the nine `hive` group alerts are unaffected.
   `HiveClankerAutoscalerRestarting` additionally needs the
   [clanker autoscaler](../../../../docs/clanker-autoscaler.md) running in
   `hive-clankers` on the same cluster as this Prometheus.
@@ -94,7 +94,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with fourteen
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with seventeen
 alerts in three groups. The `hive` group uses only series Hive exports today;
 the `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics
 series to turn the failed Jobs of the unattended CronJobs into alerts, and the
@@ -111,6 +111,9 @@ at the matching section below.
 | `HiveSSEEventsDropped` | `increase(hive_sse_events_dropped_total[30m]) > 0` | warning |
 | `HiveSSEStreamWriteErrors` | `increase(hive_sse_streams_ended_total{reason="write_error"}[30m]) > 0` | warning |
 | `HiveNotificationDeliveryFailures` | `increase(hive_notification_delivery_total{outcome=~"dropped\|queue_full"}[30m]) > 0` | warning |
+| `HiveForgeStateSnapshotStale` | `hive_forgestate_stale == 1` for 30m | warning |
+| `HiveForgeStateBudgetDenied` | `increase(hive_forgestate_budget_denied_total[30m]) > 0` | warning |
+| `HiveNotificationPollStale` | `time() - hive_notification_last_success_timestamp_seconds{direction="poll"} > 15 * 60` | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -220,6 +223,61 @@ not depend on the failing chat channel. `poll_failed` is not alerted: it is
 visible only through the deep-health streak warning. `rate_limited` is not
 alerted either: the channel's own cooldown holds the message back (neither
 delivered nor rejected), and it does not count into the send-failure streak.
+
+### HiveForgeStateSnapshotStale
+
+A ForgeState repository snapshot has remained stale for 30 minutes. The last
+reconcile did not produce a usable snapshot, so the cache keeps the previous
+good snapshot as recovery data but refuses stale `ReadThrough` reads until a
+later reconcile succeeds. Check the hive logs for the repository's reconcile
+errors and compare
+`hive_forgestate_reconcile_total{result="error"}` with the denials covered by
+`HiveForgeStateBudgetDenied` below. Confirm the repository is still enabled in
+the ForgeState configuration and that the hive's GitHub credentials can list
+it. The alert clears after a reconcile records `hive_forgestate_stale=0`.
+
+### HiveForgeStateBudgetDenied
+
+The adaptive GitHub rate-limit budget denied at least one gated ForgeState
+GitHub call in the last 30 minutes. The counter has no operation label, so the
+page may be driven by denied reconciles, single-item reads or search calls;
+the `bucket` label identifies the blocked GitHub rate-limit bucket. A denied
+reconcile also leaves the affected repository snapshot stale, a denied read or
+search does not, so this alert can fire without
+`HiveForgeStateSnapshotStale`. On a stock deployment the default gate budgets
+only the search bucket and no in-tree call uses it yet (readers adopt it
+through `Store.Admit` in phase 2), so a firing alert points at a custom gate
+or a phase-2 search reader being throttled. Check current GitHub rate-limit
+pressure and other workloads using the same bucket, then look for the
+neighboring stale-snapshot alert and reconcile errors in the hive logs. A
+denial can be healthy protection when the shared budget is constrained;
+repeated denials mean ForgeState is no longer keeping the cache current, so
+review the budget pace and workload demand rather than disabling the gate.
+
+### HiveNotificationPollStale
+
+A chat bot has not completed a successful inbound poll in over 15 minutes, so
+chat commands are not reaching the hive. This is the silent failure the other
+delivery alerts cannot see: a poll loop that stopped records nothing, so
+`hive_notification_auth_rejected` stays 0, no send is attempted or dropped, and
+the `notification_delivery` check on `/api/health/deep` still reports the
+channel as delivering. The frozen
+`hive_notification_last_success_timestamp_seconds{direction="poll"}` is the
+only trace. The `backend` label names the bot (`discord`; only the Discord bot
+reports polls).
+
+Check the hive logs for the bot's poll loop: a loop that exited when its
+context was cancelled logs nothing further, and a loop that is still running
+but failing every poll logs poll warnings (with `poll_failed` climbing in
+`hive_notification_delivery_total`). If `HiveNotificationAuthRejected` is also
+firing, fix the token or permissions first. Otherwise restart the hive pod
+(`kubectl -n hive rollout restart deployment/hive`): nothing restarts a stopped
+poll loop in-process. The alert clears on the next successful poll. The series
+is absent until a bot's first successful poll, so a loop that never polled
+after a restart does not fire it. Route it to a receiver that does not depend
+on the silent chat channel. Only the poll direction is alerted: send
+timestamps advance only when there is traffic, so a quiet channel would look
+stale.
 
 ### HiveBackupJobFailed
 
@@ -355,7 +413,14 @@ Discord bot a revoked token for `HiveNotificationAuthRejected`, suspend a
 contribute activity for `HiveSSEEventsDropped`, kill a subscriber
 mid-stream for `HiveSSEStreamWriteErrors`, and point the ntfy notification
 channel's `server` at an unreachable URL so a send fails and lands as
-`outcome="dropped"` for `HiveNotificationDeliveryFailures`. For the
+`outcome="dropped"` for `HiveNotificationDeliveryFailures`. For
+`HiveNotificationPollStale`, block the pod's egress to `discord.com` for 15
+minutes so every Discord bot poll fails. To exercise
+`HiveForgeStateSnapshotStale`, make a configured repository's reconcile fail
+for 30 minutes. `HiveForgeStateBudgetDenied` cannot be fired on a stock
+deployment — the default gate budgets only the search bucket and no in-tree
+call uses it yet — so its firing path is covered by the promtool fixtures in
+`tests/prometheusrule_test.yaml` instead. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
@@ -384,13 +449,15 @@ Rows and the series they read (all exported by `/metrics` today):
 | PR follow-ups | `hive_pr_followup_resumed_total`, `_deferred_total`, `_handoffs_total`, `_fallback_total`, `_skipped_total` |
 | Stage engine | `hive_stage_transition_anomaly_total`, `hive_stage_duplicate_pills_healed_total` |
 | Contribute SSE | `hive_sse_subscribers`, `hive_sse_events_dropped_total`, `hive_sse_streams_ended_total` |
+| ForgeState cache | `hive_forgestate_stale`, `hive_forgestate_budget_denied_total` |
 
 The cost panels are estimates (token counts times list price), not billed
 spend. The `hive_pr_followup_*` series appear only once the PR follow-up feature
 has written its counter file, so those panels stay empty until then. The
 `hive_sse_*` series are exported only by a hive serving the contribute
 dashboard (a metrics-only server without an SSE registry emits none), and
-their counters reset on restart.
+their counters reset on restart. The `hive_forgestate_*` series appear only
+after ForgeState is enabled and records its first sample.
 
 If your Grafana sidecar only watches its own namespace, set the sidecar's
 `searchNamespace` to include `hive` (or `ALL`).

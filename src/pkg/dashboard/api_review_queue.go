@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/review"
@@ -101,8 +102,27 @@ func (s *Server) reviewQueueOptions(now time.Time, artifact review.Artifact, dis
 		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
 		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
 		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
+		opts.PendingTTL = s.deps.Config.Review.PendingReviewTTL()
+	}
+	if s != nil && s.deps != nil {
+		opts.AgentBlocked = reviewQueueAgentBlocked(s.deps.AgentMgr)
 	}
 	return opts
+}
+
+// reviewQueueAgentBlocked is the runtime counterpart of the planner's
+// dispatch liveness rule. A retained pending row stops withholding farm work
+// as soon as its assigned agent is known to be unable to finish it.
+func reviewQueueAgentBlocked(mgr crux.Runtime) func(string) bool {
+	if mgr == nil {
+		return nil
+	}
+	return func(name string) bool {
+		proc, err := mgr.GetStatusFast(name)
+		return err == nil && proc != nil &&
+			(proc.Paused || proc.State == crux.StatePaused ||
+				proc.QuotaExhausted || proc.NeedsLogin)
+	}
 }
 
 func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, error) {

@@ -73,7 +73,7 @@ function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').
 		jsFunc(t, html, "stageIconIsValid") + jsFunc(t, html, "stageIconIdForName") + jsFunc(t, html, "stageIconFor") +
 		jsFunc(t, html, "stageIconHtml") + jsFunc(t, html, "stageIconColumnHtml") +
 		jsFunc(t, html, "stageTrackerWorkflowColumnIconHtml") + jsFunc(t, html, "stageTrackerWorkflowColumnIndex") +
-		jsFunc(t, html, "stageTrackerWorkflowStripItems") + jsFunc(t, html, "stageTrackerWorkflowHeaderHtml") + `
+		jsFunc(t, html, "stageTrackerPostMergeTip") + jsFunc(t, html, "stageTrackerWorkflowStripItems") + jsFunc(t, html, "stageTrackerWorkflowHeaderHtml") + `
 // normalisation and the canonical map
 assert.strictEqual(stageIconNormalizeName('  Reviewer   Check '), 'reviewer check');
 assert.strictEqual(stageIconNormalizeName('CI / Review'), 'ci review');

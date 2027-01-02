@@ -1,0 +1,9 @@
+methods +2
+root-files +2
+appendExternalVerdictGrantHealth and reviewerLaneEntriesFor are Server methods
+because they read the dashboard's unexported dependency and review-queue state;
+the go-file-size ratchet moved that grant-drift and reviewer-lane code into
+health_summary.go and stage_tracker_reviewer_lane.go rather than growing the
+already-capped server.go, stage_tracker_activity.go and stage_tracker_build.go.
+Their shared types and helpers are package-private, so moving them to a
+subpackage would require exporting the dashboard internals they coordinate.

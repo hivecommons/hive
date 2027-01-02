@@ -141,6 +141,7 @@ func TestRulesFactVocabularyIsComplete(t *testing.T) {
 	f := prFacts("x/y")
 	f.PR.Review.State = stagelabels.VerdictChangesRequested
 	f.PR.BaseRef = "main"
+	f.PR.BackportOf = "x/y#7"
 	f.PR.ChangesRequested, f.PR.Conflicting, f.PR.HeadFresh = true, true, true
 	f.Draft, f.Merged = true, true
 	f.Park.Holds = []string{"hold"}
@@ -243,8 +244,53 @@ func scalarValue(fact string) string {
 		return "unknown"
 	case "pr.base":
 		return "main"
+	case "pr.backport_of":
+		return "x/y#7"
 	case "candidate.tests":
 		return "green"
 	}
 	return "?"
+}
+
+// TestDeriveFromModelBackportOf pins the pr.backport_of fact
+// (hivecommons/hive#28729): a rule may name the item a backport comes
+// from, and a change request that is no backport carries the empty fact.
+// A backport follows the stream of its base branch like any item; naming
+// the origin is what a stream's gates will be read against once the
+// evaluator enforces merge rules from the bundle (#28660).
+func TestDeriveFromModelBackportOf(t *testing.T) {
+	b, err := os.ReadFile("../workflowmodel/testdata/models/techdocs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m workflowmodel.Model
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	const origin = "cncf/techdocs#7"
+	m.Spec.Derivation.Rules = append([]workflowmodel.Rule{{
+		ID: "backport", Kind: workflowmodel.KindPR, State: "draft-review", Reason: "backport of " + origin,
+		When: []workflowmodel.Predicate{{Fact: "pr.backport_of", Op: workflowmodel.OpIs, Value: origin}},
+	}}, m.Spec.Derivation.Rules...)
+	p, diags, err := workflowmodel.Compile(&m)
+	if err != nil {
+		t.Fatalf("%v %+v", err, diags)
+	}
+
+	backport := prFacts()
+	backport.PR.BaseRef = "release/6.1"
+	backport.PR.BackportOf = origin
+	dec := stageengine.DeriveFromModel(p, stagelabels.PRItem).Derive(backport)
+	if dec.Abstain || dec.ModelState != "draft-review" || dec.Reason != "backport of "+origin {
+		t.Fatalf("backport decision = %+v", dec)
+	}
+
+	// The same pull request without the naming matches no rule: the fact
+	// is empty and the model does not cover it.
+	plain := prFacts()
+	plain.PR.BaseRef = "release/6.1"
+	dec = stageengine.DeriveFromModel(p, stagelabels.PRItem).Derive(plain)
+	if !dec.Abstain || !strings.Contains(dec.Reason, "no rule") {
+		t.Fatalf("plain decision = %+v", dec)
+	}
 }

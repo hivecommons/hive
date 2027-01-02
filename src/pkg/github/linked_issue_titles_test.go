@@ -212,7 +212,7 @@ func TestLinkedIssueFromSnapshot(t *testing.T) {
 	}
 }
 
-// IssueSummary itself: found, 404 and error, and the state lower-cased.
+// IssueSummary itself: found, 404/410 and error, and the state lower-cased.
 func TestIssueSummary(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -221,6 +221,8 @@ func TestIssueSummary(t *testing.T) {
 			fmt.Fprint(w, `{"number":309,"title":"T","state":"CLOSED","html_url":"https://gh/309"}`)
 		case "/repos/org/pluk/issues/404":
 			http.NotFound(w, r)
+		case "/repos/org/pluk/issues/410":
+			http.Error(w, "gone", http.StatusGone)
 		default:
 			http.Error(w, "boom", http.StatusInternalServerError)
 		}
@@ -232,6 +234,9 @@ func TestIssueSummary(t *testing.T) {
 	}
 	if got, ok, err := c.IssueSummary(context.Background(), "org/pluk", 404); err != nil || ok || got != (IssueSummary{}) {
 		t.Fatalf("404 = %+v, %v, %v", got, ok, err)
+	}
+	if got, ok, err := c.IssueSummary(context.Background(), "org/pluk", 410); err != nil || ok || got != (IssueSummary{}) {
+		t.Fatalf("410 = %+v, %v, %v", got, ok, err)
 	}
 	if _, ok, err := c.IssueSummary(context.Background(), "pluk", 500); err == nil || ok {
 		t.Fatalf("500 = %v, %v; want an error", ok, err)

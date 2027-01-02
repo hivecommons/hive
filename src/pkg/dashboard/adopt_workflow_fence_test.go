@@ -84,6 +84,9 @@ func TestStageTrackerTakeoverAdoptNowDisabledOnWorkflowPath(t *testing.T) {
 		"engine refusal on record": func(_ *Server, store *stagelabels.Store) {
 			store.MarkAdoptionEscalated(key, "feed", adoptWorkflowRefusedReason)
 		},
+		"diff fence on record": func(_ *Server, store *stagelabels.Store) {
+			store.NoteAdoptDiffFence(key, "contributor-lane:workflow-path")
+		},
 	}
 	for name, mark := range evidence {
 		t.Run(name, func(t *testing.T) {

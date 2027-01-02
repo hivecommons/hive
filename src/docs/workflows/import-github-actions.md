@@ -161,12 +161,17 @@ malformed file never fails the ingest; it is counted and reported.
 | Running jobs and steps, matrices, retries, caching, secrets | GitHub Actions, unchanged |
 | Reading the workflow files and building the DAG | Hive, at ingest time only |
 | Deriving an item's lifecycle state | Hive, from facts it observes (checks, reviews, labels), once the model is bound and derivation is on |
-| Moving merged PRs through Main CI, Release and Deploy | Not yet: live derivation reports `pipeline.status` as unknown, so these columns render but stay empty |
+| Reading merged PRs through Main CI, Release and Deploy | Hive, through the Activity Monitor's post-merge follow ([#28725](https://github.com/hivecommons/hive/issues/28725)): a merged row's post-merge columns fill from the followed `pipeline.status` while the runs go; the follow stops reading once it reads green |
+| Deriving an item's state past Merged | Not yet: the stage engine assigns no post-merge stage numbers, so the follow's facts light the columns but move no item ([#28664](https://github.com/hivecommons/hive/issues/28664)) |
 
-**Simulate** on a model's detail page is the one place that reads post-merge runs today: given
-a merged pull request (`owner/repo#123`, **Fetch facts**), it reads the GitHub Actions runs of
-the model's bound post-merge pipelines on the default branch and fills `pr.pipeline`, so you can
-see where the model would place that PR.
+**Simulate** on a model's detail page reads post-merge runs on demand: given
+a merged pull request (`owner/repo#123`, **Fetch facts**), it reads the runs of
+the model's bound post-merge pipelines on the default branch — GitHub Actions
+workflows and Tekton pipelines with a `tektonRuns` block alike — and fills
+`pr.pipeline`, so you can see where the model would place that PR. The
+Activity Monitor's post-merge follow reads the same evidence in the live sweep:
+a merged row's post-merge columns fill from the followed `pipeline.status`
+within a day of the merge.
 
 ## How it shows in the dashboard
 

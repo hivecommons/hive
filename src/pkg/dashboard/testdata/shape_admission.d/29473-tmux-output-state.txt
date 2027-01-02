@@ -1,0 +1,9 @@
+root-files +1
+contribute_ws_tmux_output.go holds ContributorConnection's relay pane-snapshot
+helpers (rememberTmuxOutputLocked / paneTailFor, hivecommons/hive#29473): the
+task_progress and task_complete handlers that record the snapshot
+(contribute_ws.go) and the quiet-claim rules that read it (claims_work_seen.go)
+are root-package code on the same ContributorConnection type, and
+contribute_ws.go is at its go-file-size-ratchet baseline, so the helpers
+follow the established root-package split pattern of contribute_ws_presence.go
+and contribute_ws_start.go rather than a subpackage move.

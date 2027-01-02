@@ -938,9 +938,9 @@ type Client struct {
 	stageEngineMu sync.Mutex
 	stageWriter   *stageWriter
 	stageEngines  map[*stagelabels.Store]stageengine.Reconciler
-	// stageWorkflow is the per-repository workflow model lookup the stage
-	// engine derives through (stage_model_owned.go, hivecommons/hive#18434).
-	stageWorkflow atomic.Pointer[stageWorkflowLookup]
+	// stageWorkflow derives repository models; stageFollowUps reads the rollback switch used by FactSink and sweeps (#18434, #28727).
+	stageWorkflow  atomic.Pointer[stageWorkflowLookup]
+	stageFollowUps atomic.Pointer[stageFollowUpsSwitch]
 	// baseRefresh is the decision carry's memo (pr_decision_base_refresh.go).
 	baseRefreshOnce sync.Once
 	baseRefresh     *BaseRefreshChecker
@@ -5547,7 +5547,7 @@ func isHeld(labels []string) bool { return HasHoldLabel(labels) }
 // HiveHoldLabelPrefix is the prefix of the per-hive dashboard hold label
 // (CanonicalHiveHoldLabel). Readers that recognise the label by prefix
 // (HasHoldLabelWith, IssueStageFor, the duplicate guard) key off it.
-const HiveHoldLabelPrefix = "hive-pause/"
+const HiveHoldLabelPrefix = stagelabels.HiveHoldLabelPrefix
 
 // githubLabelNameMaxLen is GitHub's cap on a label name: POST
 // /repos/{o}/{r}/labels answers 422 "name is too long (maximum is 50
@@ -6310,7 +6310,7 @@ type IssueSummary struct {
 }
 
 // IssueSummary reads one issue (or PR: the endpoint serves both) by number
-// and returns its title, state and URL. A 404 reports (zero, false, nil):
+// and returns its title, state and URL. A 404 or 410 reports (zero, false, nil):
 // the reference names nothing readable, which the caller remembers for its
 // TTL rather than asking again. Any other error is returned.
 func (c *Client) IssueSummary(ctx context.Context, repo string, number int) (IssueSummary, bool, error) {
@@ -6320,7 +6320,7 @@ func (c *Client) IssueSummary(ctx context.Context, repo string, number int) (Iss
 	owner, name := c.splitRepo(repo)
 	issue, resp, err := c.client.Issues.Get(ctx, owner, name, number)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusNotFound {
+		if resp != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
 			return IssueSummary{}, false, nil
 		}
 		return IssueSummary{}, false, fmt.Errorf("reading %s/%s#%d: %w", owner, name, number, err)

@@ -38,6 +38,7 @@ const verdictBlockerRecordWait = verdictBlockerRecordTimeout + 5*time.Second
 type verdictBlockerRecording struct {
 	done     chan struct{}
 	recorded bool
+	refused  bool
 }
 
 // relayBlockedOnRE matches a reason that opens with the item it waits for,
@@ -58,6 +59,7 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		return
 	}
 	key := task.identityKey() + "->" + blocker.String()
+	recordedAt := h.blockedVerdictRecordedAt(task.identityKey())
 	rec := &verdictBlockerRecording{done: make(chan struct{})}
 	if prior, seen := h.verdictBlockersRecorded.LoadOrStore(key, rec); seen {
 		// Another report on the same blocker: it is on the issue already —
@@ -73,7 +75,28 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		h.noteRecordedBlocker(prior, task, reason, blocker)
 		return
 	}
-	defer close(rec.done)
+	defer func() {
+		if rec.refused {
+			// Refusal is a point-in-time answer. A later report must read
+			// again: the item may have appeared, reopened, or stopped being
+			// related to the reporting issue.
+			h.verdictBlockersRecorded.Delete(key)
+		}
+		close(rec.done)
+	}()
+	if h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
+		h.server.deps.Config.IsManagedRepo(blocker.Repo) {
+		blockerKey := worksource.Ref{Repo: h.server.canonicalLaneRepo(blocker.Repo), Number: blocker.Number}.Key()
+		if h.blockerChainReaches(blockerKey, task.identityKey()) {
+			rec.refused = true
+			if !isPersonBlockedReason(reason) {
+				h.clearRefusedBlockedVerdict(task.identityKey(), recordedAt)
+			}
+			h.logger.Info("[contribute-ws] blocked verdict: named blocker already waits on this issue; refused",
+				"repo", task.Repo, "number", task.Number, "blocker", blockerKey)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), verdictBlockerRecordTimeout)
 	defer cancel()
 	outcome, err := h.recordVerdictBlockerOnForge(ctx, task.Repo, task.Number, blocker)
@@ -93,12 +116,44 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 			"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "error", err)
 		return
 	}
-	if outcome != ghpkg.VerdictBlockerClosed && outcome != ghpkg.VerdictBlockerRelatedIssue {
+	switch outcome {
+	case ghpkg.VerdictBlockerClosed, ghpkg.VerdictBlockerMissing, ghpkg.VerdictBlockerRelatedIssue, ghpkg.VerdictBlockerOwnFix:
+		rec.refused = true
+		if !isPersonBlockedReason(reason) {
+			h.clearRefusedBlockedVerdict(task.identityKey(), recordedAt)
+		}
+	default:
 		rec.recorded = true
-		h.noteWaitsOnBlocker(task, reason, blocker)
+		h.noteWaitsOnBlocker(task, reason, blocker, recordedAt)
 	}
 	h.logger.Info("[contribute-ws] blocked verdict: checked the named blocker",
 		"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "outcome", string(outcome))
+}
+
+// clearRefusedBlockedVerdict drops a standing Blocked no-work verdict and
+// shortens its cooldown when the named blocker turns out to be closed,
+// missing, related, the issue's own fix PR, or a cycle, leaving the item
+// workable (hivecommons/hive#29179).
+func (h *ContributeWSHub) clearRefusedBlockedVerdict(key string, recordedAt time.Time) {
+	if h == nil || key == "" || recordedAt.IsZero() {
+		return
+	}
+	h.completedMu.Lock()
+	dirty := false
+	if rec, ok := h.noWorkVerdicts[key]; ok && rec.Blocked && rec.RecordedAt.Equal(recordedAt) {
+		delete(h.noWorkVerdicts, key)
+		dirty = true
+		if h.completedTaskCooldown != nil {
+			short := completedNoPRCooldownHours * time.Hour
+			if cur, ok := h.completedTaskCooldown[key]; ok && cur > short {
+				h.completedTaskCooldown[key] = short
+			}
+		}
+	}
+	h.completedMu.Unlock()
+	if dirty {
+		h.saveNoWorkVerdicts()
+	}
 }
 
 // noteRecordedBlocker is the re-delivered verdict's path. The cache outlives
@@ -123,8 +178,15 @@ func (h *ContributeWSHub) noteRecordedBlocker(prior any, task *WSTaskAssign, rea
 		// finds the entry settled and notes the flag then.
 		return
 	}
+	if rec.refused && !isPersonBlockedReason(reason) {
+		// The cache entry is removed before done closes. Re-check the blocker
+		// for this re-delivery instead of applying a stale refusal to the
+		// newer verdict that caused the re-delivery.
+		h.recordVerdictBlocker(task, reason)
+		return
+	}
 	if rec.recorded && h.verdictBlockerStillOpen(blocker) {
-		h.noteWaitsOnBlocker(task, reason, blocker)
+		h.noteWaitsOnBlocker(task, reason, blocker, h.blockedVerdictRecordedAt(task.identityKey()))
 	}
 }
 
@@ -164,7 +226,7 @@ func (h *ContributeWSHub) verdictBlockerStillOpen(blocker ghpkg.VerdictBlocker) 
 // owner is not asked while it is open. It follows the rules for a lane worker's
 // report (parkLaneIssueOnBlocker): the reason opens with the item, the item is
 // in a repository this hive manages, and it does not itself wait for this issue.
-func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, blocker ghpkg.VerdictBlocker) {
+func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, blocker ghpkg.VerdictBlocker, recordedAt time.Time) {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil ||
 		!h.server.deps.Config.IsManagedRepo(blocker.Repo) {
 		return
@@ -177,6 +239,9 @@ func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, 
 	// and record that key.
 	blockerKey := worksource.Ref{Repo: h.server.canonicalLaneRepo(blocker.Repo), Number: blocker.Number}.Key()
 	if h.blockerChainReaches(blockerKey, task.identityKey()) {
+		if !isPersonBlockedReason(reason) {
+			h.clearRefusedBlockedVerdict(task.identityKey(), recordedAt)
+		}
 		return
 	}
 	// The item the reason OPENS with is the one waited on; an item named
@@ -189,8 +254,21 @@ func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, 
 		return
 	}
 	h.editNoWorkVerdict(task.identityKey(), func(r *noWorkVerdictRecord) {
-		if r.Blocked {
+		if r.Blocked && r.RecordedAt.Equal(recordedAt) {
 			r.WaitsOnBlocker, r.Blocker = true, blockerKey
 		}
 	})
+}
+
+func (h *ContributeWSHub) blockedVerdictRecordedAt(key string) time.Time {
+	if h == nil || key == "" {
+		return time.Time{}
+	}
+	h.completedMu.Lock()
+	defer h.completedMu.Unlock()
+	rec, ok := h.noWorkVerdicts[key]
+	if !ok || !rec.Blocked {
+		return time.Time{}
+	}
+	return rec.RecordedAt
 }

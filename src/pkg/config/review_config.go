@@ -2233,34 +2233,12 @@ func (c *Config) reviewerAgentConfigured() bool {
 	if c == nil {
 		return false
 	}
-	allowed := map[string]bool{}
-	for _, name := range c.Review.ReviewerAgents {
-		if n := strings.TrimSpace(name); n != "" {
-			allowed[n] = true
-		}
-	}
 	for name, agent := range c.EnabledAgents() {
 		if agent.Paused || agent.OnDemand {
 			continue
 		}
-		if len(allowed) > 0 {
-			if allowed[name] || allowed[agent.ReplicaOf] {
-				return true
-			}
-			continue
-		}
-		// An adjudicator is not a reviewer by role alone
-		// (hivecommons/hive#28781).
-		if AgentAdjudicates(name, agent) {
-			continue
-		}
-		fields := append([]string{name, agent.Role}, agent.Aliases...)
-		fields = append(fields, agent.LaneKeywords...)
-		fields = append(fields, agent.DetectKeywords...)
-		for _, field := range fields {
-			if strings.Contains(strings.ToLower(field), "review") {
-				return true
-			}
+		if c.reviewerAdmitted(name, agent) {
+			return true
 		}
 	}
 	return false

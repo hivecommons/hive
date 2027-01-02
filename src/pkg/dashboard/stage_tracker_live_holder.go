@@ -244,6 +244,7 @@ func (s *Server) stageTrackerApplyLiveHolderPresentation(items []StageTrackerIte
 		it.Adoption = nil
 		it.Takeover = nil
 		it.Adoptable = false
+		it.AdoptFenced = false
 		it.AdoptionQueued = false
 		it.DecisionNeeded = stageTrackerDecisionWithoutAdopt(it.DecisionNeeded)
 	}

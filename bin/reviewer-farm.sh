@@ -904,7 +904,7 @@ reviewable_rows() {
     | select(((.claimed_by // "") == "")
         or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
         or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
-    | select((.pending_since // "") == "")
+    | select(((.pending_since // "") == "") or .pending_expired == true)
     | select((($allow | length) == 0 and $hive_answered != "1")
         or (.repo as $r | any($allow[]; . == $r
             or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))

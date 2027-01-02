@@ -642,7 +642,7 @@ func decisionForWorkerFinding(it StageTrackerItem, finding string, done bool) *S
 		return false
 	}
 	if it.Adoptable && !offered(decisionActionAdoptNow) {
-		adopt := decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, true, "")
+		adopt := decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, !it.AdoptFenced, takeoverAdoptNowDisabledWorkflowPath)
 		adopt.Consequence = "The hive opens its own PR with the author's commits and closes this one"
 		d.Options = append(d.Options, adopt)
 	}

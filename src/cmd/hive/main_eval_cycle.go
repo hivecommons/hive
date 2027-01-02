@@ -1314,7 +1314,7 @@ func runEvalCycle(
 	// an active dispatch: with review dispatch off the planner leaves the
 	// state unpruned, so nothing is marked.
 	if contributorLaneReviewDispatched(cfg) {
-		sched.SetReviewDispatchPending(reviewPlan.LiveReviews(cfg.Review.PendingReviewTTL(), time.Now().UTC()), review.EffectivePendingReviewTTL(cfg.Review.PendingReviewTTL()))
+		sched.SetReviewDispatchPending(reviewPlan.LiveReviews(cfg.Review.PendingReviewTTL(), time.Now().UTC(), reviewDispatchAgentBlocked(agentMgr)), review.EffectivePendingReviewTTL(cfg.Review.PendingReviewTTL()))
 	} else {
 		sched.SetReviewDispatchPending(nil, 0)
 	}
@@ -1445,15 +1445,19 @@ func runEvalCycle(
 	// only `agentsDue` earlier would still let a CEL match or a review kick fire
 	// into the same clipped key.
 	//
+	var kickFailoverProviderBackoffMsgs []scheduler.KickMessage
 	if len(messages) > 0 {
 		filtered := messages[:0]
 		for _, msg := range messages {
 			if remaining, class, line, ok := agentMgr.ProviderErrorBackoffRemaining(msg.Agent); ok {
-				logger.Warn("provider inference error: withholding agent kick during backoff",
+				logger.Warn(kickFailoverReasonProviderBackoff,
 					"agent", msg.Agent,
 					"class", class,
 					"retry_in", remaining.Round(time.Second),
 					"error", line)
+				// Backoff withholds every message of an affected agent; the
+				// probe-aware selection is for gates that keep one.
+				kickFailoverProviderBackoffMsgs = append(kickFailoverProviderBackoffMsgs, msg)
 				kickOutcomeBackoffWithheld(kickOutcomesFor(cfg, logger), msg.Agent, class, remaining, time.Now())
 				gov.RecordKickFailure(msg.Agent, fmt.Errorf("provider inference backoff (%s): %s", class, line), time.Now())
 				continue
@@ -1481,10 +1485,10 @@ func runEvalCycle(
 	// beyond the first spends a run to learn the same answer. Releasing it
 	// re-arms suppression immediately, so the cycles while the probe's run
 	// is still in flight withhold again rather than leaking more kicks.
-	kickGate := gateKickMessagesForProviderBudget(messages, suppressKicks, providerBudgetLatched)
+	kickGate, kickFailoverProviderBudgetMsgs := gateProviderBudgetKickFailover(messages, suppressKicks, providerBudgetLatched)
 	releaseProviderBudgetProbe := kickGate.ReleaseProbe
 	if suppressKicks && len(messages) > 0 {
-		logger.Warn("provider spending limit: withholding agent kicks",
+		logger.Warn(kickFailoverReasonProviderBudget,
 			"withheld", kickGate.Withheld, "rebuffs", providerBudgetRebuffs, "since", providerBudgetSince,
 			"next_probe_in", (providerBudgetProbeInterval - time.Since(providerBudgetProbe.Freshest(providerBudgetLastRebuff))).Truncate(time.Second))
 	} else if releaseProviderBudgetProbe {
@@ -1658,13 +1662,9 @@ func runEvalCycle(
 	}
 	statusPublished := dashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)
 
-	// Kick failover (#29406): the work behind the quota-withheld kicks goes
-	// to standby clankers of each lane's role. Offered here, after the
-	// publish, so the admission queue the offer matches the kick's refs
-	// against is this cycle's enumeration — the same freshness the standby
-	// auto-dispatch just served. A lane without the switch is silent; the
-	// hub's own log names every other refusal.
-	offerKickFailoverWork(dashSrv, kickFailoverQuotaMsgs, kickFailoverReasonQuota)
+	// Kick failover (#29406, #29504): the withheld kicks' review and fix rows
+	// go to their direct role-work lanes, their work to standby clankers.
+	reviewPlan = releaseAndOfferWithheldKicks(cfg, reviewPlan, dashSrv, reviewKickByMessage, gov.KickTurnEnded, logger, withheldKickBatches{backoff: kickFailoverProviderBackoffMsgs, budget: kickFailoverProviderBudgetMsgs, quota: kickFailoverQuotaMsgs})
 
 	// Advisory digest: build from beads (the source of truth).
 	primaryRepo := primaryAdvisoryRepo(cfg)
@@ -2045,12 +2045,12 @@ func runEvalCycle(
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
 				// Kick failover (#29406): the native agent could not take
-				// this kick (down — crash-looping, needs-login, stopped — or
-				// the send itself failed), so its work is offered to standby
-				// clankers of the lane's role instead of dying with the
-				// delivery. Gated per lane inside the dashboard; a healthy
-				// lane never reaches this effect.
-				dashSrv.OfferWithheldKickWork(msg.Agent, msg.IssueRefs, "kick delivery failed: "+err.Error())
+				// this kick, so its work is released and offered to the
+				// lane's standby clankers instead of dying with the
+				// delivery — failoverUndeliveredKick keeps an occupied
+				// lane and a live adjudication turn out of both effects
+				// (gov.KickTurnEnded).
+				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, deliveredReviewKicks, gov.KickTurnEnded, logger)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)
