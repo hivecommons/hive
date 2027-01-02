@@ -242,7 +242,12 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 // claimProgressFor gathers what the hub knows about a contributor's or a
 // person's claim without a forge call.
 func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimProgressFacts {
-	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), quietAfter: h.claimQuietAfter(), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
+	// The item's own window, read off the assigned task's labels the same
+	// way the release rule reads them (claims_evidence.go), so the caption
+	// this builds and the release the hive makes cannot disagree.
+	targets, _ := h.connectionsWorkingClaimItem(c, now)
+	window := h.claimNoEvidenceWindowFor(claimTaskLabels(targets))
+	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: window, quietAfter: h.claimQuietAfterFor(window), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
 	if f.person {
 		if !h.personClaimRuleApplies(c) {
 			f.window = 0 // the rule leaves this claim alone, so no release time is promised
@@ -258,7 +263,6 @@ func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimP
 	seen := h.workSeen[workSignKey(c)]
 	f.sign, f.signKind = seen.at, seen.kind
 	h.workSignsMu.Unlock()
-	targets, _ := h.connectionsWorkingClaimItem(c, now)
 	for _, tgt := range targets {
 		tgt.conn.mu.Lock()
 		if at := tgt.conn.lastLeaseRenew; at.After(f.report) {

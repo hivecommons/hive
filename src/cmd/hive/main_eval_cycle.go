@@ -2048,9 +2048,10 @@ func runEvalCycle(
 				// this kick (down — crash-looping, needs-login, stopped — or
 				// the send itself failed), so its work is offered to standby
 				// clankers of the lane's role instead of dying with the
-				// delivery. Gated per lane inside the dashboard; a healthy
-				// lane never reaches this effect.
-				dashSrv.OfferWithheldKickWork(msg.Agent, msg.IssueRefs, "kick delivery failed: "+err.Error())
+				// delivery — unless the lane is merely occupied, which
+				// kick_failover_note.go keeps out. Gated per lane inside the
+				// dashboard; a healthy lane never reaches this effect.
+				offerFailedKickWork(dashSrv, msg, err)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)

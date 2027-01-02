@@ -729,7 +729,9 @@ trigger is the governor observing that a kick could not reach its native
 agent. The `kick_failover` switch permits the work list of that kick to be
 matched against same-lane admission-queue rows and dispatched through the
 same tail. A delivered kick is not a trigger, and the released probe from the
-quota hold is never offered.
+quota hold is never offered. Neither is a healthy-but-occupied lane: a
+shared-pool busy bounce or a benign start race is expected backpressure
+retried next cycle, not a lane being down, so it never fails a lane over.
 
 ### S6 — Outcome tracking, suspend-after-N, owner clear
 

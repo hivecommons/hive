@@ -404,7 +404,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Open` | Nobody is on it and nobody is asked. The line under the title, and the hover, say what it waits for: the merged pull request that covers it while the hive checks whether to close it, *Waiting: no worker is offered it:* and the reason, or how long it has been on offer and how many workers gave it back. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
 | `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
-| `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |
+| `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the item's no-output window (`governor.claims.no_evidence_release_s`, or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label). |
 | `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
 | `PR in progress · fixing` | A worker is on it. |
 | `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. A draft whose checks are counted shows the count in place of `draft`. |
@@ -582,6 +582,20 @@ the activities, and nothing else may move. The verdict still rides on the row
 and answers readiness. Only where the pipeline asked and the verdict does not
 (one of the disagreements the owner settled before the wiring) do the
 verdict's answer words replace the ask.
+
+The same line covers a row that speaks for another item: an issue's row
+carrying its pull request's ask and track is that pull request's
+presentation, and stands as built — the verdict for the issue is not the
+verdict for the row it shows. Such a row carries no verdict of its own
+(`simple.verdict` stays unset), so the "Let hive decide" dialog and the
+approval gates on it keep the legacy answer, as an abstaining verdict
+keeps; the pull request's own row carries the verdict when it is on the
+board. A row the verdict asks keeps the column the
+pipeline's ask grammar settled when the pipeline asked too (triage asks at
+Open, a held CI run at CI), and carries neither a park nor an answer the
+pipeline left on it. And a wait the hive itself chose — a freeze window, a
+shared CI incident — renders as motion with its reason, never as a blocked
+marker: the deriver and the deferral lane word both as waits.
 
 The old answer's code stays until the new answer has run on the owner's
 hive; the copies in the page follow it out then.
