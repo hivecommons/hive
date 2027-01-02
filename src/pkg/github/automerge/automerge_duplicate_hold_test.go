@@ -113,3 +113,37 @@ func TestTrackDuplicateHoldNoticeSourcedStandsPastMerge(t *testing.T) {
 		t.Fatalf("recorded = #%d, want 0", got)
 	}
 }
+
+// A hold already on the record ends when the held PR is reopened after the
+// sweep's notice, and the settlement remembered for its unchanged head does
+// not bring it back. While the lane itself names the PR a duplicate the hold
+// stands.
+func TestTrackDuplicateHoldEndsWhenTheHeldPRIsReopened(t *testing.T) {
+	noticeAt := time.Date(2027, 1, 1, 23, 46, 0, 0, time.UTC)
+	notice := dupFixNotice(29476, 28821)
+	notice["created_at"] = noticeAt.Format(time.RFC3339)
+	api := &mergeTrainAPI{issueComments: map[int][]map[string]any{29460: {notice}}, reopened: map[int]time.Time{}}
+	srv := newMergeTrainServer(t, api)
+	defer srv.Close()
+	c, _ := newMergeTrainEngine(t, srv.URL, DefaultMergeTrainPolicy, nil)
+	store := stagelabels.NewStore("", func() time.Time { return noticeAt })
+	key := stagelabels.Key("acme/widget", 29460)
+	store.Observe(key, stagelabels.ReturnedToContributor, "")
+	obs := prstage.Observation{Owner: "acme", Repo: "widget", Display: "acme/widget", Number: 29460, HeadSHA: "aaa", Reason: "check-failing:unit"}
+	track := func(stage stagelabels.Stage, want int, when string) {
+		t.Helper()
+		if got := c.trackDuplicateHold(context.Background(), store, key, obs, stage); got != want || store.DuplicateHeldBy("acme/widget", 29460) != want {
+			t.Fatalf("%s: hold = #%d, recorded = #%d, want #%d", when, got, store.DuplicateHeldBy("acme/widget", 29460), want)
+		}
+	}
+	track(stagelabels.ReturnedToContributor, 29476, "settled by the notice")
+	track(stagelabels.Fixing, 29476, "not reopened")
+	api.mu.Lock()
+	api.reopened[29460] = noticeAt.Add(12 * time.Minute)
+	api.mu.Unlock()
+	obs.Reason = prstage.MergeTrain{State: prstage.MergeTrainStateDuplicateOf, Front: 29476, Position: 28821}.Reason()
+	track(stagelabels.ReturnedToContributor, 29476, "reopened, but the lane names it a duplicate")
+	obs.Reason = "check-failing:unit"
+	track(stagelabels.Fixing, 0, "reopened")
+	track(stagelabels.ReturnedToContributor, 0, "same head, next pass")
+}
