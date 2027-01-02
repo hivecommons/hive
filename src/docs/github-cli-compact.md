@@ -27,7 +27,8 @@ Two changes shrink that footprint without touching what the gates can see:
   `isDraft`, `state`, `mergeable`, `mergeStateStatus`, `reviewDecision`, and
   check **name + conclusion** (both CheckRun and legacy StatusContext kinds are
   normalised to `{name,status,conclusion}`, folded to the newest attempt per
-  check name — see [Which check view is authoritative](#which-check-view-is-authoritative).
+  check name and workflow — see
+  [Which check view is authoritative](#which-check-view-is-authoritative).
 - **Full fetch stays available on explicit demand.** `hive-gh --full <verb> …`
   (or `HIVE_GH_FULL=1`) hands the command to `gh` untouched. So does any call
   that already carries its own `--json`, `--jq`, `--template`, `--web`,
@@ -40,8 +41,8 @@ Two changes shrink that footprint without touching what the gates can see:
 - **The `--jq` filters only reshape.** They never `select()` rows away; a list
   is the same set of items `gh` would have printed, each one smaller. One
   exception, by design: `pr view`'s `statusCheckRollup` is folded to the newest
-  attempt per check name, because gh's raw rollup is a per-attempt union that
-  double-counts reruns — see [Which check view is
+  attempt per check name and workflow, because gh's raw rollup is a
+  per-attempt union that double-counts reruns — see [Which check view is
   authoritative](#which-check-view-is-authoritative).
 
 ## Field-set table
@@ -51,7 +52,7 @@ source of truth.
 
 | Verb | Compact `--json` fields | Reshaping | Dropped (`--full` restores) |
 |---|---|---|---|
-| `pr view` | number, title, state, isDraft, url, author, headRefName, **headRefOid**, baseRefName, **labels**, **mergeable**, **mergeStateStatus**, **reviewDecision**, **statusCheckRollup**, additions, deletions, changedFiles, updatedAt, body | labels → names; author → login; checks → `{name,status,conclusion}`, folded to the newest attempt per name | comments, reviews, latestReviews, reviewRequests, commits, files, assignees, milestone, projectCards, reactionGroups |
+| `pr view` | number, title, state, isDraft, url, author, headRefName, **headRefOid**, baseRefName, **labels**, **mergeable**, **mergeStateStatus**, **reviewDecision**, **statusCheckRollup**, additions, deletions, changedFiles, updatedAt, body | labels → names; author → login; checks → `{name,status,conclusion}`, folded to the newest attempt per name and workflow | comments, reviews, latestReviews, reviewRequests, commits, files, assignees, milestone, projectCards, reactionGroups |
 | `pr list` | number, title, state, isDraft, url, author, headRefName, **headRefOid**, baseRefName, **labels**, **mergeable**, **mergeStateStatus**, **reviewDecision**, updatedAt | per item: labels → names; author → login | body, statusCheckRollup (use `hive-gh pr checks <n>`), comments, reviews, commits, files |
 | `pr checks` | name, **bucket**, **state**, workflow, link | — | description, event, startedAt, completedAt |
 | `issue view` | number, title, state, stateReason, url, author, **labels**, assignees, milestone, createdAt, updatedAt, body | labels → names; author → login; assignees → logins; milestone → title | comments (`--full`, or `gh issue view <n> --comments`), projectCards, reactionGroups, closedByPullRequestsReferences |
@@ -109,14 +110,28 @@ decides: `enrichPRCI` folds the REST check-run listing through
 (`pkg/github/commit_ci.go`), which is why the dashboard card counted 102/103
 while the raw rollup served ~120 contexts. `gh pr checks` normalises the kinds
 but still prints one row per attempt; `gh pr view --json statusCheckRollup`
-serves the raw union. Consumers should either fold it the same way (newest
-attempt per name, `completedAt // startedAt` ordering), read the per-name
-check-run REST listing (`repos/<o>/<r>/commits/<sha>/check-runs`, newest
-attempt per name — the shape `bin/hive-baseline-check.sh` already uses), or
-use `hive-gh pr view`, whose projection folds the union to the newest attempt
-per name and reports a non-terminal state (`PENDING`/`EXPECTED`) as
-`conclusion: null` instead of a conclusion that never resolves. The raw union
-stays available via `hive-gh --full`.
+serves the raw union. Consumers folding either view themselves need two rules
+beyond newest-timestamp-wins:
+
+- **An unresolved attempt is the newest attempt.** A rerun in flight
+  (`QUEUED`/`IN_PROGRESS`, or a legacy `PENDING`/`EXPECTED` status) outranks
+  every resolved attempt of the same check, however the timestamps read:
+  GraphQL serves a zero-time `completedAt` (`0001-01-01T00:00:00Z`) on an
+  in-flight run, so ordering by `completedAt // startedAt` alone lets the
+  stale `FAILURE` beat its own rerun.
+- **The same check name in two workflows is two checks, not two attempts.**
+  Fold per name *and* workflow (on #29613's own head, `required context scope`
+  ran in three workflows); folding per name alone lets a later `SUCCESS` hide
+  another workflow's `FAILURE`.
+
+Otherwise read the per-name check-run REST listing
+(`repos/<o>/<r>/commits/<sha>/check-runs`, newest attempt per name — the shape
+`bin/hive-baseline-check.sh` already uses), or use `hive-gh pr view`, whose
+projection folds the union by both rules (keyed on check name and
+`workflowName`, an unresolved attempt ranked first) and reports a
+non-terminal state (`PENDING`/`EXPECTED`) as `conclusion: null` instead of a
+conclusion that never resolves. The raw union stays available via
+`hive-gh --full`.
 
 ## Denial format
 

@@ -23,8 +23,8 @@
 #   * The jq filters only RESHAPE — they never select() rows away, so a list is
 #     the same set of items gh would have printed, each one smaller. One
 #     exception, by design: `pr view`'s statusCheckRollup is folded to the
-#     newest attempt per check name, because gh's raw rollup is a per-attempt
-#     union that double-counts reruns (see _jq_checks).
+#     newest attempt per check name and workflow, because gh's raw rollup is a
+#     per-attempt union that double-counts reruns (see _jq_checks).
 #   * No new authority: this is argv rewriting in front of the gated `gh`.
 #
 # USAGE
@@ -64,16 +64,23 @@ _jq_milestone='.milestone |= (if . == null then null else .title end)'
 # {context,state}; normalise both to name/status/conclusion so a gate reading
 # conclusions sees every check regardless of kind. The raw rollup is a
 # per-attempt union, not a verdict: a rerun leaves the older attempt in place
-# (a head carries `gate` twice, `required context scope` three times), and a
-# legacy status such as tide sits PENDING forever — which is how two green PRs
-# read as stuck to a consumer of `gh pr view --json statusCheckRollup`
-# (#29523). So the projection also folds the union to the NEWEST attempt per
-# check name — the rule the hive's own card and merge gate apply
-# (latestCheckRunsForPR) and GitHub's merge box shows — and reports a
-# non-terminal StatusContext state (PENDING/EXPECTED) as conclusion null
-# instead of a conclusion that never resolves. The raw union stays available
-# via --full.
-_jq_checks='.statusCheckRollup |= (map(. as $c | {name: ($c.name // $c.context), status: ($c.status // $c.state), conclusion: (if ($c.conclusion // "") != "" then $c.conclusion elif (["success","failure","error"] | index((($c.state // "") | ascii_downcase))) != null then $c.state else null end), attempt: ($c.completedAt // $c.startedAt // $c.createdAt // "")}) // [] | group_by(.name) | map(max_by(.attempt) | del(.attempt)))'
+# (a head carries `gate` twice), and a legacy status such as tide sits PENDING
+# forever — which is how two green PRs read as stuck to a consumer of `gh pr
+# view --json statusCheckRollup` (#29523). So the projection folds the union to
+# the NEWEST attempt per check name and workflow — the rule the hive's own
+# card and merge gate apply (latestCheckRunsForPR) and GitHub's merge box
+# shows — and reports a non-terminal StatusContext state (PENDING/EXPECTED) as
+# conclusion null instead of a conclusion that never resolves. Two rules the
+# attempt timestamps alone cannot express (#29613 review): an UNRESOLVED
+# attempt (a QUEUED/IN_PROGRESS check run, a PENDING/EXPECTED legacy status)
+# is the newest attempt and outranks every resolved one — GraphQL serves a
+# zero-time completedAt ("0001-01-01T00:00:00Z") on an in-flight run, so
+# completedAt ordering alone would let the stale FAILURE beat its own rerun —
+# and the same check name in two workflows is two checks, not two attempts,
+# so both rows stay instead of a later SUCCESS hiding the other workflow's
+# FAILURE (one name ran in three workflows on this PR's own head). The raw
+# union stays available via --full.
+_jq_checks='.statusCheckRollup |= ((. // []) | map(. as $c | {name: ($c.name // $c.context), workflow: ($c.workflowName // null), status: ($c.status // $c.state), conclusion: (if ($c.conclusion // "") != "" then $c.conclusion elif (["success","failure","error"] | index((($c.state // "") | ascii_downcase))) != null then $c.state else null end), attempt: ([$c.completedAt, $c.startedAt, $c.createdAt] | map(select((. // "") != "" and (startswith("0001-01-01") | not))) | max // "")}) | group_by([.name, .workflow]) | map(max_by([(.conclusion == null and .status != "COMPLETED"), .attempt]) | del(.attempt, .workflow)))'
 _jq_jobs='.jobs |= (map({name, status, conclusion, failed_steps: [(.steps // [])[] | select(.conclusion == "failure") | .name]}) // [])'
 
 # _verb <subcmd> <action> sets FIELDS / JQ / DROPPED for a tabled verb and
