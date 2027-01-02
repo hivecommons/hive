@@ -83,6 +83,20 @@ const (
 	hivePRFixDeferredExternalCI = "external_ci"
 )
 
+// sharedCIIncidentWaitPrefix leads the wait reason of a PR red because of
+// a numbered shared-CI incident.
+const sharedCIIncidentWaitPrefix = "Red because of shared-CI incident #"
+
+// sharedCIIncidentWaitReason says that a PR red because of shared-CI
+// incident ("" when unknown) waits for the incident to close. The
+// 050 / 060 finisher and the stalled 070 rule share this reason.
+func sharedCIIncidentWaitReason(incident string) string {
+	if incident == "" {
+		return "Red because of a shared-CI incident; it moves on once the incident closes"
+	}
+	return sharedCIIncidentWaitPrefix + incident + "; it moves on once the incident closes"
+}
+
 // hivePRFixDeferredReason is the waiting reason of a PR whose red is
 // deferred to an open shared-CI incident or to external CI; "" when it is
 // deferred to neither.
