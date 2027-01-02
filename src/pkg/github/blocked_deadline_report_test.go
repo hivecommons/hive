@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,9 @@ import (
 // that date is answered (hivecommons/hive#27483). The dashboard reads that from
 // BlockerClosedAt, so the lift records the date there.
 func TestLiftingABlockOnItsRecheckDateAnswersTheReport(t *testing.T) {
+	oldWaits := HoldSourcesPath
+	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+	t.Cleanup(func() { HoldSourcesPath = oldWaits })
 	past := time.Date(2026, 12, 24, 13, 1, 37, 0, time.UTC)
 	future := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,10 +28,14 @@ func TestLiftingABlockOnItsRecheckDateAnswersTheReport(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 1, "body": BlockedOutsideEventMarker("an upstream release", past)}})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/9603/comments":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 1, "body": BlockedOutsideEventMarker("an upstream release", future)}})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+			_, _ = io.WriteString(w, `[]`)
 		case r.Method == http.MethodDelete:
 			_, _ = io.WriteString(w, `[]`)
 		default:

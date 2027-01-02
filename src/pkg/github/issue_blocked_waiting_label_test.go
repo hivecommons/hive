@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -248,6 +249,9 @@ func TestBlockedSweepWaitingOnPRLabelFollowsTheOpenPR(t *testing.T) {
 // from the body was never recorded, so the PR it names stayed held for the
 // issue waiting on it. An owner-action comment still records nothing.
 func TestBlockedSweepBodyMarkerRecordsItsBlocker(t *testing.T) {
+	oldWaits := HoldSourcesPath
+	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+	t.Cleanup(func() { HoldSourcesPath = oldWaits })
 	f, srv := newWaitingLabelFake(t)
 	f.issue(t, 16, BlockedOnMarker("o/r", 5)+"\nWaits on #5.", BlockedLabel)
 	f.issue(t, 17, BlockedOnMarker("o/r", 5)+"\nWaits on #5.", BlockedLabel)
@@ -268,6 +272,9 @@ func TestBlockedSweepBodyMarkerRecordsItsBlocker(t *testing.T) {
 // asks a person, waits on an owner step, or waits on an issue; a pass that
 // finds one of those takes a stale label off.
 func TestBlockedSweepWaitingOnPRLabelOnlyForAnOpenPRAlone(t *testing.T) {
+	oldWaits := HoldSourcesPath
+	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+	t.Cleanup(func() { HoldSourcesPath = oldWaits })
 	f, srv := newWaitingLabelFake(t)
 	marker := BlockedOnMarker("o/r", 5) + "\nWaits on #5."
 	f.issue(t, 11, marker, BlockedLabel, issueNeedsHumanLabel)
@@ -281,13 +288,19 @@ func TestBlockedSweepWaitingOnPRLabelOnlyForAnOpenPRAlone(t *testing.T) {
 	c := testClient(t, srv.URL)
 
 	sweepWaitingLabel(t, c)
-	for _, n := range []int{11, 12, 13, 14, 15} {
+	for _, n := range []int{11, 12, 13, 14} {
 		if f.has(n, WaitingOnPRLabel) {
 			t.Errorf("#%d carries %s; calls:\n%s", n, WaitingOnPRLabel, f.callLog())
 		}
 		if !f.has(n, BlockedLabel) {
 			t.Errorf("#%d lost blocked", n)
 		}
+	}
+	// #15's newest marker is an owner action: the wait moved onto the hold
+	// label (hivecommons/hive#29179), so `blocked` — and with it the stale
+	// waiting-on-pr label — is gone.
+	if f.has(15, WaitingOnPRLabel) || f.has(15, BlockedLabel) || !f.has(15, "hold") {
+		t.Errorf("#15 labels = %v, want hold alone; calls:\n%s", f.labelsOf(15), f.callLog())
 	}
 	for _, n := range []int{11, 12} {
 		if got := f.count("POST /repos/o/r/issues/" + strconv.Itoa(n) + "/labels"); got != 0 {

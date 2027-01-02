@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,9 @@ import (
 // recheck date must still lift the block. A relay marker posted much later is
 // a new wait and still wins.
 func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
+	oldWaits := HoldSourcesPath
+	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+	t.Cleanup(func() { HoldSourcesPath = oldWaits })
 	now := time.Date(2026, 12, 26, 21, 0, 0, 0, time.UTC)
 	prev := blockedSweepNow
 	blockedSweepNow = func() time.Time { return now }
@@ -60,10 +64,14 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/repos/o/s/issues/7":
 			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_ = json.NewEncoder(w).Encode(comments[r.URL.Path])
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/labels"):
+			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 			_, _ = io.WriteString(w, `[]`)
 		default:
@@ -88,8 +96,11 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	if got, want := blockedReasonRead(c, "o/r", 96, ""), "blocked outside-event: the build run (the hive checks again on "+future.UTC().Format(time.DateOnly)+")"; got != want {
 		t.Errorf("issue 96 reason = %q, want %q", got, want)
 	}
-	if strings.Contains(joined, "DELETE /repos/o/r/issues/97/labels/blocked") {
-		t.Errorf("issue 97 was lifted, but its relay marker is three hours newer and is a new wait")
+	// Issue 97's relay marker is three hours newer and is a new wait: it was
+	// not lifted as the worker's passed date, but moved onto the hold label
+	// as the owner action it names (hivecommons/hive#29179).
+	if !strings.Contains(joined, "DELETE /repos/o/r/issues/97/labels/blocked") || !strings.Contains(joined, "POST /repos/o/r/issues/97/labels") {
+		t.Errorf("issue 97 was not moved onto the hold label for its newer owner-action wait:\n%s", joined)
 	}
 	if got, want := blockedReasonRead(c, "o/r", 97, ""), blockedOwnerFilterReason("waiting on the build run"); got != want {
 		t.Errorf("issue 97 reason = %q, want %q", got, want)

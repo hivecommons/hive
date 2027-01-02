@@ -636,13 +636,20 @@ func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
 		{"a known contributor on such a hive", 9616, []comment{by("worker", "NONE", ownerMarker), by("worker", "NONE", marker)}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			oldWaits := HoldSourcesPath
+			HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+			t.Cleanup(func() { HoldSourcesPath = oldWaits })
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
 					_ = json.NewEncoder(w).Encode(tc.comments)
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
+					_, _ = io.WriteString(w, `{"name":"hold"}`)
 				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 					_, _ = io.WriteString(w, `{"id":9}`)
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+					_, _ = io.WriteString(w, `[]`)
 				case r.Method == http.MethodDelete:
 					_, _ = io.WriteString(w, `[]`)
 				default:

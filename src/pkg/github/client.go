@@ -2427,6 +2427,14 @@ type HoldItem struct {
 	// HoldSources is the set of sources currently requiring this hold
 	// (HoldSource* constants), as on PullRequest.HoldSources.
 	HoldSources []string `json:"hold_sources,omitempty"`
+	// HoldWaitKind, HoldWaitReason and HoldWaitRecheck carry the wait a
+	// blocked_wait hold rests on (hivecommons/hive#29179), from the
+	// hold-source ledger: an owner's action, an outside event or a date,
+	// its words, and when the hive looks again. They are empty on every
+	// other hold.
+	HoldWaitKind    string    `json:"hold_wait_kind,omitempty"`
+	HoldWaitReason  string    `json:"hold_wait_reason,omitempty"`
+	HoldWaitRecheck time.Time `json:"hold_wait_recheck,omitzero"`
 	// ReporterConfirmationGate mirrors Issue.ReporterConfirmationGate for a
 	// held issue.
 	ReporterConfirmationGate bool `json:"reporter_confirmation_gate,omitempty"`
@@ -2931,7 +2939,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 
 		if c.isHeld(labels) {
 			breakdown.Hold++
-			held = append(held, HoldItem{
+			item := HoldItem{
 				Number:                   issue.GetNumber(),
 				Repo:                     repo,
 				Title:                    issue.GetTitle(),
@@ -2945,7 +2953,14 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 				HumanAcknowledged:        c.issueHasCheapHumanAcknowledgement(issue),
 				HoldSources:              holdSources.issueSources(issue.GetNumber(), labels),
 				ReporterConfirmationGate: c.reporterConfirmationGateApplies(issue),
-			})
+			}
+			// A hold the blocked sweep moved a wait onto carries what it
+			// waits for (hivecommons/hive#29179), read from the same local
+			// record as its source: no GitHub call.
+			if wait, ok := holdSources.waitRecord(issue.GetNumber()); ok {
+				item.HoldWaitKind, item.HoldWaitReason, item.HoldWaitRecheck = wait.Kind, wait.Reason, wait.Recheck
+			}
+			held = append(held, item)
 			continue
 		}
 

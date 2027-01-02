@@ -1,0 +1,313 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func holdTestPath(t *testing.T) {
+	t.Helper()
+	old := HoldSourcesPath
+	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+	t.Cleanup(func() { HoldSourcesPath = old })
+}
+
+// holdWaitFake serves one issue of o/r with mutable labels and comments, and
+// the label endpoints, recording every call.
+type holdWaitFake struct {
+	mu       sync.Mutex
+	labels   []string
+	state    string
+	comments []string
+	holdBy   string // the actor of the newest labeled event of `hold`
+	calls    []string
+}
+
+func newHoldWaitFake(t *testing.T) (*holdWaitFake, *httptest.Server) {
+	t.Helper()
+	f := &holdWaitFake{labels: []string{BlockedLabel}, state: "open"}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+func (f *holdWaitFake) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30/events":
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"event": "labeled", "created_at": "2027-01-02T10:00:00Z", "label": map[string]string{"name": "hold"}, "actor": map[string]string{"login": f.holdBy, "type": "Bot"}}})
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30":
+		labels := []map[string]string{}
+		for _, l := range f.labels {
+			labels = append(labels, map[string]string{"name": l})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 30, "state": f.state, "labels": labels})
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
+		_, _ = io.WriteString(w, `{"name":"hold"}`)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+		out := []map[string]any{}
+		for i, b := range f.comments {
+			out = append(out, map[string]any{"id": i + 1, "body": b})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+		f.labels = append(f.labels, "hold")
+		_, _ = io.WriteString(w, `[]`)
+	case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/labels/blocked"):
+		f.labels = withoutLabels(f.labels, []string{BlockedLabel})
+		_, _ = io.WriteString(w, `[]`)
+	case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/labels/hold"):
+		f.labels = withoutLabels(f.labels, []string{"hold"})
+		_, _ = io.WriteString(w, `[]`)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+		var payload struct {
+			Body string `json:"body"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		f.comments = append(f.comments, payload.Body)
+		_, _ = io.WriteString(w, `{"id":9}`)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+	}
+}
+
+func (f *holdWaitFake) joined() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.calls, "\n")
+}
+
+func (f *holdWaitFake) notes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.comments...)
+}
+
+func (f *holdWaitFake) has(label string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return labelPresent(f.labels, label)
+}
+
+// The move itself: the hold label goes on, `blocked` comes off, the wait and
+// its recheck are recorded, and one note names the wait (hivecommons/hive#29179).
+func TestHoldBlockedWaitMovesTheWaitOntoHold(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	c := testClient(t, srv.URL)
+	res := BlockedIssueResult{}
+	recheck := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	if !c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel}},
+		BlockedKindOutsideEvent, "the first outside usage report", recheck, &res, nil) {
+		t.Fatalf("move reported failure: %+v", res)
+	}
+	if res.Held != 1 || res.Errors != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if !f.has("hold") || f.has(BlockedLabel) {
+		t.Fatalf("labels = %v, want hold without blocked", f.labels)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Kind != BlockedKindOutsideEvent || wait.Reason != "the first outside usage report" || !wait.Recheck.Equal(recheck) {
+		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+	notes := f.notes()
+	if len(notes) != 1 || !strings.Contains(notes[0], blockedWaitHoldMarker) ||
+		!strings.Contains(notes[0], "an outside event — the first outside usage report") ||
+		!strings.Contains(notes[0], "the hive looks again on 2027-03-01") {
+		t.Fatalf("note = %q", notes)
+	}
+}
+
+// A hold label already on the item is not written again: a half-done move
+// finishes without a second add.
+func TestHoldBlockedWaitIsIdempotent(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{BlockedLabel, "hold"}
+	c := testClient(t, srv.URL)
+	res := BlockedIssueResult{}
+	if !c.holdBlockedWait(context.Background(), blockedIssueTarget{repo: "o/r", number: 30, labels: []string{BlockedLabel, "hold"}},
+		BlockedKindOwnerAction, "grant the app contents:write", time.Time{}, &res, nil) {
+		t.Fatalf("move reported failure: %+v", res)
+	}
+	if got := strings.Count(f.joined(), "POST /repos/o/r/issues/30/labels"); got != 0 {
+		t.Fatalf("label added %d times, want none", got)
+	}
+	if f.has(BlockedLabel) {
+		t.Fatalf("labels = %v, want blocked gone", f.labels)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Kind != BlockedKindOwnerAction || !wait.Recheck.IsZero() {
+		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+	if note := f.notes(); len(note) != 1 || !strings.Contains(note[0], "It is the owner's turn") {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+// A due recheck lifts the hive's own hold and answers the report; a person's
+// hold is never lifted, and a wait whose date has not come does nothing.
+func TestRecheckHeldWaitsLiftsDueHolds(t *testing.T) {
+	holdTestPath(t)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindOutsideEvent, Reason: "an upstream release", Recheck: now.Add(-time.Hour), HeldAt: now.Add(-48 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldWaits(context.Background(), []string{"o/r"}, nil)
+	if f.has("hold") {
+		t.Fatalf("labels = %v, want the due hold lifted", f.labels)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait record survived its lift")
+	}
+	notes := f.notes()
+	if len(notes) != 1 || !strings.Contains(notes[0], "the hive lifted its hold") || !strings.Contains(notes[0], blockedRecheckAsk) {
+		t.Fatalf("note = %q", notes)
+	}
+}
+
+func TestRecheckHeldWaitsNeverLiftsAPersonsHold(t *testing.T) {
+	holdTestPath(t)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = "maintainer"
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindOutsideEvent, Reason: "an upstream release", Recheck: now.Add(-time.Hour), HeldAt: now.Add(-48 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldWaits(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("a person's hold was lifted")
+	}
+	// The record is dropped: the person owns the hold now.
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait record survived a person's hold")
+	}
+}
+
+func TestRecheckHeldWaitsLeavesUndueWaitsAlone(t *testing.T) {
+	holdTestPath(t)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	// An owner's action never comes due, and a future date does not either.
+	for _, rec := range []blockedWaitHoldRecord{
+		{Kind: BlockedKindOwnerAction, Reason: "grant access", HeldAt: now.Add(-48 * time.Hour)},
+		{Kind: BlockedWaitKindDate, Recheck: now.Add(24 * time.Hour), HeldAt: now.Add(-time.Hour)},
+	} {
+		if err := RecordBlockedWaitHold("o/r", 30, rec); err != nil {
+			t.Fatal(err)
+		}
+		c.recheckHeldWaits(context.Background(), []string{"o/r"}, nil)
+		if !f.has("hold") {
+			t.Fatalf("hold lifted for %+v", rec)
+		}
+		if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+			t.Fatalf("record forgotten for %+v", rec)
+		}
+		forgetBlockedWaitHold("o/r", 30)
+	}
+}
+
+// A closed item, or one whose hold is already gone, only forgets its record.
+func TestRecheckHeldWaitsForgetsFinishedWaits(t *testing.T) {
+	holdTestPath(t)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{} // the hold is already gone
+	c := testClient(t, srv.URL)
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindOutsideEvent, Recheck: now.Add(-time.Hour), HeldAt: now.Add(-48 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldWaits(context.Background(), []string{"o/r"}, nil)
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("record survived an item that is no longer held")
+	}
+	if strings.Contains(f.joined(), "DELETE /repos/o/r/issues/30/labels/hold") {
+		t.Fatalf("a hold that was already gone was lifted again:\n%s", f.joined())
+	}
+}
+
+func TestParseHoldSourceKey(t *testing.T) {
+	for _, tc := range []struct {
+		key    string
+		repo   string
+		number int
+		ok     bool
+	}{
+		{"issue:o/r#30", "o/r", 30, true},
+		{"pr:owner/repo#7", "owner/repo", 7, true},
+		{"issue:o/r#0", "", 0, false},
+		{"issue:o/r#", "", 0, false},
+		{"issue:#30", "", 0, false},
+		{"issue:o/r#3x0", "", 0, false},
+		{"o/r#30", "", 0, false},
+	} {
+		repo, number, ok := parseHoldSourceKey(tc.key)
+		if repo != tc.repo || number != tc.number || ok != tc.ok {
+			t.Errorf("parseHoldSourceKey(%q) = %q, %d, %v; want %q, %d, %v", tc.key, repo, number, ok, tc.repo, tc.number, tc.ok)
+		}
+	}
+}
+
+func TestBlockedWaitHoldNote(t *testing.T) {
+	recheck := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	owner := blockedWaitHoldNote(BlockedKindOwnerAction, "rotate the token", time.Time{})
+	if !strings.Contains(owner, "an owner's action — rotate the token") || !strings.Contains(owner, "It is the owner's turn") || strings.Contains(owner, "looks again") {
+		t.Fatalf("owner note = %q", owner)
+	}
+	outside := blockedWaitHoldNote(BlockedKindOutsideEvent, "an upstream release", recheck)
+	if !strings.Contains(outside, "an outside event — an upstream release") || !strings.Contains(outside, "the hive looks again on 2027-03-01") {
+		t.Fatalf("outside note = %q", outside)
+	}
+	date := blockedWaitHoldNote(BlockedWaitKindDate, "", recheck)
+	if !strings.Contains(date, "the date 2027-03-01") || !strings.Contains(date, "the hive looks again on 2027-03-01") {
+		t.Fatalf("date note = %q", date)
+	}
+}

@@ -83,6 +83,11 @@ type holdSourceLedger struct {
 	Applied map[string]map[string]time.Time `json:"applied,omitempty"`
 	// Checks is the per-PR check cache keyed like Applied.
 	Checks map[string]holdSourceCheck `json:"checks,omitempty"`
+	// Waits records the wait each blocked_wait hold rests on, keyed like
+	// Applied (hivecommons/hive#29179): what the item waits on, and when
+	// the hive looks again. Pruned like Applied when the item is no longer
+	// held.
+	Waits map[string]blockedWaitHoldRecord `json:"waits,omitempty"`
 }
 
 func holdSourceKey(kind, repo string, number int) string {
@@ -104,6 +109,9 @@ func readHoldSourceLedgerLocked(path string) holdSourceLedger {
 	}
 	if l.Checks == nil {
 		l.Checks = map[string]holdSourceCheck{}
+	}
+	if l.Waits == nil {
+		l.Waits = map[string]blockedWaitHoldRecord{}
 	}
 	return l
 }
@@ -277,6 +285,17 @@ func (d *holdSourceDetector) issueSources(number int, labels []string) []string 
 	return orderedHoldSources(set)
 }
 
+// waitRecord returns the wait recorded for repo#number's blocked_wait hold,
+// from the ledger this detector already read: one file read per pass, not
+// one per held issue.
+func (d *holdSourceDetector) waitRecord(number int) (blockedWaitHoldRecord, bool) {
+	if d == nil {
+		return blockedWaitHoldRecord{}, false
+	}
+	record, ok := d.ledger.Waits[holdSourceKey(HoldKindIssue, d.repo, number)]
+	return record, ok
+}
+
 // prSources returns the hold sources of a held PR. GitHub is read (comments
 // and label events, never written) only when the PR has a hold label the
 // labels alone cannot explain and it was never checked or its updatedAt
@@ -407,6 +426,17 @@ func (d *holdSourceDetector) flush() {
 			delete(l.Applied, key)
 			changed = true
 		}
+	}
+	// A wait record survives while its item is held; one whose item is not
+	// held and whose hold predates the pass is stale, and a record written
+	// after the pass started survives like an Applied entry, so a hold the
+	// blocked sweep applied mid-pass is never lost.
+	for key, wait := range l.Waits {
+		if !strings.HasPrefix(key, prefix) || d.held[key] || !wait.HeldAt.Before(d.start) {
+			continue
+		}
+		delete(l.Waits, key)
+		changed = true
 	}
 	if changed {
 		_ = writeHoldSourceLedgerLocked(HoldSourcesPath, l)

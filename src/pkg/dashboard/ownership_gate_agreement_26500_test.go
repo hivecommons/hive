@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // hivecommons/hive#26500: a row's wording and its controls came from two
@@ -186,5 +188,48 @@ func TestVerifiedDoneOwnershipDrivesTheCloseDecision(t *testing.T) {
 				t.Fatalf("a verified-done row draws no control: %+v", g)
 			}
 		})
+	}
+}
+
+// TestHeldWaitOwnership pins the your-turn rule for a hold the hive put on
+// for a wait a blocked report named (hivecommons/hive#29179): an owner's
+// action is the owner's turn with the exact action, and a date or an outside
+// event is nobody's turn — the hive looks again on its date.
+func TestHeldWaitOwnership(t *testing.T) {
+	base := issueOwnershipInput{
+		repo:         "hivecommons/hive",
+		number:       30,
+		labels:       []string{"hold"},
+		held:         true,
+		holdSources:  []string{github.HoldSourceBlockedWait},
+		holdWaitKind: github.BlockedKindOwnerAction,
+	}
+	owner := base
+	owner.holdWaitReason = "grant the App workflows: write"
+	o := decideIssueOwnershipGated(owner, ownershipEnv{})
+	if !o.YourTurn || o.ReasonCode != OwnershipReasonBlockedOwnerAction {
+		t.Fatalf("ownership = %+v, want the owner's turn for an owner-action wait", o)
+	}
+	if o.Reason != "needs an owner action: grant the App workflows: write" {
+		t.Fatalf("reason = %q, want the owner-action line with the exact action", o.Reason)
+	}
+	date := base
+	date.holdWaitKind = github.BlockedWaitKindDate
+	date.holdWaitRecheck = ownershipAgreementNow.Add(24 * time.Hour)
+	if o := decideIssueOwnershipGated(date, ownershipEnv{}); o.YourTurn || !o.WaitingElsewhere || !strings.Contains(o.Reason, "waiting on a date") {
+		t.Fatalf("ownership = %+v, want a held date to wait", o)
+	}
+	outside := base
+	outside.holdWaitKind = github.BlockedKindOutsideEvent
+	outside.holdWaitReason = "the first outside usage report"
+	if o := decideIssueOwnershipGated(outside, ownershipEnv{}); o.YourTurn || !o.WaitingElsewhere || !strings.Contains(o.Reason, "an outside event: the first outside usage report") {
+		t.Fatalf("ownership = %+v, want a held outside event to wait", o)
+	}
+	// Every other hold keeps its own rules: a waitless hold is not this
+	// rule's business.
+	plain := base
+	plain.holdWaitKind = ""
+	if o := decideIssueOwnershipGated(plain, ownershipEnv{}); o.ReasonCode == OwnershipReasonBlockedOwnerAction {
+		t.Fatalf("a waitless held row took the owner-action turn: %+v", o)
 	}
 }

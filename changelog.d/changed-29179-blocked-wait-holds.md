@@ -1,0 +1,1 @@
+- A `blocked` issue that waits on a date, an outside event or an owner's action is moved once onto the plain `hold` label with its reason recorded, so the row keeps saying what it waits for, an owner action shows in Your turn with the exact action, and the hive lifts its own hold again on the wait's recheck date; a hold a person applied is never lifted (hivecommons/hive#29179).

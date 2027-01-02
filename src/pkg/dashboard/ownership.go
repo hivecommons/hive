@@ -714,6 +714,13 @@ type issueOwnershipInput struct {
 	actionable  bool
 	held        bool
 	holdSources []string
+	// holdWaitKind, holdWaitReason and holdWaitRecheck carry the wait a
+	// held issue's blocked_wait hold rests on (hivecommons/hive#29179):
+	// an owner's action, an outside event or a date. Empty on every other
+	// hold.
+	holdWaitKind    string
+	holdWaitReason  string
+	holdWaitRecheck time.Time
 	// band is the IssueBand band for actionable and held rows.
 	band string
 	// bucket and bucketReason are the enumeration's record for a
@@ -743,6 +750,15 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	decisionGate := in.held && issueDecisionGateOnly(in.labels, in.holdSources)
 	if in.held && holdSourcesHide(in.holdSources) && !decisionGate {
 		return waitingElsewhere()
+	}
+	// (1b) a hold the hive put on for a wait a blocked report named
+	// (hivecommons/hive#29179): an owner's action is the owner's turn, with
+	// the action; a date or an outside event waits, and the hive looks
+	// again on its date.
+	if in.held && in.holdWaitKind != "" {
+		if o, ok := heldWaitOwnership(in); ok {
+			return o
+		}
 	}
 	// (2) sentinel-flagged.
 	if env.sentinelLabel != "" && labels[strings.ToLower(env.sentinelLabel)] {
@@ -1288,11 +1304,15 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				}
 				issue.Repo = nonEmpty(issue.Repo, repoName)
 				var sources []string
+				var waitKind, waitReason string
+				var waitRecheck time.Time
 				switch v := raw.(type) {
 				case github.HoldItem:
-					sources = v.HoldSources
+					sources, waitKind, waitReason, waitRecheck = v.HoldSources, v.HoldWaitKind, v.HoldWaitReason, v.HoldWaitRecheck
 				case *github.HoldItem:
-					sources = v.HoldSources
+					if v != nil {
+						sources, waitKind, waitReason, waitRecheck = v.HoldSources, v.HoldWaitKind, v.HoldWaitReason, v.HoldWaitRecheck
+					}
 				}
 				lane := issue.Lane
 				if lane == "" && !held && env.routeLane != nil {
@@ -1310,19 +1330,22 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 					// entry has no linked PR or claim context beside it: without
 					// it Actionable-now counted work no scanner could take
 					// (hivecommons/pluk#601, #611).
-					acknowledged:   issue.HumanAcknowledged,
-					openLinkedPR:   issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
-					openBlockers:   issue.OpenBlockers(),
-					withheldReason: env.withheldReasonFor(nonEmpty(issue.Repo, repoName), issue.Number),
-					createdAt:      issue.CreatedAt,
-					updatedAt:      issue.UpdatedAt,
-					lane:           lane,
-					liveClaim:      liveClaim,
-					reporterGate:   issue.ReporterConfirmationGate,
-					actionable:     !held,
-					held:           held,
-					holdSources:    sources,
-					band:           IssueBand(issue, held, cfg, env.now, env.selfAuthorizationHoldFor).Band,
+					acknowledged:    issue.HumanAcknowledged,
+					openLinkedPR:    issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
+					openBlockers:    issue.OpenBlockers(),
+					withheldReason:  env.withheldReasonFor(nonEmpty(issue.Repo, repoName), issue.Number),
+					createdAt:       issue.CreatedAt,
+					updatedAt:       issue.UpdatedAt,
+					lane:            lane,
+					liveClaim:       liveClaim,
+					reporterGate:    issue.ReporterConfirmationGate,
+					actionable:      !held,
+					held:            held,
+					holdSources:     sources,
+					holdWaitKind:    waitKind,
+					holdWaitReason:  waitReason,
+					holdWaitRecheck: waitRecheck,
+					band:            IssueBand(issue, held, cfg, env.now, env.selfAuthorizationHoldFor).Band,
 				}
 				decision := withReleaseAction(decideIssueOwnershipGated(in, env), issue.OwnerStep, env.releaseOnApproveFor(issue.Repo))
 				record(ownershipKindIssue, issue.Number, issue.URL, decision, issue.CreatedAt, issue.UpdatedAt)

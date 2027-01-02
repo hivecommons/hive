@@ -13,8 +13,15 @@ const (
 	HoldSourceHumanMergePath    = "human_merge_path"
 	HoldSourceStandbyDonation   = "standby_donation"
 	HoldSourceDashboardPause    = "dashboard_pause"
-	HoldSourcePerson            = "person"
-	HoldSourceUnknown           = "unknown"
+	// HoldSourceBlockedWait is the hive's own hold for a wait a blocked
+	// report named that no open item can settle: an owner's action, an
+	// outside event or a date (hivecommons/hive#29179). The blocked sweep
+	// moves such a block onto the hold label and records this source, so a
+	// held row says what it waits for instead of reading as a person's own
+	// parking.
+	HoldSourceBlockedWait = "blocked_wait"
+	HoldSourcePerson      = "person"
+	HoldSourceUnknown     = "unknown"
 )
 
 // HoldSources lists every valid hold source, in the order the spec names them.
@@ -28,6 +35,7 @@ var HoldSources = []string{
 	HoldSourceHumanMergePath,
 	HoldSourceStandbyDonation,
 	HoldSourceDashboardPause,
+	HoldSourceBlockedWait,
 	HoldSourcePerson,
 	HoldSourceUnknown,
 }

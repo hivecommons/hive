@@ -40,6 +40,13 @@ package github
 // "Waiting on an outside event", is nobody's turn and is never offered to
 // agents; the optional recheck date lifts the label like a recheck-after
 // deadline so the issue is re-triaged, and without one a human lifts it.
+//
+// A wait on a date, an outside event or an owner's action is a hold, not a
+// block (hivecommons/hive#29179): the sweep moves it once onto the plain
+// `hold` label with its reason recorded (blocked_wait_hold.go), so the item
+// follows the hold behaviour — a person releases it by removing the label —
+// while the row still says what it waits for, and the hive lifts its own
+// hold again on the wait's recheck date so the item is re-triaged.
 
 import (
 	"context"
@@ -483,7 +490,11 @@ type BlockedIssueResult struct {
 	// OwnerSteps counts owner-action blocks the hive lifted by taking the
 	// step itself (takeBlockedOwnerStep, hivecommons/hive#27719).
 	OwnerSteps int
-	Errors     int
+	// Held counts the blocks the sweep moved onto the hold label: a date,
+	// an outside event or an owner's action no open item can settle
+	// (hivecommons/hive#29179).
+	Held   int
+	Errors int
 }
 
 // blockedIssueTarget is one blocked issue the sweep looks at.
@@ -587,7 +598,12 @@ func (c *Client) SweepBlockedIssues(ctx context.Context, opts BlockedSweepOption
 		}
 	}
 	c.retainBlockedRepairHeld(repos, targets)
-	return c.reconcileBlockedTargets(ctx, targets, c.logger), nil
+	res := c.reconcileBlockedTargets(ctx, targets, c.logger)
+	// The waits this sweep moved onto holds are looked at again on their
+	// date; a due one lifts its hold so the item is re-triaged
+	// (hivecommons/hive#29179).
+	c.recheckHeldWaits(ctx, repos, c.logger)
+	return res, nil
 }
 
 // blockedTargetOf is one listed `blocked` issue as the sweep looks at it.
@@ -646,7 +662,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// the body's reason or the newest comment marker. recheckAfter is
 		// the deadline that re-triages it: the comment marker's date
 		// overrides the body's.
-		_, outside := ParseBlockedOutsideEventReason(t.reason)
+		outsideReason, outside := ParseBlockedOutsideEventReason(t.reason)
 		recheckAfter := t.recheckAfter
 		// artifact: the block waits on input, a file named artifactName
 		// (hivecommons/hive#22011); landed once a later comment links it.
@@ -682,6 +698,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			if scan.outside {
 				outside = true
+				outsideReason = scan.outsideReason
 				if !scan.outsideRecheck.IsZero() {
 					recheckAfter = scan.outsideRecheck
 					// liftBlockedDeadline and the soak triage read the
@@ -737,7 +754,15 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			// A person's action holds this block: no PR or issue closing
 			// lifts it, and the marker (not the label's actor, which is the
-			// hive bot for a relay too) says it was applied on purpose.
+			// hive bot for a relay too) says it was applied on purpose. The
+			// wait is a hold, not a block (hivecommons/hive#29179): it moves
+			// onto the hold label with its reason, so the row says whose
+			// turn it is and a person releases it by removing the label.
+			// Only a pass that read the comments moves it: the newest
+			// marker, not the row's reason, says what the item waits on.
+			if scanned && c.holdBlockedWait(ctx, t, BlockedKindOwnerAction, ownerReason, time.Time{}, &res, logger) {
+				verdicts[i] = waitNo
+			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
@@ -745,11 +770,29 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// An outside event holds this block: nobody in the project can
 			// bring it about, so no PR or issue closing and no owner action
 			// lifts it. A recheck date re-triaged it above; without one a
-			// human lifts it.
+			// human lifts it. Like an owner's action the wait is a hold
+			// (hivecommons/hive#29179), and its recheck date — the marker's
+			// own, or the bounded look of hub.blocked_recheck — is when the
+			// hive lifts its hold again.
+			if scanned && c.holdBlockedWait(ctx, t, BlockedKindOutsideEvent, outsideReason, recheckAfter, &res, logger) {
+				verdicts[i] = waitNo
+			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
 		if !ok {
+			// A deadline still to come is a date the item waits on, and a
+			// date is a hold, not a block (hivecommons/hive#29179): the wait
+			// moves onto the hold label and the hive lifts it on the date.
+			// A maintainer's soak checklist (ops-tracking) stays blocked:
+			// its date ends in evidence, not a lift (hivecommons/hive#13311).
+			if scanned && !t.recheckAfter.IsZero() && !t.opsTracking && now.Before(recheckAfter) {
+				if c.holdBlockedWait(ctx, t, BlockedWaitKindDate, "", recheckAfter, &res, logger) {
+					verdicts[i] = waitNo
+					stripBlockedHelpWanted(ctx, c, t, &res, logger)
+					continue
+				}
+			}
 			// No tracked PR, no deadline, no ops-tracking: a review-backlog
 			// item the hive blocked with no marker is a bug (a blocked
 			// filing folded into an open twin, hivecommons/hive#13364), so
