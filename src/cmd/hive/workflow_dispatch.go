@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
@@ -298,7 +300,7 @@ func workflowDispatchFix(workflow, profile string) string {
 // planWorkflowDispatchKicks reviews the hand-offs already made, plans the
 // cycle's new ones and claims each issue for its agent before returning the
 // kick. turn reads how an agent's most recent kick ended (nil: unknown).
-func planWorkflowDispatchKicks(ctx context.Context, cfg *config.Config, ghClient *github.Client, actionable *github.ActionableResult, ledger *claims.Ledger, eligible func(agent string) bool, turn func(agent string) (workflowAgentTurn, bool), logger *slog.Logger) []workflowDispatchKick {
+func planWorkflowDispatchKicks(ctx context.Context, cfg *config.Config, ghClient *github.Client, actionable *github.ActionableResult, ledger *claims.Ledger, verdict dashboard.KickVerdict, eligible func(agent string) bool, turn func(agent string) (workflowAgentTurn, bool), logger *slog.Logger) []workflowDispatchKick {
 	if !workflowDispatchActive(cfg) || ghClient == nil {
 		return nil
 	}
@@ -315,10 +317,70 @@ func planWorkflowDispatchKicks(ctx context.Context, cfg *config.Config, ghClient
 		rt.noteSeen(seen)
 	}
 	parkExhaustedWorkflowHandoffs(cfg, dlog, seen, workflowHandoffParker(ctx, cfg, ghClient), now, logger)
+	items = withoutVerdictWithheldHandoffs(verdict, items, logger)
 	if len(items) == 0 {
 		return nil
 	}
 	return buildWorkflowDispatchKicks(cfg, rt, dlog, items, reply, ledger, eligible, now, logger)
+}
+
+// withoutVerdictWithheldHandoffs drops the hand-offs the one verdict does not
+// give the workflow's profile (decisions.worker_verdict evaluate,
+// hivecommons/hive#28659): the board, reading the item's full facts, holds
+// it, asks a person about it, or hands it to another worker. The item stays
+// in its dispatched state, so a later pass hands it off as soon as the
+// verdict agrees. Under report every hand-off goes ahead and a disagreement
+// is logged once per change; with no answer (legacy, abstain, no board row,
+// a stale build, or a build older than the item's last change) nothing is
+// withheld.
+func withoutVerdictWithheldHandoffs(v dashboard.KickVerdict, items []github.WorkflowDispatch, logger *slog.Logger) []github.WorkflowDispatch {
+	if len(items) == 0 {
+		return items
+	}
+	kept := make([]github.WorkflowDispatch, 0, len(items))
+	for _, d := range items {
+		profile := strings.TrimSpace(d.Target.Profile)
+		offer, withhold := v.Withholds("workflow-handoff", d.Repo, d.Number, d.Kind == workflowmodel.KindPR, d.UpdatedAt, workflowHandoffAccepts(profile))
+		if withhold {
+			if logger != nil {
+				logger.Info("workflow dispatch: item not handed off, the workflow's verdict does not hand it to this profile",
+					"item", d.Ref(), "model", d.Model, "state", d.State, "profile", profile,
+					"reason", dashboard.KickVerdictReason(offer))
+			}
+			continue
+		}
+		kept = append(kept, d)
+	}
+	return kept
+}
+
+// workflowHandoffAccepts is a hand-out's own answer: the verdict gives the
+// item to the bound workflow's profile the hand-out fills.
+func workflowHandoffAccepts(profile string) func(stageengine.WorkerOffer) bool {
+	profile = strings.TrimSpace(profile)
+	return func(o stageengine.WorkerOffer) bool {
+		return o.Known && o.Offered && o.Workflow && profile != "" && strings.EqualFold(strings.TrimSpace(o.Worker), profile)
+	}
+}
+
+// implementingKickVerdictGate is the scheduler's implementing kicks' read of
+// the one verdict for one kick build (scheduler.SetIssueVerdictGate,
+// hivecommons/hive#28659): an issue the verdict hands to someone other than
+// a contributor, or to nobody, is withheld under decisions.worker_verdict
+// evaluate. dashSrv may be nil: nothing is withheld then.
+func implementingKickVerdictGate(cfg *config.Config, dashSrv *dashboard.Server, now time.Time) scheduler.IssueVerdictGate {
+	v := dashboard.KickVerdictOf(dashSrv, now)
+	org := ""
+	if cfg != nil {
+		org = cfg.Project.Org
+	}
+	return func(issue github.Issue) (string, bool) {
+		offer, withhold := v.Withholds("kick", qualifyClaimRepo(org, issue.Repo), issue.Number, false, issue.UpdatedAt, stageengine.WorkerOffer.ToContributor)
+		if !withhold {
+			return "", false
+		}
+		return dashboard.KickVerdictReason(offer), true
+	}
 }
 
 // buildWorkflowDispatchKicks plans the hand-offs of items and claims each

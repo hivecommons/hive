@@ -375,3 +375,65 @@ func TestFixVerdictWithholdsLaneRow(t *testing.T) {
 		t.Fatalf("report withheld #25813; want the queue's answer to stand")
 	}
 }
+
+// kickVerdictServer is a server whose board's last build, at built, left
+// issueOffer on issue #1's row and prOffer on pull request #2's.
+func kickVerdictServer(mode string, built time.Time, issueOffer, prOffer stageengine.WorkerOffer) *Server {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: workerVerdictConfig(mode, 4)}
+	s.stageTrackerCache = stageTrackerCache{generatedAt: built, items: []StageTrackerItem{
+		{Kind: "issue", Repo: "Org/R", Number: 1, workerOffer: &issueOffer},
+		{Kind: "pr", Repo: "org/r", Number: 2, workerOffer: &prOffer},
+	}}
+	return s
+}
+
+// TestKickVerdictWithholds: the hive's own kicks read the verdict the lanes
+// read (#28659). Under evaluate an item the verdict does not give the kick's
+// worker is left out; report, legacy and a verdict that is no answer keep
+// the kick's answer.
+func TestKickVerdictWithholds(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	contributor := stageengine.WorkerOffer{Known: true, Offered: true, Worker: stageengine.WorkerContributor}
+	closer := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "closer", Reason: "merged PR fixes it"}
+	drafter := stageengine.WorkerOffer{Known: true, Offered: true, Worker: "drafter", Workflow: true}
+	held := stageengine.WorkerOffer{Known: true, Reason: "on hold"}
+	unknown := stageengine.WorkerOffer{Reason: "no workflow bundle"}
+	toDrafter := func(o stageengine.WorkerOffer) bool { return o.Workflow && o.Worker == "drafter" }
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		built   time.Time
+		offer   stageengine.WorkerOffer
+		number  int
+		pr      bool
+		changed time.Time
+		accepts func(stageengine.WorkerOffer) bool
+		want    bool
+	}{
+		{"evaluate: issue to a contributor", config.WorkerVerdictEvaluate, now, contributor, 1, false, time.Time{}, stageengine.WorkerOffer.ToContributor, false},
+		{"evaluate: issue to the closer", config.WorkerVerdictEvaluate, now, closer, 1, false, time.Time{}, stageengine.WorkerOffer.ToContributor, true},
+		{"evaluate: issue to the workflow's agent", config.WorkerVerdictEvaluate, now, drafter, 1, false, time.Time{}, stageengine.WorkerOffer.ToContributor, true},
+		{"evaluate: held issue", config.WorkerVerdictEvaluate, now, held, 1, false, time.Time{}, stageengine.WorkerOffer.ToContributor, true},
+		{"evaluate: abstain keeps the kick", config.WorkerVerdictEvaluate, now, unknown, 1, false, time.Time{}, stageengine.WorkerOffer.ToContributor, false},
+		{"evaluate: hand-out to its profile", config.WorkerVerdictEvaluate, now, drafter, 2, true, time.Time{}, toDrafter, false},
+		{"evaluate: held hand-out", config.WorkerVerdictEvaluate, now, held, 2, true, time.Time{}, toDrafter, true},
+		{"evaluate: no row", config.WorkerVerdictEvaluate, now, held, 3, false, time.Time{}, toDrafter, false},
+		{"evaluate: old build", config.WorkerVerdictEvaluate, now.Add(-workerVerdictMaxAge - time.Second), held, 1, false, time.Time{}, toDrafter, false},
+		{"evaluate: build before the change", config.WorkerVerdictEvaluate, now.Add(-time.Minute), held, 1, false, now.Add(-time.Second), toDrafter, false},
+		{"report keeps the kick", config.WorkerVerdictReport, now, held, 1, false, time.Time{}, toDrafter, false},
+		{"legacy keeps the kick", config.WorkerVerdictLegacy, now, held, 1, false, time.Time{}, toDrafter, false},
+	} {
+		s := kickVerdictServer(tc.mode, tc.built, tc.offer, tc.offer)
+		offer, got := KickVerdictOf(s, now).Withholds("kick", "org/r", tc.number, tc.pr, tc.changed, tc.accepts)
+		if got != tc.want {
+			t.Errorf("%s: withholds = %v, want %v", tc.name, got, tc.want)
+		}
+		if got && offer != tc.offer {
+			t.Errorf("%s: offer = %+v, want %+v", tc.name, offer, tc.offer)
+		}
+	}
+	if _, got := KickVerdictOf(nil, now).Withholds("kick", "org/r", 1, false, time.Time{}, stageengine.WorkerOffer.ToContributor); got {
+		t.Fatal("no dashboard withheld an issue")
+	}
+}

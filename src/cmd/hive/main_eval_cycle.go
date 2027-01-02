@@ -1399,7 +1399,7 @@ func runEvalCycle(
 	// every cycle would otherwise defer its hand-off forever.
 	workflowKickByMessage := map[string]workflowDispatchKick{}
 	var workflowMessages []scheduler.KickMessage
-	for _, k := range planWorkflowDispatchKicks(ctx, cfg, ghClient, actionable, dashSrv.IssueClaims(), func(agent string) bool {
+	for _, k := range planWorkflowDispatchKicks(ctx, cfg, ghClient, actionable, dashSrv.IssueClaims(), dashboard.KickVerdictOf(dashSrv, time.Now()), func(agent string) bool {
 		return gov.AgentEligibleForCELKick(agent) && !agentMgr.IsPaused(agent)
 	}, func(agent string) (workflowAgentTurn, bool) {
 		st, err := agentMgr.GetStatusFast(agent)
