@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"gopkg.in/yaml.v3"
@@ -362,16 +363,54 @@ func (c *Client) readOwnersAliases(ctx context.Context, owner, name string, e *g
 	return aliases, nil
 }
 
+// ownersReadAttempts bounds how often one OWNERS-tree read is tried and
+// ownersReadRetryDelay is the pause before the first retry, growing linearly.
+// Variables so tests do not sleep.
+var (
+	ownersReadAttempts   = 3
+	ownersReadRetryDelay = 500 * time.Millisecond
+)
+
+// retryOwnersRead runs read again on a transient failure (a truncated
+// response, a timeout or a 5xx), so one flaky read does not leave an approval
+// recorded but not queued (hivecommons/hive#29513).
+func retryOwnersRead(ctx context.Context, read func() error) error {
+	var err error
+	for attempt := 1; attempt <= ownersReadAttempts; attempt++ {
+		if err = read(); err == nil {
+			return nil
+		}
+		transient := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isRetryableGitHubError(err)
+		if !transient || attempt == ownersReadAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * ownersReadRetryDelay):
+		}
+	}
+	return err
+}
+
 // readOwnersTree reads the OWNERS files that cover changed, all at one commit
 // of base. One listing of the repository says which exist, so a pull request
 // that touches many directories costs no more reads than there are files.
 func (c *Client) readOwnersTree(ctx context.Context, owner, name, base string, changed []string) (ownersTree, error) {
 	full := owner + "/" + name
-	ref, _, err := c.client.Git.GetRef(ctx, owner, name, "heads/"+base)
+	var ref *gh.Reference
+	err := retryOwnersRead(ctx, func() (err error) {
+		ref, _, err = c.client.Git.GetRef(ctx, owner, name, "heads/"+base)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("reading the base branch of %s: %w", full, err)
 	}
-	listing, _, err := c.client.Git.GetTree(ctx, owner, name, ref.GetObject().GetSHA(), true)
+	var listing *gh.Tree
+	err = retryOwnersRead(ctx, func() (err error) {
+		listing, _, err = c.client.Git.GetTree(ctx, owner, name, ref.GetObject().GetSHA(), true)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("listing the files of %s: %w", full, err)
 	}
