@@ -1,6 +1,9 @@
 package dashboard
 
 import (
+	"strings"
+	"time"
+
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -39,4 +42,82 @@ func blockedOwnerActionOwnership(in issueOwnershipInput) (Ownership, bool) {
 		return Ownership{}, false
 	}
 	return yourTurn(OwnershipReasonBlockedOwnerAction, stageTrackerBlockedOwnerLine(reason)), true
+}
+
+// heldWaitOwnership is the your-turn rule for a held issue whose hold is the
+// hive's record of a wait a blocked report named (hivecommons/hive#29179):
+// the blocked sweep moved the block onto the hold label with what it waits
+// on. An owner's action is the owner's turn, with the exact action; a date or
+// an outside event is nobody's turn, and the hive looks again on its date.
+// It reports false for every other hold.
+func heldWaitOwnership(in issueOwnershipInput) (Ownership, bool) {
+	switch in.holdWaitKind {
+	case github.BlockedKindOwnerAction:
+		return yourTurn(OwnershipReasonBlockedOwnerAction, stageTrackerBlockedOwnerLine(in.holdWaitReason)), true
+	case github.BlockedKindOutsideEvent:
+		return waitingElsewhereFor(heldWaitLine("an outside event", in.holdWaitReason, in.holdWaitRecheck)), true
+	case github.BlockedWaitKindDate:
+		return waitingElsewhereFor(heldWaitLine("a date", in.holdWaitReason, in.holdWaitRecheck)), true
+	}
+	return Ownership{}, false
+}
+
+// heldWaitLine words what a held wait rests on: the kind of wait, its reason
+// when the report gave one, and when the hive looks again.
+func heldWaitLine(kind, reason string, recheck time.Time) string {
+	line := "On hold, waiting on " + kind
+	if r := strings.TrimSpace(reason); r != "" {
+		line += ": " + r
+	}
+	if !recheck.IsZero() {
+		line += " (the hive looks again on " + recheck.UTC().Format("Jan 2, 2006") + ")"
+	}
+	return line
+}
+
+// The hold-source ownership rules, moved out of ownership.go so that file
+// stays under its .go-file-size-ratchet.txt baseline. They are the held
+// row side of this file's theme: what a held row says its turn is, by the
+// source requiring its hold.
+
+// holdSourcesHide reports whether a hold with these sources belongs to a
+// person (their own parking) or to the dashboard's pause: never your turn.
+func holdSourcesHide(sources []string) bool {
+	for _, source := range sources {
+		if source == github.HoldSourcePerson || source == github.HoldSourceDashboardPause {
+			return true
+		}
+	}
+	return false
+}
+
+// holdSourcesOwnership maps a held pull request's hold sources to ownership
+// ("Hold sources" in #11507). No sources reads as `unknown`: the detection
+// lists `unknown` for a hold label nothing explains, so an empty list means
+// they were lost on the way, never a policy with no name ("Held by Hive
+// policy ()").
+func holdSourcesOwnership(sources []string) Ownership {
+	if holdSourcesHide(sources) {
+		return notYourTurn()
+	}
+	unique := uniqueLowerLabels(sources)
+	if len(unique) == 0 {
+		unique = []string{github.HoldSourceUnknown}
+	}
+	if len(unique) == 1 {
+		switch unique[0] {
+		case github.HoldSourceLevelGate:
+			out := yourTurn(OwnershipReasonLevelGateHold, "Held by the ACMM level gate — review it, then release the hold")
+			out.Action = OwnershipActionReleaseHold
+			return out
+		case github.HoldSourceOutreach:
+			return yourTurn(OwnershipReasonOutreachHold, "Held by the outreach lane for human review")
+		}
+	}
+	for _, source := range unique {
+		if source == github.HoldSourceUnknown {
+			return yourTurn(OwnershipReasonHoldSourceUnknown, "Held, and the hold's source is unknown — review it")
+		}
+	}
+	return yourTurn(OwnershipReasonPolicyHold, "Held by Hive policy ("+strings.Join(unique, ", ")+") for human review")
 }
