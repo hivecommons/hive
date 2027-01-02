@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.550.0)
+
+### Added
+
+- The duplicate-fix sweep no longer lets its readiness pick flip a pair it already settled, and a mutual hold — two or more PRs on one issue each left held behind the other by flipped picks — is now arbitrated automatically instead of waiting for a maintainer: the vehicle is the PR with the fewest surviving mutation mutants at its latest head when every cycle member has a usable report, then the newest head, then the earliest-opened PR, its superseded notice is rewritten to a released flavour so it returns to its normal path, and every other member ends up behind it with a pointer (hivecommons/hive#29523). A maintainer can still override the pick by parking either PR with a hold label.
+
+### Changed
+
+- A `blocked` issue that waits on a missing file (the `artifact=` blocked-on marker) is now moved once onto the `hold` label with the file's name recorded, like a date, an outside event or an owner's action, and the hive lifts its own hold once a comment links that file; the held row says what it waits for and whose move it is, and a restart loses nothing ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
 ## 2027-01-02 (v6.549.0)
 
 ### Added
