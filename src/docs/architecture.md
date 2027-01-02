@@ -353,9 +353,11 @@ hivecommons/hive#29576 the package-size ratchet
 `.go-package-size-ratchet.txt`) caps the five packages already over 200
 non-test root files — `pkg/dashboard`, `pkg/github`, `cmd/hive`, `pkg/hub`,
 `pkg/config` — so for those five a `root-files +N` entry no longer admits
-growth: the root-file count may only go down, and only an entry with a negative
-`root-files` count passes both gates; method and field counts, and the root
-files of every package under the cap, keep the entry path above.
+growth past the package's baseline entry in `.go-package-size-ratchet.txt`:
+the entry still passes both gates while the package's count stays at or
+under that line, and growth beyond it is not admissible at all; method and
+field counts, and the root files of every package under the cap, keep the
+entry path above.
 
 ---
 
