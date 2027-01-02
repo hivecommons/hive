@@ -94,7 +94,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with sixteen
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with seventeen
 alerts in three groups. The `hive` group uses only series Hive exports today;
 the `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics
 series to turn the failed Jobs of the unattended CronJobs into alerts, and the
@@ -113,6 +113,7 @@ at the matching section below.
 | `HiveNotificationDeliveryFailures` | `increase(hive_notification_delivery_total{outcome=~"dropped\|queue_full"}[30m]) > 0` | warning |
 | `HiveForgeStateSnapshotStale` | `hive_forgestate_stale == 1` for 30m | warning |
 | `HiveForgeStateBudgetDenied` | `increase(hive_forgestate_budget_denied_total[30m]) > 0` | warning |
+| `HiveNotificationPollStale` | `time() - hive_notification_last_success_timestamp_seconds{direction="poll"} > 15 * 60` | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -253,6 +254,31 @@ denial can be healthy protection when the shared budget is constrained;
 repeated denials mean ForgeState is no longer keeping the cache current, so
 review the budget pace and workload demand rather than disabling the gate.
 
+### HiveNotificationPollStale
+
+A chat bot has not completed a successful inbound poll in over 15 minutes, so
+chat commands are not reaching the hive. This is the silent failure the other
+delivery alerts cannot see: a poll loop that stopped records nothing, so
+`hive_notification_auth_rejected` stays 0, no send is attempted or dropped, and
+the `notification_delivery` check on `/api/health/deep` still reports the
+channel as delivering. The frozen
+`hive_notification_last_success_timestamp_seconds{direction="poll"}` is the
+only trace. The `backend` label names the bot (`discord`; only the Discord bot
+reports polls).
+
+Check the hive logs for the bot's poll loop: a loop that exited when its
+context was cancelled logs nothing further, and a loop that is still running
+but failing every poll logs poll warnings (with `poll_failed` climbing in
+`hive_notification_delivery_total`). If `HiveNotificationAuthRejected` is also
+firing, fix the token or permissions first. Otherwise restart the hive pod
+(`kubectl -n hive rollout restart deployment/hive`): nothing restarts a stopped
+poll loop in-process. The alert clears on the next successful poll. The series
+is absent until a bot's first successful poll, so a loop that never polled
+after a restart does not fire it. Route it to a receiver that does not depend
+on the silent chat channel. Only the poll direction is alerted: send
+timestamps advance only when there is traffic, so a quiet channel would look
+stale.
+
 ### HiveBackupJobFailed
 
 A `hive-hub-backup` Job (disaster-recovery backup, `src/deploy/k8s/backup-cronjob.yaml`,
@@ -387,7 +413,9 @@ Discord bot a revoked token for `HiveNotificationAuthRejected`, suspend a
 contribute activity for `HiveSSEEventsDropped`, kill a subscriber
 mid-stream for `HiveSSEStreamWriteErrors`, and point the ntfy notification
 channel's `server` at an unreachable URL so a send fails and lands as
-`outcome="dropped"` for `HiveNotificationDeliveryFailures`. To exercise
+`outcome="dropped"` for `HiveNotificationDeliveryFailures`. For
+`HiveNotificationPollStale`, block the pod's egress to `discord.com` for 15
+minutes so every Discord bot poll fails. To exercise
 `HiveForgeStateSnapshotStale`, make a configured repository's reconcile fail
 for 30 minutes. `HiveForgeStateBudgetDenied` cannot be fired on a stock
 deployment — the default gate budgets only the search bucket and no in-tree
