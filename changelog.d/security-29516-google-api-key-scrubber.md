@@ -1,0 +1,1 @@
+- Scrub and block Google API keys (`AIza` followed by 35 token characters, category `google-api-key`) across `logscrub`, `contributor-relay.js` and the `FindSecret` egress gate, and pin `ioscan`'s credential-shape list against the `logscrub` master table so the two cannot silently disagree again ([#29516](https://github.com/hivecommons/hive/issues/29516)).

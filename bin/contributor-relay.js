@@ -14958,6 +14958,9 @@ const RELAY_SECRET_PATTERNS = [
   // floor and underscore support match pkg/logscrub.
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
   { category: 'gitlab-token', pattern: /glpat-[A-Za-z0-9_-]{20,}/g },
+  // A Google API key (AIza + exactly 35 token characters); same shape as
+  // googleAPIKeyPattern in src/crux/logscrub and secret.google_api_key in ioscan.
+  { category: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   // A task MCP launch token (taskmcp.LeaseTokenPrefix); same shape as the
   // leaseTokenRedactor in pkg/logscrub, signature capped at 43 chars.
   { category: 'hive-mcp-lease', pattern: /hive_mcp_v1\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]{0,43})?/g },
