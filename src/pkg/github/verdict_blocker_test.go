@@ -105,6 +105,11 @@ func (f *verdictBlockerFake) server(t *testing.T) *httptest.Server {
 			}
 			issue, ok := f.blockers[fmt.Sprintf("%s/%s#%d", owner, repo, n)]
 			if !ok {
+				if n == http.StatusGone {
+					w.WriteHeader(http.StatusGone)
+					_, _ = w.Write([]byte(`{"message":"Gone"}`))
+					return
+				}
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 				return
@@ -183,7 +188,10 @@ func TestRecordVerdictBlocker_ClosedOrMissingWritesNothing(t *testing.T) {
 		t.Fatalf("closed blocker: want closed, got %q err=%v", got, err)
 	}
 	if _, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, VerdictBlocker{Repo: "o/r", Number: 404}); err == nil {
-		t.Fatal("a 404 on the blocker read must be reported")
+		t.Fatal("a 404 blocker read must remain an error because GitHub also uses it for unreadable private repositories")
+	}
+	if got, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, VerdictBlocker{Repo: "o/r", Number: http.StatusGone}); err != nil || got != VerdictBlockerMissing {
+		t.Fatalf("gone blocker: want %q, got %q err=%v", VerdictBlockerMissing, got, err)
 	}
 	if len(f.links) != 0 || len(f.posted) != 0 {
 		t.Fatalf("closed or missing blockers must write nothing, links=%v posted=%v", f.links, f.posted)

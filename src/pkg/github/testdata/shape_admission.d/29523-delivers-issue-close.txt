@@ -1,0 +1,10 @@
+root-files +1
+prclaims_delivers_issue_29523.go holds the "Delivers issue" claim grammar for
+#29523 (deliversIssueURLPattern, deliversIssueRefPattern,
+normalizeDeliversIssueClaims, prepareClaimText): the URL rewrite must run while
+issue URLs are still present and wraps the root package's unexported
+stripMarkdownCode, stripConditionalClose and stripClosingFalsePositiveText, so
+it cannot move to a subpackage, and its natural home prclaims.go is
+grandfathered at its file-size-ratchet baseline of 3260 lines and may not grow:
+a new root file is the only shape that fits both ratchets. No Client fields or
+Set* methods are added: the count that grows is the file alone.
