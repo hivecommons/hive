@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // A front that is green and approved and only waits for an advisory workflow
@@ -25,6 +27,10 @@ func TestAdvisoryRunDoesNotHoldTheRefreshSlot(t *testing.T) {
 		want         bool
 	}{
 		{name: "advisory run in flight", skipDisjoint: true, run: running, want: true},
+		{name: "the other pull request mentions more issues", skipDisjoint: true, run: running, want: true,
+			change: func(api *preparationAPI) { api.prs[2].Body = gh.Ptr("Fixes #102\n\nSplit out of #77.") }},
+		{name: "the other pull request is not green", skipDisjoint: true, run: running,
+			change: func(api *preparationAPI) { api.pending["head2"] = true }},
 		{name: "a merge would make the front stale", run: running},
 		{name: "nothing in flight: the front merges now", skipDisjoint: true, run: run("completed", "success")},
 		{name: "a failed run is not a wait", skipDisjoint: true, run: run("completed", "failure")},

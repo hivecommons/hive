@@ -21,6 +21,8 @@ refresh. Once ready, it cannot be overtaken by another caller.
 The one exception is a ready owner that only waits for an advisory workflow run,
 where `skip_disjoint_refresh` is on and the caller's merge leaves the owner as
 tested ([CI-aware merge gate](../src/docs/hive-merge.md#ci-aware-merge-gate)).
+The caller may already merge past that owner, so the file evidence of that rule
+is enough and the claim and dependency evidence below is not asked for.
 
 Overtaking requires complete changed-file evidence, including rename sources,
 disjoint closing claims, explicit native issue dependency summaries reporting
