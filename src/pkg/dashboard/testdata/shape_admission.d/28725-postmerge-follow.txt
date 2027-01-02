@@ -1,6 +1,6 @@
 fields +1
 methods +3
-root-files +1
+root-files +2
 stage_tracker_postmerge.go follows the stage_tracker_*.go pattern for the
 bounded post-merge follow: the refresh reads Server state the same
 neighbouring tracker builds do (the stage tracker payload's merged lists,
@@ -8,3 +8,10 @@ the workflow-model observer deps), so the three helpers stay Server
 methods on that file rather than a subpackage, and the followed status it
 keeps between builds is one Server field beside mergeTrains
 (hivecommons/hive#28725, PR #29471).
+stage_tracker_merged.go is the same follow's file-size ratchet split: the
+merged-row listing (StageTrackerMerged and StageTrackerClosed, the window
+consts, the repo qualifier and the audit/ledger union that fills the
+recently_merged and merged_24h lists the follow's facts ride) moved
+verbatim out of stage_tracker.go, which the ratchet capped at 1960 lines.
+It stays in the package root beside the stage_tracker_*.go files it serves
+for the same reason stage_tracker_postmerge.go does.
