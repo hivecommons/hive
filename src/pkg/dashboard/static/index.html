@@ -32192,14 +32192,29 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // active one leads its word with the icon (hivecommons/hive#18033).
     // A merged item claims nothing past its terminal column: the columns
     // after Merged (Main CI, Release, Deploy, Done on an ingested model)
-    // draw dashed and read "not observed" on hover, never done, because
-    // the live sweep has no fact for them — pipeline.status stays
-    // unknown while only Simulate runs the post-merge observer
-    // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
+    // draw dashed and read "not observed" on hover, never done, until a
+    // post-merge fact covers them — the follow reads pipeline.status
+    // while the merged pull request's post-merge pipelines run
+    // (hivecommons/hive#28698, #28725). `item.post_merge.status` "green" is an
     // observer's evidence that every post-merge pipeline ran, and the
     // only thing that marks those columns done — the final terminal
     // Done column included, which the terminal-active rule below would
     // otherwise light a second time.
+    // Pure: what an unobserved post-merge column's hover says
+    // (hivecommons/hive#28725, #28698). While the follow reads the merged
+    // pull request's post-merge pipelines, the hover names the followed
+    // pipeline.status and why it is not green; with no observation yet it
+    // says nothing reports the column. What the row says once the follow
+    // window passes is the board's half (#28657).
+    function stageTrackerPostMergeTip(item) {
+      const pm = item && item.post_merge;
+      if (pm) {
+        const status = String(pm.status || 'unknown').trim().toLowerCase();
+        const why = String(pm.reason || '').trim();
+        return ` — followed: pipeline.status is ${status}${why ? ` (${why})` : ''}`;
+      }
+      return ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)';
+    }
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -32219,7 +32234,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const word = state !== 'active' ? c.label : (uncovered ? STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD : (st.short || st.label || c.label)) + (parked ? ' · ' + parked : '');
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
-          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)' : '');
+          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? stageTrackerPostMergeTip(item) : '');
         const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : '', unobserved ? 'ham-wf-unobserved' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
@@ -40358,7 +40373,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "adopted": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "adopted-fixer": {"kind": "rule", "plain": "the hive adopted this PR; its own fixer addresses the finding", "detail": "The hive adopted this PR in place and owns its branch, so the reviewer's finding and any blocker go to the hive's own fixer — not back to the contributor and not to a person. No action is needed."},
       "adopted-security-finding": {"kind": "rule", "plain": "the hive adopted this PR, but the security finding is a person's call", "detail": "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
-      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
+      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold — a gate label `ready-for-review`/`decision-needed` counting only when a person applied it, since the hive's own gate does not hold its takeover (hivecommons/hive#29441) — or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
       "adoption-disabled": {"kind": "reason", "plain": "adoption is switched off on this hive", "detail": "Stage adoption is disabled on this hive (governor.labels.stage.adoption), so a request to take a PR over is never carried out."},
       "adoption-executing": {"kind": "reason", "plain": "the adoption engine is carrying it out", "detail": "The decision is recorded and the adoption engine picks it up on its next stage pass (a few minutes): it pushes the commits to a hive branch and opens the hive's copy. Nothing to do yet."},
       "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
@@ -46897,6 +46912,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const prior = _stageTrackerTerminalFacts[key] || {};
           _stageTrackerTerminalFacts[key] = Object.assign({}, prior, {
             merged_by: m.merged_by || prior.merged_by || '',
+            // The post-merge follow's fact for the merged pull request
+            // (hivecommons/hive#28725): the followed pipeline.status that
+            // lights the merged row's post-merge columns. Carried, not
+            // computed — absent while the follow has read nothing.
+            post_merge: m.post_merge || prior.post_merge || null,
           });
         }
       }
@@ -46907,6 +46927,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return Object.assign({}, item, {
         stage: STAGE_TRACKER_TERMINAL, stage_slug: 'merged', state: 'closed', terminal_merge: true,
         merged_by: fact.merged_by || item.merged_by || '', modifiers: [], deferred_modifiers: [],
+        post_merge: fact.post_merge || item.post_merge || null,
         caption: 'Merged', reason: '', preparation: null, merge_train: null, merge_gate: null,
         decision_needed: null, human_attention: null, decided: null, hold: null, adoption: null,
         manual_merge: false, human_merge_reason: '', human_merge_reason_text: '', human_approver: '',
@@ -120720,7 +120741,7 @@ function burnAreaChart() {
       const rvUnknownAgents = rvAgents.filter(n => !rvCandidates.some(c => c.name === n));
       const rvCandidateRow = (c) => {
         const engine = [c.backend, c.model].filter(Boolean).join(' / ') || 'engine not set';
-        const state = !c.available ? (c.enabled ? 'paused or on-demand' : 'disabled') : (c.keyword_match ? 'review keyword' : '');
+        const state = !c.available ? (c.enabled ? 'paused or on-demand' : 'disabled') : (c.keyword_match ? 'review role' : '');
         return `<label class="rv-reviewer-row${c.available ? '' : ' rv-reviewer-unavailable'}" data-reviewer="${esc(c.name)}" data-engine="${esc(c.backend || '')}" data-available="${c.available ? '1' : '0'}" data-keyword="${c.keyword_match ? '1' : '0'}">
             <input type="checkbox" class="rv-reviewer-on" ${rvAgents.includes(c.name) ? 'checked' : ''}${rvCanEdit ? '' : ' disabled'} data-change-action="gh74">
             <code>${esc(c.name)}</code><span class="rv-reviewer-engine">&mdash; ${esc(engine)}</span>${state ? `<span class="rv-reviewer-state">(${esc(state)})</span>` : ''}
@@ -121192,8 +121213,8 @@ function burnAreaChart() {
           </div>
           <div class="config-subgroup">Reviewers</div>
           <div class="config-field" id="rv-reviewer-agents">
-            <label>Reviewer agents ${yamlHint('review.reviewer_agents')} ${settingHelpMark('review-swarm', 'reviewer-selection', 'Reviewer agents', `The agents that review each PR. Empty means any enabled agent whose name, role, aliases or keywords contain &quot;review&quot;. Ticking one or more agents makes this an explicit allow-list and the keyword scan is skipped. Disabled, paused and on-demand agents never review even when ticked. Each agent shows its engine and model: pick agents on different engines for multi-model review.`)}</label>
-            <p class="config-help rv-reviewer-help-above">Empty = any enabled agent whose name, role or keywords contain &quot;review&quot;. Pick agents on different engines for multi-model review.</p>
+            <label>Reviewer agents ${yamlHint('review.reviewer_agents')} ${settingHelpMark('review-swarm', 'reviewer-selection', 'Reviewer agents', `The agents that review each PR. Empty means an enabled agent whose effective role contains &quot;review&quot;. For the legacy role-less shape only, the agent name, aliases or keywords may supply that match. Ticking one or more agents makes this an explicit allow-list. Disabled, paused and on-demand agents never review even when ticked. Each agent shows its engine and model: pick agents on different engines for multi-model review.`)}</label>
+            <p class="config-help rv-reviewer-help-above">Empty = any enabled agent whose effective role contains &quot;review&quot;. Pick agents on different engines for multi-model review.</p>
             <div class="rv-reviewer-list">
               ${rvCandidates.length || rvUnknownAgents.length ? rvCandidates.map(rvCandidateRow).join('') + rvUnknownAgents.map(rvUnknownRow).join('') : '<span class="rv-reviewer-empty">No agents are configured on this hive yet.</span>'}
             </div>
@@ -125108,7 +125129,7 @@ function burnAreaChart() {
 
     // Reviewer agents pick-list (Settings → Features → Review Gate →
     // Reviewers, #13460). The checked rows become review.reviewer_agents; an
-    // empty selection means "keyword scan", mirroring the server.
+    // empty selection means the server's implicit role-based admission.
     function markDirtyReviewerAgents() {
       const names = Array.from(document.querySelectorAll('#rv-reviewer-agents .rv-reviewer-row'))
         .filter(row => { const cb = row.querySelector('.rv-reviewer-on'); return cb && cb.checked; })
@@ -125119,7 +125140,7 @@ function burnAreaChart() {
 
     // reviewerAgentEligibility mirrors dashboardAgentReviewCapable: an
     // available agent is eligible when it is ticked, or when nothing is
-    // ticked and it matches the "review" keyword scan.
+    // ticked and it matches the server's implicit reviewer role rule.
     function reviewerAgentEligibility(rows) {
       const ticked = rows.filter(r => r.checked);
       const eligible = (ticked.length ? ticked : rows.filter(r => r.keyword)).filter(r => r.available);
@@ -125142,7 +125163,7 @@ function burnAreaChart() {
       if (summary) {
         const n = eligible.length;
         const e = engines.size;
-        summary.textContent = `${n} review-capable agent${n === 1 ? '' : 's'} ${explicit ? 'selected' : 'by keyword'} on ${e} engine${e === 1 ? '' : 's'}.`;
+        summary.textContent = `${n} review-capable agent${n === 1 ? '' : 's'} ${explicit ? 'selected' : 'by role'} on ${e} engine${e === 1 ? '' : 's'}.`;
       }
       const warn = root.querySelector('#rv-reviewer-engine-warn');
       if (warn) warn.hidden = !(fanOut && eligible.length > 0 && engines.size < 2);
@@ -125414,7 +125435,7 @@ function burnAreaChart() {
       // (GET /api/config/review reviewer_autoscale). Hidden while an unsaved
       // edit to the switch or the agent would make it stale.
       const res = (rv && rv.reviewer_autoscale) || {};
-      const laneHelp = settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Scaled agent', 'The agent whose replicas grow and shrink, as saved. With no lane agent named, the hive picks the first agent in the reviewer list, or with no list the first agent the &quot;review&quot; keyword scan admits. It never picks an agent the review gate sends no reviews to.');
+      const laneHelp = settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Scaled agent', 'The agent whose replicas grow and shrink, as saved. With no lane agent named, the hive picks the first agent in the reviewer list, or with no list the first agent the implicit reviewer role rule admits. It never picks an agent the review gate sends no reviews to.');
       const laneLine = !(a.enabled && res.enabled) || (a.agent || '') !== (res.agent || '') ? ''
         : res.effective_agent
           ? `<p class="am-trusted-authors-note" id="review-reviewer-autoscale-lane">Scaling <strong>${esc(res.effective_agent)}</strong>${res.agent ? '' : ' (chosen by the hive)'} ${laneHelp}</p>`
@@ -125436,7 +125457,7 @@ function burnAreaChart() {
             <div class="config-field-row mt-3">
               ${num('cpu_per_reviewer', 'review.reviewers.autoscale.cpu_per_reviewer', 'CPU per reviewer (cores)', 'The CPU one reviewer is assumed to need. A scale-up is refused when the pod cgroup has less than this free; unknown limits (no cgroup) never block.', '0.1')}
               ${num('mem_per_reviewer_mb', 'review.reviewers.autoscale.mem_per_reviewer_mb', 'Memory per reviewer (MiB)', 'The memory one reviewer is assumed to need. A scale-up is refused when the pod cgroup has less than this free.')}
-              <div class="config-field"><label>Lane agent ${yamlHint('review.reviewers.autoscale.agent')} ${settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Lane agent', 'The base reviewer agent whose replicas scale. It must be a reviewer the review gate sends reviews to (see Reviewers above); any other agent is refused, because its replicas could not take a waiting PR. Empty picks the first agent in the reviewer list, or with no list the first agent the &quot;review&quot; keyword scan admits. Changing it retires the old agent&#39;s extra replicas and starts the new agent from its own replica count.')}</label>
+              <div class="config-field"><label>Lane agent ${yamlHint('review.reviewers.autoscale.agent')} ${settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Lane agent', 'The base reviewer agent whose replicas scale. It must be a reviewer the review gate sends reviews to (see Reviewers above); any other agent is refused, because its replicas could not take a waiting PR. Empty picks the first agent in the reviewer list, or with no list the first agent the implicit reviewer role rule admits. Changing it retires the old agent&#39;s extra replicas and starts the new agent from its own replica count.')}</label>
                 <input type="text" value="${esc(a.agent || '')}" placeholder="reviewer" data-change-action="markDirtyReviewerAutoscale" data-arg0="agent" data-arg-types="s,w"${dis}></div>
             </div>` : '';
       return `<div id="review-reviewer-autoscale" class="mt-4">

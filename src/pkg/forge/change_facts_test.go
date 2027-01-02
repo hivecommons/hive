@@ -140,3 +140,10 @@ func TestGitHubChangeFactsRequiredListUnread(t *testing.T) {
 		t.Fatalf("required read = %v, not reported = %v, want the list unread", got.RequiredRead, got.RequiredNotReported)
 	}
 }
+
+// The seam is optional: without a client it is absent, not broken.
+func TestGitHubChangeFactsReaderWithoutClient(t *testing.T) {
+	if got := NewGitHubChangeFactsReader(nil); got != nil {
+		t.Fatalf("reader without a client = %v, want nil", got)
+	}
+}

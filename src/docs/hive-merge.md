@@ -1990,6 +1990,16 @@ repair keeps exclusive ownership. A completed refresh whose new head has known
 pending CI/review can yield to an independently ready successor under the
 [readiness-first preparation gates](../../docs/readiness-preparation.md); the
 former owner retains its ticket, original priority and attempt deduplication.
+The same holds for an owner whose CI and review are green and that only waits for
+a workflow run the merge gate still holds (`ci-in-flight:<workflows>`, see
+[CI-aware merge gate](#ci-aware-merge-gate) — an advisory run, or one the gate
+cannot prove advisory where `required_checks` is not declared), on a base where
+`auto_merge.merge_train.skip_disjoint_refresh` is on and when the successor's
+merge leaves the owner as tested. An owner in a lane without a readiness
+reading, such as the contributor lane, keeps the slot. With that setting off
+(the default) the owner keeps the slot, because each merge past it would cost it
+another refresh and start the run again. What the merge itself waits for is the
+same either way.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
@@ -4544,8 +4554,15 @@ and write tokens and skips its fork-only guards, so a fork diff that edits
 any of them is still never published from the hive, a diff
 fence it trips (a test deletion) is carried in the copy's body so its merge
 stays a person's, and no sentinel alert, hold (a `hold`-class label, a
-configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a
-person (or a red check only the fork guard explains) stands. **Trade-off (owner decision, 2026-12-19,
+configured hold or a `hive-pause/<id>` pause; a gate label
+`ready-for-review`/`decision-needed` counts only when a person applied
+it — the hive's own gate does not hold its takeover, which only opens a
+copy PR that still goes through review, and one whose events cannot be
+read keeps counting (the takeover is re-read every pass, so a failed
+read fails closed),
+[#29441](https://github.com/hivecommons/hive/issues/29441)) or reviewer
+hand-off to a person (or a red check only the fork guard explains)
+stands. **Trade-off (owner decision, 2026-12-19,
 hivecommons/hive#25415):** the copy is a same-repository branch, so the
 fork's code runs with the repository's secrets and write tokens. What makes
 that acceptable is the recorded diff fence plus the carried-fence gate (a

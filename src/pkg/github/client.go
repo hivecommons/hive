@@ -6310,7 +6310,7 @@ type IssueSummary struct {
 }
 
 // IssueSummary reads one issue (or PR: the endpoint serves both) by number
-// and returns its title, state and URL. A 404 reports (zero, false, nil):
+// and returns its title, state and URL. A 404 or 410 reports (zero, false, nil):
 // the reference names nothing readable, which the caller remembers for its
 // TTL rather than asking again. Any other error is returned.
 func (c *Client) IssueSummary(ctx context.Context, repo string, number int) (IssueSummary, bool, error) {
@@ -6320,7 +6320,7 @@ func (c *Client) IssueSummary(ctx context.Context, repo string, number int) (Iss
 	owner, name := c.splitRepo(repo)
 	issue, resp, err := c.client.Issues.Get(ctx, owner, name, number)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusNotFound {
+		if resp != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
 			return IssueSummary{}, false, nil
 		}
 		return IssueSummary{}, false, fmt.Errorf("reading %s/%s#%d: %w", owner, name, number, err)

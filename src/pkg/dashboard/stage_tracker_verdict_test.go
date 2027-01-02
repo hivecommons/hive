@@ -312,12 +312,15 @@ func TestBoardVerdictSettledDisagreementReplacesAsk(t *testing.T) {
 }
 
 // TestVerdictWaitIsOutside: the one rule's line between a wait the item's own
-// progress owes (moving) and a wait on something outside it (blocked).
+// progress owes (moving) and a wait on something outside it (blocked). A
+// freeze window and a shared CI incident are waits the hive itself chose:
+// the deriver and the deferral lane render both as waits in their own words,
+// so the verdict carries them as moving with their reason, never as blocked.
 func TestVerdictWaitIsOutside(t *testing.T) {
 	wait := func(on string) stageengine.Verdict {
 		return stageengine.Verdict{Next: stageengine.EvalAction{Kind: stageengine.ActionWait, WaitFor: on}}
 	}
-	for _, progress := range []string{"checks", "mergeability", "soak", "merge-queue", "author-ready", "covering-pr", ""} {
+	for _, progress := range []string{"checks", "mergeability", "soak", "merge-queue", "author-ready", "covering-pr", "ci-incident", "freeze", ""} {
 		if verdictWaitIsOutside(wait(progress)) {
 			t.Fatalf("a wait for %q rendered outside", progress)
 		}
@@ -325,7 +328,7 @@ func TestVerdictWaitIsOutside(t *testing.T) {
 			t.Fatalf("a wait for %q = %s, want moving", progress, got)
 		}
 	}
-	for _, outside := range []string{"blocker", "base-ci", "ci-incident", "freeze"} {
+	for _, outside := range []string{"blocker", "base-ci"} {
 		if !verdictWaitIsOutside(wait(outside)) {
 			t.Fatalf("a wait for %q did not render outside", outside)
 		}
@@ -513,6 +516,128 @@ func TestBoardVerdictBlockedIssueKeepsItsColumn(t *testing.T) {
 			}
 			if row.Stage != tc.column || row.Marker != simpleMarkerBlocked || !row.Blocked || row.Fact != simpleFactBlocked || row.Why != why || row.NeedsDecision {
 				t.Fatalf("row = %+v, want %s · blocked with its reason and no ask", *row, tc.column)
+			}
+		})
+	}
+}
+
+// TestBoardVerdictRidingRowKeepsThePullRequestsAsk: an issue's row that
+// speaks for its pull request (stageTrackerRidePR, hivecommons/hive#27991:
+// "the issue's row is the one people see") carries the pull request's ask and
+// track. The verdict for the issue would re-answer that row from the issue's
+// own facts — a covered-by-pr wait — and collapse the ask the row is showing,
+// so the row stands as built and the pull request's own row carries its
+// verdict (the second soak of 2027-01-01).
+func TestBoardVerdictRidingRowKeepsThePullRequestsAsk(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	pr := readyPRRow(func(it *StageTrackerItem) {
+		it.hiveAuthored, it.AuthorKind, it.Number = false, "human", 8
+		it.Simple.Stage, it.Simple.NeedsDecision, it.Simple.Approve = simpleStageReview, true, decisionActionApprove
+		it.Simple.Why = "An outside contributor wrote this; it passed review and CI"
+	})
+	riding := StageTrackerItem{Kind: "issue", Repo: "acme/repo", Number: 9, WaitingOnPR: true,
+		Simple: &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true,
+			Approve: decisionActionApprove, Why: "An outside contributor wrote this; it passed review and CI", PR: 8}}
+	want := *riding.Simple
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{pr, riding}}
+	stageTrackerVerdictPass(s, resp)
+	row := resp.Items[1].Simple
+	if row.Verdict != nil {
+		t.Fatalf("a row that speaks for its pull request carries the issue's verdict: %+v", row.Verdict)
+	}
+	if after := *row; after.Verdict != nil || !reflect.DeepEqual(after, want) {
+		t.Fatalf("the riding row moved: got %+v, want %+v", after, want)
+	}
+	if prRow := resp.Items[0].Simple; prRow.Verdict == nil || prRow.Verdict.Ask == nil {
+		t.Fatalf("the pull request's own row lost its verdict: %+v", prRow.Verdict)
+	}
+}
+
+// TestBoardVerdictAskCarriesNoParkAndNoAnswer: the verdict's ask replaces
+// whatever the pipeline parked or answered on the row — a pill beside a
+// blocked marker, or beside an answer's words and actions, asks two things
+// at once, and the row's own grammar never draws them together.
+func TestBoardVerdictAskCarriesNoParkAndNoAnswer(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(5)}
+	it := readyPRRow(func(it *StageTrackerItem) {
+		it.Simple.Stage = simpleStageMerge
+		it.Simple.NeedsDecision, it.Simple.Approve = true, decisionActionApprove
+		it.Simple.Marker, it.Simple.Blocked = simpleMarkerBlocked, true
+		it.Simple.Answer = "only a person may close the shared account"
+		it.Simple.Actions = []StageTrackerSimpleAction{{ID: "decide:close", Label: "Close it"}}
+		it.Simple.WaitsFor = "sam"
+	})
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
+	stageTrackerVerdictPass(s, resp)
+	row := resp.Items[0].Simple
+	if !row.NeedsDecision || row.Approve == "" {
+		t.Fatalf("the row did not take the verdict's ask: %+v", *row)
+	}
+	if row.Marker != "" || row.Blocked {
+		t.Fatalf("an asked row kept its park: marker %q blocked %v", row.Marker, row.Blocked)
+	}
+	if row.Answer != "" || len(row.Actions) != 0 || row.WaitsFor != "" {
+		t.Fatalf("an asked row kept its answer: %q %+v %q", row.Answer, row.Actions, row.WaitsFor)
+	}
+}
+
+// TestBoardVerdictAskKeepsThePipelinesColumn: a row the pipeline asked keeps
+// the column its own ask grammar settled — triage asks at Open, a held CI run
+// at CI — so the board renders the same column in both modes; a row only the
+// verdict asks takes the verdict's column.
+func TestBoardVerdictAskKeepsThePipelinesColumn(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: boardVerdictConfig(6)}
+	askedTriage := StageTrackerItem{Kind: "issue", Repo: "acme/repo", Number: 5,
+		Stage: stagelabels.TriageNeeded.Number(), triageWaiting: true,
+		Simple: &StageTrackerSimple{Stage: simpleStageOpen, NeedsDecision: true, Approve: decisionActionAcceptTriage}}
+	freshTriage := StageTrackerItem{Kind: "issue", Repo: "acme/repo", Number: 6,
+		Stage: stagelabels.TriageNeeded.Number(), triageWaiting: true,
+		Simple: &StageTrackerSimple{Stage: simpleStageOpen}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{askedTriage, freshTriage}}
+	stageTrackerVerdictPass(s, resp)
+	if got := resp.Items[0].Simple.Stage; got != simpleStageOpen {
+		t.Fatalf("a row the pipeline asked moved columns: %q, want %q", got, simpleStageOpen)
+	}
+	if got := resp.Items[1].Simple.Stage; got != simpleStageActionable {
+		t.Fatalf("a row only the verdict asked kept the pipeline's column: %q, want %q", got, simpleStageActionable)
+	}
+}
+
+// TestBoardVerdictHiveChosenWaitCarriesItsReason: a wait the hive itself
+// chose — a freeze window, a shared CI incident — is motion with its reason,
+// never a blocked marker: the deriver pins a frozen row's stage and keeps its
+// words, and the deferral lane renders "Waiting on shared CI" as a wait, so
+// the verdict re-answers both as moving (the second soak of 2027-01-01).
+func TestBoardVerdictHiveChosenWaitCarriesItsReason(t *testing.T) {
+	for _, tc := range []struct {
+		waitFor, reason string
+	}{
+		{"freeze", "change freeze: the release window is open until Friday"},
+		{"ci-incident", "shared CI incident: the ubuntu runners are down"},
+	} {
+		t.Run(tc.waitFor, func(t *testing.T) {
+			it := readyPRRow(func(it *StageTrackerItem) {
+				it.Simple.NeedsDecision, it.Simple.Approve = true, decisionActionApprove
+				it.Simple.Stage = simpleStageMerge
+			})
+			verdict := stageengine.Verdict{
+				Stage: stageengine.StageInfo{Stage: stagelabels.ReviewPending},
+				Next:  stageengine.EvalAction{Kind: stageengine.ActionWait, WaitFor: tc.waitFor, Reason: tc.reason},
+				Row:   stageengine.RowText{Stage: stagelabels.ReviewPending.String(), Fact: tc.waitFor, Why: tc.reason},
+			}
+			stageTrackerRowFromVerdict(&it, verdict, stageengine.Cap{Level: 6}, "")
+			row := it.Simple
+			if row.Blocked || row.Marker != "" {
+				t.Fatalf("a %s wait rendered parked: blocked %v marker %q", tc.waitFor, row.Blocked, row.Marker)
+			}
+			if row.Outcome == nil || row.Outcome.State != string(askpolicy.StateMoving) {
+				t.Fatalf("a %s wait's outcome = %+v, want moving", tc.waitFor, row.Outcome)
+			}
+			if row.Why != tc.reason || row.Outcome.Line != tc.reason {
+				t.Fatalf("a %s wait lost its reason: why %q line %q, want %q", tc.waitFor, row.Why, row.Outcome.Line, tc.reason)
 			}
 		})
 	}

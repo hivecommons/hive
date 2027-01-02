@@ -19,16 +19,35 @@ const claimReleaseReasonLaneQuiet = "no_evidence"
 
 // workSignBy reports a timeline event that is work by the claim's holder. The
 // hive, its own agents and every relay that pushes with the token the hive gave
-// it act under one login, so under that login only a commit that names the
-// issue counts: a comment or a link may be the hive's own bookkeeping. Anything
-// a relay's owner does under their own login counts as isWorkSign says. A
-// person's claim is kept only by that person's own activity (personWorkSign).
+// it act under one login, so under that login a commit naming the issue and a
+// pull-request cross-reference count: a comment may be the hive's own
+// bookkeeping. Anything a relay's owner does under their own login counts as
+// isWorkSign says. A person's claim is kept only by that person's own activity
+// (personWorkSign).
 func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
 	if c.Kind == claims.KindHuman {
 		return personWorkSign(c, e)
 	}
 	if c.Kind != claims.KindAgent && isWorkSign(e, c.Holder) {
 		return true
+	}
+	// Task-lent GitHub credentials open contributor relay PRs under the App
+	// login. A cross-reference is still visible output from the holder's
+	// claimed task; unlike a bot comment, it cannot be the claim bookkeeping
+	// itself. The timeline event carries no task id to correlate with the
+	// claim, so both the pull-request author and the actor that made the
+	// cross-reference must be the hive's login, and a reported source
+	// repository must be the claim's repository.
+	if e.Event == "cross-referenced" && e.SourcePR > 0 &&
+		(e.SourceRepo == "" || sameRepoSpelling(e.SourceRepo, c.Repo)) &&
+		h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
+		author := e.SourceAuthor
+		if author == "" {
+			author = e.Actor
+		}
+		if h.server.deps.GHClient.IsHiveAuthorLogin(author) && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor) {
+			return true
+		}
 	}
 	return e.Event == "referenced" && h.server != nil && h.server.deps != nil && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor)
 }
@@ -74,6 +93,41 @@ func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo 
 	status, _, _ := store.ReleaseWithOutcome(role, repo, number, holder, "abandoned", claimReleaseReasonLaneQuiet, "")
 	// The turn was counted when the lane handed the issue out.
 	return status == "released"
+}
+
+// taskSessionActivityLimit bounds how long changing session output alone can
+// keep a claim. Both halves of the signal — the pane snapshot and the
+// heartbeat that vouches for it — come from the contributor-operated relay,
+// so like the work question's bound (workQuestionLimit, work_question.go) the
+// signal cannot hold a claim for longer than this past the claim's ClaimedAt,
+// which a renewal does not move: a relay that repaints its output forever (a
+// patched relay on purpose, an honest CLI spinner by accident) would otherwise
+// reopen the presence-only hold that no_evidence_release_s closed
+// (hivecommons/hive#26491, hivecommons/hive#29473). Past the bound the rule
+// proceeds as though the pane had gone quiet, and only the work question —
+// whose answers carry their own bound — can still keep the claim.
+const taskSessionActivityLimit = 3 * time.Hour
+
+// recentTaskSessionActivity reports in-flight relay output, not the progress
+// heartbeat by itself. The connection must still be fresh, its task lease
+// must be renewing, and its pane snapshot must have changed inside window —
+// and, like every keep-alive the relay reports about itself, no later than
+// taskSessionActivityLimit past the claim. sessionActivityAt is the same read
+// the monitor row makes; the two must not drift.
+func (h *ContributeWSHub) recentTaskSessionActivity(c claims.Claim, now time.Time, window time.Duration) bool {
+	targets, parked := h.connectionsWorkingClaimItem(c, now)
+	if parked || len(targets) == 0 || window <= 0 {
+		return false
+	}
+	for _, target := range targets {
+		target.conn.mu.Lock()
+		at := target.conn.sessionActivityAt(target.task.TaskID, c.ClaimedAt, now)
+		target.conn.mu.Unlock()
+		if !at.IsZero() && now.Sub(at) < window {
+			return true
+		}
+	}
+	return false
 }
 
 // releaseQuietAgentClaim ends one of the hive's own agents' claims on an issue

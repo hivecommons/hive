@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
@@ -116,6 +117,18 @@ func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.
 				logger.Warn("workflow binding unusable; the repository is stopped until it is fixed", "repo", full, "workflow", b.Key(), "err", err)
 			}
 			return workflowmodel.StoppedProfile(b.Name, b.Version, err)
+		}
+		// A workflow that names a role policy the hive does not have must
+		// not run (hivecommons/hive#28663): an agent would run without its
+		// rules. The repository is stopped, like any other unusable
+		// binding, not silently run on the hive's own policies.
+		if p.DeclaresRolePolicies() {
+			if err := workflowmodel.CheckRolePolicies(p.RolePolicies, func(name string) bool { return scheduler.PolicyTemplateExists(cfg, name) }); err != nil {
+				if _, dup := warned.LoadOrStore(b.Key()+"|"+err.Error(), true); !dup && logger != nil {
+					logger.Warn("workflow names a role policy the hive does not have; the repository is stopped until it is fixed", "repo", full, "workflow", b.Key(), "err", err)
+				}
+				return workflowmodel.StoppedProfile(b.Name, b.Version, err)
+			}
 		}
 		return p
 	}

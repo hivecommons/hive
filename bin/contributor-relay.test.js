@@ -4530,6 +4530,26 @@ test('#7778 a headless task arms the progress timer and renews the hub lease whi
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#29473 headless progress reports bounded output growth with secrets redacted', () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-29473-output', task_gen: 1, kind: 'issue', repo: 'x/y', number: 29473, title: 'streaming' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    assert.strictEqual(headlessProgressFrames(relay, task.task_id)[0].tmux_output, undefined,
+      'a child-start heartbeat does not pretend that output grew');
+
+    relay.appendHeadlessOutput(`streamed response\nghp_${'A'.repeat(36)}\n`);
+    relay.headlessProgressTick(task);
+    const frame = headlessProgressFrames(relay, task.task_id).pop();
+    assert.ok(frame.tmux_output.some(line => line.includes('streamed response')),
+      'the progress frame must carry the growing headless output');
+    assert.ok(!frame.tmux_output.some(line => line.includes('ghp_')),
+      'headless progress output must be redacted before it reaches the hub');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#7778 the headless progress timer stops when the child exits, and completion is reported once', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
@@ -5992,7 +6012,7 @@ test('hivectl relay pause freezes the agent and reports task_paused; resume thaw
     schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
     requested_at: '2026-12-17T10:00:00Z', ...fields }));
   const signals = [];
-  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
+  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]), () => []);
   try {
     const hub = relay.getHubs()[0];
     const sent = [];
@@ -6048,7 +6068,7 @@ test('hivectl relay pause freezes the agent and reports task_paused; resume thaw
 test('unsupported hand-back resumes a paused task even when the hub sends an out-of-range hold duration (#24535)', () => {
   const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
   const signals = [];
-  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
+  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]), () => []);
   const control = directive => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
     schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
     requested_at: '2026-12-17T10:00:00Z',
@@ -6091,7 +6111,11 @@ function pauseTestRelay(opts = {}) {
   const relay = loadRelay({ ...opts, env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok', ...(opts.env || {}) } });
   const signals = [];
   let root = 4242;
-  relay.setAgentProcessSeams(() => root, (pid, sig) => signals.push([pid, sig]));
+  // The children seam keeps the tree walk off the host's real process table:
+  // the fake child pids these tests freeze (5555 and friends) can collide
+  // with a live runner process, and an un-seamed walk then SIGSTOPs it and
+  // its real children (#29402 tests seam theirs for the same reason).
+  relay.setAgentProcessSeams(() => root, (pid, sig) => signals.push([pid, sig]), () => []);
   const hub = relay.getHubs()[0];
   const sent = [];
   hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
@@ -11094,6 +11118,7 @@ test('#5478 redactTokens matches the Go scrubber credential categories', () => {
     ['API key', 'sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ'],
     ['AKIA access key', 'AKIA1234567890ABCDEF'],
     ['ASIA access key', 'ASIA1234567890ABCDEF'],
+    ['Google API key', `AIza${'A'.repeat(35)}`],
     ['Bearer value', 'Bearer abcdefghijklmnop'],
     ['canary', `HIVE-CANARY-${'0123456789abcdef'.repeat(3)}`],
     ['PEM key', '-----BEGIN RSA PRIVATE KEY-----\nkey-data\n-----END RSA PRIVATE KEY-----'],

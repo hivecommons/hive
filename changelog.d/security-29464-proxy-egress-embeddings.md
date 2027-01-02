@@ -1,1 +1,0 @@
-- Refuse NAT64 and 6to4 spellings of non-public IPv4 destinations at the Crux egress proxy guard, closing [#29464](https://github.com/hivecommons/hive/issues/29464).

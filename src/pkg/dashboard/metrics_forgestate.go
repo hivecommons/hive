@@ -37,7 +37,7 @@ var forgestateMetricMeta = map[string]struct{ help, typ string }{
 		"counter",
 	},
 	forgestate.MetricBudgetDenied: {
-		"Forgestate reconciles the adaptive GitHub rate-limit budget gate denied, per bucket; each denial leaves the repo's snapshot stale.",
+		"Forgestate GitHub calls the adaptive rate-limit budget gate denied, per bucket; a denied reconcile also marks that repository's snapshot stale, a denied single-item read or search does not.",
 		"counter",
 	},
 }

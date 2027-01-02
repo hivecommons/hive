@@ -1314,7 +1314,7 @@ func runEvalCycle(
 	// an active dispatch: with review dispatch off the planner leaves the
 	// state unpruned, so nothing is marked.
 	if contributorLaneReviewDispatched(cfg) {
-		sched.SetReviewDispatchPending(reviewPlan.LiveReviews(cfg.Review.PendingReviewTTL(), time.Now().UTC()), review.EffectivePendingReviewTTL(cfg.Review.PendingReviewTTL()))
+		sched.SetReviewDispatchPending(reviewPlan.LiveReviews(cfg.Review.PendingReviewTTL(), time.Now().UTC(), reviewDispatchAgentBlocked(agentMgr)), review.EffectivePendingReviewTTL(cfg.Review.PendingReviewTTL()))
 	} else {
 		sched.SetReviewDispatchPending(nil, 0)
 	}

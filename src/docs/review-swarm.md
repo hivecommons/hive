@@ -282,7 +282,7 @@ review:
   require_approval: true
   fan_out: true
   max_parallel_reviews: 5
-  reviewer_agents: [reviewer-a, reviewer-b] # optional; otherwise agents with review role/keywords are selected, never the adjudicator
+  reviewer_agents: [reviewer-a, reviewer-b] # optional; otherwise agents with an implicit reviewer role are selected, never the adjudicator
   # perspectives_source: {owner: my-org, repo: my-repo, path: .hive/review-perspectives.yaml}  # optional; live-link the perspective set, see "Live-linked perspectives"
   fixer_agent: scanner                      # optional; defaults to the PR lane, then scanner
   fixer_fallback_agents: []                  # opt-in ordered fallback lanes, e.g. [fixer, scanner-2]
@@ -615,21 +615,29 @@ An agent is considered review-capable if it is enabled, not paused, and not on-d
 1. **Explicit list** — `review.reviewer_agents` names the agent, or the base agent a
    replica was expanded from (`replicas: N` lanes qualify through their base, so the list
    never needs each replica spelled out). When this list is non-empty, only agents on it
-   and their replicas qualify; the keyword scan below is skipped entirely.
-2. **Keyword scan** — the string `review` (case-insensitive) appears in any of:
-   the agent's name, `role`, `aliases`, `lane_keywords`, or `detect_keywords`. The
-   adjudicator is left out: it carries `role: reviewer` only to reach its own lane
-   ([#28781](https://github.com/hivecommons/hive/issues/28781)). List it to make it review too.
+   and their replicas qualify; implicit role admission is skipped entirely.
+2. **Implicit role admission** — when the list is empty, a non-empty normalized `role`
+   is decisive: a role containing `review` qualifies, and every other role does not.
+   A stale alias, lane keyword or detect keyword cannot change that result. Only an agent
+   whose role is genuinely unset falls back to the legacy case-insensitive `review` scan
+   across its name, aliases, lane keywords and detect keywords. The adjudicator is left
+   out: it carries `role: reviewer` only to reach its own lane ([#28781](https://github.com/hivecommons/hive/issues/28781)).
+   List it explicitly to make it review too.
 
 The dashboard security section (the `security` block of `GET /api/config/governor`) exposes a `reviewCapableAgents`
 count, and `GET /api/config/review` carries a `reviewer_candidates` list (name, backend,
-model, `available`, `keyword_match`, `review_capable`) that the Reviewers pick-list renders. If `review.require_approval` is true and that count is zero, the dashboard
+model, `available`, `keyword_match`, `review_capable`) that the Reviewers pick-list renders.
+
+`keyword_match` keeps its API name for compatibility; with no explicit list it now
+reports the role-decisive implicit admission result described above, including the
+legacy keyword fallback only for a genuinely role-less agent.
+
+If `review.require_approval` is true and the review-capable count is zero, the dashboard
 shows a warning:
 
 > Review approval is required, but no enabled review-capable agents were detected.
 
-To make an agent review-capable without the explicit list, set its `role` or add a
-keyword:
+To make an agent review-capable without the explicit list, set its `role`:
 
 ```yaml
 agents:
@@ -669,7 +677,7 @@ review:
   reviewer_agents: [code-reviewer]   # naming the base admits its heads
 ```
 
-With split perspectives, every perspective is dispatched once per head, to a replica of that head with no review kick in flight (see *One kick in flight per agent* below); the base and its plain `replicas` are not dispatched (they are reserved for the decision step). Because head dispatch asks every perspective of every head, a reviewer lane *without* `review_heads` alongside one with them would have nothing left to review, so config load rejects that mix under `combined_perspectives: false` (under `combined_perspectives: true` it still loads, and the hive logs a `review heads config` warning at boot that the plain lanes receive no combined perspectives while the heads cover them): every admitted reviewer (the `reviewer_agents` list, or every agent carrying the `review` token when the list is empty) must declare `review_heads`, or be left out. Only heads of admitted bases are expected by the aggregate. Each kick costs one `max_parallel_reviews` slot, and `max_perspectives_per_pr` still bounds how many perspectives a PR head receives. A head reviews **blind** (it is told not to read other reviews of this head) and **records only**: it delivers its verdict with `hive-review --record-verdict` and posts nothing on the PR. The relay stamps each verdict with the head from the dispatch record it bound to (an advisory verdict with no dispatch row carries none) and keeps one report per perspective per head; `review_model` is stamped per head, so each head's report names the model that head ran.
+With split perspectives, every perspective is dispatched once per head, to a replica of that head with no review kick in flight (see *One kick in flight per agent* below); the base and its plain `replicas` are not dispatched (they are reserved for the decision step). Because head dispatch asks every perspective of every head, a reviewer lane *without* `review_heads` alongside one with them would have nothing left to review, so config load rejects that mix under `combined_perspectives: false` (under `combined_perspectives: true` it still loads, and the hive logs a `review heads config` warning at boot that the plain lanes receive no combined perspectives while the heads cover them): every admitted reviewer (the `reviewer_agents` list, or an agent admitted by the implicit role rule when the list is empty) must declare `review_heads`, or be left out. Only heads of admitted bases are expected by the aggregate. Each kick costs one `max_parallel_reviews` slot, and `max_perspectives_per_pr` still bounds how many perspectives a PR head receives. A head reviews **blind** (it is told not to read other reviews of this head) and **records only**: it delivers its verdict with `hive-review --record-verdict` and posts nothing on the PR. The relay stamps each verdict with the head from the dispatch record it bound to (an advisory verdict with no dispatch row carries none) and keeps one report per perspective per head; `review_model` is stamped per head, so each head's report names the model that head ran.
 
 Heads have no `review_models` pool of their own (the head is the model).
 
@@ -744,16 +752,16 @@ review:
       mem_per_reviewer_mb: 2048
 ```
 
-**Which agent scales.** The backlog the lane is sized against is the review swarm's, so the lane must be an agent the swarm dispatches reviews to: a declared base agent that is enabled, kick-driven, not on-demand, and admitted by [`review.reviewer_agents`](#reviewer-selection) (or, when that list is empty, by the `review` keyword scan). A replica of any other agent could not take one of the waiting PRs. The role alone does not decide it: the L5/L6 packs ship two agents with `role: reviewer`, the swarm's `reviewer` and the escalated-PR `adjudicator`, and the adjudicator receives reviews only when `reviewer_agents` names it. With `agent` unset the hive picks, in order:
+**Which agent scales.** The backlog the lane is sized against is the review swarm's, so the lane must be an agent the swarm dispatches reviews to: a declared base agent that is enabled, kick-driven, not on-demand, and admitted by [`review.reviewer_agents`](#reviewer-selection) (or, when that list is empty, by the implicit role rule). A replica of any other agent could not take one of the waiting PRs. The adjudicator is the exception to role-only intuition: although it has `role: reviewer`, the L5/L6 packs reserve its reviewer lane for adjudication, so it receives swarm reviews only when `reviewer_agents` names it. With `agent` unset the hive picks, in order:
 
 1. the first entry of `review.reviewer_agents` that qualifies;
-2. with no reviewer list, the first agent in name order that the keyword scan admits.
+2. with no reviewer list, the first agent in name order that implicit role admission admits.
 
 A pause is not counted, so pausing the lane's agent does not move the lane. If nothing qualifies, autoscale stays off and says why. Naming an agent that does not qualify is refused when the setting is saved (`PUT /api/config/review` answers 400 with the reason, for example `review.reviewers.autoscale.agent "adjudicator" is not in review.reviewer_agents, so the review swarm never dispatches a review to it`; the admin MCP `review.settings` op hands that refusal back unchanged). A `hive.yaml` that already names such an agent still loads: autoscale stays off for it and the governor logs one warning, `reviewer autoscale: not scaling`, with the same reason.
 
 `GET /api/config/review` returns a `reviewer_autoscale` block next to the stored settings: `enabled`, `agent` (as stored, empty when the hive chooses), `effective_agent` (the agent that scales, or would once autoscale is on) and `reason` (why there is none). The Settings control shows it as *Scaling **reviewer*** or *Not scaling any agent: …*, and `settings_read` section `review` on the admin MCP returns the same block.
 
-**Changing the agent.** When the lane moves to another agent (a new `agent`, or a change to `reviewer_agents` that changes the default), the next governor cycle follows it. The old agent goes back to its declared `replicas` and its extra replicas are retired, the new agent starts from its own declared `replicas` clamped into `[min, max]` (not from the old lane's size), and the controller's streaks, cooldown and draining state start again for the new lane. One line records it: `reviewer autoscale: lane agent changed; the old lane is back on its declared replicas from=adjudicator to=reviewer retired=[adjudicator-2] replicas=1`. Turning autoscale off and on again does the same in two steps. As with a `replicas` edit, a retired replica is stopped without waiting for its turn to end; a review it held is re-dispatched when [`review.pending_ttl`](#pending-review-expiry-reviewpending_ttl-reviewmax_redispatch) expires. Each replica needs the per-agent user and token cache the entrypoint creates at boot. It creates them for every agent that could be the lane (each `reviewer_agents` entry, or each keyword-admitted agent when the list is empty, plus a named `agent`), and for each of those up to the replica cap (`<agent>-N` through the fleet's `max_agent_replicas`), not only up to `max`. So moving the lane between reviewers, or raising `max` from the dashboard or the admin MCP, needs no restart: the new replica's name already has its user, its UID in the UID map and its token cache. A name the lane never reaches costs an idle user and an empty token cache; no token is written until that replica starts. Replica names that did not exist at boot (autoscale turned on for the first time, or a reviewer agent added since) are created at the next restart.
+**Changing the agent.** When the lane moves to another agent (a new `agent`, or a change to `reviewer_agents` that changes the default), the next governor cycle follows it. The old agent goes back to its declared `replicas` and its extra replicas are retired, the new agent starts from its own declared `replicas` clamped into `[min, max]` (not from the old lane's size), and the controller's streaks, cooldown and draining state start again for the new lane. One line records it: `reviewer autoscale: lane agent changed; the old lane is back on its declared replicas from=adjudicator to=reviewer retired=[adjudicator-2] replicas=1`. Turning autoscale off and on again does the same in two steps. As with a `replicas` edit, a retired replica is stopped without waiting for its turn to end; a review it held is re-dispatched when [`review.pending_ttl`](#pending-review-expiry-reviewpending_ttl-reviewmax_redispatch) expires. Each replica needs the per-agent user and token cache the entrypoint creates at boot. It creates them for every agent that could be the lane (each `reviewer_agents` entry, or each implicitly admitted agent when the list is empty, plus a named `agent`), and for each of those up to the replica cap (`<agent>-N` through the fleet's `max_agent_replicas`), not only up to `max`. So moving the lane between reviewers, or raising `max` from the dashboard or the admin MCP, needs no restart: the new replica's name already has its user, its UID in the UID map and its token cache. A name the lane never reaches costs an idle user and an empty token cache; no token is written until that replica starts. Replica names that did not exist at boot (autoscale turned on for the first time, or a reviewer agent added since) are created at the next restart.
 
 **Demand.** Each governor cycle the planner records the PRs it left *waiting*: PRs with perspectives still to review on their current head for which every eligible reviewer was busy (`no-free-reviewer`) or the `max_parallel_reviews` budget was spent (`no-parallel-slot`). Drafts, held PRs and PRs whose review is already dispatched are not waiting. The controller ages each wait across cycles, keyed on repo, number and head, so a push restarts the clock. Whether or not autoscale is on, `no-free-reviewer` waits that persist past the starvation threshold (three consecutive cycles, the same count whose queue promotion walks a head ahead of the fresher PRs) also raise the dashboard system alert `reviewer-lane-waiting` while the lane cannot grow on its own — a fixed pool, or an autoscaled lane at its `max`: it names how many PRs have waited and for how long, and the setting that relieves the queue ([#26493](https://github.com/hivecommons/hive/issues/26493)). A lane below its autoscale max raises nothing: it is already growing into the backlog.
 
@@ -831,7 +839,7 @@ Expiry also covers a head whose aggregate is `incomplete`: the delivered perspec
 
 **An expiry the cap caused does not spend `max_redispatch`.** Setting the report aside only moves the problem if the expiry that follows counts like a dead reviewer: three 45-minute TTLs is about 2h15m, and a reviewer capped that long on one head would still end in a `review-dispatch-exhausted` hold and ask a person about a PR nobody read. So the planner asks the same proxy record when a head's pending entries expire (`DispatchOptions.AgentGitHubRefusal`, `src/pkg/review/dispatch_agent_cap.go`). When every expired entry went to an agent the proxy refused at or after the entry was sent, whether or not the session posted anything, the expiry is the cap's doing. The planner then waits until the last refusal's `Retry-After` has passed (the sliding hour has a free slot, or the shared bucket has reset), for at most one hour past `pending_ttl`, because asking sooner would only be refused again; the entries stay in place meanwhile, so the perspective is not asked twice. Then it drops and re-asks them as usual, but counts the expiry in `cap_redispatches[]`, not `redispatches[]`, and logs it with `cap_caused=true`. That count has its own, larger bound, `DefaultMaxCapRedispatch` (8, about a working day at the default TTL, not a config key): a reviewer whose cap is too low to ever finish a review still ends in a `review-dispatch-exhausted` hold, with the reason `… ended at the agent GitHub API cap without a verdict`, instead of looping. One expired entry whose agent was not refused makes it an ordinary expiry, so a reviewer that dies or reports unreadable for any other reason still reaches the `max_redispatch` hold after three. The two counts are separate: cap-caused expiries neither add to nor reset `redispatches[]`. A restart forgets the proxy record, so an expiry right after a restart counts as ordinary.
 
-The PR review queue (`GET /api/review/queue`) shows this state on unreviewed items: `pending_since` (first dispatch for the current head still pending) and `redispatch_count`, plus a reason such as `review dispatched 32m ago, no verdict yet (re-dispatched 2x after expiry)` or `review dispatch exhausted: …; waiting on a human` after the generic `not reviewed at this head` line.
+The PR review queue (`GET /api/review/queue`) shows this state on unreviewed items: `pending_since` (the retained first dispatch for the current head), `pending_expired`, and `redispatch_count`, plus a reason such as `review dispatched 32m ago, no verdict yet (re-dispatched 2x after expiry)`, `review dispatch pending entry expired; awaiting redispatch` while no dispatch for the head remains live under `review.pending_ttl` or its assigned agent is paused, quota-exhausted or login-blocked, or `review dispatch exhausted: …; waiting on a human` after the generic `not reviewed at this head` line.
 
 When an aggregate verdict is `changes_requested`, Hive builds a review-fix kick containing the aggregate findings and sends it to `review.fixer_agent`, the classified PR lane, or `scanner`. A candidate that the governor pauses in its current mode (for example a lane whose `surge` cadence is `pause`) is skipped, exactly like a paused agent, and the next candidate is tried ([#26536](https://github.com/hivecommons/hive/issues/26536)). The pause is kept: a paused agent is never kicked. When the current mode pauses every candidate, no fix is dispatched in that cycle, the cycle logs `review fix dispatch excluded` with `reason=no-enabled-fixer`, no hold for a person is recorded, and the fix is planned again when the mode changes.
 
@@ -1154,7 +1162,7 @@ Read the numbers with care: the cohorts are not randomised. The reviewer reaches
 | `headroom_floor_pct` | `10` (`autoscale.MinProviderHeadroomPct`). Below it new reviews are held, logged as `provider headroom 7% < 10%`. |
 | `throttled`, `throttle_reason` | True with `provider-headroom` under the floor, or `provider-budget` while the inference budget latch is set. Reason is empty otherwise. |
 | `total_reviewer_slots` | `review.max_parallel_reviews` (default 5). |
-| `free_reviewer_slots`, `in_flight_reviews` | Total minus the PR heads with a review dispatched and not yet settled (never below 0). |
+| `free_reviewer_slots`, `in_flight_reviews` | Total minus the PR heads with a review still live under `review.pending_ttl`, redispatch-exhaustion and assigned-agent runtime checks (never below 0). |
 | `perspectives_per_head` | Perspectives a head needs; 5 by default. |
 | `reviewer_autoscale` | `{min, max, current}` of the reviewer lane (`review.reviewers.autoscale`, default min 1, max 5); absent when the autoscaler is off. |
 

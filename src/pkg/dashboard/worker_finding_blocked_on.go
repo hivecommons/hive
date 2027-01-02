@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -94,31 +95,86 @@ func sameLaneItemKey(a, b string) bool {
 	return okA && okB && ra.Number > 0 && ra.Number == rb.Number && sameLaneRepo(ra.Repo, rb.Repo)
 }
 
+const blockedReportRefusedReason = "blocked report refused: the issue or pull request it names is closed, missing, is this issue's own fix, or already waits on this one; name an open item that does not, or say what person, outside event or date the wait is on"
+
+var (
+	// blockedPersonRolePattern matches role nouns used when a blocked reason
+	// names a person or maintainer action.
+	// Keep in sync with BLOCKED_PERSON_ROLE in bin/contributor-relay.js.
+	blockedPersonRolePattern = `(?:human|person|(?:org(?:anization)?\s+|repo(?:sitory)?\s+)?(?:admin(?:istrator)?|owner|maintainer|operator)s?)`
+	// blockedOnPersonRE matches prose stating that a human or maintainer action
+	// is required to unblock the item.
+	blockedOnPersonRE = regexp.MustCompile(`(?i)(?:\b` + blockedPersonRolePattern + `\b.{0,40}\b(?:must|needs? to|has to|have to|is required to)\b|\b(?:requires?|needs?|waiting (?:on|for))\s+(?:an?\s+|the\s+)?` + blockedPersonRolePattern + `\b|\bonly\s+(?:an?\s+|the\s+)?` + blockedPersonRolePattern + `\b.{0,30}\bcan\b|\bmanual(?:ly)?\s+(?:action|step|intervention|approval)\b)`)
+	// blockedOwnerSettingsRE matches prose naming repository or organization
+	// settings/configuration that only an owner can change. This hub-only
+	// check is broader than decisionpolicy.IsOwnerAction, which requires the
+	// owner/admin role to be named in the same phrase.
+	blockedOwnerSettingsRE = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b`)
+)
+
+// isPersonBlockedReason reports whether reason describes a block waiting on a
+// person or owner action. It includes owner-settings prose
+// (blockedOwnerSettingsRE) and does not exclude a reason that also names an
+// item. The relay's same-named isPersonBlockedReason in
+// bin/contributor-relay.js is a different table by design, not a copy: it
+// excludes a reason that also names an item, upstream or release
+// (BLOCKED_ON_ITEM_RE wins there, so its needs-human routing never wins over
+// a named item) and does not carry this owner-settings-specific check.
+// Do not sync one onto the other.
+func isPersonBlockedReason(reason string) bool {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false
+	}
+	return decisionpolicy.IsOwnerAction(reason) || blockedOnPersonRE.MatchString(reason) || blockedOwnerSettingsRE.MatchString(reason)
+}
+
+// laneBlockerParkStatus describes why parkLaneIssueOnBlocker did or did not
+// park a lane issue on a named blocker.
+type laneBlockerParkStatus string
+
+const (
+	// laneBlockerParkParked means the named blocker was verified open and
+	// parked on GitHub.
+	laneBlockerParkParked laneBlockerParkStatus = "parked"
+	// laneBlockerParkNotRef means the reason did not open with a managed-repo
+	// owner/repo#N reference.
+	laneBlockerParkNotRef laneBlockerParkStatus = "not_ref"
+	// laneBlockerParkRefused means the reason opened with an invalid,
+	// self-referential, cyclic, closed, missing, or own-fix blocker reference.
+	laneBlockerParkRefused laneBlockerParkStatus = "refused"
+	// laneBlockerParkUnreadable means repository writes are paused or reading
+	// or writing the blocker on GitHub failed, so the owner should be asked.
+	laneBlockerParkUnreadable laneBlockerParkStatus = "unreadable"
+)
+
 // parkLaneIssueOnBlocker makes a lane worker's "blocked" report wait for the
 // item it starts with, as a relay's does: the blocked-on marker, then the
 // `blocked` label. The blocked sweep takes the label off when that item closes,
 // which also ends the report (simpleBlockerClosed). It returns the blocker's
-// item key when both were written; if not (""), the owner is asked as for any
-// other report. A blocker that already waits on this issue, directly or
-// through other recorded blockers, parks nothing: both would wait forever.
-func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) string {
+// item key and laneBlockerParkParked when both were written; otherwise it
+// returns "" and one of
+// laneBlockerParkNotRef, laneBlockerParkRefused, or laneBlockerParkUnreadable.
+// A blocker that already waits on this issue, directly or through other
+// recorded blockers, parks nothing: both would wait forever.
+func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) (string, laneBlockerParkStatus) {
 	m := laneBlockedOnRE.FindStringSubmatch(reason)
 	if m == nil || s.deps == nil || s.deps.GHClient == nil || !s.deps.Config.IsManagedRepo(m[1]) {
-		return ""
+		return "", laneBlockerParkNotRef
 	}
 	full := s.canonicalLaneRepo(repo)
 	blocker, err := strconv.Atoi(m[2])
 	if err != nil || (blocker == number && sameLaneRepo(m[1], full)) {
-		return ""
+		return "", laneBlockerParkRefused
 	}
 	blockerKey := worksource.Ref{Repo: s.canonicalLaneRepo(m[1]), Number: blocker}.Key()
 	if s.contributeHub.blockerChainReaches(blockerKey, worksource.Ref{Repo: full, Number: number}.Key()) {
-		s.logger.Info("lane blocked report: named blocker already waits on this issue; the owner is asked instead", "repo", full, "number", number, "blocker", blockerKey)
-		return ""
+		s.logger.Info("lane blocked report: named blocker already waits on this issue; refused", "repo", full, "number", number, "blocker", blockerKey)
+		return "", laneBlockerParkRefused
 	}
 	if detail, paused := s.repoWritesPaused(full); paused {
 		s.logger.Info("lane blocked report: not parked on its blocker: repository writes paused", "repo", full, "number", number, "reason", detail)
-		return ""
+		return "", laneBlockerParkUnreadable
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), clankerLaneSupersededVerifyTimeout)
 	defer cancel()
@@ -127,17 +183,27 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	// verdict reads its own (RecordVerdictBlocker): a number that names nothing
 	// readable and open must not park the issue, because a `blocked` label that
 	// nothing can lift would hide it from the owner for good.
-	if summary, found, err := gh.IssueSummary(ctx, m[1], blocker); err != nil || !found || summary.State != "open" {
-		s.logger.Info("lane blocked report: named blocker unreadable, missing or closed; the owner is asked instead", "repo", full, "number", number, "blocker", blockerKey, "error", err)
-		return ""
+	summary, found, err := gh.IssueSummary(ctx, m[1], blocker)
+	if err != nil {
+		s.logger.Info("lane blocked report: named blocker unreadable; the owner is asked instead", "repo", full, "number", number, "blocker", blockerKey, "error", err)
+		return "", laneBlockerParkUnreadable
+	}
+	if !found || summary.State != "open" {
+		s.logger.Info("lane blocked report: named blocker missing or closed; refused", "repo", full, "number", number, "blocker", blockerKey, "found", found, "state", summary.State)
+		return "", laneBlockerParkRefused
 	}
 	// The pull request that closes this issue is the issue's own work in
 	// progress, never what blocks it: parked on it, the issue would hold back
-	// the pull request that ends the park. The report waits for that pull
-	// request in the hive's own ledger, and nothing is written.
-	if own, err := gh.PullRequestFixesIssue(ctx, m[1], blocker, full, number); err == nil && own {
-		s.logger.Info("lane blocked report: the named pull request closes this issue; not a block", "repo", full, "number", number, "pr", blockerKey)
-		return blockerKey
+	// the pull request that ends the park. Refuse the report so the issue
+	// stays workable while that pull request carries the fix.
+	own, err := gh.PullRequestFixesIssue(ctx, m[1], blocker, full, number)
+	if err != nil {
+		s.logger.Info("lane blocked report: could not tell whether the named pull request fixes this issue; the owner is asked instead", "repo", full, "number", number, "pr", blockerKey, "error", err)
+		return "", laneBlockerParkUnreadable
+	}
+	if own {
+		s.logger.Info("lane blocked report: the named pull request closes this issue; refused", "repo", full, "number", number, "pr", blockerKey)
+		return "", laneBlockerParkRefused
 	}
 	// The marker first: a `blocked` label with no marker is one nothing lifts.
 	// pr= also covers an issue: the sweep reads it as one when no such pull
@@ -148,7 +214,7 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	comment := ghpkg.BlockedOnMarker(m[1], blocker) + "\nWaiting for " + m[1] + "#" + m[2] + ". The hive offers this issue again when that closes. A worker reported: " + strings.ReplaceAll(workerFindingText(reason), "<", "&lt;") + "."
 	if err := gh.CreateIssueComment(ctx, full, number, comment); err != nil { // writeback:solicited the worker's own blocked report on this item
 		s.logger.Warn("lane blocked report: posting the blocked-on marker failed; the owner is asked instead", "repo", full, "number", number, "error", err)
-		return ""
+		return "", laneBlockerParkUnreadable
 	}
 	err = gh.EnsureIssueLabel(ctx, full, ghpkg.BlockedLabel, ghpkg.BlockedLabelColor, ghpkg.BlockedLabelDescription)
 	if err == nil {
@@ -157,10 +223,10 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	}
 	if err != nil {
 		s.logger.Warn("lane blocked report: adding the blocked label failed; the owner is asked instead", "repo", full, "number", number, "error", err)
-		return ""
+		return "", laneBlockerParkUnreadable
 	}
 	s.logger.Info("lane blocked report: issue waits for its blocker", "repo", full, "number", number, "blocker", blockerKey)
-	return blockerKey
+	return blockerKey, laneBlockerParkParked
 }
 
 // recordLaneIssueBlockedOutcome books a lane worker's "blocked" report on an
@@ -201,15 +267,32 @@ func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, r
 		}
 		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
 		s.laneSnapshots().invalidate()
+		// The answer keeps the base's nothing-checkable shape (#29390): an
+		// idle turn with the refusal in its note, no withheld/refused keys —
+		// those name the unwaitable-blocker refusal below.
 		return map[string]any{
 			"outcome": completionVerdictIdle,
 			"note":    "blocked report refused: it named nothing the hive can check (no issue or pull request, person's action, outside event or date); the issue stays workable",
 		}
 	}
+	blocker, status := s.parkLaneIssueOnBlocker(repo, number, reason)
+	defer s.laneSnapshots().invalidate()
+	if status == laneBlockerParkRefused && !isPersonBlockedReason(reason) {
+		if s.logger != nil {
+			s.logger.Info("lane blocked report refused: the blocker it names is closed, missing, is this issue's own fix, or already waits on this issue; the issue stays workable",
+				"repo", repo, "number", number, "reporter", login, "reason", reason)
+		}
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: number}.Key(), login, reason, "")
+		return map[string]any{
+			"outcome":  completionVerdictBlocked,
+			"withheld": false,
+			"refused":  true,
+			"reason":   blockedReportRefusedReason,
+		}
+	}
 	s.contributeHub.markTaskCompletedVerdict(repo, number, "", completionVerdictBlocked, login, reason)
-	if blocker := s.parkLaneIssueOnBlocker(repo, number, reason); blocker != "" {
+	if blocker != "" {
 		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
 	}
-	s.laneSnapshots().invalidate()
 	return map[string]any{"outcome": completionVerdictBlocked, "withheld": true}
 }

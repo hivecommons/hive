@@ -19,6 +19,9 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 		`function stageTrackerWorkflowStoppedOf(ctx, repo)`,
 		`function stageTrackerWorkflowStoppedHtml(w)`,
 		`function stageTrackerWorkflowColumnIndex(wf, stage)`,
+		// What an unobserved post-merge column's hover says while the
+		// follow reads the merged pull request (#28725, #28698).
+		`function stageTrackerPostMergeTip(item)`,
 		`function stageTrackerWorkflowStripItems(item, wf, stages)`,
 		`function stageTrackerWorkflowHeaderHtml(wf)`,
 		`const rowWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, item.repo) : null;`,
@@ -72,7 +75,7 @@ const STAGE_TRACKER_TERMINAL = 110;
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 ` + jsFunc(t, html, "stageTrackerWorkflowOf") + jsFunc(t, html, "stageTrackerWorkflowStoppedOf") + jsFunc(t, html, "stageTrackerWorkflowStoppedHtml") + jsFunc(t, html, "stageTrackerWorkflowColumnIndex") +
 		jsFunc(t, html, "stageTrackerWorkflowBadgeHtml") + jsFunc(t, html, "stageTrackerWorkflowHeaderHtml") +
-		jsFunc(t, html, "stageTrackerWorkflowColumnIconHtml") + jsFunc(t, html, "stageTrackerWorkflowStripItems") + jsFunc(t, html, "stageTrackerWorkflowKey") +
+		jsFunc(t, html, "stageTrackerWorkflowColumnIconHtml") + jsFunc(t, html, "stageTrackerPostMergeTip") + jsFunc(t, html, "stageTrackerWorkflowStripItems") + jsFunc(t, html, "stageTrackerWorkflowKey") +
 		jsFunc(t, html, "stageTrackerColumnsHeaderHtml") + jsFunc(t, html, "stageTrackerWorkflowRuns") +
 		jsFunc(t, html, "stageTrackerWorkflowRunHeaderRows") + jsFunc(t, html, "stageTrackerGroupColumnsHtml") + `
 const STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD = 'Not covered';
