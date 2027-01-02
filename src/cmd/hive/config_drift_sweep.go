@@ -46,8 +46,8 @@ func runConfigDriftReconcileSweep(cfg *config.Config, logger *slog.Logger) {
 		logger.Warn("config drift reconcile: dashboard overlay ignored", "overlay", config.DashboardOverlayFile, "reason", intended.OverlayRejectReason)
 	}
 	layers := []configdrift.LayerSource{
-		{Name: "persisted-config", Path: intended.PrimaryPath, Config: intended.Primary},
-		{Name: "dashboard-overlay", Path: intended.OverlayPath, Config: intended.Overlay},
+		{Name: "persisted-config", Path: intended.PrimaryPath, Config: intended.Primary, Presence: intended.PrimaryPresence},
+		{Name: "dashboard-overlay", Path: intended.OverlayPath, Config: intended.Overlay, Presence: intended.OverlayPresence},
 	}
 	drifts := configdrift.Evaluate(cfg, layers)
 	configdrift.Replace(configdrift.Snapshot{At: now, Drifts: drifts})

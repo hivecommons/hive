@@ -29,3 +29,37 @@
   home (docs/knowledge entry for agents reading statusCheckRollup, or a
   troubleshooting section); `src/docs/github-cli-compact.md` already says
   "checks → {name,status,conclusion}".
+
+# Rework on #29596 (2027-01-02, reviewer-2 + CI on head c3976d3)
+
+- Review finding (medium): false drift when a layer explicitly sets a bool
+  or int to its zero value. `Evaluate` resolved the winning layer by
+  "renders non-empty", but `renderInt`/`renderEnabledBool` render 0/false
+  as empty, so an overlay carrying `enabled: false` over a primary `true`
+  was skipped and the primary's true masqueraded as the persisted intent —
+  a warn every 15 minutes for a config that is exactly what a restart
+  would run (`mergeLayers` starts from `merged := *overlay`, so the
+  explicit zero wins at boot). Confirmed real.
+- Fix: key PRESENCE now comes from the raw YAML. `config.KeyPresence`
+  (map of dotted key paths, `ParseKeyPresence` walks a yaml.Node tree)
+  rides `LoadIntendedForReconcile` as `PrimaryPresence`/`OverlayPresence`
+  (parsed from the same env-expanded text as the Config), and
+  `LayerSource.Presence` makes `Evaluate`'s winner and also_set_by scans
+  resolve by key presence. Nil presence (hand-built layers in tests)
+  falls back to the old value-non-empty rule.
+- Comparison stays on EFFECTIVE values (zero ≡ unset on both sides): every
+  reconciled field reads <=0/false as its default at runtime
+  (EffectiveMin/EffectiveMax, MaxAgentReplicasCap, opt-in bands), so an
+  overlay that turns a key off produces no finding against a live config
+  running it off. The finding's `Persisted` now renders the winner's
+  LITERAL value (`show` per probe), so drift against an explicit false/0
+  says "persisted false"/"persisted 0" instead of an empty string.
+- CI `test (rest 4/4)`: TestDashboardImportRatchet — pkg/dashboard gained
+  a pkg/configdrift dependency. Fixed by adding it to
+  `internal/testutil/dashboard_import_allowlist.txt` with a justification
+  comment, the pkg/checkdrift precedent (leaf snapshot the sweep records,
+  imports only pkg/config).
+- Session-notes hygiene note from the review: NOT dropped —
+  `.claude/sessions/<branch>.md` is this repo's own convention (28 files
+  tracked on v6) and the telemetry policy's required location for per-PR
+  notes; this entry extends the file rather than replacing it.

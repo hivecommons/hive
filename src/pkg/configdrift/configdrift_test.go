@@ -15,13 +15,17 @@ func unmarshalHelper(cfg *config.Config, doc string) error {
 }
 
 // layer builds a LayerSource from raw YAML so the tests read like the files
-// they model.
+// they model, carrying the key-presence facts the raw document holds.
 func layer(name, path, yaml string) LayerSource {
 	var cfg config.Config
 	if err := unmarshalHelper(&cfg, yaml); err != nil {
 		panic(err)
 	}
-	return LayerSource{Name: name, Path: path, Config: &cfg}
+	presence, err := config.ParseKeyPresence([]byte(yaml))
+	if err != nil {
+		panic(err)
+	}
+	return LayerSource{Name: name, Path: path, Config: &cfg, Presence: presence}
 }
 
 func live(yaml string) *config.Config {
@@ -114,12 +118,85 @@ func TestEvaluateStrippedKeyIsDriftInTheOtherDirection(t *testing.T) {
 
 func TestEvaluateEnabledFalseIsUnset(t *testing.T) {
 	// enabled is a plain bool, so false and unset are indistinguishable on
-	// the wire; both sides read "(unset)" and produce no finding.
+	// the wire; both sides read "(unset)" effectively and produce no
+	// finding — even though the layer CARRIES the key explicitly.
 	got := Evaluate(
 		live("review:\n  reviewers:\n    autoscale:\n      enabled: false\n"),
 		[]LayerSource{layer("persisted-config", "/data/hive.yaml.runtime", "review:\n  reviewers:\n    autoscale:\n      enabled: false\n")})
 	if len(got) != 0 {
 		t.Fatalf("expected no drift, got %+v", got)
+	}
+}
+
+func TestEvaluateOverlayThatTurnsAKeyOffIsNotDrift(t *testing.T) {
+	// The #29596 review finding: the primary carries enabled: true and the
+	// overlay explicitly turns it off; the boot merge copies the overlay
+	// wholesale, so the live config runs false. Resolving the winner by
+	// VALUE would skip the overlay (false renders empty) and let the
+	// primary's true masquerade as the persisted intent, warning every 15
+	// minutes. Key presence must let the overlay win, and the effective
+	// comparison reads both sides as off.
+	got := Evaluate(
+		live("review:\n  reviewers:\n    autoscale:\n      enabled: false\n"),
+		[]LayerSource{
+			layer("persisted-config", "/primary", "review:\n  reviewers:\n    autoscale:\n      enabled: true\n"),
+			layer("dashboard-overlay", "/overlay", "review:\n  reviewers:\n    autoscale:\n      enabled: false\n"),
+		})
+	if len(got) != 0 {
+		t.Fatalf("an overlay that turns a key off must not drift, got %+v", got)
+	}
+}
+
+func TestEvaluateOverlayTurnedAKeyOffThatLiveStillCarries(t *testing.T) {
+	// The same files with the live config still running true (booted before
+	// the overlay edit, or the key changed at runtime): that IS drift — a
+	// restart would turn the band off — naming the overlay as the winner,
+	// the primary in also_set_by, and the persisted value as the literal
+	// false the overlay carries.
+	got := Evaluate(
+		live("review:\n  reviewers:\n    autoscale:\n      enabled: true\n"),
+		[]LayerSource{
+			layer("persisted-config", "/primary", "review:\n  reviewers:\n    autoscale:\n      enabled: true\n"),
+			layer("dashboard-overlay", "/overlay", "review:\n  reviewers:\n    autoscale:\n      enabled: false\n"),
+		})
+	if len(got) != 1 || got[0].Field != "review.reviewers.autoscale.enabled" {
+		t.Fatalf("expected the enabled drift, got %+v", got)
+	}
+	d := got[0]
+	if d.Live != "true" || d.Persisted != "false" {
+		t.Fatalf("live/persisted = %q/%q", d.Live, d.Persisted)
+	}
+	if d.Layer != "dashboard-overlay" || d.Path != "/overlay" {
+		t.Fatalf("layer/path = %q/%q", d.Layer, d.Path)
+	}
+	if len(d.AlsoSetBy) != 1 || d.AlsoSetBy[0] != "persisted-config" {
+		t.Fatalf("also_set_by = %+v", d.AlsoSetBy)
+	}
+	want := "review.reviewers.autoscale.enabled: live true, persisted false (dashboard-overlay)"
+	if d.Summary() != want {
+		t.Fatalf("summary = %q, want %q", d.Summary(), want)
+	}
+}
+
+func TestEvaluateExplicitZeroIntWinsByPresence(t *testing.T) {
+	// The int twin of the off switch: the overlay explicitly carries max: 0
+	// over a primary max: 5. A restart runs the default cap (<=0 reads as
+	// the default), and so does a live max left unset — no drift. A live 5
+	// against the same files is drift, with the persisted rendered as the
+	// literal 0 the overlay carries.
+	layers := []LayerSource{
+		layer("persisted-config", "/primary", "scanner:\n  autoscale:\n    max: 5\n"),
+		layer("dashboard-overlay", "/overlay", "scanner:\n  autoscale:\n    max: 0\n"),
+	}
+	if got := Evaluate(live("scanner:\n  autoscale:\n    max: 0\n"), layers); len(got) != 0 {
+		t.Fatalf("explicit zero against an unset live must not drift, got %+v", got)
+	}
+	got := Evaluate(live("scanner:\n  autoscale:\n    max: 5\n"), layers)
+	if len(got) != 1 || got[0].Field != "scanner.autoscale.max" {
+		t.Fatalf("expected the scanner max drift, got %+v", got)
+	}
+	if got[0].Live != "5" || got[0].Persisted != "0" || got[0].Layer != "dashboard-overlay" {
+		t.Fatalf("live/persisted/layer = %q/%q/%q", got[0].Live, got[0].Persisted, got[0].Layer)
 	}
 }
 

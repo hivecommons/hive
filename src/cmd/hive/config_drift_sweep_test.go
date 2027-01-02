@@ -91,6 +91,23 @@ func TestRunConfigDriftReconcileSweepCleanClearsSnapshot(t *testing.T) {
 	}
 }
 
+func TestRunConfigDriftReconcileSweepOverlayTurnedKeyOffIsClean(t *testing.T) {
+	// The #29596 review finding, end to end: the persisted config carries
+	// enabled: true, the dashboard overlay explicitly turns the band off,
+	// and the live config (booted from that merge) runs false. Resolving the
+	// winner by value would let the primary's true masquerade as the
+	// persisted intent and warn every 15 minutes; resolving by key presence
+	// reads the overlay as the off switch it is.
+	cfg := configDriftSweepFixture(t,
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: true\n      max: 5\n",
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n",
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n      max: 5\n")
+	runConfigDriftReconcileSweep(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if snap := configdrift.Findings(); snap.HasDrift() || snap.Unknown {
+		t.Fatalf("an overlay that turned a key off must read clean, got %+v", snap)
+	}
+}
+
 func TestRunConfigDriftReconcileSweepUnknownWhenUnreadable(t *testing.T) {
 	// Nothing can be read: unknown, never clean.
 	cfg := configDriftSweepFixture(t, "", "", "project:\n  org: example\n")

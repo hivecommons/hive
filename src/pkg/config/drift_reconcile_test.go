@@ -56,6 +56,45 @@ func TestLoadIntendedForReconcileReadsBothLayers(t *testing.T) {
 	if got.OverlayRejectReason != "" {
 		t.Fatalf("unexpected reject reason %q", got.OverlayRejectReason)
 	}
+	// Presence rides along from the same documents: the primary carries the
+	// reviewer max, the overlay the scanner max, and neither carries the
+	// other's key.
+	if !got.PrimaryPresence.Has("review.reviewers.autoscale.max") {
+		t.Fatal("primary presence must carry review.reviewers.autoscale.max")
+	}
+	if got.PrimaryPresence.Has("scanner.autoscale.max") {
+		t.Fatal("primary presence must not carry scanner.autoscale.max")
+	}
+	if !got.OverlayPresence.Has("scanner.autoscale.max") {
+		t.Fatal("overlay presence must carry scanner.autoscale.max")
+	}
+}
+
+func TestLoadIntendedForReconcileRecordsZeroValuePresence(t *testing.T) {
+	// Key presence is the fact a parsed Config cannot express (#29596
+	// review finding on the reconcile): enabled: false and max: 0 parse to
+	// the zero value — indistinguishable from absent — while the boot merge
+	// copies the higher layer wholesale and lets the explicit zero win. The
+	// reconcile must see those keys as carried or it resolves the winner
+	// wrong.
+	sourcePath := driftReconcileFixture(t,
+		"project:\n  org: example\nreview:\n  reviewers:\n    autoscale:\n      enabled: false\n      max: 0\n",
+		"project:\n  org: example\nmax_agent_replicas: 0\n")
+	got, err := LoadIntendedForReconcile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"review.reviewers.autoscale.enabled", "review.reviewers.autoscale.max"} {
+		if !got.PrimaryPresence.Has(field) {
+			t.Errorf("primary must carry %q despite the zero value", field)
+		}
+	}
+	if !got.OverlayPresence.Has("max_agent_replicas") {
+		t.Error("overlay must carry max_agent_replicas despite the zero value")
+	}
+	if got.Primary.Review.Reviewers.Autoscale.Enabled || got.Primary.Review.Reviewers.Autoscale.Max != 0 {
+		t.Error("the parsed values are the zero values; only presence distinguishes them")
+	}
 }
 
 func TestLoadIntendedForReconcileWithoutOverlay(t *testing.T) {
@@ -68,6 +107,9 @@ func TestLoadIntendedForReconcileWithoutOverlay(t *testing.T) {
 	}
 	if got.Overlay != nil || got.OverlayPath != "" || got.OverlayRejectReason != "" {
 		t.Fatalf("overlay = %+v/%q/%q", got.Overlay, got.OverlayPath, got.OverlayRejectReason)
+	}
+	if got.OverlayPresence != nil {
+		t.Fatalf("overlay presence must be nil without an overlay, got %+v", got.OverlayPresence)
 	}
 	if got.Primary.MaxAgentReplicas != 6 {
 		t.Fatalf("replica cap = %d", got.Primary.MaxAgentReplicas)
@@ -141,5 +183,10 @@ func TestLoadIntendedForReconcileExpandsEnvVars(t *testing.T) {
 	}
 	if got.Primary.Review.Reviewers.Autoscale.Max != 7 {
 		t.Fatalf("max = %d, want 7", got.Primary.Review.Reviewers.Autoscale.Max)
+	}
+	// Presence parses the same expanded document, so a ${VAR} value does not
+	// hide its key.
+	if !got.PrimaryPresence.Has("review.reviewers.autoscale.max") {
+		t.Fatal("primary presence must carry the env-expanded max key")
 	}
 }

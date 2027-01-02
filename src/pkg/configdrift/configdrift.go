@@ -32,8 +32,10 @@ type Drift struct {
 	// Live is the running config's value, rendered for display. Empty means
 	// the live config does not set the field.
 	Live string `json:"live,omitempty"`
-	// Persisted is the value the persisted layers resolve to. Empty means no
-	// persisted layer carries the field, so a restart would run the default.
+	// Persisted is the value the persisted layers resolve to, rendered for
+	// display as the winning layer's literal value, so a key explicitly set
+	// to false or 0 reads as that. Empty means no persisted layer carries
+	// the field, so a restart would run the default.
 	Persisted string `json:"persisted,omitempty"`
 	// Layer names the persisted layer that carries the winning value — the
 	// file an operator edits to change what a restart runs. Empty when no
@@ -75,6 +77,15 @@ type LayerSource struct {
 	// Config is the parsed layer. Nil means the layer was absent; a field it
 	// leaves unset contributes nothing, exactly as at boot.
 	Config *config.Config
+	// Presence reports which dotted keys the layer's raw file carries. A
+	// parsed Config cannot tell a key explicitly set to its zero value
+	// (enabled: false, max: 0) from an absent one — both read as the zero
+	// value — while the boot merge copies the higher layer wholesale, so
+	// the explicit zero still wins there; with Presence the reconcile
+	// resolves the winner by key presence, the same rule. Nil (a layer
+	// built without presence facts) falls back to "carries the field iff
+	// its value renders non-empty".
+	Presence config.KeyPresence
 }
 
 // probe is one reconciled setting: a dotted path and how to read its
@@ -85,11 +96,21 @@ type LayerSource struct {
 // rather than dumping every nested field. Adding a field here is additive.
 type probe struct {
 	field string
-	get   func(*config.Config) string
+	// get renders the field's EFFECTIVE value for comparison: a zero value
+	// renders empty, because every reconciled field reads a zero as its
+	// default at runtime (the bands are opt-in and treat <=0 as the
+	// default; MaxAgentReplicasCap does the same), so zero and unset run
+	// the same behaviour and must compare equal on both sides.
+	get func(*config.Config) string
+	// show renders the field's LITERAL value, zeros included, for a
+	// finding's Persisted display: the winning layer carries the key, so an
+	// explicit false or 0 must read as that value, not as "(unset)".
+	show func(*config.Config) string
 }
 
-// renderInt renders a configured int; zero means unset and renders empty,
-// mirroring the yaml omitempty tags the layers are parsed with.
+// renderInt renders a configured int's effective value; zero means unset and
+// renders empty, mirroring the yaml omitempty tags the layers are parsed
+// with and the <=0-is-default reading every reconciled int runs.
 func renderInt(n int) string {
 	if n == 0 {
 		return ""
@@ -97,9 +118,11 @@ func renderInt(n int) string {
 	return strconv.Itoa(n)
 }
 
-// renderEnabledBool renders an autoscale band's enabled switch. The field is
-// a plain bool, so false and unset are indistinguishable on the wire; only
-// "true" counts as set, the same reading config.provenance gives booleans.
+// renderEnabledBool renders an autoscale band's enabled switch's effective
+// value. The field is a plain bool, so false and unset are indistinguishable
+// on the wire; only "true" counts as set, the same reading
+// config.provenance gives booleans — and behaviourally false IS unset, since
+// the bands are opt-in.
 func renderEnabledBool(b bool) string {
 	if !b {
 		return ""
@@ -110,24 +133,38 @@ func renderEnabledBool(b bool) string {
 var probes = []probe{
 	{"review.reviewers.autoscale.enabled", func(c *config.Config) string {
 		return renderEnabledBool(c.Review.Reviewers.Autoscale.Enabled)
+	}, func(c *config.Config) string {
+		return strconv.FormatBool(c.Review.Reviewers.Autoscale.Enabled)
 	}},
 	{"review.reviewers.autoscale.min", func(c *config.Config) string {
 		return renderInt(c.Review.Reviewers.Autoscale.Min)
+	}, func(c *config.Config) string {
+		return strconv.Itoa(c.Review.Reviewers.Autoscale.Min)
 	}},
 	{"review.reviewers.autoscale.max", func(c *config.Config) string {
 		return renderInt(c.Review.Reviewers.Autoscale.Max)
+	}, func(c *config.Config) string {
+		return strconv.Itoa(c.Review.Reviewers.Autoscale.Max)
 	}},
 	{"scanner.autoscale.enabled", func(c *config.Config) string {
 		return renderEnabledBool(c.Scanner.Autoscale.Enabled)
+	}, func(c *config.Config) string {
+		return strconv.FormatBool(c.Scanner.Autoscale.Enabled)
 	}},
 	{"scanner.autoscale.min", func(c *config.Config) string {
 		return renderInt(c.Scanner.Autoscale.Min)
+	}, func(c *config.Config) string {
+		return strconv.Itoa(c.Scanner.Autoscale.Min)
 	}},
 	{"scanner.autoscale.max", func(c *config.Config) string {
 		return renderInt(c.Scanner.Autoscale.Max)
+	}, func(c *config.Config) string {
+		return strconv.Itoa(c.Scanner.Autoscale.Max)
 	}},
 	{"max_agent_replicas", func(c *config.Config) string {
 		return renderInt(c.MaxAgentReplicas)
+	}, func(c *config.Config) string {
+		return strconv.Itoa(c.MaxAgentReplicas)
 	}},
 }
 
@@ -148,10 +185,20 @@ func Fields() []string {
 // An absent layer (nil Config) contributes nothing, exactly as at boot.
 //
 // The persisted value of a field is the value carried by the LAST layer that
-// sets it (LayerSource order is lowest first); when no layer sets it, the
-// persisted value is unset and the finding says a restart would run the
-// default. Fields the live config and every layer leave unset produce
-// nothing.
+// CARRIES the key (LayerSource order is lowest first) — key presence in the
+// layer's raw file when it has Presence facts, else a non-empty rendered
+// value — mirroring the boot merge, which copies the higher layer wholesale
+// and so lets an explicit enabled: false (or max: 0) win over a lower
+// layer's value. When no layer carries it, the persisted value is unset and
+// the finding says a restart would run the default. Fields the live config
+// and every layer leave unset produce nothing.
+//
+// Comparison is on effective values: every reconciled field reads a zero as
+// its default at runtime, so false/0 and unset compare equal on both sides
+// and a layer that explicitly turns a key off produces no finding against a
+// live config running it off. The finding's Persisted still renders the
+// winner's literal value, so a drift against an explicit false or 0 names
+// that value.
 func Evaluate(live *config.Config, layers []LayerSource) []Drift {
 	var out []Drift
 	for _, p := range probes {
@@ -163,29 +210,26 @@ func Evaluate(live *config.Config, layers []LayerSource) []Drift {
 		winner := -1
 		var also []string
 		for i, l := range layers {
-			if l.Config == nil {
+			if !p.carriedBy(l) {
 				continue
 			}
-			if v := p.get(l.Config); v != "" {
-				persisted = v
-				winner = i
-			}
+			persisted = p.get(l.Config)
+			winner = i
 		}
 		// AlsoSetBy names every layer that carries the field except the
 		// winner, lowest first.
 		for i, l := range layers {
-			if l.Config == nil || i == winner {
+			if i == winner || !p.carriedBy(l) {
 				continue
 			}
-			if p.get(l.Config) != "" {
-				also = append(also, l.Name)
-			}
+			also = append(also, l.Name)
 		}
 		if liveValue == persisted {
 			continue
 		}
-		d := Drift{Field: p.field, Live: liveValue, Persisted: persisted, AlsoSetBy: also}
+		d := Drift{Field: p.field, Live: liveValue, AlsoSetBy: also}
 		if winner >= 0 {
+			d.Persisted = p.show(layers[winner].Config)
 			d.Layer = layers[winner].Name
 			d.Path = layers[winner].Path
 		}
@@ -193,6 +237,23 @@ func Evaluate(live *config.Config, layers []LayerSource) []Drift {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Field < out[j].Field })
 	return out
+}
+
+// carriedBy reports whether the layer carries the probe's key. With Presence
+// facts (raw-file key presence) that is the fact itself: a parsed Config
+// cannot distinguish an explicit false or 0 from an absent key, while the
+// boot merge lets that explicit value win, so resolving by value would let a
+// lower layer's non-zero value masquerade as the persisted intent. Without
+// presence facts a layer carries the key iff its value renders non-empty.
+// A layer with no Config is absent and carries nothing.
+func (p probe) carriedBy(l LayerSource) bool {
+	if l.Config == nil {
+		return false
+	}
+	if l.Presence != nil {
+		return l.Presence.Has(p.field)
+	}
+	return p.get(l.Config) != ""
 }
 
 // Snapshot is the reconcile's last verdict, recorded by the sweep and read by

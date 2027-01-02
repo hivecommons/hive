@@ -19,6 +19,14 @@ type IntendedConfig struct {
 	Primary *Config
 	// PrimaryPath names the file Primary was read from.
 	PrimaryPath string
+	// PrimaryPresence records which dotted keys the primary's raw YAML
+	// carries. A parsed Config cannot tell a key explicitly set to its zero
+	// value (enabled: false, max: 0) from an absent one — both read as the
+	// zero value — while the boot merge copies the higher layer wholesale,
+	// so such a key still wins there; the reconcile needs the presence fact
+	// to resolve the winning layer the way a restart would. Never nil on a
+	// successful load (an empty file carries no keys).
+	PrimaryPresence KeyPresence
 	// Overlay is the dashboard overlay (DashboardOverlayFile), parsed. Nil
 	// when the file is absent — an established deployment has one only in
 	// Kubernetes. An overlay that exists but does not parse is treated as
@@ -26,9 +34,62 @@ type IntendedConfig struct {
 	Overlay *Config
 	// OverlayPath names the file Overlay was read from ("" when absent).
 	OverlayPath string
+	// OverlayPresence is PrimaryPresence for the overlay. Nil when the
+	// overlay is absent or could not be parsed.
+	OverlayPresence KeyPresence
 	// OverlayRejectReason is non-empty when an overlay file exists but could
 	// not be parsed, so the reconcile knowingly ignores it.
 	OverlayRejectReason string
+}
+
+// KeyPresence records which dotted key paths one layer's raw YAML carries.
+// Only key existence is recorded — values are irrelevant — because presence
+// is the fact a parsed Config cannot express for a plain bool or int field:
+// an explicit enabled: false (or max: 0) and an absent key both parse to the
+// zero value, while the boot merge (mergeLayers starts from the overlay
+// wholesale) lets the explicit zero win over a lower layer's value. The
+// config-drift reconcile resolves the winning layer by this fact so it reads
+// an off switch as an off switch instead of reporting a false drift every
+// pass.
+type KeyPresence map[string]bool
+
+// Has reports whether the layer carries the dotted key.
+func (p KeyPresence) Has(field string) bool { return p != nil && p[field] }
+
+// ParseKeyPresence records every dotted key path a YAML document carries,
+// nesting joined with dots (review.reviewers.autoscale.max). Mapping keys
+// inside sequences are not dotted paths and are skipped, as are their
+// subtrees. The document must be the same text the layer's Config was parsed
+// from, so a value written as ${VAR} expands to the same shape on both sides.
+func ParseKeyPresence(data []byte) (KeyPresence, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	out := KeyPresence{}
+	collectPresence(&doc, "", out)
+	return out, nil
+}
+
+// collectPresence walks a YAML node tree recording every dotted key path.
+func collectPresence(node *yaml.Node, prefix string, out KeyPresence) {
+	if node == nil || len(node.Content) == 0 {
+		return
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		collectPresence(node.Content[0], prefix, out)
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			path := key.Value
+			if prefix != "" {
+				path = prefix + "." + path
+			}
+			out[path] = true
+			collectPresence(value, path, out)
+		}
+	}
 }
 
 // LoadIntendedForReconcile reads the persisted configuration layers a
@@ -48,11 +109,11 @@ func LoadIntendedForReconcile(sourcePath string) (*IntendedConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading persisted config %s: %w", primaryPath, err)
 	}
-	primary, err := parseConfigYAML(primaryYAML)
+	primary, primaryPresence, err := parseConfigYAML(primaryYAML)
 	if err != nil {
 		return nil, fmt.Errorf("parsing persisted config %s: %w", primaryPath, err)
 	}
-	out := &IntendedConfig{Primary: primary, PrimaryPath: primaryPath}
+	out := &IntendedConfig{Primary: primary, PrimaryPath: primaryPath, PrimaryPresence: primaryPresence}
 
 	overlayYAML, err := os.ReadFile(DashboardOverlayFile)
 	if err != nil {
@@ -61,7 +122,7 @@ func LoadIntendedForReconcile(sourcePath string) (*IntendedConfig, error) {
 		}
 		return out, nil
 	}
-	overlay, err := parseConfigYAML(overlayYAML)
+	overlay, overlayPresence, err := parseConfigYAML(overlayYAML)
 	if err != nil {
 		// A malformed overlay is drift-irrelevant the same way it is
 		// boot-irrelevant (MergeLayersYAML falls back to the seed): record
@@ -72,16 +133,25 @@ func LoadIntendedForReconcile(sourcePath string) (*IntendedConfig, error) {
 	}
 	out.Overlay = overlay
 	out.OverlayPath = DashboardOverlayFile
+	out.OverlayPresence = overlayPresence
 	return out, nil
 }
 
 // parseConfigYAML parses one layer's YAML exactly the way the load path
 // parses it — env vars expanded first, then unmarshalled — so a value
-// written as ${VAR} reads the same on both sides of the reconcile.
-func parseConfigYAML(data []byte) (*Config, error) {
+// written as ${VAR} reads the same on both sides of the reconcile. It also
+// records the expanded document's key presence, which must come from the
+// same text: env expansion can change a value's shape, and presence and
+// parse must agree on it.
+func parseConfigYAML(data []byte) (*Config, KeyPresence, error) {
+	expanded := []byte(expandEnvVars(string(data)))
 	var cfg Config
-	if err := yaml.Unmarshal([]byte(expandEnvVars(string(data))), &cfg); err != nil {
-		return nil, err
+	if err := yaml.Unmarshal(expanded, &cfg); err != nil {
+		return nil, nil, err
 	}
-	return &cfg, nil
+	presence, err := ParseKeyPresence(expanded)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &cfg, presence, nil
 }
