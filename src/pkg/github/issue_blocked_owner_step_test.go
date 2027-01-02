@@ -343,7 +343,7 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 	}
 }
 
-func TestTakeBlockedOwnerStepKeepsCloseRedispatchBlocked(t *testing.T) {
+func TestTakeBlockedOwnerStepRedispatchesCloseWork(t *testing.T) {
 	// A relay may send either the current structured marker or a legacy
 	// wording from a prompt predating the permission argument.
 	for _, tc := range []struct {
@@ -363,8 +363,11 @@ func TestTakeBlockedOwnerStepKeepsCloseRedispatchBlocked(t *testing.T) {
 			took := c.takeBlockedOwnerStep(context.Background(),
 				blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
 				tc.reason, ask, &res, nil)
-			if took || res.OwnerSteps != 0 || s.joined() != "" {
-				t.Fatalf("close request attempted a generic redispatch: took=%v result=%+v requests=%q", took, res, s.joined())
+			if !took || res.OwnerSteps != 1 {
+				t.Fatalf("close request was not redispatched: took=%v result=%+v", took, res)
+			}
+			if joined := s.joined(); !strings.Contains(joined, "DELETE /repos/org/repo/issues/5/labels/blocked") {
+				t.Fatalf("close redispatch kept the block: requests=%q", joined)
 			}
 		})
 	}

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; style-src-elem 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    >
+    <title>Hive dashboard — Tailwind + daisyUI spike</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body class="min-h-dvh bg-base-200 text-base-content">
+    <header class="sticky top-0 z-40 border-b border-base-300 bg-base-100/95 backdrop-blur safe-top">
+      <div class="mx-auto flex min-h-14 w-full max-w-2xl items-center gap-2 px-3 py-1">
+        <a class="min-w-0 flex-1 truncate text-sm font-semibold" href="./">🐝 hivecommons</a>
+        <button
+          id="waiting-button"
+          class="btn btn-warning btn-sm min-h-11 shrink-0"
+          type="button"
+          data-action="filterWaiting"
+        >
+          Waiting: <span id="waiting-count">0</span>
+        </button>
+        <button
+          id="theme-button"
+          class="btn btn-ghost btn-square min-h-11"
+          type="button"
+          aria-label="Switch to dark theme"
+          data-action="toggleTheme"
+        >
+          <span id="theme-icon" aria-hidden="true">🌙</span>
+        </button>
+        <button
+          id="account-button"
+          class="btn btn-outline btn-sm min-h-11 shrink-0"
+          type="button"
+          data-action="toggleAccountMenu"
+        >
+          @operator
+        </button>
+      </div>
+    </header>
+
+    <main class="mx-auto w-full max-w-2xl px-3 pt-3 pb-28">
+      <div id="fixture-status" class="alert mb-3 min-h-11 py-2 text-xs" role="status" aria-live="polite">
+        Loading the offline fixture…
+      </div>
+
+      <section id="agents-section" aria-labelledby="agents-heading">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <h1 id="agents-heading" class="text-lg font-semibold">Agent</h1>
+          <span class="badge badge-ghost">Mocked</span>
+        </div>
+        <article id="agent-card" class="card bg-base-100 shadow-sm"></article>
+      </section>
+
+      <section id="activity-monitor-section" class="mt-5" aria-labelledby="activity-heading">
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h2 id="activity-heading" class="text-lg font-semibold">Activity monitor</h2>
+            <p id="activity-summary" class="text-xs text-base-content/70"></p>
+          </div>
+          <div class="join" aria-label="Activity density">
+            <button class="btn btn-sm join-item" type="button" data-action="hamDensitySet" data-density="compact">Compact</button>
+            <button class="btn btn-sm join-item" type="button" data-action="hamDensitySet" data-density="comfortable">Comfy</button>
+          </div>
+        </div>
+
+        <div class="mb-3 flex flex-wrap gap-2" role="group" aria-label="Activity filter">
+          <button class="btn btn-sm" type="button" data-action="hamFilter" data-filter="all">All</button>
+          <button class="btn btn-sm" type="button" data-action="hamFilter" data-filter="waiting">Waiting on you</button>
+          <button class="btn btn-sm" type="button" data-action="hamFilter" data-filter="prs">With PRs</button>
+          <button class="btn btn-sm" type="button" data-action="hamFilter" data-filter="issues">Issues</button>
+        </div>
+
+        <div id="activity-list" class="grid gap-3"></div>
+      </section>
+    </main>
+
+    <nav class="fixed inset-x-0 bottom-0 z-40 border-t border-base-300 bg-base-100/95 backdrop-blur safe-bottom" aria-label="Primary">
+      <div class="mx-auto grid w-full max-w-2xl grid-cols-4 gap-1 px-2 py-1">
+        <button class="btn btn-ghost min-h-14 text-xs" type="button" data-action="switchPhoneTab" data-tab="activity">Activity</button>
+        <button class="btn btn-ghost min-h-14 text-xs" type="button" data-action="switchPhoneTab" data-tab="agents">Agents</button>
+        <button class="btn btn-ghost min-h-14 text-xs" type="button" data-action="switchPhoneTab" data-tab="review">
+          Review (<span id="nav-waiting-count">0</span>)
+        </button>
+        <button class="btn btn-ghost min-h-14 text-xs" type="button" data-action="switchPhoneTab" data-tab="more">More</button>
+      </div>
+    </nav>
+
+    <dialog id="detail-dialog" class="modal">
+      <div class="modal-box">
+        <h2 id="detail-title" class="text-lg font-semibold"></h2>
+        <p id="detail-question" class="mt-3 text-sm text-base-content/75"></p>
+        <div id="detail-actions" class="mt-4 grid gap-2"></div>
+        <form method="dialog" class="modal-action">
+          <button class="btn min-h-11" type="submit">Close</button>
+        </form>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button aria-label="Close detail dialog">close</button>
+      </form>
+    </dialog>
+
+    <dialog id="account-dialog" class="modal">
+      <div class="modal-box">
+        <h2 class="text-lg font-semibold">Operator account</h2>
+        <p class="mt-2 text-sm text-base-content/75">Signed in as @operator (fixture data only).</p>
+        <div class="mt-4">
+          <span class="badge badge-primary">owner</span>
+        </div>
+        <form method="dialog" class="modal-action">
+          <button class="btn min-h-11" type="submit">Close</button>
+        </form>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button aria-label="Close account dialog">close</button>
+      </form>
+    </dialog>
+
+    <dialog id="more-dialog" class="modal">
+      <div class="modal-box">
+        <h2 class="text-lg font-semibold">Sections</h2>
+        <p class="mt-2 text-sm text-base-content/75">
+          This spike implements the activity monitor and one agent card. Other sections remain in the existing dashboard shell.
+        </p>
+        <div class="mt-4 grid gap-2">
+          <button class="btn btn-outline min-h-11" type="button" data-action="returnToActivity">
+            Return to Activity &amp; Agent
+          </button>
+        </div>
+        <form method="dialog" class="modal-action">
+          <button class="btn min-h-11" type="submit">Close</button>
+        </form>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button aria-label="Close sections dialog">close</button>
+      </form>
+    </dialog>
+  </body>
+</html>
