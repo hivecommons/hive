@@ -104,7 +104,7 @@ func TestRunConfigDriftReconcileSweepUnknownWhenUnreadable(t *testing.T) {
 func TestRunConfigDriftReconcileSweepNilSafe(t *testing.T) {
 	// A nil config or logger (no published snapshot yet) is a no-op, not a
 	// panic and not an unknown snapshot.
-	runConfigDriftReconcileSweep(nil, slog.New(slog.NewTextHandler(ioDiscard(), nil)))
+	runConfigDriftReconcileSweep(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	runConfigDriftReconcileSweep(&config.Config{}, nil)
 	if snap := configdrift.Findings(); snap.Unknown || snap.HasDrift() {
 		t.Fatalf("nil inputs must leave the snapshot alone, got %+v", snap)
