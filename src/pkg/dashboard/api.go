@@ -610,6 +610,12 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// or contributor-authored, in one ranked order with the reasons for each
 	// position. Read-only; paged like /api/v1/queue (#6537).
 	s.mux.HandleFunc("GET /api/review/queue", s.handleReviewQueue)
+	// Native-outage verification drill funnel (#29504): the five numbers the
+	// 2027-01-01 outage audit measured (claim lag, claim→PR, PR→merge,
+	// review-queue depth, needs-decision parks) over a caller-chosen window,
+	// so a drill compares a baseline read and a drill-end read of one shape.
+	// Read-only; derived from state the hive already keeps.
+	s.mux.HandleFunc("GET /api/drill/funnel", s.handleDrillFunnel)
 	// Superseded PRs in the grace window (#11430): confirm the close now, or
 	// keep the PR open so the supersession sweep never auto-closes it.
 	s.mux.HandleFunc("POST /api/review/queue/{owner}/{repo}/{number}/superseded/close", s.handleReviewQueueSupersededClose)

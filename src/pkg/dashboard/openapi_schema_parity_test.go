@@ -126,6 +126,11 @@ func TestOpenAPISchemaFieldsExistOnGoTypes(t *testing.T) {
 			path:   "/api/meetings/persona",
 			goType: reflect.TypeOf(MeetingsPersonaSettings{}),
 		},
+		{
+			name:   "GET /api/drill/funnel",
+			path:   "/api/drill/funnel",
+			goType: reflect.TypeOf(drillFunnelResponse{}),
+		},
 	}
 
 	raw, err := os.ReadFile(openAPISpecPath)

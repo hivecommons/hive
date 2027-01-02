@@ -1,0 +1,10 @@
+methods +1
+root-files +1
+api_drill_funnel.go adds Server.handleDrillFunnel, the GET
+/api/drill/funnel readout for the native-outage verification drill: it
+folds the timeline SLA spans, the review queue snapshot and the memoised
+stage tracker payload into one response, so the drill's baseline and
+drill-end reads are one shape. It adds no Server state — every input is
+read through the existing LifecycleTimeline, reviewQueueSnapshot and
+widgetTrackerPayload surfaces, like the watchdog activity readout it
+follows (hivecommons/hive#29504).

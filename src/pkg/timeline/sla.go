@@ -34,6 +34,13 @@ const (
 	SpanOpenToTriage SLASpan = "open_to_triage"
 	// SpanTriageToStart: classified → an agent signalled it started.
 	SpanTriageToStart SLASpan = "triage_to_start"
+	// SpanKickToStart: kicked → an agent signalled it started — the claim
+	// lag, how long work sat between the kick that dispatched it and the
+	// claim that took it (hivecommons/hive#29504). It is the funnel number
+	// the 2027-01-01 outage audit measured by hand; here it is a span like
+	// the others, so the native-outage drill reads it off the same
+	// derivation as every other delivery figure.
+	SpanKickToStart SLASpan = "kick_to_start"
 	// SpanStartToPR: started → a PR naming the issue opened.
 	SpanStartToPR SLASpan = "start_to_pr"
 	// SpanPRToMerge: PR opened → PR merged.
@@ -43,7 +50,7 @@ const (
 )
 
 // SLASpans lists every span in journey order.
-var SLASpans = []SLASpan{SpanOpenToTriage, SpanTriageToStart, SpanStartToPR, SpanPRToMerge, SpanOpenToMerge}
+var SLASpans = []SLASpan{SpanOpenToTriage, SpanKickToStart, SpanTriageToStart, SpanStartToPR, SpanPRToMerge, SpanOpenToMerge}
 
 // SLAWindows are the rolling aggregate windows /api/status reports.
 var SLAWindows = map[string]time.Duration{
@@ -93,6 +100,7 @@ type SLAStat struct {
 // SLAWindow holds every span's aggregate over one rolling window.
 type SLAWindow struct {
 	OpenToTriage  SLAStat `json:"open_to_triage"`
+	KickToStart   SLAStat `json:"kick_to_start"`
 	TriageToStart SLAStat `json:"triage_to_start"`
 	StartToPR     SLAStat `json:"start_to_pr"`
 	PRToMerge     SLAStat `json:"pr_to_merge"`
@@ -103,6 +111,8 @@ func (w *SLAWindow) set(span SLASpan, st SLAStat) {
 	switch span {
 	case SpanOpenToTriage:
 		w.OpenToTriage = st
+	case SpanKickToStart:
+		w.KickToStart = st
 	case SpanTriageToStart:
 		w.TriageToStart = st
 	case SpanStartToPR:
@@ -195,7 +205,7 @@ func slaSplitRef(ref string) (string, int) {
 // slaInstants extracts the stage instants (Unix ms, 0 = unknown) the spans
 // are measured between.
 type slaInstants struct {
-	opened, triaged, started, prOpened, merged int64
+	opened, kicked, triaged, started, prOpened, merged int64
 }
 
 func slaInstantsOf(j *Journey) slaInstants {
@@ -206,6 +216,9 @@ func slaInstantsOf(j *Journey) slaInstants {
 				in.opened = t.UnixMilli()
 			}
 		}
+	}
+	if st := j.Stages[KindKicked]; st != nil {
+		in.kicked = st.FirstAt
 	}
 	if st := j.Stages[KindClassified]; st != nil {
 		in.triaged = st.FirstAt
@@ -248,6 +261,7 @@ func DeriveSLASamples(journeys []Journey) []SLASample {
 			out = append(out, SLASample{Repo: repo, Ref: j.Ref, Span: span, Hours: hoursBetween(from, to), At: to})
 		}
 		add(SpanOpenToTriage, in.opened, in.triaged)
+		add(SpanKickToStart, in.kicked, in.started)
 		add(SpanTriageToStart, in.triaged, in.started)
 		add(SpanStartToPR, in.started, in.prOpened)
 		add(SpanPRToMerge, in.prOpened, in.merged)

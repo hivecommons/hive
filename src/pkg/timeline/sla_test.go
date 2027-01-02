@@ -62,6 +62,49 @@ func TestDeriveSLASamples_AllSpansFromOneJourney(t *testing.T) {
 	}
 }
 
+// slaKicked stamps a kicked stage on a journey built by slaJourney, so the
+// kick_to_start span (the claim lag, hivecommons/hive#29504) is derivable
+// without changing every existing fixture's shape.
+func slaKicked(j Journey, at time.Time) Journey {
+	j.Stages[KindKicked] = &Stage{FirstAt: ms(at), LastAt: ms(at), Count: 1}
+	j.Current = deriveCurrent(&j)
+	return j
+}
+
+// TestDeriveSLASamples_KickToStartIsTheClaimLag pins the claim-lag span: the
+// kicked stage's instant to the started stage's instant, and nothing when
+// either end is missing (an unclaimed kick is an open span, never a zero or
+// negative one).
+func TestDeriveSLASamples_KickToStartIsTheClaimLag(t *testing.T) {
+	claimed := slaKicked(slaJourney("hive#5", time.Time{}, time.Time{}, slaNow.Add(-2*time.Hour), time.Time{}, time.Time{}), slaNow.Add(-3*time.Hour))
+	// Kicked after the claim (a re-kick recorded late) is out of order.
+	unordered := slaKicked(slaJourney("hive#6", time.Time{}, time.Time{}, slaNow.Add(-2*time.Hour), time.Time{}, time.Time{}), slaNow.Add(-time.Hour))
+	// Never claimed: kicked with no started stage.
+	unclaimed := slaKicked(slaJourney("hive#7", time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}), slaNow.Add(-3*time.Hour))
+	// No kicked stage at all: the span stays absent, not zero.
+	unkicked := slaJourney("hive#8", time.Time{}, time.Time{}, slaNow.Add(-2*time.Hour), time.Time{}, time.Time{})
+
+	samples := DeriveSLASamples([]Journey{claimed, unordered, unclaimed, unkicked})
+	var got *SLASample
+	for i, s := range samples {
+		if s.Span == SpanKickToStart {
+			if got != nil {
+				t.Fatalf("kick_to_start sampled twice: %+v", samples)
+			}
+			got = &samples[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("samples = %+v, want one kick_to_start on hive#5", samples)
+	}
+	if got.Ref != "hive#5" || got.Hours != 1 {
+		t.Fatalf("kick_to_start = %s %.2fh, want hive#5 1h (kicked 3h ago, claimed 2h ago)", got.Ref, got.Hours)
+	}
+	if got.At != ms(slaNow.Add(-2*time.Hour)) {
+		t.Fatalf("kick_to_start closed at %d, want the started instant", got.At)
+	}
+}
+
 func TestDeriveSLASamples_SkipsPRKeyedJourneysAndOpenEnds(t *testing.T) {
 	// PR-keyed journey (audit bridge): pr_ref == own ref, no issue stages.
 	pr := Journey{Ref: "hive#900", Stages: map[Kind]*Stage{
