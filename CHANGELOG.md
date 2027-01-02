@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.542.0)
+
+### Added
+
+- A workflow bundle can now declare its repositories' worker mode and hold/takeover clocks (`spec.worker`), agent cadences (`spec.cadences`) and role policies (`spec.rolePolicies`): the declarations are validated when the bundle compiles, every field the bundle leaves out falls back to the hive's own setting, and a cadence or role policy never gives an agent more than its mode at the repository's ACMM level. Of the declarations only the missing-role-policy stop is live in this release — a workflow naming a role policy the hive does not have stops its repositories instead of running them without their rules — while the worker lanes, the governor's timer and the scheduler still read the hive-wide settings and take the workflow's own answers in #28659 (hivecommons/hive#28663).
+
+## 2027-01-02 (v6.541.1)
+
+### Changed
+
+- Refuse worker `blocked` reports whose named item is self-related, closed, gone, cyclic, or the issue's own fix pull request, leaving the issue workable instead of parking it; refused lane reports book an idle turn so the row is not instantly re-offered ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
 ## 2027-01-02 (v6.541.0)
 
 ### Added

@@ -110,6 +110,13 @@ const TemplateSourceEmbedded = "embedded default"
 // and an operator saw a blank prompt editor with a 404 repo link and no way
 // to tell a lost template from one that never existed.
 func (s *Scheduler) resolveNamedTemplate(templateName string) (content, source string, tried []string) {
+	return resolvePolicyTemplate(s.cfg, templateName)
+}
+
+// resolvePolicyTemplate is the hive's policy template lookup, shared by the
+// scheduler's kick resolution and the checks that only need to know whether
+// a name resolves (PolicyTemplateExists).
+func resolvePolicyTemplate(cfg *config.Config, templateName string) (content, source string, tried []string) {
 	_, userSaved, cloned := policyDirs()
 	paths := []string{
 		// Writable override the dashboard saves to when the shipped copy in
@@ -123,10 +130,10 @@ func (s *Scheduler) resolveNamedTemplate(templateName string) (content, source s
 		fmt.Sprintf("%s/%s", userSaved, templateName),
 		fmt.Sprintf("%s/examples/kubestellar/agents/%s", cloned, templateName),
 	}
-	if s.cfg.Policies.LocalDir != "" {
+	if cfg != nil && cfg.Policies.LocalDir != "" {
 		paths = append(paths,
-			fmt.Sprintf("%s/examples/kubestellar/agents/%s", s.cfg.Policies.LocalDir, templateName),
-			fmt.Sprintf("%s/%s%s", s.cfg.Policies.LocalDir, s.cfg.Policies.Path, templateName),
+			fmt.Sprintf("%s/examples/kubestellar/agents/%s", cfg.Policies.LocalDir, templateName),
+			fmt.Sprintf("%s/%s%s", cfg.Policies.LocalDir, cfg.Policies.Path, templateName),
 		)
 	}
 	for _, p := range paths {
@@ -139,6 +146,20 @@ func (s *Scheduler) resolveNamedTemplate(templateName string) (content, source s
 		return string(data), TemplateSourceEmbedded, tried
 	}
 	return "", "", tried
+}
+
+// PolicyTemplateExists reports whether a policy template name resolves in
+// the hive's lookup — the same chain a kick reads (the writable override
+// directory, the user-saved copy, the cloned policy repository, a
+// configured local directory, then the embedded defaults). A workflow
+// binding runs this check: a workflow that names a policy the hive does
+// not have must not run (hivecommons/hive#28663).
+func PolicyTemplateExists(cfg *config.Config, name string) bool {
+	if strings.TrimSpace(name) == "" {
+		return false
+	}
+	_, source, _ := resolvePolicyTemplate(cfg, name)
+	return source != ""
 }
 
 // TemplateResolution describes how an agent's kick prompt template resolves,

@@ -845,11 +845,20 @@ issue report asks after the 90-second settle window, so the hive can verify and
 close a `no_work_needed` issue itself first. A `blocked` report that starts with
 an open issue or pull request of a repository this hive manages
 (`<owner/repo>#<n> <why>`) does not ask at once: the issue waits for that item
-and is offered again when it closes. Two limits keep that wait from lasting
+and is offered again when it closes. A `blocked` report that names nothing the
+hive can check — no item, no person, no outside event, no hive step — is
+refused instead ([#29179](https://github.com/hivecommons/hive/issues/29179)):
+a self-reference, an own-fix pull request, or a closed, missing or cyclic
+blocker, is refused too, unless the reason also names a person's or owner's
+action; that exception keeps the ordinary owner-question routing.
+Nothing is written and no verdict withholds the issue, so it stays workable,
+and the release answer says what to name instead; the turn is still booked as
+an idle one, so the row is not instantly re-offered to the same phrasing. Two
+limits keep that wait from lasting
 forever ([simple-workflow.md](simple-workflow.md)): an issue still waiting after
 14 days is asked about, with the item it waited for named, and a report whose
 named item already waits on this issue, directly or through other issues
-waiting on named blockers, is asked as usual instead of parked.
+waiting on named blockers, is refused rather than parked.
 
 Apart from that cleared conflict, either one is recorded against the head it was
 reported on, in the claim ledger, for every role. Until that head moves the pull request is withheld from
