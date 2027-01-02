@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
@@ -593,6 +594,12 @@ func (s *Server) commitsBehindStableTip(base, head string) (int, bool) {
 		}
 		s.commitBehindFailedAt[key] = time.Now()
 		s.versionMu.Unlock()
+		if github.IsNotFound(err) {
+			// A sha GitHub does not know (e.g. a locally built commit) is an
+			// expected outcome for a cosmetic badge, not a fault (#29593).
+			s.logger.Debug("compare commits behind stable tip: commit not found on GitHub; not retrying for a while", "base", base, "head", head, "retry_after", commitBehindRetryAfter.String(), "error", err)
+			return 0, false
+		}
 		s.logger.Warn("failed to compare commits behind stable tip; not retrying for a while", "base", base, "head", head, "retry_after", commitBehindRetryAfter.String(), "error", err)
 		return 0, false
 	}
