@@ -915,6 +915,31 @@ func TestSelectTask_TokenRepoScopeAllManagedFollowsEligibleSet(t *testing.T) {
 	}
 }
 
+// TestMintFixPushKeyIgnoresRepoScopeWidening: the lent rework push key keeps
+// its one-repository contract (#25022) whatever hub.contribute_token_repo_scope
+// is set to. The widening gate applies to issue-work task credentials; a key
+// lent for one PR's rework is pinned to the task mode, so all_managed must
+// not hand a rework relay a key for every managed repository.
+func TestMintFixPushKeyIgnoresRepoScopeWidening(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "")
+	s.statusMu.Lock()
+	s.status.Repos = append(s.status.Repos, FrontendRepo{Name: "vexa", Full: "myorg/vexa"})
+	s.statusMu.Unlock()
+	s.deps.Config.Hub.ContributeTokenRepoScope = config.TokenRepoScopeAllManaged
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+
+	tok, err := hub.mintFixPushKey("contributor", "myorg/repo1", "alice")
+	if err != nil || tok == "" {
+		t.Fatalf("lent key mint failed: %v (token %q)", err, tok)
+	}
+	if len(*asked) != 1 || !slices.Equal((*asked)[0], []string{"repo1"}) {
+		t.Fatalf("the lent key must cover only the PR's repository [repo1] under all_managed, got %v", *asked)
+	}
+}
+
 // TestResumeTaskToken_TokenRepoScopeTaskAndFixRepo: a resumed fix-repository
 // task re-mints for BOTH repositories under task_and_fix_repo, so a reconnect
 // cannot narrow the credential the assignment minted.

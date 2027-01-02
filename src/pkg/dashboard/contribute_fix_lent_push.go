@@ -482,12 +482,15 @@ func (h *ContributeWSHub) fillLentFixPR(taskID string, pr *WSFixPR) {
 	pr.HeadSHA = nonEmptyString(k.head, pr.HeadSHA)
 }
 
-// mintFixPushKey mints one lent key for repo at tier.
+// mintFixPushKey mints one lent key for repo at tier. The key is pinned to
+// the task mode, NOT the live hub.contribute_token_repo_scope: a lent key's
+// contract is the PR's one repository (#25022), so a widened mode an operator
+// selected for issue-work credentials never widens a rework push key.
 func (h *ContributeWSHub) mintFixPushKey(tier, repo, login string) (string, error) {
 	if h.fixPushMintHook != nil {
 		return h.fixPushMintHook(tier, repo)
 	}
-	return h.mintTaskToken(config.ForgeGitHub, tier, repo, login)
+	return h.mintTaskTokenUnder(config.TokenRepoScopeTask, config.ForgeGitHub, tier, repo, login)
 }
 
 // deliverFixPushKey mints and sends the key of a lent fix-pr task once its
@@ -540,7 +543,10 @@ func (h *ContributeWSHub) deliverFixPushKey(c *ContributorConnection, taskID str
 		h.fixPushKeysMu.Unlock()
 		return
 	}
-	h.auditTokenMinted(c, &WSTaskAssign{TaskID: taskID, Kind: taskKindFixPR, Repo: repo, Number: k.number}, expiresAt)
+	// TokenRepoScope names the scope the key was actually minted under: the
+	// task mode mintFixPushKey pins, never the live config (a widened mode
+	// must not be recorded for a one-repository key).
+	h.auditTokenMinted(c, &WSTaskAssign{TaskID: taskID, Kind: taskKindFixPR, Repo: repo, Number: k.number, TokenRepoScope: config.TokenRepoScopeTask}, expiresAt)
 	h.logger.Info("[contribute-ws] lent push key delivered",
 		"username", login, "task", taskID, "pr", fixqueue.Key(repo, k.number), "tier", tier)
 }
@@ -649,7 +655,7 @@ func (h *ContributeWSHub) maybeRefreshFixPushKeys(c *ContributorConnection) {
 			h.logger.Info("[contribute-ws] lent push key: renewal send failed", "username", login, "task", d.taskID, "error", err)
 			continue
 		}
-		h.auditTokenMinted(c, &WSTaskAssign{TaskID: d.taskID, Kind: taskKindFixPR, Repo: d.repo, Number: d.number}, expiresAt)
+		h.auditTokenMinted(c, &WSTaskAssign{TaskID: d.taskID, Kind: taskKindFixPR, Repo: d.repo, Number: d.number, TokenRepoScope: config.TokenRepoScopeTask}, expiresAt)
 		h.logger.Info("[contribute-ws] lent push key renewed", "username", login, "task", d.taskID, "tier", tier)
 	}
 }
