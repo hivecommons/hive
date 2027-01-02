@@ -53,6 +53,14 @@ func TestClaimProgressOf(t *testing.T) {
 			facts: claimProgressFacts{claimedAt: ago(25 * time.Minute), renewed: ago(time.Minute), report: ago(time.Minute), working: true, relay: true, window: claimProgressTestWindow},
 			state: claimProgressStarting, text: "no comment, commit or pull request from the holder yet; the hive takes the claim back after 30m without one. Its relay last reported 1m ago.",
 			release: 5 * time.Minute},
+		{name: "a paused or parked hold past the window reads quiet, not stalled",
+			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), renewed: ago(20 * time.Minute), relay: true, parked: true, window: claimProgressTestWindow},
+			state: claimProgressQuiet, text: "no comment, commit or pull request from the holder for 45m; the hive is asking the worker or taking the claim back.",
+			release: -15 * time.Minute},
+		{name: "a paused or parked hold inside the window reads starting",
+			facts: claimProgressFacts{claimedAt: ago(25 * time.Minute), renewed: ago(5 * time.Minute), relay: true, parked: true, window: claimProgressTestWindow},
+			state: claimProgressStarting, text: "no comment, commit or pull request from the holder yet; the hive takes the claim back after 30m without one.",
+			release: 5 * time.Minute},
 		{name: "a claim no relay renews is never stalled",
 			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), renewed: ago(20 * time.Minute), window: claimProgressTestWindow},
 			state: claimProgressQuiet, text: "no comment, commit or pull request from the holder for 45m; the hive is asking the worker or taking the claim back.",
@@ -148,6 +156,33 @@ func TestClaimProgressSeesAVanishedRelayAsStalled(t *testing.T) {
 		t.Fatalf("work.claim = %+v", p)
 	}
 	if !strings.Contains(it.Caption, "has not reported") {
+		t.Fatalf("caption = %q", it.Caption)
+	}
+}
+
+// A paused or parked task's claim is renewed on purpose — the pause sweep
+// (sweepPausedTasks) stands in for the task_progress renewals a frozen relay
+// no longer sends — so its row must not read the stalled copy a vanished
+// relay reads: the connection is there, merely held. It words the claim as
+// before the stalled state existed, starting or quiet
+// (hivecommons/hive#29473).
+func TestClaimProgressPausedHoldIsNotStalled(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.pausedTaskID = conn.currentTask.TaskID
+	conn.pausedAt = now.Add(-20 * time.Minute)
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressQuiet {
+		t.Fatalf("work.claim = %+v", p)
+	}
+	if strings.Contains(it.Caption, "has not reported") {
 		t.Fatalf("caption = %q", it.Caption)
 	}
 }
