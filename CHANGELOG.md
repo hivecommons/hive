@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.543.1)
+
+### Fixed
+
+- Filing agents now emit the machine-readable `Fix repository: <owner>/<repo>` declaration whenever a finding is filed outside its fix target: every issue-filing policy template carries the rule (guarded by a test), and the vexa image-scan alert and fleet-schedule-watch trackers stamp it in the issue bodies they render, so the per-task push credential is minted for the target repository on the first assignment instead of failing mid-task (hivecommons/hive#29468). The rule grew the largest shipped template past half the prompt-source size cap, so `promptsrc.DefaultMaxPromptBytes` rises from 96 KiB to 128 KiB, restoring the 2× headroom `TestShippedTemplatesFitUnderCap` pins.
+
 ## 2027-01-02 (v6.543.0)
 
 ### Added
