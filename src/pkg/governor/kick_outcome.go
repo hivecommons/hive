@@ -312,6 +312,26 @@ func (g *Governor) KickOutcomes() map[string]KickOutcomeRecord {
 	return out
 }
 
+// KickTurnEnded reports whether the agent's turn from the kick delivered at
+// deliveredAt is over. The delivery and the record stamp the same turn twice
+// — the runtime stamps KickAt inside the send, the dispatch stamps
+// deliveredAt just after it returns — so the match is the one the claims
+// ledger uses for the same pair of stamps (pkg/claims kickTurn): the
+// delivery belongs to the turn whose [kick, end] window contains it. A
+// delivery the agent's latest record does not contain — no record at all, an
+// earlier turn's, or a later turn not yet classified — may still be live,
+// and the answer is false: the conservative side for anything that withholds
+// work on the turn's say-so.
+func (g *Governor) KickTurnEnded(agentName string, deliveredAt time.Time) bool {
+	if agentName == "" || deliveredAt.IsZero() {
+		return false
+	}
+	g.mu.RLock()
+	rec, ok := g.kickOutcomes[agentName]
+	g.mu.RUnlock()
+	return ok && !deliveredAt.Before(rec.KickAt) && !deliveredAt.After(rec.At)
+}
+
 // seedKickOutcomesFromHistoryLocked rebuilds the per-agent latest outcome
 // from restored kick history, so the dashboard still shows "blocked:
 // stand-down" for a turn that ended just before a pod roll. The restored

@@ -1,0 +1,5 @@
+Governor.methods +1
+KickTurnEnded answers, from the kick-outcome record the governor already
+keeps, whether the turn a kick delivery started is over — the evidence the
+adjudication-hold release needs so a kick failover ends only holds whose
+creating delivery finished its turn (hivecommons/hive#29504, review of #29507).

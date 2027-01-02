@@ -22,7 +22,10 @@ import (
 //   - a row a farm worker holds a live lane claim on is left out of the in-pod
 //     work list (SetReviewerLaneFarmClaimed, applied by reviewerWorkRows);
 //   - a row a kick handed the in-pod adjudicator is withheld from the farm for
-//     ReviewerLaneInPodHoldWindow (ReviewerLaneInPodOffered).
+//     ReviewerLaneInPodHoldWindow (ReviewerLaneInPodOffered) — a hold a kick
+//     failover release may end early, but only for the delivery that created
+//     it and only once that delivery's turn is over
+//     (ReleaseReviewerLaneKick).
 //
 // The in-pod adjudicator keeps its cap of reviewerMaxPRsPerKick rows per
 // kick, oldest first, so with both running it takes the oldest rows and the
@@ -152,10 +155,29 @@ func reviewerLaneRowKey(repo string, number int) string {
 	return fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(repo)), number)
 }
 
+// reviewerLaneInPodHold is one row withheld from farm workers: when the
+// delivery that handed it to the in-pod adjudicator happened, and which
+// agent's kick that was. A failover release matches both — a withheld or
+// failed kick holds nothing itself (hivecommons/hive#28782), so the only
+// holds it may end are its own agent's, and only once that delivery's turn
+// is over (ReviewerLaneTurnEnded).
+type reviewerLaneInPodHold struct {
+	at    time.Time
+	agent string
+}
+
 var reviewerLaneInPodOffers = struct {
 	mu sync.Mutex
-	at map[string]time.Time
-}{at: map[string]time.Time{}}
+	at map[string]reviewerLaneInPodHold
+}{at: map[string]reviewerLaneInPodHold{}}
+
+// ReviewerLaneTurnEnded reports whether the agent's turn from the kick
+// delivered at deliveredAt is over. The governor implements it from the
+// runtime's classified turn endings (Governor.KickTurnEnded). Nil means no
+// evidence exists — no turn is ever known to have ended — which keeps every
+// hold and leaves the hold window alone: the fail-safe side of #26216's
+// mutual exclusion.
+type ReviewerLaneTurnEnded func(agent string, deliveredAt time.Time) bool
 
 // RecordReviewerLaneKick starts the hold on the rows msg handed the in-pod
 // adjudicator. The caller calls it once the kick was delivered: a kick that was
@@ -165,16 +187,25 @@ var reviewerLaneInPodOffers = struct {
 // hand-out is counted on the your-turn lane's track record
 // (reviewer_lane_yourturn.go) — one adjudicator at a time, wherever it runs.
 func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
-	holdReviewerLaneRows(msg.reviewerLaneRows, deliveredAt)
-	holdReviewerLaneYourTurn(msg.reviewerLaneYourTurnItems, deliveredAt)
+	holdReviewerLaneRows(msg.reviewerLaneRows, msg.Agent, deliveredAt)
+	holdReviewerLaneYourTurn(msg.reviewerLaneYourTurnItems, msg.Agent, deliveredAt)
 }
 
 // ReleaseReviewerLaneKick ends the in-pod holds for the rows a kick carried
-// when a provider gate withholds that kick before native delivery. The direct
-// adjudicator role-work lane may then claim them instead of waiting out the
-// hold window during a native-provider outage (hivecommons/hive#29504).
-// Delivery history is left intact; only the mutual-exclusion hold is released.
-func ReleaseReviewerLaneKick(msg KickMessage) {
+// when a provider gate withholds that kick before native delivery or its
+// delivery fails, so the direct adjudicator role-work lane may claim them
+// during a native-provider outage instead of waiting out the hold window
+// (hivecommons/hive#29504). A withheld or failed kick holds nothing itself
+// (#28782): every hold it can name was created by a delivered kick, so the
+// release ends one only when that delivery was the same agent's — one lane's
+// death says nothing about a turn another agent's pane is still working, a
+// replica's included — and its turn is over (turnEnded, the governor's
+// kick-outcome record). A live turn keeps its holds either way: that is the
+// mutual exclusion the holds exist for (#26216), and the release never breaks
+// it to save the farm a wait. With no turnEnded the release keeps every hold
+// and the hold window alone decides. Delivery history is left intact; only
+// the mutual-exclusion hold is released.
+func ReleaseReviewerLaneKick(msg KickMessage, turnEnded ReviewerLaneTurnEnded) {
 	keys := append([]string(nil), msg.reviewerLaneRows...)
 	for _, item := range msg.reviewerLaneYourTurnItems {
 		keys = append(keys, reviewerLaneRowKey(item.Repo, item.Number))
@@ -182,6 +213,10 @@ func ReleaseReviewerLaneKick(msg KickMessage) {
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
 	for _, key := range keys {
+		hold, ok := reviewerLaneInPodOffers.at[key]
+		if !ok || hold.agent != msg.Agent || turnEnded == nil || !turnEnded(msg.Agent, hold.at) {
+			continue
+		}
 		delete(reviewerLaneInPodOffers.at, key)
 	}
 }
@@ -191,12 +226,12 @@ func ReleaseReviewerLaneKick(msg KickMessage) {
 // Scheduled kicks reach it through RecordReviewerLaneKick once delivered; a
 // kick started by hand, which reports no delivery, holds at once. Both hand
 // it the same slice the kick's message listed, read once per kick build.
-func holdReviewerLaneYourTurn(items []ReviewerLaneYourTurnItem, at time.Time) {
+func holdReviewerLaneYourTurn(items []ReviewerLaneYourTurnItem, agent string, at time.Time) {
 	keys := make([]string, 0, len(items))
 	for _, it := range items {
 		keys = append(keys, reviewerLaneRowKey(it.Repo, it.Number))
 	}
-	holdReviewerLaneRows(keys, at)
+	holdReviewerLaneRows(keys, agent, at)
 	noteReviewerLaneYourTurnHandOut(items, at)
 }
 
@@ -220,22 +255,22 @@ func reviewerLaneKickRows() []string {
 	return keys
 }
 
-// holdReviewerLaneRows withholds the rows from farm workers from now on.
-// Entries older than the hold window are dropped here, so the record never
-// outgrows the lane.
-func holdReviewerLaneRows(keys []string, now time.Time) {
+// holdReviewerLaneRows withholds the rows from farm workers from now on,
+// attributed to the agent whose kick handed them over. Entries older than the
+// hold window are dropped here, so the record never outgrows the lane.
+func holdReviewerLaneRows(keys []string, agent string, now time.Time) {
 	if len(keys) == 0 {
 		return
 	}
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
-	for key, at := range reviewerLaneInPodOffers.at {
-		if now.Sub(at) >= ReviewerLaneInPodHoldWindow {
+	for key, hold := range reviewerLaneInPodOffers.at {
+		if now.Sub(hold.at) >= ReviewerLaneInPodHoldWindow {
 			delete(reviewerLaneInPodOffers.at, key)
 		}
 	}
 	for _, key := range keys {
-		reviewerLaneInPodOffers.at[key] = now
+		reviewerLaneInPodOffers.at[key] = reviewerLaneInPodHold{at: now, agent: agent}
 	}
 }
 
@@ -252,5 +287,5 @@ func ReviewerLaneInPodOffered(repo string, number int, now time.Time) bool {
 func resetReviewerLaneInPodOffers() {
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
-	reviewerLaneInPodOffers.at = map[string]time.Time{}
+	reviewerLaneInPodOffers.at = map[string]reviewerLaneInPodHold{}
 }

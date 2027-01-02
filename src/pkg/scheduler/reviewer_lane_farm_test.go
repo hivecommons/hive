@@ -178,7 +178,7 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 		t.Fatal("a row is held before any kick offered it")
 	}
 	SetReviewerLaneFarmClaimed(func(_ string, number int) bool { return number == 2 })
-	holdReviewerLaneRows(reviewerLaneKickRows(), now)
+	holdReviewerLaneRows(reviewerLaneKickRows(), "adjudicator", now)
 	want := map[int]bool{1: true, 2: false, 3: true, 4: true, 5: false}
 	for number, held := range want {
 		if got := ReviewerLaneInPodOffered("Acme/Widget", number, now.Add(time.Minute)); got != held {
@@ -194,7 +194,7 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 	// A later kick drops expired entries and records its own.
 	later := now.Add(2 * ReviewerLaneInPodHoldWindow)
 	SetReviewerLaneFarmClaimed(func(_ string, number int) bool { return number != 5 })
-	holdReviewerLaneRows(reviewerLaneKickRows(), later)
+	holdReviewerLaneRows(reviewerLaneKickRows(), "adjudicator", later)
 	reviewerLaneInPodOffers.mu.Lock()
 	n := len(reviewerLaneInPodOffers.at)
 	reviewerLaneInPodOffers.mu.Unlock()
@@ -203,7 +203,7 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 	}
 	// An unreadable work file records nothing and does not panic.
 	ciFailingPath = filepath.Join(t.TempDir(), "missing.json")
-	holdReviewerLaneRows(reviewerLaneKickRows(), later)
+	holdReviewerLaneRows(reviewerLaneKickRows(), "adjudicator", later)
 }
 
 // hivecommons/hive#28782: building the adjudicator's kick holds nothing. The
@@ -228,8 +228,50 @@ func TestReviewerLaneHoldStartsAtDelivery(t *testing.T) {
 	if !ReviewerLaneInPodOffered("acme/widget", 1, now) || !ReviewerLaneInPodOffered("acme/widget", 2, now) {
 		t.Fatal("a delivered kick does not hold its rows")
 	}
-	ReleaseReviewerLaneKick(msgs[0])
-	if ReviewerLaneInPodOffered("acme/widget", 1, now) || ReviewerLaneInPodOffered("acme/widget", 2, now) {
-		t.Fatal("a provider-withheld kick kept its rows away from the direct adjudicator lane")
+}
+
+// hivecommons/hive#29507: a failover release ends a hold only for the
+// delivery that created it and only once that delivery's turn is over. A
+// withheld or failed kick holds nothing itself (#28782), so releasing the
+// very message that was just delivered is the one shape where row-keyed
+// deletion looks correct — the harmful shapes (a live turn's holds, another
+// agent's holds) must keep them.
+func TestReleaseReviewerLaneKickEndsOnlyItsOwnEndedHolds(t *testing.T) {
+	farmLaneFile(t, farmLaneRow(1, 2*time.Hour), farmLaneRow(2, time.Hour))
+	now := time.Now()
+	rows := []string{"acme/widget#1", "acme/widget#2"}
+	askAPerson := []ReviewerLaneYourTurnItem{{Repo: "acme/widget", Number: 3, ID: "turn-3"}}
+
+	// A delivered adjudicator kick holds its rows and the items that ask a
+	// person; a provider gate withholds the next one (#29504's headline
+	// trigger) while the delivered turn is still working them.
+	RecordReviewerLaneKick(KickMessage{Agent: "adjudicator", reviewerLaneRows: rows, reviewerLaneYourTurnItems: askAPerson}, now)
+	withheld := KickMessage{Agent: "adjudicator", reviewerLaneRows: rows, reviewerLaneYourTurnItems: askAPerson}
+	ReleaseReviewerLaneKick(withheld, func(string, time.Time) bool { return false })
+	if !ReviewerLaneInPodOffered("acme/widget", 1, now) || !ReviewerLaneInPodOffered("acme/widget", 2, now) || !ReviewerLaneInPodOffered("acme/widget", 3, now) {
+		t.Fatal("a withheld kick released the holds of a turn still working them")
+	}
+	// No turn-ended evidence at all (no governor outcome record wired) keeps
+	// them too: the hold window alone decides, the fail-safe side of #26216.
+	ReleaseReviewerLaneKick(withheld, nil)
+	if !ReviewerLaneInPodOffered("acme/widget", 1, now) {
+		t.Fatal("a withheld kick without turn evidence released a hold")
+	}
+	// Once the creating delivery's turn is over, the release ends its holds
+	// so the direct adjudicator lane may claim the rows.
+	ReleaseReviewerLaneKick(withheld, func(agent string, deliveredAt time.Time) bool {
+		return agent == "adjudicator" && deliveredAt.Equal(now)
+	})
+	if ReviewerLaneInPodOffered("acme/widget", 1, now) || ReviewerLaneInPodOffered("acme/widget", 2, now) || ReviewerLaneInPodOffered("acme/widget", 3, now) {
+		t.Fatal("a withheld kick kept a finished delivery's holds from the direct adjudicator lane")
+	}
+
+	// A replica's failed kick never touches the base lane's holds, ended or
+	// not: one down lane says nothing about a turn another agent's pane is
+	// still working.
+	RecordReviewerLaneKick(KickMessage{Agent: "reviewer", reviewerLaneRows: rows}, now)
+	ReleaseReviewerLaneKick(KickMessage{Agent: "reviewer-2", reviewerLaneRows: rows}, func(string, time.Time) bool { return true })
+	if !ReviewerLaneInPodOffered("acme/widget", 1, now) || !ReviewerLaneInPodOffered("acme/widget", 2, now) {
+		t.Fatal("a replica's failed kick released another agent's holds")
 	}
 }

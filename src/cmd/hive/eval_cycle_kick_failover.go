@@ -91,8 +91,11 @@ func kickFailoverQuotaOffers(msgs, kept []scheduler.KickMessage, withheld []stri
 // and the end-of-pass confirm drops its planned rows. An opted-in lane's
 // direct role-work lanes can then take exactly the work the provider gates
 // stopped; review rows for native kicks still awaiting delivery remain
-// pending and unconfirmed.
-func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msgs []scheduler.KickMessage, byMessage map[string]review.DispatchKick, logger *slog.Logger) review.DispatchPlan {
+// pending and unconfirmed. turnEnded (the governor's kick-outcome record)
+// bounds the adjudication-hold release: a hold ends only for the delivery
+// that created it and only once that delivery's turn is over
+// (scheduler.ReleaseReviewerLaneKick).
+func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msgs []scheduler.KickMessage, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger) review.DispatchPlan {
 	if len(msgs) == 0 {
 		return plan
 	}
@@ -104,7 +107,7 @@ func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msg
 		if kick, ok := byMessage[reviewKickKey(msg)]; ok {
 			withheld = append(withheld, kick)
 		}
-		scheduler.ReleaseReviewerLaneKick(msg)
+		scheduler.ReleaseReviewerLaneKick(msg, turnEnded)
 	}
 	if len(withheld) == 0 {
 		return plan
@@ -126,12 +129,13 @@ func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msg
 // (#26216's mutual exclusion). The release runs before the offer so a direct
 // role-work lane can take the work the dashboard's routing then names; both
 // effects are gated per lane inside releaseWithheldNativeWork and the
-// dashboard.
-func failoverUndeliveredKick(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, msg scheduler.KickMessage, err error, byMessage map[string]review.DispatchKick, logger *slog.Logger) review.DispatchPlan {
+// dashboard, and the hold release ends only holds whose creating delivery's
+// turn is over (turnEnded, the governor's kick-outcome record).
+func failoverUndeliveredKick(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, msg scheduler.KickMessage, err error, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger) review.DispatchPlan {
 	if kickDeliveryFailoverReason(err) == "" {
 		return plan
 	}
-	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, logger)
+	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, turnEnded, logger)
 	offerFailedKickWork(dashSrv, msg, err)
 	return plan
 }
@@ -160,13 +164,14 @@ func offerKickFailoverWork(dashSrv *dashboard.Server, msgs []scheduler.KickMessa
 // auto-dispatch just served. A lane without the switch keeps today's
 // behavior — nothing released, nothing offered; the hub's own log names
 // every other refusal. A released provider-budget probe is in none of the
-// batches: it still belongs to the native lane.
-func releaseAndOfferWithheldKicks(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, byMessage map[string]review.DispatchKick, logger *slog.Logger, backoff, budget, quota []scheduler.KickMessage) review.DispatchPlan {
+// batches: it still belongs to the native lane. turnEnded bounds the
+// adjudication-hold release (scheduler.ReleaseReviewerLaneKick).
+func releaseAndOfferWithheldKicks(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger, backoff, budget, quota []scheduler.KickMessage) review.DispatchPlan {
 	withheld := make([]scheduler.KickMessage, 0, len(backoff)+len(budget)+len(quota))
 	withheld = append(withheld, backoff...)
 	withheld = append(withheld, budget...)
 	withheld = append(withheld, quota...)
-	plan = releaseWithheldNativeWork(cfg, plan, withheld, byMessage, logger)
+	plan = releaseWithheldNativeWork(cfg, plan, withheld, byMessage, turnEnded, logger)
 	offerKickFailoverWork(dashSrv, backoff, kickFailoverReasonProviderBackoff)
 	offerKickFailoverWork(dashSrv, budget, kickFailoverReasonProviderBudget)
 	offerKickFailoverWork(dashSrv, quota, kickFailoverReasonQuota)

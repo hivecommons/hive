@@ -733,8 +733,9 @@ the trigger also covers provider-error backoff and key-level provider-budget
 suppression; a released native recovery probe is never offered. Reviewer,
 CI-maintainer and adjudication work uses its existing direct role-work lane
 instead of the issue admission queue: only the withheld native pending rows
-and adjudication holds are released, while native kicks still awaiting
-delivery stay pending. Cadence work is routed the same way — to the cadence
+are released, and an adjudication hold ends only for the delivery that
+created it once that delivery's turn is classified over, while native kicks
+still awaiting delivery stay pending. Cadence work is routed the same way — to the cadence
 lane that serves the role's due turns — but nothing is released for it: a
 withheld cadence kick holds no pending row and no adjudication hold, so the
 lane's own turn listing is all a clanker needs. A delivered kick is not a
@@ -816,8 +817,11 @@ issue lanes, matching is constrained to the target lane's admission rows and
 each offer takes at most one row. PR-shaped roles use their direct role-work
 lanes instead: review and CI pending rows are released only for the withheld
 kicks, and adjudication holds are released for the work the native kick
-carried, so the existing claim, grant and verdict protocol takes over without
-an issue-shaped task. The shared dispatch tail preserves the same
+carried — a hold only for the delivery that created it and only once that
+delivery's turn is classified over, so a failover never drops the holds of a
+turn the in-pod adjudicator is still working — so the existing claim, grant
+and verdict protocol takes over without an issue-shaped task. The shared
+dispatch tail preserves the same
 qualification and safety controls, while `auto_dispatch` remains independent
 and may stay off.
 

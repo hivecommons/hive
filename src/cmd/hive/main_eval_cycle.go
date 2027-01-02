@@ -1664,7 +1664,7 @@ func runEvalCycle(
 
 	// Kick failover (#29406, #29504): the withheld kicks' review and fix rows
 	// go to their direct role-work lanes, their work to standby clankers.
-	reviewPlan = releaseAndOfferWithheldKicks(cfg, reviewPlan, dashSrv, reviewKickByMessage, logger, kickFailoverProviderBackoffMsgs, kickFailoverProviderBudgetMsgs, kickFailoverQuotaMsgs)
+	reviewPlan = releaseAndOfferWithheldKicks(cfg, reviewPlan, dashSrv, reviewKickByMessage, gov.KickTurnEnded, logger, kickFailoverProviderBackoffMsgs, kickFailoverProviderBudgetMsgs, kickFailoverQuotaMsgs)
 
 	// Advisory digest: build from beads (the source of truth).
 	primaryRepo := primaryAdvisoryRepo(cfg)
@@ -2051,8 +2051,10 @@ func runEvalCycle(
 				// dying with the delivery — unless the lane is merely
 				// occupied, which failoverUndeliveredKick keeps out for both
 				// effects, exactly like a delivered kick. Gated per lane; a
-				// healthy lane never reaches this effect.
-				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, logger)
+				// healthy lane never reaches this effect, and an in-pod
+				// adjudication hold ends only for a delivery whose turn the
+				// governor knows is over (gov.KickTurnEnded).
+				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, gov.KickTurnEnded, logger)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)

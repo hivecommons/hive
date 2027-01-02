@@ -105,10 +105,12 @@ type StandbyConfig struct {
 	// honestly dispatchable one is assigned through the ordinary standby
 	// path. PR-shaped reviewer, CI-maintainer and adjudicator roles
 	// instead release the withheld native rows through their existing direct
-	// role-work lanes, and a producer served by the cadence role-work lane
-	// is routed to its due turns there without a release — the scanner's
-	// cadence kick over the actionable band keeps the admission-queue
-	// matching above (hivecommons/hive#29504).
+	// role-work lanes — an in-pod adjudication hold ends only for the
+	// delivery that created it and only once that delivery's turn is
+	// classified over, never a live turn's — and a producer served by the
+	// cadence role-work lane is routed to its due turns there without a
+	// release — the scanner's cadence kick over the actionable band keeps
+	// the admission-queue matching above (hivecommons/hive#29504).
 	//
 	// Default off, like every standby switch, and self-sufficient: it needs
 	// no auto_dispatch (the governor cycle is the trigger, not the standby

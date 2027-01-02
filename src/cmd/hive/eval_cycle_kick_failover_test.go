@@ -140,7 +140,7 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	}
 	msg := scheduler.KickMessage{Agent: kick.Agent, Message: kick.Message, IssueRefs: []string{kick.PRRef}}
 	cfg := kickFailoverLaneConfig("reviewer", "reviewer-2")
-	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, restoreTestLogger())
+	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, nil, restoreTestLogger())
 
 	state, err := review.LoadDispatchState("")
 	if err != nil {
@@ -157,7 +157,7 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	// not reintroduce the provider-withheld row from the original plan. The
 	// replica's message resolves its lane through the base agent's switch.
 	keptMsg := scheduler.KickMessage{Agent: kept.Agent, Message: kept.Message, IssueRefs: []string{kept.PRRef}}
-	releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, restoreTestLogger())
+	releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, nil, restoreTestLogger())
 	state, err = review.LoadDispatchState("")
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestReleaseWithheldNativeWorkRequiresLaneOptIn(t *testing.T) {
 		"unknown lane name": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, restoreTestLogger())
+			got := releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, nil, restoreTestLogger())
 			if len(got.State.Pending) != 1 || got.State.Pending[0].Number != kick.Number {
 				t.Fatalf("pending = %+v, want the withheld row left pending without the switch", got.State.Pending)
 			}
@@ -229,7 +229,7 @@ func TestFailoverUndeliveredKickOccupiedLaneReleasesNothing(t *testing.T) {
 		"already running":  errors.New("agent already running"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := failoverUndeliveredKick(cfg, plan, nil, msg, err, byMessage, restoreTestLogger())
+			got := failoverUndeliveredKick(cfg, plan, nil, msg, err, byMessage, nil, restoreTestLogger())
 			if len(got.State.Pending) != 1 || got.State.Pending[0].Number != kick.Number {
 				t.Fatalf("occupied-lane release dropped pending rows: %+v", got.State.Pending)
 			}
@@ -240,7 +240,7 @@ func TestFailoverUndeliveredKickOccupiedLaneReleasesNothing(t *testing.T) {
 	}
 
 	// A real delivery failure — the lane is down — releases and offers.
-	got := failoverUndeliveredKick(cfg, plan, nil, msg, errors.New("send failed: pane closed"), byMessage, restoreTestLogger())
+	got := failoverUndeliveredKick(cfg, plan, nil, msg, errors.New("send failed: pane closed"), byMessage, nil, restoreTestLogger())
 	if len(got.State.Pending) != 0 {
 		t.Fatalf("down-lane release left pending rows: %+v", got.State.Pending)
 	}
