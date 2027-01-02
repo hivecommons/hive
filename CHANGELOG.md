@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.549.0)
+
+### Added
+
+- The delivery SLA now measures the claim lag (`kick_to_start`, kicked → claim) beside its other spans, and a new `GET /api/drill/funnel?window=1h` readout serves the five numbers the 2027-01-01 outage audit measured — claim lag, claim→PR, PR→merge, review-queue depth and needs-decision parks — over a caller-chosen window, with a runbook for running the controlled one-hour native-outage verification drill against the native-alive baseline ([#29504](https://github.com/hivecommons/hive/issues/29504)).
+
+### Changed
+
+- ioscan red team: malicious-change cases W37-W40 (#29587)
+
 ## 2027-01-02 (v6.548.0)
 
 ### Added
