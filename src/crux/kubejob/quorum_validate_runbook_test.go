@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux/internal/testutil"
 )
 
 // The Quorum pod validation runbook (#27251, slice 6) is
@@ -82,19 +84,20 @@ func TestQuorumStubModelServesRunbookRoutes(t *testing.T) {
 	base := "http://127.0.0.1:" + port
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Wait for the listener.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	// Wait for the listener on the observable condition, not a fixed sleep
+	// (the sleep ratchet forbids adding one).
+	var lastErr error
+	testutil.EventuallyEveryFunc(t, 10*time.Second, 100*time.Millisecond, func() bool {
 		resp, err := client.Get(base + "/healthz")
-		if err == nil {
-			resp.Body.Close()
-			break
+		if err != nil {
+			lastErr = err
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stub model did not answer /healthz: %v", err)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		resp.Body.Close()
+		return true
+	}, func() string {
+		return fmt.Sprintf("stub model did not answer /healthz: %v", lastErr)
+	})
 
 	post := func(path string) *http.Response {
 		t.Helper()
@@ -241,9 +244,14 @@ func TestQuorumValidationScriptHoldsTheRunbookContract(t *testing.T) {
 	// The kick-label check's Job must be admissible for the plain case:
 	// automountServiceAccountToken false and hive's managed-by label, both
 	// of which the admission policy requires, or the check would fail for a
-	// reason that has nothing to do with the role label.
+	// reason that has nothing to do with the role label. The manifest is a
+	// heredoc: skip past its <<EOF opener before cutting at the terminator,
+	// or the slice ends before the manifest's first line.
 	kick := script[strings.Index(script, "kick-role.yaml"):]
-	if end := strings.Index(kick, "EOF"); end >= 0 {
+	if open := strings.Index(kick, "<<EOF"); open >= 0 {
+		kick = kick[open+len("<<EOF"):]
+	}
+	if end := strings.Index(kick, "\nEOF"); end >= 0 {
 		kick = kick[:end]
 	}
 	for _, want := range []string{

@@ -982,8 +982,10 @@ EOF
   kubectl apply -f "${WORK}/quorum-egress-open.yaml" >/dev/null
 
   # The env patch is idempotent; a re-run that finds the value already there
-  # still restarts hive below, so the token is read at boot either way.
-  k patch deployment hive --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/env/-","value":{"name":"HIVE_MEETINGS_DISCORD_TOKEN","valueFrom":{"secretKeyRef":{"name":"'"$discord_secret_name"'","key":"token"}}}}]' >/dev/null 2>&1 || true
+  # still restarts hive below, so the token is read at boot either way. The
+  # Secret name is written out literally so the runbook test can hold the
+  # script, the doc and the pinned name together.
+  k patch deployment hive --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/env/-","value":{"name":"HIVE_MEETINGS_DISCORD_TOKEN","valueFrom":{"secretKeyRef":{"name":"hive-quorum-discord-token","key":"token"}}}}]' >/dev/null 2>&1 || true
   k rollout restart deployment/hive >/dev/null
   if ! k rollout status deployment/hive --timeout="${TIMEOUT}s" >/dev/null; then
     hive_logs | sed 's/^/    /'
