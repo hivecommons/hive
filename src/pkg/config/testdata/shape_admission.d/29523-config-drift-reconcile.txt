@@ -1,0 +1,7 @@
+root-files +1
+LoadIntendedForReconcile (hivecommons/hive#29523 section 3): the pure read
+of the persisted config layers the config-drift reconcile compares the live
+config against. It must live in pkg/config — it reads PersistedConfigPath,
+DashboardOverlayFile and the unexported expandEnvVars — and it is one file
+beside the load/save paths it mirrors, not a subpackage, because it shares
+their layer vocabulary and their test fixtures.
