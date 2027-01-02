@@ -220,7 +220,15 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// merge admits: this branch's pkg/sentinel and pkg/standingrules
 	// (hivecommons/hive#28824) beside v6's pkg/lanehealth
 	// (hivecommons/hive#29294).
-	const maxDashboardInternalImports = 118
+	// 119 = 118 plus pkg/configdrift (hivecommons/hive#29523): /api/status's
+	// config block, the health-summary rows and the public /api/health/deep
+	// aggregate read the leaf snapshot the config_drift sweep records
+	// (configdrift.Findings/Counts), so the board names the exact field,
+	// both values and the persisted layer the sweep found instead of
+	// re-reading the persisted files; the package imports only pkg/config
+	// (already a dashboard dependency), the same shape as pkg/checkdrift
+	// above.
+	const maxDashboardInternalImports = 119
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

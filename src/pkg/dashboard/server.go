@@ -4969,6 +4969,15 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks["required_check_drift"] = map[string]any{"status": status, "detail": detail}
 	}
 
+	// Config drift (hivecommons/hive#29523, section 3): live settings that
+	// diverge from the persisted layers a restart would boot from. Aggregate
+	// only here for the same public-endpoint reason; the authenticated
+	// status payload's health summary and config block carry one row per
+	// drifted field naming the layer that carries the winning value.
+	if c := s.configDriftDeepCheck(); c != nil {
+		checks["config_drift"] = c
+	}
+
 	etagInfo := github.ETagCacheInfoSnapshot()
 	if w := github.ETagCacheCapWarning(etagInfo, s.etagEvictions.baseline(etagInfo.Evictions, time.Now())); w != "" {
 		checks["etag_cache"] = map[string]any{"status": "warn", "detail": w}
@@ -5383,24 +5392,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	statusJSONResponse(w, r, filterStatusPayload(&payload, r.URL.Query().Get("fields"), r.URL.Query().Get("omit")))
-}
-
-// ConfigHealthStatus is the `config` block of /api/status: what the boot
-// found wrong with the loaded config itself, as opposed to what it says.
-type ConfigHealthStatus struct {
-	// GateRegressions lists the safety gates a previous runtime overlay
-	// carried that the running config lacks or weakens (#16438). Always a
-	// list, empty on a healthy boot, so the dashboard banner needs no
-	// presence check.
-	GateRegressions []config.GateRegression `json:"gate_regressions"`
-}
-
-func (s *Server) configHealthStatus() *ConfigHealthStatus {
-	out := &ConfigHealthStatus{GateRegressions: []config.GateRegression{}}
-	if s.deps != nil && s.deps.Config != nil && len(s.deps.Config.GateRegressions) > 0 {
-		out.GateRegressions = append(out.GateRegressions, s.deps.Config.GateRegressions...)
-	}
-	return out
 }
 
 // livePlanning rebuilds the planning block from the live bead stores so a
@@ -6461,6 +6452,11 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: detail})
 		warns++
 	}
+
+	// Config drift (hivecommons/hive#29523, section 3): one row per drifted
+	// field plus an unknown row when the persisted config could not be read
+	// (config_drift_status.go).
+	checks, warns = appendConfigDriftHealth(checks, warns)
 
 	if status != nil && status.RepoTargetMisconfigured {
 		checks = append(checks, check{Name: "repo_target", Status: "warn", Detail: status.RepoTargetIssue, Onboarding: true, GuideStep: GuideStepRepos})
