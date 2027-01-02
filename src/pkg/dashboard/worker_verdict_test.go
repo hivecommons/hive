@@ -162,7 +162,8 @@ func TestWorkerVerdictDispatcherSkipsWithheldWork(t *testing.T) {
 // TestWorkerVerdictSeenKeepsNoTransientHub: the seen map is keyed by the
 // server a hub serves, so the transient hubs a hub-less server builds per
 // lane pass (laneAdmissionHub) must not each leave an entry behind — they
-// share their server's one entry, and the map does not grow per pass.
+// share their server's one entry, which the first report of a new server
+// adds, and the map does not grow per pass.
 func TestWorkerVerdictSeenKeepsNoTransientHub(t *testing.T) {
 	s := newTestServer()
 	workerVerdictSeen.Lock()
@@ -176,8 +177,8 @@ func TestWorkerVerdictSeenKeepsNoTransientHub(t *testing.T) {
 	grew := len(workerVerdictSeen.byServer) - before
 	seen := workerVerdictSeen.byServer[s]
 	workerVerdictSeen.Unlock()
-	if grew != 0 || seen == nil || seen["acme/repo#1"] == "" {
-		t.Fatalf("three transient hubs of one server left %d new seen entries; they must share the server's one recorded entry", grew)
+	if grew != 1 || seen == nil || seen["acme/repo#1"] == "" {
+		t.Fatalf("three transient hubs of one server left %d new seen entries, want the one they share", grew)
 	}
 }
 
