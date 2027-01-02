@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -46,6 +47,15 @@ import (
 // the hive-scoped hive-pause/<id> spelling on purpose: that label is the
 // dashboard pause, and a wait hold must stay visible as its own source.
 const blockedWaitHoldLabel = "hold"
+
+// blockedWaitHoldLabelColor and blockedWaitHoldLabelDescription are the hold
+// label's own colour and reading: one pair shared by the sweep's move and the
+// recording path's hold, so the two writes cannot drift apart (the relay
+// carries the same pair for its own hold).
+const (
+	blockedWaitHoldLabelColor       = "8250df"
+	blockedWaitHoldLabelDescription = "Hive hold: agents will not act on this item until a person removes this label."
+)
 
 // BlockedWaitKindDate is the wait kind of a recheck-after deadline. The
 // owner-action and outside-event kinds reuse the blocked-on marker kinds.
@@ -229,7 +239,7 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	}
 	c.WritebackGate().ForgetHeld(gateRepo, t.number, writeback.KindBlockedRepair)
 	if !labelPresent(t.labels, blockedWaitHoldLabel) {
-		if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, "8250df", "Hive hold: agents will not act on this item until a person removes this label."); err != nil {
+		if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, blockedWaitHoldLabelColor, blockedWaitHoldLabelDescription); err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: could not ensure the hold label for a wait", "repo", t.repo, "issue", t.number, "error", err)
 			return false
@@ -267,6 +277,20 @@ func (c *Client) holdBlockedWait(ctx context.Context, t blockedIssueTarget, kind
 	return true
 }
 
+// blockedWaitLeadRE matches the leading wait clause a report's reason often
+// carries — "waiting on ", "waiting for ", "blocked on " — while the note's
+// sentence already names the waiting: it reads "waits on an outside event
+// (the first outside usage report)", not "... (waiting on the first outside
+// usage report)". Only the note's parenthesis folds the redundancy; the
+// recorded reason keeps the worker's words verbatim.
+var blockedWaitLeadRE = regexp.MustCompile(`(?i)\A(?:waiting|waits|blocked)\s+(?:on|for|to)\s+`)
+
+// blockedWaitNoteWords is reason with that leading clause taken off, for the
+// note's parenthesis alone.
+func blockedWaitNoteWords(reason string) string {
+	return strings.TrimSpace(blockedWaitLeadRE.ReplaceAllString(strings.TrimSpace(reason), ""))
+}
+
 // blockedWaitHoldNote is the note the move posts. It names the wait, the
 // label that holds the item and what releases it, so a person reading the
 // issue knows what the hold is and how it ends.
@@ -277,12 +301,12 @@ func blockedWaitHoldNote(kind, reason string, recheck time.Time) string {
 	switch kind {
 	case BlockedKindOwnerAction:
 		wait = "an owner's action"
-		if r := strings.TrimSpace(reason); r != "" {
+		if r := blockedWaitNoteWords(reason); r != "" {
 			wait += " (" + r + ")"
 		}
 	case BlockedKindOutsideEvent:
 		wait = "an outside event"
-		if r := strings.TrimSpace(reason); r != "" {
+		if r := blockedWaitNoteWords(reason); r != "" {
 			wait += " (" + r + ")"
 		}
 	case BlockedKindArtifact:
@@ -543,6 +567,130 @@ func (c *Client) recheckHeldArtifacts(ctx context.Context, repos []string, logge
 		}
 		logger.Info("blocked sweep: held wait's file landed, hold lifted", "repo", due.Repo, "issue", due.Number, "artifact", artifact)
 	}
+}
+
+// IssueWait is the wait a worker's blocked report names when no open item can
+// settle it: one of the hold kinds above, its words, and when the hive looks
+// again (zero for an owner's action and for a file, neither of which a date
+// re-triages).
+type IssueWait struct {
+	Kind    string
+	Reason  string
+	Recheck time.Time
+	// StepAsk is set only on the zero wait ClassifyIssueWait returns with
+	// ok=false when the newest owner marker carries a step request: the wait
+	// is the sweep's to take (hivecommons/hive#27719), not a hold's.
+	StepAsk bool
+}
+
+// ClassifyIssueWait reads what repo#number's newest wait marker says it waits
+// on: the same scan the blocked sweep's move rests on, so a hold this returns
+// and the sweep's move are one answer, not two. A marker that asks for one of
+// the hive's own steps is left to the sweep (it takes the step itself,
+// hivecommons/hive#27719), and a read that fails classifies nothing.
+func (c *Client) ClassifyIssueWait(ctx context.Context, repo string, number int) (IssueWait, bool) {
+	if c == nil || c.client == nil {
+		return IssueWait{}, false
+	}
+	scan, err := c.blockedSweepComments(ctx, repo, number, time.Time{})
+	if err != nil {
+		return IssueWait{}, false
+	}
+	if scan.owner && scan.stepAsk != nil {
+		return IssueWait{StepAsk: true}, false
+	}
+	switch {
+	case scan.owner && scan.stepAsk == nil:
+		return IssueWait{Kind: BlockedKindOwnerAction, Reason: scan.ownerReason}, true
+	case scan.outside:
+		return IssueWait{Kind: BlockedKindOutsideEvent, Reason: scan.outsideReason, Recheck: scan.outsideRecheck}, true
+	case scan.artifact != "":
+		return IssueWait{Kind: BlockedKindArtifact, Reason: scan.artifact}, true
+	}
+	return IssueWait{}, false
+}
+
+// HoldIssueOnWait is the recording path's half of the move above
+// (hivecommons/hive#29179, order-of-work step 2): a worker's blocked report
+// that names a wait no open item can settle — a person's action, an outside
+// event, a date or a missing file — puts repo#number on hold for it at once,
+// instead of applying `blocked` first and waiting for the sweep's move. The
+// label, the recorded wait and the note are exactly the move's, so a row held
+// here and a row the sweep moved read the same.
+//
+// It reports false — nothing was written, and the caller keeps today's
+// booking — when the item is closed or unreadable, or when the `blocked`
+// label it already carries is a person's (their block is theirs, as the move
+// leaves it) or cannot be attributed. An item that already carries `hold`
+// only has its recorded wait refreshed: the label and the note are already
+// there, and the newest report governs what the row says it waits on.
+func (c *Client) HoldIssueOnWait(ctx context.Context, repo string, number int, wait IssueWait) bool {
+	if c == nil || c.client == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return false
+	}
+	logger := c.nonNilLogger(nil)
+	owner, name := c.splitRepo(repo)
+	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		logger.Warn("blocked report: could not read the issue to hold its wait", "repo", repo, "number", number, "error", err)
+		return false
+	}
+	if !strings.EqualFold(issue.GetState(), "open") {
+		return false
+	}
+	labels := extractLabels(issue.Labels)
+	full := owner + "/" + name
+	reason := cleanBlockedOwnerReason(wait.Reason)
+	if labelPresent(labels, blockedWaitHoldLabel) {
+		// Already held: the relay's label and note, or an earlier hold. Only
+		// the recorded wait follows the newest report; the recheck lift still
+		// refuses a hold a person applied or re-applied.
+		_ = RecordHoldSource(HoldKindIssue, full, number, HoldSourceBlockedWait)
+		if err := RecordBlockedWaitHold(full, number, blockedWaitHoldRecord{Kind: wait.Kind, Reason: reason, Recheck: wait.Recheck, HeldAt: time.Now().UTC()}); err != nil {
+			logger.Warn("blocked report: could not record the held wait", "repo", repo, "number", number, "error", err)
+		}
+		return true
+	}
+	blocked := labelPresent(labels, BlockedLabel)
+	if blocked {
+		// The move's floor: only a block whose newest labeled event names the
+		// hive itself is taken off. A person's block is theirs.
+		actor, found, err := c.blockedLabelActor(ctx, repo, number)
+		if err != nil || !found || (!c.isOwnBotLogin(actor) && !c.IsHiveAuthorLogin(actor)) {
+			logger.Log(ctx, slog.LevelDebug, "blocked report: wait not held; the blocked label is not the hive's", "repo", repo, "number", number, "actor", actor, "error", err)
+			return false
+		}
+	}
+	if err := c.EnsureIssueLabel(ctx, full, blockedWaitHoldLabel, blockedWaitHoldLabelColor, blockedWaitHoldLabelDescription); err != nil {
+		logger.Warn("blocked report: could not ensure the hold label for a wait", "repo", repo, "number", number, "error", err)
+		return false
+	}
+	if err := c.AddLabels(ctx, full, number, []string{blockedWaitHoldLabel}); err != nil { // writeback:solicited the worker's own blocked report on this item
+		logger.Warn("blocked report: could not hold a wait", "repo", repo, "number", number, "error", err)
+		return false
+	}
+	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
+		WriteTarget{Repo: full, Number: number}, "label", blockedWaitHoldLabel)
+	// The label is on: from here the item is held, so the local records, the
+	// label swap and the note may fail without the report changing nothing.
+	_ = RecordHoldSource(HoldKindIssue, full, number, HoldSourceBlockedWait)
+	if err := RecordBlockedWaitHold(full, number, blockedWaitHoldRecord{Kind: wait.Kind, Reason: reason, Recheck: wait.Recheck, HeldAt: time.Now().UTC()}); err != nil {
+		logger.Warn("blocked report: could not record the held wait", "repo", repo, "number", number, "error", err)
+	}
+	if blocked {
+		if err := c.unblockIssue(ctx, full, number); err != nil {
+			logger.Warn("blocked report: could not take the blocked label off a held wait", "repo", repo, "number", number, "error", err)
+		}
+	}
+	// The note opens with blockedWaitHoldMarker, so a person reading the
+	// thread can tell the hive's hold note from any other comment; one note
+	// per hold, never re-posted by a later report, as the sweep's move above.
+	if err := c.CreateIssueCommentBudgeted(ctx, full, number, blockedWaitHoldNote(wait.Kind, reason, wait.Recheck)); err != nil { // writeback:solicited the worker's own blocked report on this item
+		logger.Warn("blocked report: held-wait note not posted", "repo", repo, "number", number, "error", err)
+	}
+	notifyItemRefresh(repo, number, false)
+	logger.Info("blocked report: issue held for its wait", "repo", repo, "number", number, "kind", wait.Kind)
+	return true
 }
 
 // nonNilLogger returns logger, or the client's own, or the default.

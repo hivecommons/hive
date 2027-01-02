@@ -1,0 +1,12 @@
+root-files +1
+contribute_no_work_verdicts.go holds the no-work verdicts ledger — the
+noWorkVerdictRecord type with suppressWindow, its path helpers, and its
+load and save — moved verbatim out of contribute_ledgers.go
+(hivecommons/hive#29179) when that file's HeldWait flag pushed it past its
+go-file-size-ratchet baseline. The record and its persistence are read and
+written by the verdict paths of the package root
+(contribute_verdict_blocker.go, worker_finding_wait_hold.go,
+contribute_offerability.go), so the split follows the root-package pattern
+of contribute_verdict_blocker.go rather than a subpackage move. No Server
+fields or methods move: loadNoWorkVerdicts and saveNoWorkVerdicts are
+ContributeWSHub methods, which the walker does not count.

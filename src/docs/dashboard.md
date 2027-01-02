@@ -1425,8 +1425,7 @@ older build applied to a PR touching a path only a person may merge; the rule
 now applies `needs-owner-merge`, which is not a hold), `standby_donation`, `dashboard_pause` (the
 dashboard's pause hold, label `hive-pause/<hive-id>`), `blocked_wait` (the
 hive's own hold for a wait no open item can settle — a date, an outside event,
-an owner's action or a missing file — moved once off a `blocked` label the
-hive itself applied, [#29179](https://github.com/hivecommons/hive/issues/29179); the
+an owner's action or a missing file — written at once when the report is recorded, or, for a report from an older relay, moved once off a `blocked` label the hive itself applied, [#29179](https://github.com/hivecommons/hive/issues/29179); the
 recorded wait also says what the item waits on and, for a date or an outside
 event, when the hive looks again, and for a missing file, that the hive lifts
 its hold once a comment links the file), `person` (a person

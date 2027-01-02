@@ -566,7 +566,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// issue again when that is done (hivecommons/hive#27312). The same
 			// goes for an outside event, which nobody in the project can bring
 			// about (hivecommons/hive#27483).
-			if standing && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
+			if standing && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) && !rec.holdsItsWait(it.Labels, now) &&
 				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) &&
 				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
@@ -694,9 +694,10 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
 	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout,
-		rec.waitsOnItsBlocker(it.Labels, now):
+		rec.waitsOnItsBlocker(it.Labels, now), rec.holdsItsWait(it.Labels, now):
 		// Already asked, the hive is still checking the evidence and may close
-		// the issue itself, or the issue waits for the blocker the worker named.
+		// the issue itself, the issue waits for the blocker the worker named,
+		// or the hive held it for the wait the report named.
 		return "", false
 	}
 	return rec.workerQuestion(it.Labels, now), true

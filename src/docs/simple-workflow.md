@@ -10,7 +10,7 @@ Stages: Open, Actionable, Claimed, PR in progress, CI, Review, Merge. Two side s
 2. CI red: the pull request goes back to PR in progress, on offer. CI green: it goes to Review.
 3. Review approves: merge. Review asks for changes: PR in progress, on offer. Review has a question for the owner, or a sentinel flag: Needs decision.
 4. Needs decision: the owner approves, sends the item back, or keeps it. Let hive decide does the same on the owner's behalf.
-5. On hold: only a person puts an item there, with the `hold` label.
+5. On hold: a person puts an item there with the `hold` label; the hive also holds an item itself when a worker's blocked report names a wait no open item can settle (a person's action, an outside event, a date or a missing file).
 
 ## Turn it on
 

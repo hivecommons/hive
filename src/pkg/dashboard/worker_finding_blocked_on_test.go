@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +34,10 @@ type blockedOnForge struct {
 	blockerStatus      int
 	blockerPullRequest bool
 	blockerBody        string
+	// comments, when not nil, is what a read of #7's comments answers: the
+	// marker scan a stale-marker test rests on. nil keeps the unreadable
+	// answer every other test gets.
+	comments []string
 	// failKind makes the forge answer 500 to that write on #7 ("comment" or
 	// "label") and record nothing for it.
 	failKind string
@@ -60,6 +66,14 @@ func (f *blockedOnForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var answer any = map[string]any{"id": 1, "number": 7, "name": "blocked", "state": "open"}
+	if r.Method == http.MethodGet && r.URL.Path == issue+"/comments" && f.comments != nil {
+		out := []map[string]any{}
+		for i, body := range f.comments {
+			out = append(out, map[string]any{"id": i + 1, "body": body})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, issue+"/") {
 		kind := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, issue+"/"), "s")
 		if kind == f.failKind {
@@ -153,10 +167,10 @@ func TestALaneReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 }
 
 // Only a report that starts with another item of a managed repository waits for
-// it. Owner-action and outside-event reports go to the owner.
+// it. A report naming an issue or pull request anywhere in its reason names an
+// open item, so it is not held and the owner is asked as before.
 func TestALaneReportWithoutABlockerStillAsksTheOwner(t *testing.T) {
 	for _, reason := range []string{
-		"needs the owner's signing key",
 		"the owner must choose, see myorg/repo1#8",
 		"elsewhere/tool#8 has to be released first",
 	} {
@@ -171,6 +185,104 @@ func TestALaneReportWithoutABlockerStillAsksTheOwner(t *testing.T) {
 				t.Errorf("writes = %v, want the owner asked once", writes)
 			}
 		})
+	}
+}
+
+// laneWaitHoldPath points the hold-source ledger at a temp dir and reports
+// the wait recorded there for repo#number, so a lane test neither writes the
+// host's real ledger nor reads it.
+func laneWaitHoldPath(t *testing.T) {
+	t.Helper()
+	old := ghpkg.HoldSourcesPath
+	ghpkg.HoldSourcesPath = filepath.Join(t.TempDir(), ghpkg.HoldSourcesFile)
+	t.Cleanup(func() { ghpkg.HoldSourcesPath = old })
+}
+
+// laneWaitRecord reads the wait the ledger recorded for repo#number.
+func laneWaitRecord(t *testing.T, repo string, number int) (kind, reason string, ok bool) {
+	t.Helper()
+	data, err := os.ReadFile(ghpkg.HoldSourcesPath)
+	if err != nil {
+		return "", "", false
+	}
+	var ledger struct {
+		Waits map[string]struct {
+			Kind   string `json:"kind"`
+			Reason string `json:"reason"`
+		} `json:"waits"`
+	}
+	if json.Unmarshal(data, &ledger) != nil {
+		return "", "", false
+	}
+	rec, found := ledger.Waits["issue:"+strings.ToLower(repo)+"#"+strconv.Itoa(number)]
+	return rec.Kind, rec.Reason, found
+}
+
+// A lane worker's report of a wait no open item can settle — a person's
+// action, an outside event, a date or a missing file — holds the issue at
+// once (hivecommons/hive#29179, order-of-work step 2): the hold label, the
+// recorded wait and one note, the same writes the sweep's move makes, without
+// `blocked` first. The hold parks the issue, so the unmoved sweep adds no
+// needs-human question on top of it.
+func TestALaneReportOfAWaitNoItemCanSettleHoldsTheIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		kind   string
+		note   string
+	}{
+		{"an owner's action", "needs the owner's signing key", ghpkg.BlockedKindOwnerAction, "an owner's action (needs the owner's signing key)"},
+		{"an outside event", "waiting on the first outside usage report", ghpkg.BlockedKindOutsideEvent, "an outside event (the first outside usage report)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			laneWaitHoldPath(t)
+			s, forge, it := blockedOnServer(t)
+			if got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: tc.reason}, "bob#1"); got["withheld"] != true {
+				t.Fatalf("answer = %v", got)
+			}
+			writes := forge.all()
+			if len(writes) != 2 || !strings.HasPrefix(writes[0], "label ") || !strings.Contains(writes[0], `"hold"`) ||
+				!strings.HasPrefix(writes[1], "comment ") || !strings.Contains(writes[1], "hive:held-wait") || !strings.Contains(writes[1], tc.note) {
+				t.Fatalf("writes = %v, want the hold label and the held-wait note", writes)
+			}
+			kind, reason, ok := laneWaitRecord(t, it.Repo, it.Number)
+			if !ok || kind != tc.kind || reason != tc.reason {
+				t.Fatalf("record = %s/%s, ok=%v, want %s/%s", kind, reason, ok, tc.kind, tc.reason)
+			}
+			// The booking stands behind the hold, so the unmoved sweep asks
+			// nobody while the listing catches up with the label.
+			for _, at := range []time.Time{time.Now().Add(2 * verdictSettleTimeout), time.Now().Add(workerFindingLabelLag / 2)} {
+				s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, at)
+				if writes := forge.all(); len(writes) != 2 {
+					t.Errorf("asked at %v anyway: %v", at, writes[2:])
+				}
+			}
+			key := worksource.Ref{Repo: it.Repo, Number: it.Number}.Key()
+			s.contributeHub.completedMu.Lock()
+			rec := s.contributeHub.noWorkVerdicts[key]
+			s.contributeHub.completedMu.Unlock()
+			if !rec.Blocked || !rec.HeldWait {
+				t.Fatalf("booking = %+v, want a blocked verdict booked as held", rec)
+			}
+		})
+	}
+}
+
+// A lane report asking for one of the hive's own automatic steps is not a
+// wait: the sweep takes the step itself (hivecommons/hive#27719), so nothing
+// is held and the booking keeps today's shape.
+func TestALaneReportOfAHiveStepIsNotHeld(t *testing.T) {
+	laneWaitHoldPath(t)
+	s, forge, it := blockedOnServer(t)
+	reason := "a maintainer must rerun ci on GitHub"
+	if got := s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1"); got["withheld"] != true {
+		t.Fatalf("answer = %v", got)
+	}
+	if writes := forge.all(); len(writes) != 0 {
+		t.Fatalf("writes = %v, want none", writes)
+	}
+	if _, _, ok := laneWaitRecord(t, it.Repo, it.Number); ok {
+		t.Fatal("a step ask was recorded as a held wait")
 	}
 }
 
@@ -557,5 +669,157 @@ func TestLaneBlockedToolingReportIsNotRefused(t *testing.T) {
 	}
 	if _, ok := s.contributeHub.simpleIssueFinding(it.Repo+"#"+strconv.Itoa(it.Number), time.Now()); ok {
 		t.Fatal("the row carries a finding for a tooling report")
+	}
+}
+
+// The relay path's half of the same recording (hivecommons/hive#29179): a
+// blocked verdict whose wait no open item can settle is held on the task
+// issue beside its booking, and a person-wait is left to the relay's
+// needs-human routing (hivecommons/hive#12376) — the hub must not hold beside
+// that label.
+func TestABlockedVerdictsWaitIsHeldOnTheTaskIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		kind   string
+		held   bool
+	}{
+		{"an outside event", "waiting on the first outside usage report", ghpkg.BlockedKindOutsideEvent, true},
+		{"a catch-all wait", "the fixture data has to be regenerated first", ghpkg.BlockedKindOwnerAction, true},
+		{"a person's action", "needs the owner's signing key", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			laneWaitHoldPath(t)
+			s, forge, it := blockedOnServer(t)
+			task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+			s.contributeHub.recordVerdictWaitHold(task, tc.reason)
+			writes := forge.all()
+			if !tc.held {
+				if len(writes) != 0 {
+					t.Fatalf("writes = %v, want none for a person-wait the relay routes to needs-human", writes)
+				}
+				if _, _, ok := laneWaitRecord(t, it.Repo, it.Number); ok {
+					t.Fatal("a person-wait was recorded as a held wait on the relay path")
+				}
+				return
+			}
+			if len(writes) != 2 || !strings.HasPrefix(writes[0], "label ") || !strings.Contains(writes[0], `"hold"`) ||
+				!strings.HasPrefix(writes[1], "comment ") || !strings.Contains(writes[1], "hive:held-wait") {
+				t.Fatalf("writes = %v, want the hold label and the held-wait note", writes)
+			}
+			kind, reason, ok := laneWaitRecord(t, it.Repo, it.Number)
+			if !ok || kind != tc.kind || reason != tc.reason {
+				t.Fatalf("record = %s/%s, ok=%v, want %s/%s", kind, reason, ok, tc.kind, tc.reason)
+			}
+		})
+	}
+}
+
+// The report's words are read before the issue's markers: a marker an earlier
+// block left behind — the relay posted an owner-action marker on every blocked
+// report once — is stale evidence once a new report arrives, so it neither
+// decides the new wait's kind and reason nor defeats the relay path's
+// person-wait guard (the review of hivecommons/hive#29179).
+func TestABlockedVerdictsWaitIsReadFromTheReportBeforeTheMarkers(t *testing.T) {
+	const staleMarker = `<!-- hive:blocked-on kind=owner-action reason="rotate the signing token" -->`
+	t.Run("a lane report's words win over a stale owner-action marker", func(t *testing.T) {
+		laneWaitHoldPath(t)
+		s, forge, it := blockedOnServer(t)
+		forge.comments = []string{staleMarker}
+		reason := "waiting on the first outside usage report"
+		s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1")
+		writes := forge.all()
+		if len(writes) != 2 || !strings.HasPrefix(writes[0], "label ") || !strings.Contains(writes[0], `"hold"`) ||
+			!strings.HasPrefix(writes[1], "comment ") || !strings.Contains(writes[1], "hive:held-wait") {
+			t.Fatalf("writes = %v, want the hold label and the held-wait note", writes)
+		}
+		kind, recorded, ok := laneWaitRecord(t, it.Repo, it.Number)
+		if !ok || kind != ghpkg.BlockedKindOutsideEvent || recorded != reason {
+			t.Fatalf("record = %s/%s, ok=%v, want the report's outside event, not the marker's owner action", kind, recorded, ok)
+		}
+	})
+	t.Run("a relay person-wait is not held beside a stale owner-action marker", func(t *testing.T) {
+		laneWaitHoldPath(t)
+		s, forge, it := blockedOnServer(t)
+		forge.comments = []string{staleMarker}
+		task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+		s.contributeHub.recordVerdictWaitHold(task, "needs the owner's signing key")
+		if writes := forge.all(); len(writes) != 0 {
+			t.Fatalf("writes = %v, want none: the relay routed the person-wait to needs-human, and the stale marker must not hold beside it", writes)
+		}
+		if _, _, ok := laneWaitRecord(t, it.Repo, it.Number); ok {
+			t.Fatal("a person-wait was recorded as a held wait beside a stale marker")
+		}
+	})
+}
+
+// A relay report whose reason names a managed sibling repository keeps the
+// relay's `blocked` path (hivecommons/hive#22573): the relay files a follow-up
+// issue in that sibling whose closing lifts the block, so the hub's hold must
+// not swap that block for a hold and orphan the follow-up's lift — the relay
+// and hub halves of the rule are one answer (review of
+// hivecommons/hive#29179).
+func TestABlockedVerdictNamingAManagedSiblingIsNotHeld(t *testing.T) {
+	laneWaitHoldPath(t)
+	s, forge, it := blockedOnServer(t, func(cfg *config.Config) {
+		cfg.Project.Repos = append(cfg.Project.Repos, "repo2")
+	})
+	task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+	for _, reason := range []string{
+		"waiting on myorg/repo2 to publish",
+		"needs a change in MYORG/Repo2 first",
+	} {
+		s.contributeHub.recordVerdictWaitHold(task, reason)
+		if writes := forge.all(); len(writes) != 0 {
+			t.Fatalf("%s: writes = %v, want none: the relay kept the blocked path and filed its sibling follow-up", reason, writes)
+		}
+		if _, _, ok := laneWaitRecord(t, it.Repo, it.Number); ok {
+			t.Fatalf("%s: a sibling-named wait was recorded as a held wait", reason)
+		}
+	}
+	// The task's own repository is not a sibling: no follow-up can be filed
+	// there for the task's own issue, so the report stays a wait the hub
+	// holds beside the booking.
+	s.contributeHub.recordVerdictWaitHold(task, "waiting on myorg/repo1 to publish")
+	if writes := forge.all(); len(writes) != 2 || !strings.HasPrefix(writes[0], "label ") || !strings.Contains(writes[0], `"hold"`) ||
+		!strings.HasPrefix(writes[1], "comment ") || !strings.Contains(writes[1], "hive:held-wait") {
+		t.Fatalf("writes = %v, want the hold label and the held-wait note for the task's own repository", writes)
+	}
+	kind, _, ok := laneWaitRecord(t, it.Repo, it.Number)
+	if !ok || kind != ghpkg.BlockedKindOutsideEvent {
+		t.Fatalf("record kind = %s, ok=%v, want the outside event the words name", kind, ok)
+	}
+}
+
+// The relay's person table, not the hub's broader one, decides the relay path:
+// a reason the relay holds — owner-settings prose its table does not read as a
+// person's, or a person-and-item wait the item vocabulary wins — is held by
+// the hub beside the relay's own label, so the wait is recorded and the sweep
+// asks nobody during the label-lag window (review of
+// hivecommons/hive#29179).
+func TestABlockedVerdictTheRelayHoldsIsHeldWithItsRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		kind   string
+	}{
+		{"owner-settings prose", "repository settings must change before the workflow can run", ghpkg.BlockedKindOwnerAction},
+		{"a person and an item", "waiting on an owner to approve the upstream release", ghpkg.BlockedKindOutsideEvent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			laneWaitHoldPath(t)
+			s, forge, it := blockedOnServer(t)
+			task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+			s.contributeHub.recordVerdictWaitHold(task, tc.reason)
+			writes := forge.all()
+			if len(writes) != 2 || !strings.HasPrefix(writes[0], "label ") || !strings.Contains(writes[0], `"hold"`) ||
+				!strings.HasPrefix(writes[1], "comment ") || !strings.Contains(writes[1], "hive:held-wait") {
+				t.Fatalf("writes = %v, want the hold label and the held-wait note beside the relay's own writes", writes)
+			}
+			kind, reason, ok := laneWaitRecord(t, it.Repo, it.Number)
+			if !ok || kind != tc.kind || reason != tc.reason {
+				t.Fatalf("record = %s/%s, ok=%v, want %s/%s", kind, reason, ok, tc.kind, tc.reason)
+			}
+		})
 	}
 }

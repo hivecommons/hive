@@ -44,6 +44,16 @@ func (rec noWorkVerdictRecord) blockerWaitOverdue(labels []string, now time.Time
 	return rec.WaitsOnBlocker && now.Sub(rec.RecordedAt) >= laneBlockerWaitLimit && stageTrackerHasLabel(labels, ghpkg.BlockedLabel)
 }
 
+// holdsItsWait reports that the hive held the issue for the wait this report
+// named (worker_finding_wait_hold.go): the `hold` label is on the row, or was
+// written too recently for the listing to show it. A held row asks nobody — a
+// person releases the hold, or its recheck does — so the unmoved sweep does
+// not add its needs-human question on top, exactly as it does not while an
+// issue waits for the blocker its report named.
+func (rec noWorkVerdictRecord) holdsItsWait(labels []string, now time.Time) bool {
+	return rec.HeldWait && now.Sub(rec.RecordedAt) < workerFindingLabelLag
+}
+
 // workerQuestion is the question the owner reads for a worker's report: the
 // report itself, opened by how long the issue waited when its wait for a
 // named blocker ran out. No `<` survives into it: workerFindingText's
@@ -110,7 +120,31 @@ var (
 	// check is broader than decisionpolicy.IsOwnerAction, which requires the
 	// owner/admin role to be named in the same phrase.
 	blockedOwnerSettingsRE = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+(?:settings?|config(?:uration)?)\b`)
+	// blockedOnItemRE matches the vocabulary that names a wait on another
+	// item: a numbered reference, an upstream, a release or a publish. On the
+	// relay path it wins over the person table below, exactly as it does in
+	// the relay's own needs-human routing, so the hub's relay-path hold
+	// answers beside the same reports the relay holds.
+	// Keep in sync with BLOCKED_ON_ITEM_RE in bin/contributor-relay.js.
+	blockedOnItemRE = regexp.MustCompile(`(?i)\b[\w.-]+/[\w.-]+#\d+\b|(?:^|[\s(])#\d+\b|\bupstream\b|\brelease[sd]?\b|\bpublish(?:es|ed|ing)?\b`)
 )
+
+// relayRoutedToNeedsHuman reports whether the relay would route this report to
+// needs-human (hivecommons/hive#12376): the relay's person table, not the
+// hub's own — its blockedOnPersonRE (the same pattern, kept in sync) AND no
+// item-naming vocabulary (blockedOnItemRE wins there, so its routing never
+// wins over a named item). The hub's broader isPersonBlockedReason above
+// (owner-settings prose, item-naming person waits) is deliberately NOT this
+// table: for those the relay holds the issue itself, so the hub's relay-path
+// hold must hold beside it and write the record, or the sweep double-asks
+// during the label-lag window. Do not fold the two tables together.
+func relayRoutedToNeedsHuman(reason string) bool {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false
+	}
+	return blockedOnPersonRE.MatchString(reason) && !blockedOnItemRE.MatchString(reason)
+}
 
 // isPersonBlockedReason reports whether reason describes a block waiting on a
 // person or owner action. It includes owner-settings prose
@@ -291,8 +325,19 @@ func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, r
 		}
 	}
 	s.contributeHub.markTaskCompletedVerdict(repo, number, "", completionVerdictBlocked, login, reason)
-	if blocker != "" {
-		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+	// The wait no open item can settle is a hold, written at once
+	// (hivecommons/hive#29179, order-of-work step 2): the same label, record
+	// and note the sweep's move makes, without the `blocked` label first.
+	// Only a report that parked on no blocker reaches here — one that did
+	// waits for the item it named above. A hold that could not be written
+	// leaves the booking as it is, and the owner is asked as before.
+	key := worksource.Ref{Repo: repo, Number: number}.Key()
+	if blocker == "" {
+		if s.holdLaneIssueWait(repo, number, reason) {
+			s.contributeHub.editNoWorkVerdict(key, func(r *noWorkVerdictRecord) { r.HeldWait = true })
+		}
+	} else {
+		s.contributeHub.editNoWorkVerdict(key, func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
 	}
 	return map[string]any{"outcome": completionVerdictBlocked, "withheld": true}
 }
