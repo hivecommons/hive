@@ -5,6 +5,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FIRST="$ROOT/.measure-1"
 SECOND="$ROOT/.measure-2"
 
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
 rm -rf "$FIRST" "$SECOND"
 OUT_DIR="$FIRST" "$ROOT/scripts/build.sh"
 OUT_DIR="$SECOND" "$ROOT/scripts/build.sh"
@@ -25,7 +33,7 @@ while IFS= read -r file; do
   rel="${file#"$FIRST"/}"
   raw="$(wc -c < "$file" | tr -d '[:space:]')"
   gzip_bytes="$(gzip -9 -c "$file" | wc -c | tr -d '[:space:]')"
-  hash="$(sha256sum "$file" | awk '{print substr($1, 1, 12)}')"
+  hash="$(sha256 "$file" | awk '{print substr($1, 1, 12)}')"
   printf '%-48s %10s %10s  %s\n' "$rel" "$raw" "$gzip_bytes" "$hash"
   total_raw=$((total_raw + raw))
   total_gzip=$((total_gzip + gzip_bytes))

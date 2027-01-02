@@ -21,7 +21,7 @@ python3 -m http.server 8123 -d dist
 ./scripts/measure.sh  # build twice, compare bytes, audit CSP and report weight
 ```
 
-`build.sh` calls `install-tools.sh` and only requires a POSIX shell, `curl`, `install`, and SHA-256 tooling. It pins:
+`build.sh` calls `install-tools.sh` and only requires `bash` (the scripts rely on `set -euo pipefail` and `BASH_SOURCE`, which are not POSIX), plus `curl`, `install`, and SHA-256 tooling (`sha256sum` or macOS `shasum -a 256`). It pins:
 
 - Tailwind standalone CLI `v4.3.5`.
 - daisyUI bundle `v5.8.3`.
@@ -45,7 +45,7 @@ The shell is designed for a `390×844` phone in both daisyUI themes:
 - Sticky top bar keeps the account button and the live `Waiting: N` count visible.
 - A fixed four-destination bottom bar provides `44px` or larger tap targets.
 - Activity rows use `min-w-0`, truncation, wrapping badges, and responsive grids to avoid horizontal pressure.
-- The decision actions and pause/resume controls retain the dashboard `data-action` hooks.
+- The pause/resume, filter, and density controls reuse the dashboard's existing `data-action` names (`toggleAgent`, `hamFilter`, `hamDensitySet`). The decision and navigation controls introduce new hooks (`decideItem`, `openItemDetail`, `switchPhoneTab`): the dashboard routes decisions through `data-ham-act` elements, so the spike keeps the `decide:*` vocabulary as `data-decision` values rather than as `data-action` names.
 - The account menu and item details use native `<dialog>` elements; no framework portal or JavaScript theme stylesheet is needed.
 
 **Not measured in this environment:** `src/scripts/dashboard-mobile-shots.mjs` requires Chrome/Chromium, which is not installed here, so its automated `390×844` overflow, clipped-strip, and one-thumb screenshot probes for light and dark remain to be run on a Chrome-enabled runner. First-render timing on a physical mid-range phone also remains unmeasured.
@@ -59,6 +59,8 @@ style-src 'self'; style-src-attr 'none'; style-src-elem 'self'
 ```
 
 The measured vanilla JavaScript audit reports zero instances of `eval`, `new Function`, `insertRule`, runtime `<style>` creation, `style.cssText`, `setAttribute("style")`, or `.style.<prop> =` assignments. DaisyUI is CSS-only at page runtime and does not add JavaScript. No new `unsafe-inline` or `unsafe-eval` allowance is needed, and the `style-src-attr 'none'` path is already exercised in the prototype.
+
+One known limit of meta-delivered CSP: `frame-ancestors` is a header-only directive per the CSP spec and is ignored in a `<meta>` policy, so it is inert when the page is served the way this README instructs. A production deployment would need to send it as a real header; carry that into the framework comparison.
 
 ### 3. Embedding and determinism
 
@@ -105,4 +107,4 @@ To add a section:
 4. Run `./scripts/measure.sh` to catch non-deterministic output, weight changes, and CSP regressions.
 5. Run `src/scripts/dashboard-mobile-shots.mjs` on a Chrome-enabled checkout at `390×844` in both themes before comparing a phone layout.
 
-This workflow catches framework/runtime CSP regressions and build drift automatically. The Chrome/mobile probes are the gate for visual phone regressions and remain an explicit limitation of this run, not a claim that the layout passed them.
+Step 4's two-build byte comparison catches build drift and non-determinism exactly. Its CSP audit is a grep over `app.js` that counts style- and eval-sink patterns in both quote conventions — a source-level screen for regressions, not an enforcement of the served policy. The Chrome/mobile probes are the gate for visual phone regressions and remain an explicit limitation of this run, not a claim that the layout passed them.
