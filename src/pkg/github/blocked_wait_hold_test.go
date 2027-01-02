@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ type holdWaitFake struct {
 	mu       sync.Mutex
 	labels   []string
 	state    string
+	body     string
 	comments []string
 	holdBy   string // the actor of the newest labeled event of `hold`
 	blockBy  string // the actor of the newest labeled event of `blocked`
@@ -58,7 +60,7 @@ func (f *holdWaitFake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, l := range f.labels {
 			labels = append(labels, map[string]string{"name": l})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"number": 30, "state": f.state, "labels": labels})
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 30, "state": f.state, "labels": labels, "body": f.body})
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/labels/hold":
 		_, _ = io.WriteString(w, `{"name":"hold"}`)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
@@ -617,5 +619,356 @@ func TestRecheckHeldArtifactsForgetsFinishedWaits(t *testing.T) {
 	}
 	if strings.Contains(f.joined(), "DELETE /repos/o/r/issues/30/labels/hold") {
 		t.Fatalf("a hold that was already gone was lifted again:\n%s", f.joined())
+	}
+}
+
+// A ledger key that does not parse is skipped, not fatal: the waits that do
+// parse are still reconciled in the same pass.
+func TestRecheckHeldArtifactsSkipsUnparsableWaitKeys(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{
+		"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json"),
+		"Here it is: [c1-real.json](" + testArtifactURL + ")",
+	}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt the ledger with a key that holds no repo#number.
+	data, err := os.ReadFile(HoldSourcesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ledger holdSourceLedger
+	if err := json.Unmarshal(data, &ledger); err != nil {
+		t.Fatal(err)
+	}
+	ledger.Waits["not-a-wait-key"] = blockedWaitHoldRecord{Kind: BlockedKindArtifact, Reason: "gone.json"}
+	out, err := json.Marshal(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(HoldSourcesPath, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if f.has("hold") {
+		t.Fatalf("labels = %v, want the parsable wait lifted", f.labels)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("record survived its lift beside an unparsable key")
+	}
+}
+
+// The recheck guards its pass: a client without transport is a no-op, and a
+// context that is done, or a repository outside the sweep, reads nothing and
+// drops nothing.
+func TestRecheckHeldArtifactsGuardsThePass(t *testing.T) {
+	holdTestPath(t)
+
+	var missing *Client
+	missing.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+
+	f, srv := newHoldWaitFake(t)
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.recheckHeldArtifacts(ctx, []string{"o/r"}, nil)
+	if got := f.joined(); got != "" {
+		t.Fatalf("a done context still read GitHub:\n%s", got)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+		t.Fatal("record dropped under a done context")
+	}
+
+	c.recheckHeldArtifacts(context.Background(), []string{"other/r"}, nil)
+	if got := f.joined(); got != "" {
+		t.Fatalf("a repository outside the sweep was read:\n%s", got)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+		t.Fatal("record dropped for a repository outside the sweep")
+	}
+}
+
+// A wait the pass cannot read is a retry, not a silent skip: whichever read
+// failed, the hold and its record stay for the next pass.
+func TestRecheckHeldArtifactsRetriesUnreadableWaits(t *testing.T) {
+	holdTestPath(t)
+	for _, tc := range []struct {
+		name string
+		fail func(r *http.Request) bool
+	}{
+		{"the issue cannot be read", func(r *http.Request) bool {
+			return r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30"
+		}},
+		{"the hold's author cannot be read", func(r *http.Request) bool {
+			return r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30/events"
+		}},
+		{"the comments cannot be read", func(r *http.Request) bool {
+			return r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/30/comments"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, srv := newHoldWaitFake(t)
+			f.labels = []string{"hold"}
+			f.holdBy = testBot
+			f.comments = []string{
+				"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json"),
+				"Here it is: [c1-real.json](" + testArtifactURL + ")",
+			}
+			wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.fail(r) {
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = io.WriteString(w, `{"message":"boom"}`)
+					return
+				}
+				f.serve(w, r)
+			}))
+			t.Cleanup(wrapped.Close)
+			c := testClient(t, wrapped.URL)
+			c.appBotLogin = testBot
+			if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+				Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+			if !f.has("hold") {
+				t.Fatal("hold lifted without a readable wait")
+			}
+			if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+				t.Fatal("record dropped for an unreadable wait")
+			}
+		})
+	}
+}
+
+// A thread whose newest marker is not an artifact wait any more — the body
+// carries a blocker of another kind — is a person's to lift: the pass leaves
+// the hold and its record alone.
+func TestRecheckHeldArtifactsKeepsAWaitWithoutAMarker(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.body = "<!-- hive:blocked-on pr=o/r#7 -->"
+	f.comments = []string{"Still gathering the scorecard."}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("hold lifted for a wait that changed kind")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+		t.Fatal("record dropped for a wait that changed kind")
+	}
+}
+
+// The lift asks the same gate the move rests on: a paused repository keeps
+// the hold and the record for the next pass.
+func TestRecheckHeldArtifactsAsksTheWritebackGate(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{
+		"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json"),
+		"Here it is: [c1-real.json](" + testArtifactURL + ")",
+	}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
+		RepoPause: func(string) (writeback.RepoPauseInfo, bool) {
+			return writeback.RepoPauseInfo{By: "owner", Reason: "freeze"}, true
+		},
+	}, ""))
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("a landed file lifted a hold under a refusing gate")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+		t.Fatal("record dropped under a refusing gate")
+	}
+}
+
+// A lift whose label write fails keeps the record, so the next pass retries
+// the whole lift rather than forgetting a hold it never removed.
+func TestRecheckHeldArtifactsKeepsTheHoldWhenTheLiftFails(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{
+		"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json"),
+		"Here it is: [c1-real.json](" + testArtifactURL + ")",
+	}
+	wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/repos/o/r/issues/30/labels/hold" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"message":"boom"}`)
+			return
+		}
+		f.serve(w, r)
+	}))
+	t.Cleanup(wrapped.Close)
+	c := testClient(t, wrapped.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if !f.has("hold") {
+		t.Fatal("hold reported lifted although the label write failed")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); !ok {
+		t.Fatal("record dropped although the label write failed")
+	}
+}
+
+// A note that cannot be posted costs the note, not the lift: the hold is
+// gone and the record forgotten either way.
+func TestRecheckHeldArtifactsNotesAFailedNote(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{
+		"Not started: waiting on input.\n" + BlockedArtifactMarker("c1-real.json"),
+		"Here it is: [c1-real.json](" + testArtifactURL + ")",
+	}
+	wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues/30/comments" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"message":"boom"}`)
+			return
+		}
+		f.serve(w, r)
+	}))
+	t.Cleanup(wrapped.Close)
+	c := testClient(t, wrapped.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if f.has("hold") {
+		t.Fatalf("labels = %v, want the hold lifted", f.labels)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("record survived its lift")
+	}
+	if notes := f.notes(); len(notes) != 2 {
+		t.Fatalf("comments = %q, want only the marker and the link", notes)
+	}
+}
+
+// A record that cannot be re-written for a newer marker keeps naming the
+// file it last managed to record: the row never stops saying what the item
+// waits for.
+func TestRecheckHeldArtifactsKeepsTheRecordWhenReRecordingFails(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	f.comments = []string{"Waiting on the other scorecard.\n" + BlockedArtifactMarker("c2-real.json")}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if err := RecordBlockedWaitHold("o/r", 30, blockedWaitHoldRecord{
+		Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The ledger's atomic write renames path+".tmp" into place; a directory
+	// there makes every re-record fail while the recorded wait stays readable.
+	if err := os.Mkdir(HoldSourcesPath+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(HoldSourcesPath + ".tmp") })
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	if wait, ok := blockedWaitHoldRecordFor("o/r", 30); !ok || wait.Reason != "c1-real.json" {
+		t.Fatalf("record = %+v, ok=%v, want the un-re-recorded c1-real.json", wait, ok)
+	}
+	if !f.has("hold") {
+		t.Fatal("hold lifted while its re-record failed")
+	}
+}
+
+// The pass bounds its comment reads at the sweep's own forty per pass: the
+// wait past the budget keeps its hold and its record for the next pass.
+func TestRecheckHeldArtifactsBoundsItsCommentReads(t *testing.T) {
+	holdTestPath(t)
+	var mu sync.Mutex
+	commentReads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events"):
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2027-01-02T10:00:00Z","label":{"name":"hold"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			mu.Lock()
+			commentReads++
+			mu.Unlock()
+			_, _ = io.WriteString(w, `[{"id":1,"body":"Not started: waiting on input.\n`+BlockedArtifactMarker("c1-real.json")+`"}]`)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			_, _ = io.WriteString(w, `{"number":1,"state":"open","labels":[{"name":"hold"}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	for i := 0; i <= blockedSweepCommentLookups; i++ {
+		if err := RecordBlockedWaitHold("o/r", 1000+i, blockedWaitHoldRecord{
+			Kind: BlockedKindArtifact, Reason: "c1-real.json", HeldAt: time.Now().Add(-time.Hour).UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.recheckHeldArtifacts(context.Background(), []string{"o/r"}, nil)
+	mu.Lock()
+	read := commentReads
+	mu.Unlock()
+	if read != blockedSweepCommentLookups {
+		t.Fatalf("comment reads = %d, want the sweep's own %d", read, blockedSweepCommentLookups)
+	}
+	kept := 0
+	for i := 0; i <= blockedSweepCommentLookups; i++ {
+		if _, ok := blockedWaitHoldRecordFor("o/r", 1000+i); ok {
+			kept++
+		}
+	}
+	// The file never lands in this pass, so every wait keeps its record; the
+	// budget only bounds how many were read at all.
+	if kept != blockedSweepCommentLookups+1 {
+		t.Fatalf("records kept = %d, want all %d", kept, blockedSweepCommentLookups+1)
 	}
 }
