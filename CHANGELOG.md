@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.540.0)
+
+### Added
+
+- A workflow's life after merge is now read while it runs: the Tekton PipelineRun observer got its first caller beside the GitHub Actions one (both resolve through one forge-neutral column walk), and the Activity Monitor follows a merged pull request's post-merge pipelines — bounded by a day-long window, a per-refresh cap and a stop at green — carrying the followed `post_merge` status on the merged lists so a merged row's post-merge columns light up from real evidence (hivecommons/hive#28725).
+
+### Fixed
+
+- Quiet-claim detection now credits cross-references from pull requests opened under the hive's own login and keeps claims while a relay's live session keeps changing — bounded to three hours past the claim, since both the output and the heartbeat are the relay's own report — so healthy in-flight implementation work is not taken back ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
 ## 2027-01-02 (v6.539.0)
 
 ### Added
