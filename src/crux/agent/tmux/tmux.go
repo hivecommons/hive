@@ -1,8 +1,9 @@
-// Package tmux is the single place outside pkg/agent's own manager that may
-// spawn the tmux binary (hivecommons/hive#13536, src/docs/design/crux.md).
-// Every Hive consumer that needs a tmux operation calls one of the functions
-// here; the Crux boundary ratchet in internal/testutil fails any other
-// package that names the "tmux" binary directly.
+// Package tmux is one of the two places that may spawn the tmux binary
+// (hivecommons/hive#13536, src/docs/design/crux.md); agent/tmuxcompat, which
+// drives the control-mode server, is the other. Every consumer that needs a
+// tmux operation calls one of the functions here; the Crux boundary ratchet
+// in internal/testutil/crux_boundary_ratchet_test.go fails any other package
+// that names the "tmux" binary directly.
 //
 // The surface is deliberately the operations callers use today. Add a
 // function when a call site moves behind the funnel, not ahead of one.
@@ -26,7 +27,7 @@ const (
 	// "libghostty".
 	BackendEnv = "CRUX_SESSION_BACKEND"
 	// LibghosttyBinary takes tmux's command line and runs the sessions on
-	// libghostty (cmd/crux-tmux and docs/crux-tmux.md in hivecommons/crux).
+	// libghostty (cmd/crux-tmux, docs/crux-tmux.md).
 	LibghosttyBinary = "crux-tmux"
 )
 
@@ -51,23 +52,29 @@ func selected() (string, error) {
 }
 
 // LookPath reports where Program resolves on PATH, or why sessions cannot be
-// started: it is not installed, or BackendEnv has an unknown value.
+// started: the program is not installed ("<program> not found on PATH: ..."),
+// or BackendEnv has an unknown value. The error text is what the health check
+// quotes, so each cause names itself.
 func LookPath() (string, error) {
 	program, err := selected()
 	if err != nil {
 		return "", err
 	}
-	return exec.LookPath(program)
+	path, err := exec.LookPath(program)
+	if err != nil {
+		return "", fmt.Errorf("%s not found on PATH: %w", program, err)
+	}
+	return path, nil
 }
 
 // Command constructs, but does not run, `tmux args...`.
 func Command(args ...string) *exec.Cmd {
-	return exec.Command(Program(), args...)
+	return exec.Command(Program(), args...) // #nosec G204 -- Program() is LookPath-resolved; every caller passes tmux subcommands with crux-built arguments
 }
 
 // CommandContext is Command bound to ctx.
 func CommandContext(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, Program(), args...)
+	return exec.CommandContext(ctx, Program(), args...) // #nosec G204 -- Command bound to ctx; same LookPath-resolved binary and internal argv as Command
 }
 
 // Attach constructs `tmux attach -t <session>` for an interactive attach.
