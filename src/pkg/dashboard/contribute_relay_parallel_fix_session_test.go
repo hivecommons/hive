@@ -53,6 +53,18 @@ Module._load = function (request) {
 const say = process.stdout.write.bind(process.stdout);
 console.log = console.warn = console.error = () => {};
 const relay = require(process.argv[1]);
+// killChildTree (hivecommons/hive#29415) signals the child's pid and walks
+// its /proc tree for real, and the revoke below goes through it. The fake
+// child's pid is not a process this script owns: on a CI runner the signals
+// landed on whatever host process happened to own that pid and silently
+// killed the lane's own test2json/dashboard.test pair, failing the shard
+// with tests that never reported a result (no --- FAIL, no package summary,
+// and the gotestsum rerun aborted because the run's stderr counted as
+// errors). Seam the signal and the tree walk — setAgentProcessSeams exists
+// for exactly this (#29415) — so the kills are recorded against the fake
+// session instead of delivered to a host process.
+const signalled = [];
+relay.setAgentProcessSeams(() => 0, (pid, signal) => signalled.push([pid, signal]), () => []);
 const hub = relay.getHubs()[0];
 const sent = [];
 hub.ws = { readyState: 1, send: payload => sent.push(JSON.parse(payload)) };
@@ -90,6 +102,11 @@ if (check === 'progress') {
   relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fix-1', reason: 'fix lease expired with no progress reported' }), hub);
   if (!children[0].killed || relay.parallelFixes.has('fix-1')) end('the revoked parallel fix session is still running');
   if (sent.some(m => m.type === 'task_failed' && m.task_id === 'fix-1')) end('a revoked session was reported as failed');
+  // The revoke must tree-kill the session: SIGSTOP the root, then SIGKILL it
+  // and every descendant (#29415). The seams above recorded those signals
+  // against the fake session's pid instead of firing them, so assert them
+  // here — the old test could only see the direct child.kill.
+  if (!signalled.some(([pid, signal]) => pid === children[0].pid && signal === 'SIGKILL')) end('the revoked session was not tree-killed: signalled = ' + JSON.stringify(signalled));
   end('');
 }
 `

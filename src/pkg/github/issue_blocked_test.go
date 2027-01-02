@@ -843,9 +843,12 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 
 // The sweep lifts `blocked` from a row whose recheck-after deadline has
 // passed (no tracked PR, no ops-tracking marker) with one unblocked note,
-// leaves rows whose deadline is ahead, ops-tracking rows and rows that
-// already carry the note for this deadline alone, and never posts twice.
+// moves a row whose deadline is ahead onto the hold label with the date as
+// its recorded recheck (hivecommons/hive#29179), leaves ops-tracking rows and
+// rows that already carry the note for this deadline alone, and never posts
+// twice.
 func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
+	holdTestPath(t)
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
 	prev := blockedSweepNow
 	blockedSweepNow = func() time.Time { return now }
@@ -865,12 +868,18 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 		defer mu.Unlock()
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		switch {
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			out := []map[string]any{}
 			for i, b := range comments[r.URL.Path] {
 				out = append(out, map[string]any{"id": i + 1, "body": b})
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			// The move reads who applied `blocked` before it claims the
+			// label is the hive's: the relay applied this one.
+			_, _ = io.WriteString(w, `[{"event":"labeled","created_at":"2026-10-21T10:00:00Z","label":{"name":"blocked"},"actor":{"login":"`+testBot+`","type":"Bot"}}]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			var payload struct {
 				Body string `json:"body"`
@@ -878,6 +887,8 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&payload)
 			comments[r.URL.Path] = append(comments[r.URL.Path], payload.Body)
 			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/labels"):
+			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 			_, _ = io.WriteString(w, `[]`)
 		default:
@@ -887,6 +898,7 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
 			{Repo: "o/r", Number: 60, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: pastReason, RecheckAfter: past},
@@ -896,7 +908,7 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 4 || res.Unblocked != 1 || res.Errors != 0 {
+	if res.Items != 4 || res.Unblocked != 1 || res.Held != 1 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	// A second cycle on the same snapshot (the label lift not yet seen by
@@ -918,7 +930,21 @@ func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
 	if len(note) != 1 || !strings.HasPrefix(note[0], blockedUnblockedMarker+"\n") || !strings.Contains(note[0], "deadline "+past.Format(time.RFC3339)+" passed; re-triaging") {
 		t.Errorf("issue 60 note = %q", note)
 	}
-	for _, n := range []int{61, 62, 63} {
+	// A deadline still to come is a date the item waits on, and a date is a
+	// hold (hivecommons/hive#29179): the wait moved onto `hold`, with the
+	// date recorded as its recheck.
+	for _, want := range []string{
+		"POST /repos/o/r/issues/61/labels",
+		"DELETE /repos/o/r/issues/61/labels/blocked",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+	if wait, ok := blockedWaitHoldRecordFor("o/r", 61); !ok || wait.Kind != BlockedWaitKindDate || !wait.Recheck.Equal(future) {
+		t.Fatalf("held wait record = %+v, ok=%v", wait, ok)
+	}
+	for _, n := range []int{62, 63} {
 		for _, never := range []string{fmt.Sprintf("DELETE /repos/o/r/issues/%d/", n), fmt.Sprintf("POST /repos/o/r/issues/%d/", n)} {
 			if strings.Contains(joined, never) {
 				t.Errorf("unexpected call %q in:\n%s", never, joined)
@@ -2251,6 +2277,7 @@ func TestBlockedOwnerMarkerRoundTrip(t *testing.T) {
 // block survives and the enumeration then reports the reason. (v6 handles a
 // marker-less hive-applied block by asking a human, covered elsewhere.)
 func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
+	holdTestPath(t)
 	var mu sync.Mutex
 	var calls []string
 	botLabeled := `[{"event":"labeled","created_at":"2026-10-20T10:05:00Z","label":{"name":"blocked"},"actor":{"login":"` + testBot + `","type":"Bot"}}]`
@@ -2265,7 +2292,11 @@ func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
 			_, _ = io.WriteString(w, `[{"id":1,"body":`+string(body)+`}]`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
 			_, _ = io.WriteString(w, botLabeled)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels/hold":
+			_, _ = io.WriteString(w, `{"name":"hold"}`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/labels"):
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_, _ = io.WriteString(w, `{"id":9}`)
@@ -2285,19 +2316,38 @@ func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 2 || res.Unblocked != 0 || res.Stripped != 1 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=2 Unblocked=0 Stripped=1 Errors=0", res)
+	if res.Items != 2 || res.Unblocked != 0 || res.Stripped != 1 || res.Held != 1 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=2 Unblocked=0 Stripped=1 Held=1 Errors=0", res)
 	}
 	mu.Lock()
 	joined := strings.Join(calls, "\n")
 	mu.Unlock()
-	for _, never := range []string{"DELETE /repos/o/r/issues/80/labels/blocked", "GET /repos/o/r/issues/80/timeline", "DELETE /repos/o/r/issues/82/labels/blocked"} {
+	// The owner-action wait whose comments were read moves onto the hold
+	// label (hivecommons/hive#29179): `hold` on, `blocked` off, one note.
+	// The move first reads who applied `blocked` (the timeline) and only a
+	// hive-applied label moves.
+	for _, want := range []string{
+		"GET /repos/o/r/issues/80/timeline",
+		"GET /repos/o/r/labels/hold",
+		"POST /repos/o/r/issues/80/labels",
+		"DELETE /repos/o/r/issues/80/labels/blocked",
+		"POST /repos/o/r/issues/80/comments",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+	for _, never := range []string{"DELETE /repos/o/r/issues/82/labels/blocked"} {
 		if strings.Contains(joined, never) {
 			t.Errorf("unexpected call %q in:\n%s", never, joined)
 		}
 	}
 	if !strings.Contains(joined, "DELETE /repos/o/r/issues/80/labels/help wanted") {
 		t.Errorf("help wanted not stripped on the owner-action block:\n%s", joined)
+	}
+	// The wait the hold rests on is recorded for the held row.
+	if wait, ok := blockedWaitHoldRecordFor("o/r", 80); !ok || wait.Kind != BlockedKindOwnerAction || wait.Reason != "grant the hub app contents:write on o/other" || !wait.Recheck.IsZero() {
+		t.Fatalf("held wait record = %+v, ok=%v", wait, ok)
 	}
 	// The next enumeration reads the reason itself.
 	want := "blocked owner-action: grant the hub app contents:write on o/other"
