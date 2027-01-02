@@ -66,7 +66,13 @@ func (f *holdWaitFake) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
 		out := []map[string]any{}
 		for i, b := range f.comments {
-			out = append(out, map[string]any{"id": i + 1, "body": b})
+			// GitHub always answers a comment's author. The fake authors
+			// every comment as the hive's own bot — one the step-request
+			// trust rule admits (issue_blocked_owner_step_trust.go) — so a
+			// fixture's `<!-- hive:request step=… -->` marker survives the
+			// scan's untrusted-author strip and reads as the sweep's ask.
+			out = append(out, map[string]any{"id": i + 1, "body": b,
+				"user": map[string]string{"login": testBot, "type": "Bot"}})
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
