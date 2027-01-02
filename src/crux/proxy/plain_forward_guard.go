@@ -75,7 +75,17 @@ const (
 // netip.Addr.IsPrivate does not report it) nor routable on the public
 // internet; several managed Kubernetes platforms number pod and service
 // networks out of it, which is exactly the estate this guard protects.
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+//
+// nat64Prefix (RFC 6052) and sixToFour (RFC 3056) are the embedded-IPv4
+// spellings of the same estate: a NAT64 address carries the IPv4 destination
+// in its low 32 bits (bytes 12-15, after the 96-bit prefix) and a 6to4
+// address carries it immediately after the prefix (bytes 2-5), so both are
+// classified by the IPv4 address they carry, mirroring src/pkg/netguard.
+var (
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour   = netip.MustParsePrefix("2002::/16")
+)
 
 // Additional non-globally-routable prefixes that netip.Addr predicates do not
 // classify as private or unspecified: RFC 1122 "this network" (0.0.0.0/8),
@@ -112,10 +122,30 @@ func (e *plainForwardDenied) Error() string {
 // the address is globally routable and may be dialled.
 func plainForwardDenyReasonAddr(addr netip.Addr) string {
 	// An IPv4-mapped IPv6 address (::ffff:127.0.0.1) is the same host as its
-	// IPv4 form; unmap so one rule covers both spellings.
-	addr = addr.Unmap()
+	// IPv4 form, and a zone does not change the class of an address: unmap
+	// and strip both so one rule covers every spelling. netip.Prefix.Contains
+	// reports false for a zoned address, so a [64:ff9b::7f00:1%eth0] would
+	// otherwise match no rule at all and pass (netguard strips the zone for
+	// the same reason).
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() {
+		return plainForwardReasonUnspecified
+	}
+	if addr.Is6() {
+		b := addr.As16()
+		switch {
+		case nat64Prefix.Contains(addr):
+			if reason := plainForwardDenyReasonAddr(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})); reason != "" {
+				return reason
+			}
+		case sixToFour.Contains(addr):
+			if reason := plainForwardDenyReasonAddr(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})); reason != "" {
+				return reason
+			}
+		}
+	}
 	switch {
-	case !addr.IsValid(), addr.IsUnspecified(), thisNetworkPrefix.Contains(addr):
+	case addr.IsUnspecified(), thisNetworkPrefix.Contains(addr):
 		return plainForwardReasonUnspecified
 	case addr.IsLoopback():
 		return plainForwardReasonLoopback

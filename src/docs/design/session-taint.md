@@ -372,9 +372,10 @@ What the observe-only recorder does today, and what it deliberately does not.
   owner/repo id, a source name and a timestamp. No credential, token, body, title or file content is stored,
   logged or audited, and free text given as an origin is replaced by the
   placeholder `invalid`.
-- **Where labels come from.** S2 (partial, #24004, extended #28973, #29307, #29347): the GitHub
+- **Where labels come from.** S2 (partial, #24004, extended #28973, #29307, #29347, #29482): the GitHub
   proxy relays an issue, pull, comment, review, PR-file (patch text), PR-commit, commit,
-  commit-comment (`/commits/<sha>/comments`), check-run, release, discussion
+  commit-comment (`/commits/<sha>/comments`), check-run, combined commit-status
+  (`/commits/<ref>/status`), commit-status list (`/statuses/<ref>`), release, discussion
   (and discussion comment), collection (issues, pulls, releases and repo-wide
   issue, pull and commit comments) or search (issues, commits, code, repositories,
   users) read body, or the body of a GitHub GraphQL query (not a

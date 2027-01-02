@@ -3310,7 +3310,9 @@ Holds are kept in `contributor-quota-holds.json` beside the push holds, so a hub
 ### The hive asks a quiet worker before it takes the task away (`work_question_v1`)
 
 When `governor.claims.no_evidence_release_s` runs out with no sign of work on an
-issue, the hive first asks the relay that holds it, if the relay declares
+issue — the item's own window, `governor.claims.no_evidence_release_large_s`,
+where its assigned task wears a large size label (`size/l`, `size/xl`,
+`size/xxl`) — the hive first asks the relay that holds it, if the relay declares
 `work_question_v1`:
 
 ```jsonc

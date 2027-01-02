@@ -211,12 +211,17 @@ func (s *Server) handleWorkflowSimulateModel(w http.ResponseWriter, r *http.Requ
 	if trace == nil {
 		trace = []stageengine.RuleTrace{}
 	}
-	jsonResponse(w, SimulateResponse{
+	resp := SimulateResponse{
 		Decision: simulateDecision(profile, dec),
 		Trace:    trace,
 		Facts:    norm,
 		Filled:   []string{},
 		Unknown:  []string{},
 		Notes:    notes,
-	})
+	}
+	if ref.Kind == stagelabels.PRItem {
+		res := profile.StreamFor(ef.PR.BaseRef)
+		resp.Stream = &res
+	}
+	jsonResponse(w, resp)
 }

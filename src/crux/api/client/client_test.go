@@ -449,6 +449,39 @@ func TestResumeErrorsMapToSentinels(t *testing.T) {
 	}
 }
 
+// TestAgentNotFoundMapsToSentinel: a 404/not_found snapshot reply is
+// crux.ErrAgentNotFound on the client, as it is in-process, and a 503 is not
+// (hivecommons/crux#701).
+func TestAgentNotFoundMapsToSentinel(t *testing.T) {
+	h := newHarness(t)
+	for _, get := range []func(string) (*crux.Process, error){h.rt.GetStatus, h.rt.GetStatusFast} {
+		_, err := get("ghost")
+		if !errors.Is(err, crux.ErrAgentNotFound) {
+			t.Fatalf("404 not mapped to ErrAgentNotFound: %v", err)
+		}
+		var nf crux.AgentNotFoundError
+		if !errors.As(err, &nf) || nf.Name != "ghost" {
+			t.Errorf("AgentNotFoundError name: %+v", nf)
+		}
+		if !api.IsNotFound(err) {
+			t.Errorf("wire 404 lost: %v", err)
+		}
+		if err.Error() != "agent ghost not found" {
+			t.Errorf("message: %q", err.Error())
+		}
+	}
+	h.rec.Err = errors.New("busy")
+	_, err := h.rt.GetStatus("ghost")
+	var se *api.StatusError
+	if errors.Is(err, crux.ErrAgentNotFound) || !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
+		t.Errorf("503 must not read as not found: %v", err)
+	}
+	other := &api.StatusError{Status: http.StatusNotFound, Body: api.Error{Code: api.CodeRuntime}}
+	if errors.Is(agentNotFound("x", other), crux.ErrAgentNotFound) {
+		t.Error("a 404 without CodeNotFound must pass through")
+	}
+}
+
 func TestAuthorizerFailsClosed(t *testing.T) {
 	h := newHarness(t)
 	h.rec.AuthorizeErr = errors.New("tier too low")

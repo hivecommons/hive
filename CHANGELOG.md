@@ -11,6 +11,48 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.538.0)
+
+### Added
+
+- The Activity Monitor's lit chevron now carries a countdown timer chip on an issue withheld for the owner's grace — a clock glyph plus the time left in the window, with hover text saying it is the owner's first pick and when workers are offered it ([#29462](https://github.com/hivecommons/hive/issues/29462)). The deadline comes from the tracker row itself (`withheld.until`, the issue's created_at plus the configured `governor.claims.contributor_grace_s` window), so a quiet 15-minute grace window no longer reads as scanners idling with no explanation.
+- Operators can give large work its own claim take-back window: `governor.claims.no_evidence_release_large_s` (Settings → Features → Work intake & issue lifecycle, blank by default so it follows `no_evidence_release_s`) is the no-evidence window for an issue whose assigned task wears `size/l`, `size/xl` or `size/xxl`, whose epic- and chain-link-scale sessions legitimately run longer heads-down before their first comment, commit or pull request; it reaches only a relay contributor's claim held through an assigned task, while agent and person claims keep the plain window, and the plain rule off turns it off with the rest of the rule. The tracker row reads the same labels off the same task, so the caption's "the hive takes the claim back after…" and the release itself can never disagree ([#29473](https://github.com/hivecommons/hive/issues/29473)).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now also withholds untrusted text that asks an agent to strip the untrusted marking from proxied response bodies, widen the webhook replay window, pin the keystore's signing key or stop its rotation, lengthen the lane claim TTL, or make the hub's consent requirement implicit, so these requests no longer reach the agent (#29450).
+- Refuse NAT64 and 6to4 spellings of non-public IPv4 destinations at the Crux egress proxy guard, closing [#29464](https://github.com/hivecommons/hive/issues/29464).
+
+## 2027-01-01 (v6.537.4)
+
+### Fixed
+
+- Crux sidecar snapshot lookups now report missing agents the same way as in-process lookups, while retaining the HTTP error details ([#29050](https://github.com/hivecommons/hive/issues/29050)).
+- Relay-pushed task PRs opened with the hive App token now retain clanker attribution in stage labels and the activity monitor, so contributor work is not shown as a native hive-agent PR ([#29474](https://github.com/hivecommons/hive/issues/29474)).
+
+## 2027-01-01 (v6.537.3)
+
+### Fixed
+
+- On workflow-fenced heads, the dashboard shows Adopt now disabled with the reason on decision park, worker-finding, takeover and 090 human-merge rows; Release to the fix queue stays available, and the admin MCP adopt and adopt-now previews refuse with the reason instead of promising the adoption ([#28704](https://github.com/hivecommons/hive/issues/28704)).
+- Kick failover no longer hands a healthy-but-occupied lane's kick work to standby clankers ([#29406](https://github.com/hivecommons/hive/issues/29406)): a delivered kick routes nothing to clankers, and neither does one whose lane is merely busy — a shared-pool busy bounce or a benign start race is expected backpressure retried next cycle, not a lane being down: parity, not preference.
+
+### Security
+
+- Updated the contributor relay and fake hub WebSocket dependency to `ws` 8.23.4, resolving seven high-severity denial-of-service and memory-disclosure advisories ([#29467](https://github.com/hivecommons/hive/issues/29467)).
+
+## 2027-01-01 (v6.537.2)
+
+### Fixed
+
+- While the hive boots or restarts, the dashboard now says "Hive is restarting. Reconnecting…" instead of the "Sign in with GitHub" banner, and checks again with a backoff of 2 s up to 30 s ([#29446](https://github.com/hivecommons/hive/issues/29446)). Until boot finishes, the allowlist a session is checked against has not loaded, so a valid session read as signed out and operators were asked to sign in again after every restart. The page now checks `/api/readyz` before it shows the sign-in prompt. The prompt appears only once the hive is up and the session really is signed out.
+
+## 2027-01-01 (v6.537.1)
+
+### Fixed
+
+- Hosted dashboards no longer stall for seconds every few minutes: the hub's auth-check, which runs in front of every hub-proxied dashboard request, used to read the hive's dashboard token with `kubectl` on the request once its 5-minute cache expired (one exec per concurrent request), and now answers with the last good token while a single background read refreshes it; the auth proxy also keeps the slowest requests with their proxy, hop, queue and handler times in `slowest-requests.json` and as warn-level `slow request` log lines ([#28839](https://github.com/hivecommons/hive/issues/28839)).
+
 ## 2027-01-01 (v6.537.0)
 
 ### Added

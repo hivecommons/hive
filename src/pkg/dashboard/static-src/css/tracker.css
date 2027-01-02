@@ -487,6 +487,13 @@
        still reads as workable. Info tone: a fact about the queue, not a call
        to act on the row. */
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
+    /* The owner-grace countdown on the lit chevron (hivecommons/hive#29462):
+       a clock glyph plus what is left of the window ("7m"), info tone like
+       the withheld pill — a fact about the queue's clock, not a call to act.
+       Its title carries the whole sentence: whose pick the row is, and when
+       workers are offered it. */
+    .ham-owner-grace { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-2); font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--sp-2); border-radius: var(--r-pill); border: var(--line-width) solid color-mix(in srgb, var(--status-info) 45%, transparent); color: var(--status-info); white-space: nowrap; }
+    .ham-owner-grace .ham-ico { width: 10px; height: 10px; }
     /* Why a fully reviewed PR is not in the merge queue, and what clears it. */
     .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
