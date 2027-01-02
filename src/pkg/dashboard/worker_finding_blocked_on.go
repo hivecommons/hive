@@ -44,6 +44,16 @@ func (rec noWorkVerdictRecord) blockerWaitOverdue(labels []string, now time.Time
 	return rec.WaitsOnBlocker && now.Sub(rec.RecordedAt) >= laneBlockerWaitLimit && stageTrackerHasLabel(labels, ghpkg.BlockedLabel)
 }
 
+// holdsItsWait reports that the hive held the issue for the wait this report
+// named (worker_finding_wait_hold.go): the `hold` label is on the row, or was
+// written too recently for the listing to show it. A held row asks nobody — a
+// person releases the hold, or its recheck does — so the unmoved sweep does
+// not add its needs-human question on top, exactly as it does not while an
+// issue waits for the blocker its report named.
+func (rec noWorkVerdictRecord) holdsItsWait(labels []string, now time.Time) bool {
+	return rec.HeldWait && now.Sub(rec.RecordedAt) < workerFindingLabelLag
+}
+
 // workerQuestion is the question the owner reads for a worker's report: the
 // report itself, opened by how long the issue waited when its wait for a
 // named blocker ran out. No `<` survives into it: workerFindingText's
@@ -291,6 +301,19 @@ func (s *Server) recordLaneIssueBlockedOutcome(repo string, number int, login, r
 		}
 	}
 	s.contributeHub.markTaskCompletedVerdict(repo, number, "", completionVerdictBlocked, login, reason)
+	// The wait no open item can settle is a hold, written at once
+	// (hivecommons/hive#29179, order-of-work step 2): the same label, record
+	// and note the sweep's move makes, without the `blocked` label first.
+	// Only a report that parked on no blocker reaches here — one that did
+	// waits for the item it named above. A hold that could not be written
+	// leaves the booking as it is, and the owner is asked as before.
+	held := false
+	if blocker == "" {
+		held = s.holdLaneIssueWait(repo, number, reason)
+	}
+	if held {
+		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.HeldWait = true })
+	}
 	if blocker != "" {
 		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
 	}

@@ -23361,7 +23361,7 @@ test('#7924 a blocked verdict followed by a narrated PR-less complete keeps bloc
   } finally { teardown(relay); }
 });
 
-test('#7924 end to end: blocked reaches the hub as its own verdict and the relay applies the blocked label with the task credential', () => {
+test('#7924 end to end: blocked reaches the hub as its own verdict and the relay holds the issue with the task credential', () => {
   const PANE = `HIVE_VERDICT: blocked — ${BLOCKED_REASON}\n${IDLE_PANE}`;
   const relay = loadRelay({ backend: 'copilot', paneText: PANE });
   const log = console.log; console.log = () => {};
@@ -23383,16 +23383,17 @@ test('#7924 end to end: blocked reaches the hub as its own verdict and the relay
     assert.match(completed[0].summary, /reported blocked/);
     const edits = relay.__commands.filter(c => /gh issue edit/.test(c));
     assert.strictEqual(edits.length, 1, `exactly one label call: ${JSON.stringify(edits)}`);
-    assert.ok(edits[0].includes("'https://github.com/foo/bar/issues/100'") && edits[0].includes(`--add-label '${relay.BLOCKED_WORKFLOW_LABEL}'`), edits[0]);
-    assert.strictEqual(relay.BLOCKED_WORKFLOW_LABEL, 'blocked', 'must match blockedWorkflowLabel in contribute_admission.go');
+    assert.ok(edits[0].includes("'https://github.com/foo/bar/issues/100'") && edits[0].includes(`--add-label '${relay.HOLD_LABEL}'`), edits[0]);
+    assert.strictEqual(relay.HOLD_LABEL, 'hold', 'must match blockedWaitHoldLabel in src/pkg/github/blocked_wait_hold.go');
     assert.strictEqual(relay.__commands.filter(c => /gh label create/.test(c)).length, 0, 'the label existed; nothing to create');
-    // The reason names no PR or issue, so the relay leaves the owner-action
-    // marker that keeps the blocked sweep from lifting the label as
-    // marker-less, and it lands before the label.
+    // The reason names no PR or issue, so the wait is one no open item can
+    // settle: the relay holds the issue at once with the held-wait note
+    // (hivecommons/hive#29179), and the note lands before the label.
     const comments = relay.__commands.filter(c => /gh issue comment/.test(c));
-    assert.strictEqual(comments.length, 1, `one owner-action marker comment: ${JSON.stringify(comments)}`);
-    assert.ok(comments[0].includes('<!-- hive:blocked-on kind=owner-action reason='), comments[0]);
-    assert.ok(relay.__commands.indexOf(comments[0]) < relay.__commands.indexOf(edits[0]), 'marker before label');
+    assert.strictEqual(comments.length, 1, `one held-wait note: ${JSON.stringify(comments)}`);
+    assert.ok(comments[0].includes(relay.HELD_WAIT_MARKER), comments[0]);
+    assert.ok(!comments[0].includes('hive:blocked-on'), comments[0]);
+    assert.ok(relay.__commands.indexOf(comments[0]) < relay.__commands.indexOf(edits[0]), 'note before label');
     // The label is never lifted by the relay.
     assert.ok(!relay.__commands.some(c => /--remove-label/.test(c)));
   } finally { console.log = log; teardown(relay); }
@@ -23656,7 +23657,7 @@ test('#29179 a blocked report that stands beside a pull request is not refused',
   } finally { console.log = log; teardown(relay); }
 });
 
-test('#29179 a nothing-checkable reason keeps the agent\'s own outside-event marker and the label', () => {
+test('#29179 a nothing-checkable reason keeps the agent\'s own outside-event marker and holds the issue', () => {
   const relay = loadRelay({ issueComments: '<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" -->\nBlocked: waiting on the first outside usage report' });
   const log = console.log; console.log = () => {};
   try {
@@ -23665,8 +23666,12 @@ test('#29179 a nothing-checkable reason keeps the agent\'s own outside-event mar
     relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'cannot tell what this is about');
     const cmds = relay.__commands.slice(before);
     assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments before refusing');
-    assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied over the agent\'s marker');
-    assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
+    assert.ok(cmds.some(c => /gh issue edit .*--add-label 'hold'/.test(c)), 'the hold label is applied over the agent\'s marker');
+    const comments = cmds.filter(c => /gh issue comment/.test(c));
+    assert.strictEqual(comments.length, 1, 'the held-wait note is posted');
+    assert.ok(comments[0].includes(relay.HELD_WAIT_MARKER), 'the note carries the held-wait marker');
+    assert.ok(!comments[0].includes('kind=owner-action'), 'no owner-action marker over the agent\'s outside-event one');
+    assert.ok(!comments[0].includes('hive:blocked-on'), 'the note carries no blocked-on marker');
   } finally { console.log = log; teardown(relay); }
 });
 
@@ -23703,18 +23708,24 @@ test('#22573 an owner-action block naming a managed sibling repo files a follow-
     assert.strictEqual(comments.length, 1);
     assert.ok(comments[0].includes('<!-- hive:blocked-on issue=foo/baz#55 -->'), comments[0]);
     assert.ok(!comments[0].includes('kind=owner-action'), comments[0]);
-    // A repository the hive does not manage, or the task's own, stays an owner-action block.
+    // A repository the hive does not manage, or the task's own, is a wait no
+    // open item can settle: a hold with the held-wait note (#29179), not an
+    // owner-action block and not a follow-up.
     for (const why of ['waiting on other/repo to publish', 'needs foo/bar settings change']) {
       before = relay.__commands.length;
       relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 8 }, why);
       cmds = relay.__commands.slice(before);
       assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, why);
-      assert.ok(cmds.some(c => c.includes('kind=owner-action')), why);
+      assert.ok(!cmds.some(c => c.includes('kind=owner-action')), why);
+      const held = cmds.filter(c => /gh issue comment/.test(c));
+      assert.strictEqual(held.length, 1, why);
+      assert.ok(held[0].includes(relay.HELD_WAIT_MARKER), `${why}: the held-wait note carries the marker`);
+      assert.ok(cmds.some(c => /gh issue edit .*--add-label 'hold'/.test(c)), `${why}: the hold label is applied`);
     }
   } finally { console.log = log; teardown(relay); }
 });
 
-test('#26504 a blocked verdict on an issue whose comments carry the outside-event marker keeps it instead of posting an owner-action one', () => {
+test('#26504 a blocked verdict on an issue whose comments carry the outside-event marker keeps it and holds the issue', () => {
   const relay = loadRelay({ issueComments: '<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" recheck="2027-06-15T00:00:00Z" -->\nBlocked: waiting on the first outside usage report' });
   const log = console.log; console.log = () => {};
   try {
@@ -23723,16 +23734,19 @@ test('#26504 a blocked verdict on an issue whose comments carry the outside-even
     relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
     const cmds = relay.__commands.slice(before);
     assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments first');
-    assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
+    assert.ok(cmds.some(c => /gh issue edit .*--add-label 'hold'/.test(c)), 'the hold label is applied');
+    const comments = cmds.filter(c => /gh issue comment/.test(c));
+    assert.strictEqual(comments.length, 1, 'one held-wait note');
+    assert.ok(comments[0].includes(relay.HELD_WAIT_MARKER), 'the note carries the held-wait marker');
+    assert.ok(!comments[0].includes('hive:blocked-on'), 'no marker over the agent\'s outside-event one');
     assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, 'no sibling follow-up for a wait nobody can work');
-    assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied');
-    // A read that fails is best-effort: the owner-action marker stands.
+    // A read that fails is best-effort: the held-wait note stands on its own.
     const failing = loadRelay({ issueComments: new Error('Command failed: gh api') });
     failing.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
     const beforeFail = failing.__commands.length;
     failing.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
     const failCmds = failing.__commands.slice(beforeFail);
-    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes('kind=owner-action')), 'a failed read falls back to the owner-action marker');
+    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes(relay.HELD_WAIT_MARKER)), 'a failed read still leaves the held-wait note');
     teardown(failing);
   } finally { console.log = log; teardown(relay); }
 });
@@ -23780,14 +23794,16 @@ test('#12376 isPersonBlockedReason separates a person-gate from a wait on anothe
   } finally { teardown(relay); }
 });
 
-test('#12376 markIssueBlocked applies needs-human for a person-gate and blocked for anything else', () => {
+test('#12376 markIssueBlocked applies needs-human for a person-gate and a hold for a wait no item can settle', () => {
   const relay = loadRelay({});
   const log = console.log; console.log = () => {};
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
     for (const [reason, want, notWant] of [
       [PERSON_BLOCKED_REASON, relay.NEEDS_HUMAN_LABEL, relay.BLOCKED_WORKFLOW_LABEL],
-      [BLOCKED_REASON, relay.BLOCKED_WORKFLOW_LABEL, relay.NEEDS_HUMAN_LABEL],
+      // #29179, rule 2: a wait no open item can settle is a hold, written
+      // directly instead of `blocked` first.
+      [BLOCKED_REASON, relay.HOLD_LABEL, relay.BLOCKED_WORKFLOW_LABEL],
     ]) {
       const before = relay.__commands.length;
       relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, reason);
@@ -23797,6 +23813,7 @@ test('#12376 markIssueBlocked applies needs-human for a person-gate and blocked 
       assert.ok(!edits[0].includes(`'${notWant}'`), `${reason}: did not expect '${notWant}' in ${edits[0]}`);
     }
     assert.strictEqual(relay.NEEDS_HUMAN_LABEL, 'needs-human');
+    assert.strictEqual(relay.HOLD_LABEL, 'hold');
   } finally { console.log = log; teardown(relay); }
 });
 

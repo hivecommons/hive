@@ -972,3 +972,167 @@ func TestRecheckHeldArtifactsBoundsItsCommentReads(t *testing.T) {
 		t.Fatalf("records kept = %d, want all %d", kept, blockedSweepCommentLookups+1)
 	}
 }
+
+// The recording path's direct hold (hivecommons/hive#29179, order-of-work
+// step 2): a workable issue is held for its wait at once — the label, the
+// recorded wait and the note are the move's — without ever wearing `blocked`.
+func TestHoldIssueOnWaitHoldsAWorkableIssue(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"bug"}
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if !c.HoldIssueOnWait(context.Background(), "o/r", 30, IssueWait{
+		Kind: BlockedKindOwnerAction, Reason: "grant the app contents:write",
+	}) {
+		t.Fatal("hold reported failure")
+	}
+	if !f.has("hold") || f.has(BlockedLabel) {
+		t.Fatalf("labels = %v, want hold without blocked", f.labels)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Kind != BlockedKindOwnerAction || wait.Reason != "grant the app contents:write" || !wait.Recheck.IsZero() {
+		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+	if notes := f.notes(); len(notes) != 1 || !strings.Contains(notes[0], blockedWaitHoldMarker) ||
+		!strings.Contains(notes[0], "It is the owner's turn") {
+		t.Fatalf("note = %q", notes)
+	}
+}
+
+// A `blocked` label the hive itself applied is swapped for the hold, exactly
+// as the sweep's move swaps it: the report of an older relay never leaves the
+// item wearing `blocked` first.
+func TestHoldIssueOnWaitSwapsTheHivesOwnBlock(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	recheck := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	if !c.HoldIssueOnWait(context.Background(), "o/r", 30, IssueWait{
+		Kind: BlockedKindOutsideEvent, Reason: "the first outside usage report", Recheck: recheck,
+	}) {
+		t.Fatal("hold reported failure")
+	}
+	if !f.has("hold") || f.has(BlockedLabel) {
+		t.Fatalf("labels = %v, want hold without blocked", f.labels)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Kind != BlockedKindOutsideEvent || !wait.Recheck.Equal(recheck) {
+		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+	if notes := f.notes(); len(notes) != 1 || !strings.Contains(notes[0], "an outside event (the first outside usage report)") {
+		t.Fatalf("note = %q", notes)
+	}
+}
+
+// A block a person applied is theirs: the direct hold writes nothing, as the
+// sweep's move writes nothing, and the caller keeps today's booking.
+func TestHoldIssueOnWaitLeavesAPersonsBlock(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.blockBy = "maintainer"
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if c.HoldIssueOnWait(context.Background(), "o/r", 30, IssueWait{Kind: BlockedKindOwnerAction, Reason: "choose a name"}) {
+		t.Fatal("hold reported success on a person's block")
+	}
+	if !f.has(BlockedLabel) || f.has("hold") {
+		t.Fatalf("labels = %v, want the person's block untouched", f.labels)
+	}
+	if notes := f.notes(); len(notes) != 0 {
+		t.Fatalf("note = %q, want none", notes)
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait recorded on a person's block")
+	}
+}
+
+// An item already held — the relay wrote the label and its note — only has
+// its recorded wait refreshed: no second label, no second note, and the
+// newest report governs what the row says it waits for.
+func TestHoldIssueOnWaitRefreshesAnExistingHold(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{"hold"}
+	f.holdBy = testBot
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if !c.HoldIssueOnWait(context.Background(), "o/r", 30, IssueWait{
+		Kind: BlockedKindArtifact, Reason: "forecast.csv",
+	}) {
+		t.Fatal("hold reported failure")
+	}
+	if got := strings.Count(f.joined(), "POST /repos/o/r/issues/30/labels"); got != 0 {
+		t.Fatalf("label added %d times, want none", got)
+	}
+	if notes := f.notes(); len(notes) != 0 {
+		t.Fatalf("note = %q, want none beside the relay's", notes)
+	}
+	wait, ok := blockedWaitHoldRecordFor("o/r", 30)
+	if !ok || wait.Kind != BlockedKindArtifact || wait.Reason != "forecast.csv" {
+		t.Fatalf("record = %+v, ok=%v", wait, ok)
+	}
+}
+
+// A closed issue is not held: the report arrived after the item settled.
+func TestHoldIssueOnWaitLeavesAClosedIssue(t *testing.T) {
+	holdTestPath(t)
+	f, srv := newHoldWaitFake(t)
+	f.labels = []string{}
+	f.state = "closed"
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	if c.HoldIssueOnWait(context.Background(), "o/r", 30, IssueWait{Kind: BlockedKindOwnerAction, Reason: "choose a name"}) {
+		t.Fatal("hold reported success on a closed issue")
+	}
+	if _, ok := blockedWaitHoldRecordFor("o/r", 30); ok {
+		t.Fatal("wait recorded on a closed issue")
+	}
+}
+
+// The classification the recording path rests on is the sweep's own scan: the
+// newest marker names the wait, and a marker naming nothing leaves the report
+// to its words.
+func TestClassifyIssueWaitReadsTheNewestMarker(t *testing.T) {
+	holdTestPath(t)
+	for _, tc := range []struct {
+		name     string
+		comments []string
+		want     IssueWait
+		ok       bool
+	}{
+		{
+			name:     "owner action",
+			comments: []string{"<!-- hive:blocked-on kind=owner-action reason=\"grant the app contents:write\" -->"},
+			want:     IssueWait{Kind: BlockedKindOwnerAction, Reason: "grant the app contents:write"},
+			ok:       true,
+		},
+		{
+			name:     "artifact",
+			comments: []string{"waiting for the data\n<!-- hive:blocked-on artifact=forecast.csv -->"},
+			want:     IssueWait{Kind: BlockedKindArtifact, Reason: "forecast.csv"},
+			ok:       true,
+		},
+		{
+			name:     "no marker",
+			comments: []string{"a worker's own words about a date"},
+			ok:       false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, srv := newHoldWaitFake(t)
+			f.labels = []string{"bug"}
+			f.comments = tc.comments
+			c := testClient(t, srv.URL)
+			c.appBotLogin = testBot
+			got, ok := c.ClassifyIssueWait(context.Background(), "o/r", 30)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v", ok, tc.ok)
+			}
+			if ok && got != tc.want {
+				t.Fatalf("wait = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

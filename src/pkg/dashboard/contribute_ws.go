@@ -6979,6 +6979,17 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				if verdict == completionVerdictBlocked {
 					taskCopy := *completedTask
 					go h.recordVerdictBlocker(&taskCopy, verdictReason)
+					// A blocked report whose wait no open item can settle — a
+					// person's action, an outside event, a date or a missing
+					// file — is a hold, written at once beside the booking
+					// (hivecommons/hive#29179, order-of-work step 2). Only
+					// with no verified pull request beside the report: that
+					// pull request is itself what the hive can check
+					// (hivecommons/hive#27874), and the beside-PR booking
+					// owns the report.
+					if verifiedPR == "" {
+						go h.recordVerdictWaitHold(&taskCopy, verdictReason)
+					}
 				}
 			}
 			completedDesc := msg.TaskID

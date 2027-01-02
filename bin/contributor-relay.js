@@ -18127,6 +18127,21 @@ const BLOCKED_WORKFLOW_LABEL = 'blocked';
 // (hivecommons/hive#12376), so the your-turn inbox and the un-park "What to
 // reply" notice pick it up exactly as for any other needs-human issue.
 const NEEDS_HUMAN_LABEL = 'needs-human';
+// HOLD_LABEL is the hold a blocked report's wait becomes when no open issue or
+// pull request can settle it (hivecommons/hive#29179, rule 2): a date, an
+// outside event, an owner action or a missing file. The relay writes it
+// directly instead of BLOCKED_WORKFLOW_LABEL, with the held-wait note below;
+// the hub records the wait's kind and recheck when the verdict reaches it.
+// Keep the spelling, color and description in sync with blockedWaitHoldLabel
+// and the EnsureIssueLabel call in src/pkg/github/blocked_wait_hold.go.
+const HOLD_LABEL = 'hold';
+const HOLD_LABEL_COLOR = '8250df';
+const HOLD_LABEL_DESCRIPTION = 'Hive hold: agents will not act on this item until a person removes this label.';
+// HELD_WAIT_MARKER opens the relay's held-wait note, the same marker the
+// hive's own hold note carries (blockedWaitHoldMarker in
+// src/pkg/github/blocked_wait_hold.go), so a person reading the thread can
+// tell a held-wait note from any other comment.
+const HELD_WAIT_MARKER = '<!-- hive:held-wait -->';
 
 // hubGrantsIssuesWrite reports whether the credential this hub mints for the
 // task can write to issues — the hub says so on auth_ok (`permissions`, per
@@ -18164,7 +18179,7 @@ function taskCredentialEnv() {
   return token ? { ...process.env, GH_TOKEN: token } : process.env;
 }
 
-function markIssueLabel(task, reason, label, description, issueTag, beforeLabel) {
+function markIssueLabel(task, reason, label, description, issueTag, beforeLabel, color) {
   label = String(label || '').trim();
   if (!label) {
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: ${issueTag} verdict configured with no label — the hub's cooldown holds the issue`);
@@ -18199,7 +18214,7 @@ function markIssueLabel(task, reason, label, description, issueTag, beforeLabel)
       execSync(
         `gh label create ${shellQuote(label)} --repo ${shellQuote(task.repo)} ` +
         `--description ${shellQuote(description)} ` +
-        '--color d93f0b 2>&1',
+        `--color ${shellQuote(String(color || 'd93f0b'))} 2>&1`,
         { encoding: 'utf8', timeout: 20000, env });
       addLabel();
     } catch (second) {
@@ -18246,9 +18261,48 @@ function markIssueBlocked(task, reason, prBesideReport) {
     }
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict names nothing checkable in its reason, but a comment on the issue carries the outside-event marker — keeping that marker (hivecommons/hive#26504)`);
   }
+  // hivecommons/hive#29179, rule 2: a wait no open issue or pull request can
+  // settle — a date, an outside event, an owner action or a missing file — is
+  // a hold, and the relay writes it directly instead of `blocked` first: the
+  // plain `hold` label and one held-wait note. The hub records the wait's
+  // kind, reason and recheck in its hold-source ledger when the verdict
+  // reaches it, so the row says what the item waits for and the hive looks
+  // again on the date; this note is what survives on GitHub if the verdict
+  // never does. Four reports keep the `blocked` path: one standing beside a
+  // pull request (that pull request is what the hive can check, and the hub's
+  // beside-PR booking owns the report, hivecommons/hive#27874), one asking
+  // for one of the hive's own automatic steps (the sweep takes the step
+  // itself, hivecommons/hive#27719), one naming an issue or pull request (a
+  // named item is a block, and the hub records it as one,
+  // hivecommons/hive#15023), and one a follow-up in a managed sibling
+  // repository can answer (#22573).
+  if (!prBesideReport && !isHiveStepBlockedReason(reason) &&
+      !BLOCKED_REASON_NAMES_TARGET.test(String(reason || '')) &&
+      !managedSiblingRepo(task, reason, task._hub || hubs[activeHubIndex])) {
+    markIssueLabel(task, reason, HOLD_LABEL, HOLD_LABEL_DESCRIPTION, 'blocked',
+      (env, issueURL) => postHeldWaitNote(issueURL, reason, env), HOLD_LABEL_COLOR);
+    return;
+  }
   // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
   markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',
     (env, issueURL) => postOwnerActionMarker(issueURL, reason, env, task));
+}
+
+// postHeldWaitNote leaves the held-wait note on a blocked report whose wait no
+// open item can settle (hivecommons/hive#29179): the held-wait marker, the
+// wait in the worker's words, and what ends the hold. A comment that already
+// carries the outside-event marker (the agent left it per the task prompt,
+// hivecommons/hive#26504) keeps it — the note carries no blocked-on marker,
+// so the newest marker still governs. Throws on a gh failure (markIssueLabel
+// logs it).
+function postHeldWaitNote(issueURL, reason, env) {
+  const text = String(reason || '').replace(/\s+/g, ' ').trim();
+  const body = HELD_WAIT_MARKER + '\nHeld: a worker reported this issue blocked on ' +
+    (text ? text : 'something no open issue or pull request can settle') +
+    `. It is a hold, not a block: the '${HOLD_LABEL}' label is applied and agents stay off this item until the wait clears or a person removes that label.` +
+    '\n\n<sub>-- hive contributor relay</sub>';
+  execSync(`gh issue comment ${shellQuote(issueURL)} --body ${shellQuote(body)} 2>&1`,
+    { encoding: 'utf8', timeout: 20000, env });
 }
 
 // BLOCKED_OWNER_REASON_MAX mirrors blockedOwnerReasonMaxRunes in
@@ -21650,6 +21704,8 @@ if (CHECK_ADMISSION) {
     isHiveStepBlockedReason,
     isNothingCheckableBlockedReason,
     NEEDS_HUMAN_LABEL,
+    HOLD_LABEL,
+    HELD_WAIT_MARKER,
     isEnvironmentFailureReason,
     ENVIRONMENT_FAILURE_REASON_PATTERNS,
     verdictWireFields,
