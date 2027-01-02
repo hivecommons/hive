@@ -40,6 +40,13 @@ type AdoptionClock struct {
 	// AskWait is how long the maintainer_policy: ask question stays open.
 	// Zero is the author's own wait; negative is no deadline.
 	AskWait time.Duration
+	// AskIdle bounds an ask_wait "0" question whose author's relay is
+	// connected but pushes and says nothing: the wait it gets instead of no
+	// deadline (hivecommons/hive#29407). Zero follows GraceOnline, the wait
+	// the author's own clock gives an online relay; negative means none, so
+	// the question waits while the relay is connected however long it pushes
+	// nothing.
+	AskIdle time.Duration
 }
 
 // Defaults applied where the clock is zero (mirroring pkg/config).
@@ -71,6 +78,17 @@ func (c AdoptionClock) offlineGrace() time.Duration {
 	return durationOr(c.AdoptOfflineGrace, defaultAdoptOfflineGrace)
 }
 
+// askIdle is the bound an ask_wait "0" question gets when the author's relay
+// is connected but pushes and says nothing: the online grace unless ask_idle
+// overrides it (hivecommons/hive#29407). Negative means none, so the
+// question waits while the relay is connected however long it pushes nothing.
+func (c AdoptionClock) askIdle() time.Duration {
+	if c.AskIdle < 0 {
+		return -1
+	}
+	return durationOr(c.AskIdle, c.graceOnline())
+}
+
 func durationOr(d, def time.Duration) time.Duration { return DurationOr(d, def) }
 
 // DurationOr returns d, or def when d is not positive.
@@ -90,6 +108,7 @@ func (p StageLabelPolicy) AdoptionClock() AdoptionClock {
 		AdoptAfterUnregistered: p.AdoptAfterUnregistered,
 		AdoptOfflineGrace:      p.AdoptOfflineGrace,
 		AskWait:                p.AdoptAskWait,
+		AskIdle:                p.AdoptAskIdle,
 	}
 }
 
@@ -176,8 +195,8 @@ func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time
 // clock.AskWait, or when that is zero the same wait the author got, counted
 // from when it was put. ok is false when no unanswered question stands on head
 // or the question has no deadline (negative AskWait with a connected,
-// non-push-held relay; hivecommons/hive#27329, #27407). The sweep and the
-// tracker read this one function.
+// non-push-held relay and no idle bound; hivecommons/hive#27329, #27407). The
+// sweep and the tracker read this one function.
 //
 // A question with no deadline (ask_wait "0") waits for an answer only while
 // the author's relay is connected. A registered relay that is offline cannot
@@ -189,20 +208,36 @@ func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time
 // the offline clock: without a deadline the hive waits for as long as the relay
 // is connected, so the wait starts once it goes away. A reconnect removes the
 // deadline again.
+//
+// A connected relay is not progress either: a relay can heartbeat for days
+// while nobody pushes (hivecommons/hive#29407: four returned-to-contributor
+// rows sat claim-pinned for 17h on relays the tracker called "online" the
+// whole time). So a registered relay that is connected and not push-held
+// gets an idle bound, AskIdle — the online grace by default, ask_idle "0" to
+// wait however long — counted from the question or from the author's last
+// word on the pull request while the question stands (AdoptionAskSince: a
+// push re-asks on the new head, and the sweep notes a comment or review as
+// progress), whichever is later. A word from the author moves the deadline;
+// a push removes it with the question. An author with no relay here keeps
+// today's behaviour: no deadline.
 func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, presence ContributorPresence, hasPresence bool) (at time.Time, ok bool) {
 	asked, ok := rec.AdoptionAskOpen(head)
 	if !ok {
 		return time.Time{}, false
 	}
 	if clock.AskWait < 0 {
-		if !askRelayOffline(presence, hasPresence) {
-			return time.Time{}, false
+		if askRelayOffline(presence, hasPresence) {
+			since := asked
+			if !presence.PushHeld && presence.LastSeen.After(since) {
+				since = presence.LastSeen
+			}
+			return since.Add(clock.afterOffline()), true
 		}
-		since := asked
-		if !presence.PushHeld && presence.LastSeen.After(since) {
-			since = presence.LastSeen
+		if idle := clock.askIdle(); idle > 0 && askRelayConnected(presence, hasPresence) {
+			since, _ := rec.AdoptionAskSince(head)
+			return since.Add(idle), true
 		}
-		return since.Add(clock.afterOffline()), true
+		return time.Time{}, false
 	}
 	if clock.AskWait > 0 {
 		return asked.Add(clock.AskWait), true
@@ -227,6 +262,14 @@ func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, pre
 // move the head, so a question with no deadline still gets the offline wait.
 func askRelayOffline(presence ContributorPresence, hasPresence bool) bool {
 	return hasPresence && presence.Registered && (!presence.Online || presence.PushHeld)
+}
+
+// askRelayConnected reports an author whose registered relay is connected
+// and can push: the shape an ask_wait "0" question's idle bound is for
+// (hivecommons/hive#29407) — connected is liveness, not progress, so the
+// question still gets a deadline unless ask_idle switches it off.
+func askRelayConnected(presence ContributorPresence, hasPresence bool) bool {
+	return hasPresence && presence.Registered && presence.Online && !presence.PushHeld
 }
 
 // cappedSince is where an offline wait counts from: the later of start
