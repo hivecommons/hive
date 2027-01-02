@@ -981,7 +981,6 @@ func (h HubConfig) TaskMCPHistoryLimitOrDefault() int {
 	return DefaultTaskMCPHistoryLimit
 }
 
-
 func (h HubConfig) TaskMCPKnowledgeLimitOrDefault() int {
 	if h.TaskMCPKnowledgeLimit > 0 {
 		return h.TaskMCPKnowledgeLimit
