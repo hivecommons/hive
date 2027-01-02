@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@source "../index.html";
+@source "../app.js";
+@source not "../.tools/tailwindcss";
+@source not "../.tools/daisyui{,*}.mjs";
+
+@plugin "../.tools/daisyui.mjs" {
+  themes:
+    light --default,
+    dark --prefersdark;
+}
+
+@layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    min-width: 320px;
+  }
+}
+
+@layer components {
+  .safe-top {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

@@ -205,7 +205,10 @@ and its text says it is not adopted in place, never that the hive adopts it in p
 next sweep. An idle head the hive can move itself is taken over onto `hive/adopt-<n>`
 (a base-repo branch and its own PR) instead of waiting on a person; one a guard holds
 (a locked fork, a `.github/workflows/` change in its own diff, a sentinel alert, a hold
-or `hive-pause/<id>`, a reviewer hand-off) keeps the human route with that guard named,
+or `hive-pause/<id>` — a hold-class gate label `ready-for-review`/`decision-needed`
+counting only when a person applied it, because the hive's own gate does not hold its
+takeover ([#29441](https://github.com/hivecommons/hive/issues/29441)) — a reviewer
+hand-off) keeps the human route with that guard named,
 and **Adopt now** is shown disabled on a locked fork since it cannot take that head over either.
 Operator admission never promises that outstanding review/CI findings are clear.
 Human availability is unknown: agent heartbeats do not prove that a person is
@@ -420,7 +423,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
   Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
 - **Claimed means somebody is working on it** ([#27807](https://github.com/hivecommons/hive/issues/27807)).
-  A claim reads plain *Claimed* only with a sign of live work: a worker's session reporting on the issue, or a comment, commit or pull request of the holder inside the no-evidence window.
+  A claim reads plain *Claimed* only with a sign of live work: a worker's session reporting on the issue, a comment, commit or pull request of the holder inside the no-evidence window, or a worker's relay session whose captured output is changing while its heartbeat stays fresh.
   A claim just handed out, with no worker on it yet, reads *Claimed · waiting*, with the face of whoever it was handed to.
   One whose window ran out stands at *Actionable · releasing* while the hive takes it back, and a stuck issue stands at *Actionable · stuck*.
   The payload says which in `simple.claim` (`waiting` or `releasing`).
@@ -602,11 +605,12 @@ An issue a worker parked again with a new question after the approval asks again
 
 **What has the holder of a claimed issue shown?**
 A claimed issue with no pull request carries `work.claim`, whether a worker's session or a person holds it ([a person's claim follows the same limit](../simple-workflow.md#claimed-is-a-short-state), and its row never asks to be released): `state` (`starting`: nothing seen yet;
-`working`: the holder commented, committed or opened a pull request inside the no-evidence window;
+`working`: the holder commented, committed or opened a pull request inside the no-evidence window, or the live relay session changed while its heartbeat stayed fresh;
 `quiet`: the window is over with nothing seen), `started` (true once any of those was seen), `last_sign_at` and `last_sign` (the holder's newest sign of work the hive saw and what it was: `comment`, `commit`, `pull_request` or `push`), `last_report_at` (when the holder's relay last reported;
-a relay reports on a timer, so this only says the session is connected), `release_at` (when the hive takes the claim back without a newer sign, `governor.claims.no_evidence_release_s`) and `text`.
+a relay reports on a timer, so this only says the session is connected), `last_session_activity_at` (the last output change from a fresh relay session — the relay's own report, so it counts for at most 3 hours past the claim was taken), `release_at` (when the hive takes the claim back without a newer sign — the item's no-evidence window, `governor.claims.no_evidence_release_s` or `governor.claims.no_evidence_release_large_s` where its assigned task wears a large size label) and `text`.
 The caption carries the same sentence in place of "work is about to start", for example *Claimed;
 the holder is working: its last comment or commit the hive saw was 4m ago*.
+Pull requests opened under the hive's own login that cross-reference the issue within the window count as a worker claim's pull-request output, while a bot comment still counts only as hive bookkeeping.
 The hive reads a held issue for this every 5 minutes while the holder's session is on it, and for a person's claim as long as the claim stands.
 
 `needs-decision-while-mechanical-fix-offered` counts pull requests that wait on a person's decision while workers are offered their red check or their conflict (simple workflow, `hub.simple_parked_fix`).
@@ -1083,7 +1087,7 @@ Besides the stages and pills above, the server (not a label anyone applies) mark
 
 | `source` | Row | Example reason |
 |---|---|---|
-| `blocked-on-owner` | A `blocked` issue whose blocker is a person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`, posted by the contributor relay when a blocked verdict names no PR or issue); the blocked sweep keeps the label — unless the reason names one of the hive's own automatic steps (a re-run, an update from base, opening the PR for a pushed branch, a re-offer), which the sweep takes itself and lifts the block with a note ([#27719](https://github.com/hivecommons/hive/issues/27719)) | needs an owner action: grant the hub app contents:write on another repository |
+| `blocked-on-owner` | A `blocked` issue whose blocker is a person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`, posted by the contributor relay when a checkable non-reference blocked verdict names no PR or issue); the blocked sweep keeps the label — unless the reason names one of the hive's own automatic steps (a re-run, an update from base, opening the PR for a pushed branch, a re-offer), which the sweep takes itself and lifts the block with a note ([#27719](https://github.com/hivecommons/hive/issues/27719)) | needs an owner action: grant the hub app contents:write on another repository |
 | `ci-reporting-stalled` | A PR GitHub still shows with a blocking check unfinished after its Actions job finished, confirmed past the propagation grace on the row's head (the your-turn decision `ci_reporting_stalled`). The row keeps its CI-pending stage and shows the whole reason, rerun command included. On the hive's own (App-authored) PRs the hive asks for one re-run of that job itself and the PR is not in Your turn while that is pending — a person sees it only when the re-run cannot be made or did not help, or while CI pressure parks the repo ([#29015](https://github.com/hivecommons/hive/issues/29015)); on everybody else's PR the hive re-runs nothing. A new head or a verdict without the stall clears it | GitHub still shows check 'Runtime contract' running though its job finished (run 45586913599, attempt 1). Look at the run (link), then re-run that job: gh run rerun 45586913599 --job 139110732147 -R owner/repo. |
 | `hive-fix-stalled` | A hive-authored PR stalled at 070 that nothing in the hive is moving (the your-turn decision `hive_pr_fix_stalled`). The row keeps 070; its next move is a person's instead of "the hive re-kicks it on its next cycle", and it is in Your turn. It clears on the first refresh after the stalled label goes (a new head, a comment, a review or a person's answer), CI starts, a fix is dispatched, a lane claims it or an agent picks it up; a new head drops it from the row at once. A stalled 070 hive PR whose red is deferred to an open `[shared-ci]` incident or to external CI is left out: it is not in Your turn, its finisher is elsewhere, and its next move is nobody's with the reason "Red because of shared-CI incident #N; it moves on once the incident closes" until the incident closes, or, for external CI, "Red on checks an agent traced to an upstream repository; it waits on the upstream fix, and a re-run of the check or a new head clears the deferral" until a push, a newly failing check or a re-run clears it (past the stale period such a PR keeps the stale safety net instead) | Stalled at 070 fixing, and nothing in the hive is moving it: request changes or reply `/hive decision <instruction>` to send it to its author agent, or fix, merge or close it yourself |
 | `decision-pending` | A decision was requested and not answered (045 / 085, `needs-decision`, the `decision-needed` gate label) | the decision's own question |
@@ -2014,6 +2018,12 @@ The hover carries the full sentence plus the `task_unavailable.filtered` key the
 A row that already tells its own story (a hold pill, a needs-human gate, an enumeration bucket, an advisory note, a dependency refusal whose caption names its blockers) keeps it;
 PR rows never carry the field (a red unassigned PR names the issues it covers instead, above).
 While the pill sits beside the caption, the caption itself no longer says *waiting for the scanner*: on a withheld row it reads *Withheld from agents — <what holds it> · <what releases it>* (the pill's wording, or the ladder's own sentence when the pill is empty), the chevron's actor names who moves it, and the next-move line says the same ([#26501](https://github.com/hivecommons/hive/issues/26501)).
+
+**The owner's first pick (the grace timer chip).**
+One withheld reason carries a clock: an issue filed by the owner, a maintainer or the hive is held back from contributor claims for its first-pick window (`governor.claims.contributor_grace_s`, 15m by default), and the row carries the deadline as `withheld.until` — its `created_at` plus the configured window, stamped by the server so no client duplicates the constant.
+In both the Detailed strip and the Simple cards the lit chevron draws a timer chip beside the stage word: a clock glyph plus what is left of the window (*7m*, *due* once it has passed; the next refresh moves the row on), in the withheld pill's info tone — a fact about the queue's clock, not a call to act.
+The chip's hover — and the chevron's own hover, anywhere on it — carries the sentence in the tracker's words: *Owner's first pick — filed by the owner 7m ago; workers are offered this at 14:35 (or immediately if a person adds `help wanted`)*, so a glance answers why no scanner is on a fresh row yet instead of reading the quiet window as idling ([#29462](https://github.com/hivecommons/hive/issues/29462)).
+No other withheld reason carries a deadline or a chip; a row without an owner-grace refusal renders exactly as before.
 
 **Why a reviewed PR is not merging (the blocker pill).**
 Once the review of the current head is complete (approved, or every reviewer done and only a sign-off missing) and the PR is not in the merge queue, the row draws one pill from `merge_blocker` (`{kind, text, detail?}`, `stage_tracker_merge_blocker.go`): what holds it, then what clears it.

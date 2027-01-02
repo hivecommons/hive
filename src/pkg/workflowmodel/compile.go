@@ -52,6 +52,18 @@ const (
 	// does not enforce yet: merging follows the hive-wide auto_merge and
 	// review settings (#28660).
 	CodeGateNotEnforced = "gate-not-enforced"
+	// Stream codes (#28729): a stream with no branches, a blank or
+	// catch-all branch pattern, a merge method outside the neutral
+	// vocabulary, a gate the model does not declare, an empty or duplicate
+	// stream id, or one branch claimed by two streams refuse the compile;
+	CodeStreamNoBranches    = "stream-no-branches"
+	CodeStreamBadBranch     = "stream-bad-branch"
+	CodeStreamBadMethod     = "stream-bad-merge-method"
+	CodeStreamUnknownGate   = "stream-unknown-gate"
+	CodeStreamEmptyID       = "stream-empty-id"
+	CodeStreamDuplicate     = "duplicate-stream"
+	CodeStreamBranchOverlap = "stream-branch-overlap"
+	CodeStreamNotEnforced   = "stream-not-enforced"
 	// CodeDuplicateDispatch refuses two profiles dispatched in one state;
 	// CodeDispatchReply warns that a dispatch reply is not a state reply.
 	CodeDuplicateDispatch = "duplicate-dispatch"
@@ -65,6 +77,18 @@ const (
 	// CodeBadTime is a spec.time declaration or time predicate the engine
 	// cannot read.
 	CodeBadTime = "bad-time"
+	// CodeBadWorker refuses a spec.worker declaration the engine cannot
+	// read: an unknown mode or a clock that is neither a positive
+	// duration nor "off" (#28663).
+	CodeBadWorker = "bad-worker"
+	// CodeBadCadence refuses a spec.cadences declaration the engine cannot
+	// read: an unknown governor mode or a cadence value that is neither a
+	// positive interval, a pause keyword, nor a readable times or cron
+	// form (#28663).
+	CodeBadCadence = "bad-cadence"
+	// CodeBadRolePolicy refuses an invalid role policy name in
+	// spec.rolePolicies (#28663).
+	CodeBadRolePolicy = "bad-role-policy"
 )
 
 // CurrentEngineContract changes when a shipped workflow needs a new
@@ -125,6 +149,11 @@ type Profile struct {
 	Labels LabelSet `json:"labels,omitzero"`
 	// Agents are the model's agent grants, as declared.
 	Agents []AgentGrant `json:"agents,omitempty"`
+	// Streams are the model's branch or release streams, as declared
+	// (#28729); empty on every model that declares none, so the JSON of
+	// an existing profile does not change. StreamFor resolves an item's
+	// base branch against them.
+	Streams []Stream `json:"streams,omitempty"`
 	// Dispatch maps a state id to the profile the hive hands items in that
 	// state to (dispatch.go). Empty for hive-default and for a model with
 	// no agent grants.
@@ -142,6 +171,19 @@ type Profile struct {
 	replyEffects map[string]map[string]ReplyEffect
 	// Time is the compiled spec.time; nil when the workflow declares none.
 	Time *Timing `json:"-"`
+	// Worker is the compiled spec.worker (#28663); nil when the workflow
+	// declares none, and each field the workflow leaves out means the
+	// hive's own setting applies.
+	Worker *Worker `json:"-"`
+	// Cadences is the compiled spec.cadences (#28663); nil when the
+	// workflow declares none, and each agent the workflow leaves out
+	// means the hive's own governor.modes setting applies.
+	Cadences map[string]map[string]CadenceValue `json:"-"`
+	// RolePolicies is the compiled spec.rolePolicies (#28663); nil when
+	// the workflow declares none, and each agent the workflow leaves out
+	// means the hive's own choice of policy applies. The names are
+	// resolved against the hive's own lookup when the workflow is bound.
+	RolePolicies map[string]string `json:"-"`
 	// stopped is Stopped; set by StoppedProfile only.
 	stopped string
 }
@@ -254,12 +296,16 @@ func (c *compiler) run() {
 	c.roles()
 	c.events()
 	c.timing()
+	c.worker()
+	c.cadences()
+	c.rolePolicies()
 	c.derivation()
 	c.candidates()
 	c.dispatch()
 	c.review()
 	c.inferred()
 	c.gatesNotEnforced()
+	c.streams()
 }
 
 // ReviewPerspectives returns the workflow's declared perspective names and

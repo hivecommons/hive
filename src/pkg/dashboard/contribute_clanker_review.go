@@ -374,7 +374,7 @@ func (h *ContributeWSHub) offerClankerReviewTaskInTurn(c *ContributorConnection,
 	var chosen *ghpkg.ReviewQueueEntry
 	for i := range queue {
 		entry := queue[i]
-		if entry.Reviewed || !entry.PendingSince.IsZero() || entry.Held || entry.HeadSHA == "" {
+		if entry.Reviewed || reviewerLaneDispatchPending(entry) || entry.Held || entry.HeadSHA == "" {
 			continue
 		}
 		// Red heads are rework, and a head whose checks are running waits

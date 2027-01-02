@@ -1,6 +1,7 @@
 package automerge
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestForkTakeoverGuardNamesTheFlagNotAHold(t *testing.T) {
 		{[]string{defaultSentinelLabel, "hold"}, ForkTakeoverSentinel},
 		{[]string{"bug"}, ""},
 	} {
-		got := e.forkTakeoverFacts(forkUpdateObs("conflicting", tc.labels...), false).Refusal()
+		got := e.forkTakeoverFacts(context.Background(), forkUpdateObs("conflicting", tc.labels...), false).Refusal()
 		if got != tc.want {
 			t.Errorf("labels %v: guard = %q, want %q", tc.labels, got, tc.want)
 		}

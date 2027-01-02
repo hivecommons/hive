@@ -223,13 +223,19 @@ type ReviewQueueEntry struct {
 	// Empty means the head is reviewable (green, pending, or red only on
 	// checks the merge policy ignores).
 	ReviewState string `json:"review_state,omitempty"`
-	// PendingSince is when the review swarm first dispatched a still-pending
-	// review for the PR's CURRENT head, so an unreviewed PR reads as "review
-	// dispatched Xm ago, no verdict" rather than merely not reviewed. Zero
-	// when nothing is pending for this head. RedispatchCount is how many
+	// PendingSince is the first dispatch row still recorded for the PR's
+	// CURRENT head, so an unreviewed PR can explain whether a review was
+	// dispatched even when the planner has not pruned an expired row yet.
+	// PendingExpired distinguishes that stale ledger history from a live
+	// dispatch. Zero means the ledger has no pending row for this head.
+	// RedispatchCount is how many
 	// times that head's pending reviews expired (review.pending_ttl) and
 	// were asked again; at review.max_redispatch the PR is held for a human.
 	PendingSince time.Time `json:"pending_since,omitzero"`
+	// PendingExpired is true when PendingSince remains in the dispatch ledger
+	// but no row for this head is live under review.pending_ttl and exhaustion
+	// rules. Such a head must not be withheld from the reviewer farm.
+	PendingExpired bool `json:"pending_expired,omitempty"`
 	// ChecksRunning is true while the head's checks have not finished
 	// (PullRequest.ReviewCheckWait) and the wait has not run out. Unless
 	// review.spare_ci_pending allows it, such a head is offered to no
@@ -380,6 +386,13 @@ type ReviewQueueOptions struct {
 	// Dispatch is the review swarm's dispatch state; it supplies
 	// PendingSince and RedispatchCount. The zero value means unknown.
 	Dispatch review.DispatchState
+	// PendingTTL is review.pending_ttl. Zero uses the planner default;
+	// negative disables expiry.
+	PendingTTL time.Duration
+	// AgentBlocked marks dispatched reviewers whose runtime state cannot
+	// complete the pending work. Nil leaves only TTL and exhaustion to define
+	// whether a retained row is live.
+	AgentBlocked func(agent string) bool
 	// Held marks PRs (by ReviewQueueKey) that sit on a hold label.
 	Held map[string]bool
 	// StageStore, when set, supplies each entry's Stage (stage-label engine
@@ -654,91 +667,6 @@ func reviewQueueTimingFields(e *ReviewQueueEntry, pr PullRequest, full string, o
 	e.ReviewRequestedAt = requested
 	e.PerspectiveRuns = runs
 	e.ThrottledIntervals = holds
-}
-
-// reviewQueueDispatchReason fills PendingSince and RedispatchCount from the
-// dispatch state and returns the reason line that explains an unreviewed PR's
-// dispatch status: a review is in flight, it has been re-dispatched after
-// expiring, or the retry budget is spent and the PR waits on a human. Empty
-// when the swarm has nothing recorded for this head.
-func reviewQueueDispatchReason(e *ReviewQueueEntry, pr PullRequest, full string, opts ReviewQueueOptions, now time.Time) string {
-	if strings.TrimSpace(pr.HeadSHA) == "" {
-		return ""
-	}
-	since := opts.Dispatch.PendingSince(full, pr.Number, pr.HeadSHA)
-	count := opts.Dispatch.RedispatchCountFor(full, pr.Number, pr.HeadSHA)
-	if since.IsZero() && full != pr.Repo {
-		since = opts.Dispatch.PendingSince(pr.Repo, pr.Number, pr.HeadSHA)
-		count = opts.Dispatch.RedispatchCountFor(pr.Repo, pr.Number, pr.HeadSHA)
-	}
-	e.PendingSince = since
-	e.RedispatchCount = count
-	var exhausted string
-	for _, h := range opts.Dispatch.Human {
-		if h.Number == pr.Number && review.SameHeadSHA(h.HeadSHA, pr.HeadSHA) &&
-			(strings.EqualFold(strings.TrimSpace(h.Repo), full) || strings.EqualFold(strings.TrimSpace(h.Repo), pr.Repo)) &&
-			strings.HasPrefix(h.Reason, review.HoldReasonDispatchExhausted) {
-			exhausted = h.Reason
-			break
-		}
-	}
-	if exhausted != "" {
-		return "review dispatch exhausted: " + strings.TrimPrefix(exhausted, review.HoldReasonDispatchExhausted+": ") + "; waiting on a human"
-	}
-	wait, waiting := opts.Dispatch.WaitFor(full, pr.Number, pr.HeadSHA)
-	if !waiting && full != pr.Repo {
-		wait, waiting = opts.Dispatch.WaitFor(pr.Repo, pr.Number, pr.HeadSHA)
-	}
-	if since.IsZero() {
-		if waiting {
-			return reviewQueueWaitReason(wait, now)
-		}
-		return ""
-	}
-	reason := fmt.Sprintf("review dispatched %s ago, no verdict yet", reviewQueueDispatchAge(now.Sub(since)))
-	if count > 0 {
-		reason += fmt.Sprintf(" (re-dispatched %dx after expiry)", count)
-	}
-	if waiting {
-		reason += "; " + reviewQueueWaitReason(wait, now)
-	}
-	return reason
-}
-
-// reviewQueueWaitReason explains a head the planner keeps passing over: the
-// perspectives it still owes have had no reviewer for this many consecutive
-// cycles (hivecommons/hive#15229). Past review.ReviewWaitStarvationCycles the
-// planner walks the head ahead of the queue, and the line says so.
-func reviewQueueWaitReason(w review.ReviewWaitRecord, now time.Time) string {
-	cause := "every eligible reviewer busy"
-	if w.Reason == review.ReviewWaitNoParallelSlot {
-		cause = "max_parallel_reviews spent"
-	}
-	reason := fmt.Sprintf("review waiting for a free reviewer: %d consecutive cycle", w.Cycles)
-	if w.Cycles != 1 {
-		reason += "s"
-	}
-	if !w.FirstAt.IsZero() {
-		reason += fmt.Sprintf(" over %s", reviewQueueDispatchAge(now.Sub(w.FirstAt)))
-	}
-	reason += " (" + cause + ")"
-	if w.Cycles >= review.ReviewWaitStarvationCycles {
-		reason += "; promoted ahead of the queue, takes the next free reviewer"
-	}
-	return reason
-}
-
-// reviewQueueDispatchAge renders a dispatch or snapshot age (how long a review
-// has been in flight, how old a row's snapshot is): whole minutes under an
-// hour, then reviewQueueAge's hours/days.
-func reviewQueueDispatchAge(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	}
-	return reviewQueueAge(int(d.Hours()))
 }
 
 // ReviewQueueFromActionable ranks every open PR the enumeration saw - the

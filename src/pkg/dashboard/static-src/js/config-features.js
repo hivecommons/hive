@@ -861,7 +861,7 @@
       const rvUnknownAgents = rvAgents.filter(n => !rvCandidates.some(c => c.name === n));
       const rvCandidateRow = (c) => {
         const engine = [c.backend, c.model].filter(Boolean).join(' / ') || 'engine not set';
-        const state = !c.available ? (c.enabled ? 'paused or on-demand' : 'disabled') : (c.keyword_match ? 'review keyword' : '');
+        const state = !c.available ? (c.enabled ? 'paused or on-demand' : 'disabled') : (c.keyword_match ? 'review role' : '');
         return `<label class="rv-reviewer-row${c.available ? '' : ' rv-reviewer-unavailable'}" data-reviewer="${esc(c.name)}" data-engine="${esc(c.backend || '')}" data-available="${c.available ? '1' : '0'}" data-keyword="${c.keyword_match ? '1' : '0'}">
             <input type="checkbox" class="rv-reviewer-on" ${rvAgents.includes(c.name) ? 'checked' : ''}${rvCanEdit ? '' : ' disabled'} data-change-action="gh74">
             <code>${esc(c.name)}</code><span class="rv-reviewer-engine">&mdash; ${esc(engine)}</span>${state ? `<span class="rv-reviewer-state">(${esc(state)})</span>` : ''}
@@ -1333,8 +1333,8 @@
           </div>
           <div class="config-subgroup">Reviewers</div>
           <div class="config-field" id="rv-reviewer-agents">
-            <label>Reviewer agents ${yamlHint('review.reviewer_agents')} ${settingHelpMark('review-swarm', 'reviewer-selection', 'Reviewer agents', `The agents that review each PR. Empty means any enabled agent whose name, role, aliases or keywords contain &quot;review&quot;. Ticking one or more agents makes this an explicit allow-list and the keyword scan is skipped. Disabled, paused and on-demand agents never review even when ticked. Each agent shows its engine and model: pick agents on different engines for multi-model review.`)}</label>
-            <p class="config-help rv-reviewer-help-above">Empty = any enabled agent whose name, role or keywords contain &quot;review&quot;. Pick agents on different engines for multi-model review.</p>
+            <label>Reviewer agents ${yamlHint('review.reviewer_agents')} ${settingHelpMark('review-swarm', 'reviewer-selection', 'Reviewer agents', `The agents that review each PR. Empty means an enabled agent whose effective role contains &quot;review&quot;. For the legacy role-less shape only, the agent name, aliases or keywords may supply that match. Ticking one or more agents makes this an explicit allow-list. Disabled, paused and on-demand agents never review even when ticked. Each agent shows its engine and model: pick agents on different engines for multi-model review.`)}</label>
+            <p class="config-help rv-reviewer-help-above">Empty = any enabled agent whose effective role contains &quot;review&quot;. Pick agents on different engines for multi-model review.</p>
             <div class="rv-reviewer-list">
               ${rvCandidates.length || rvUnknownAgents.length ? rvCandidates.map(rvCandidateRow).join('') + rvUnknownAgents.map(rvUnknownRow).join('') : '<span class="rv-reviewer-empty">No agents are configured on this hive yet.</span>'}
             </div>
@@ -1605,6 +1605,11 @@
             <label>Release after no work ${yamlHint('governor.claims.no_evidence_release_s')} ${settingHelpMark('settings', 'features', 'Release after no work', `How long any claimant may hold an issue with no pull request, commit or comment of their own on it. A claimant is a relay contributor, one of this hive&apos;s agents, or a person. After that the claim is released and the task taken back, so another worker can have the issue. Raise it when workers need longer before their first push.`)}</label>
             <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
             <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
+          </div>
+          <div class="config-field mt-3">
+            <label>Large items: release after no work ${yamlHint('governor.claims.no_evidence_release_large_s')} ${settingHelpMark('settings', 'features', 'Large items: release after no work', `The same window for an issue whose assigned task wears a large size label (size/l, size/xl, size/xxl). Such work legitimately runs longer before its first pull request, commit or comment. An item that size is not taken back at the plain window while its session is heads-down. Blank follows the plain window above.`)}</label>
+            <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceReleaseLarge || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')} (follows the plain window)" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceReleaseLarge" data-arg-types="s,s,s">
+            <div class="config-help">A duration such as 60m, from 5m to 24h. Blank follows the plain window above. Applies immediately, also to claims already held.</div>
           </div>
         </div>
         <div class="settings-subsection">
