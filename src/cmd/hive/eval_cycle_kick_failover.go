@@ -119,3 +119,25 @@ func offerKickFailoverWork(dashSrv *dashboard.Server, msgs []scheduler.KickMessa
 		dashSrv.OfferWithheldKickWork(msg.Agent, msg.IssueRefs, reason)
 	}
 }
+
+// releaseAndOfferWithheldKicks is the governor cycle's single failover tail
+// for every provider gate: releaseWithheldNativeWork first, so the direct
+// role-work lanes can take exactly the work the gates stopped, then one
+// offerKickFailoverWork per gate with the log phrase naming its cause, so an
+// operator grepping a withhold line finds the failover. Called after the
+// status publish, so the admission queue the offers match the kick's refs
+// against is this cycle's enumeration — the same freshness the standby
+// auto-dispatch just served. A lane without the switch is silent; the hub's
+// own log names every other refusal. A released provider-budget probe is in
+// none of the batches: it still belongs to the native lane.
+func releaseAndOfferWithheldKicks(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, byMessage map[string]review.DispatchKick, logger *slog.Logger, backoff, budget, quota []scheduler.KickMessage) review.DispatchPlan {
+	withheld := make([]scheduler.KickMessage, 0, len(backoff)+len(budget)+len(quota))
+	withheld = append(withheld, backoff...)
+	withheld = append(withheld, budget...)
+	withheld = append(withheld, quota...)
+	plan = releaseWithheldNativeWork(cfg, plan, withheld, byMessage, logger)
+	offerKickFailoverWork(dashSrv, backoff, kickFailoverReasonProviderBackoff)
+	offerKickFailoverWork(dashSrv, budget, kickFailoverReasonProviderBudget)
+	offerKickFailoverWork(dashSrv, quota, kickFailoverReasonQuota)
+	return plan
+}

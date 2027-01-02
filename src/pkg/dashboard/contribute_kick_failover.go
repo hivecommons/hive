@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/config"
 	standbypkg "github.com/hivecommons/hive/pkg/standby"
 )
 

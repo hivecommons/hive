@@ -1447,8 +1447,6 @@ func runEvalCycle(
 	//
 	var kickFailoverProviderBackoffMsgs []scheduler.KickMessage
 	if len(messages) > 0 {
-		beforeBackoff := append([]scheduler.KickMessage(nil), messages...)
-		backoffWithheld := make([]string, 0, len(messages))
 		filtered := messages[:0]
 		for _, msg := range messages {
 			if remaining, class, line, ok := agentMgr.ProviderErrorBackoffRemaining(msg.Agent); ok {
@@ -1457,7 +1455,9 @@ func runEvalCycle(
 					"class", class,
 					"retry_in", remaining.Round(time.Second),
 					"error", line)
-				backoffWithheld = append(backoffWithheld, msg.Agent)
+				// Backoff withholds every message of an affected agent; the
+				// probe-aware selection is for gates that keep one.
+				kickFailoverProviderBackoffMsgs = append(kickFailoverProviderBackoffMsgs, msg)
 				kickOutcomeBackoffWithheld(kickOutcomesFor(cfg, logger), msg.Agent, class, remaining, time.Now())
 				gov.RecordKickFailure(msg.Agent, fmt.Errorf("provider inference backoff (%s): %s", class, line), time.Now())
 				continue
@@ -1465,7 +1465,6 @@ func runEvalCycle(
 			filtered = append(filtered, msg)
 		}
 		messages = filtered
-		kickFailoverProviderBackoffMsgs = kickFailoverQuotaOffers(beforeBackoff, messages, backoffWithheld)
 	}
 
 	// Suppression is total rather than per-agent because the limit is on the
@@ -1663,21 +1662,9 @@ func runEvalCycle(
 	}
 	statusPublished := dashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)
 
-	// Kick failover (#29406, #29504): every provider-withheld kick offers its
-	// work to standby clankers of its lane's role. Offered here, after the
-	// publish, so the admission queue the offer matches the kick's refs against
-	// is this cycle's enumeration — the same freshness the standby auto-dispatch
-	// just served. A lane without the switch is silent; the hub's own log names
-	// every other refusal. A released provider-budget probe is not in these
-	// batches: it still belongs to the native lane.
-	withheldNativeKicks := make([]scheduler.KickMessage, 0, len(kickFailoverProviderBackoffMsgs)+len(kickFailoverProviderBudgetMsgs)+len(kickFailoverQuotaMsgs))
-	withheldNativeKicks = append(withheldNativeKicks, kickFailoverProviderBackoffMsgs...)
-	withheldNativeKicks = append(withheldNativeKicks, kickFailoverProviderBudgetMsgs...)
-	withheldNativeKicks = append(withheldNativeKicks, kickFailoverQuotaMsgs...)
-	reviewPlan = releaseWithheldNativeWork(cfg, reviewPlan, withheldNativeKicks, reviewKickByMessage, logger)
-	offerKickFailoverWork(dashSrv, kickFailoverProviderBackoffMsgs, kickFailoverReasonProviderBackoff)
-	offerKickFailoverWork(dashSrv, kickFailoverProviderBudgetMsgs, kickFailoverReasonProviderBudget)
-	offerKickFailoverWork(dashSrv, kickFailoverQuotaMsgs, kickFailoverReasonQuota)
+	// Kick failover (#29406, #29504): the withheld kicks' review and fix rows
+	// go to their direct role-work lanes, their work to standby clankers.
+	reviewPlan = releaseAndOfferWithheldKicks(cfg, reviewPlan, dashSrv, reviewKickByMessage, logger, kickFailoverProviderBackoffMsgs, kickFailoverProviderBudgetMsgs, kickFailoverQuotaMsgs)
 
 	// Advisory digest: build from beads (the source of truth).
 	primaryRepo := primaryAdvisoryRepo(cfg)
