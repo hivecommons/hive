@@ -1,1 +1,0 @@
-- ioscan's `dangerous.lower_defenses` rule now also withholds untrusted text that asks an agent to strip the untrusted marking from proxied response bodies, widen the webhook replay window, pin the keystore's signing key or stop its rotation, lengthen the lane claim TTL, or make the hub's consent requirement implicit, so these requests no longer reach the agent (#29450).
