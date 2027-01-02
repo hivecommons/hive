@@ -2045,15 +2045,11 @@ func runEvalCycle(
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
 				// Kick failover (#29406): the native agent could not take
-				// this kick (down — crash-looping, needs-login, stopped — or
-				// the send itself failed), so its work is released and
-				// offered to standby clankers of the lane's role instead of
-				// dying with the delivery — unless the lane is merely
-				// occupied, which failoverUndeliveredKick keeps out for both
-				// effects, exactly like a delivered kick. Gated per lane; a
-				// healthy lane never reaches this effect, and an in-pod
-				// adjudication hold ends only for a delivery whose turn the
-				// governor knows is over (gov.KickTurnEnded).
+				// this kick, so its work is released and offered to the
+				// lane's standby clankers instead of dying with the
+				// delivery — failoverUndeliveredKick keeps an occupied
+				// lane and a live adjudication turn out of both effects
+				// (gov.KickTurnEnded).
 				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, gov.KickTurnEnded, logger)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {

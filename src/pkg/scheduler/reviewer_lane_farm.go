@@ -279,8 +279,8 @@ func holdReviewerLaneRows(keys []string, agent string, now time.Time) {
 func ReviewerLaneInPodOffered(repo string, number int, now time.Time) bool {
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
-	at, ok := reviewerLaneInPodOffers.at[reviewerLaneRowKey(repo, number)]
-	return ok && now.Sub(at) < ReviewerLaneInPodHoldWindow
+	hold, ok := reviewerLaneInPodOffers.at[reviewerLaneRowKey(repo, number)]
+	return ok && now.Sub(hold.at) < ReviewerLaneInPodHoldWindow
 }
 
 // resetReviewerLaneInPodOffers clears the record (tests).
