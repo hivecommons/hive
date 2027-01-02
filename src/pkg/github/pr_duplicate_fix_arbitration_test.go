@@ -12,7 +12,7 @@ import (
 )
 
 // mutationReportBody renders the mutation advisory workflow's finding report
-// for head with surviving surviving mutants (src/scripts/mutation-report.sh).
+// for head with surviving mutants (src/scripts/mutation-report.sh).
 func mutationReportBody(head string, surviving int) string {
 	return fmt.Sprintf("%s\n### Mutation testing\n\nHead `%s`.\n\ngremlins found **%d surviving mutant(s)** in changed files: the code ran under tests, but changing it did not fail any test.\n",
 		mutationReportMarker, head, surviving)
@@ -36,7 +36,7 @@ func TestMutationSurvivorsAtHead(t *testing.T) {
 	}{
 		{"finding report at the head", mutationReportBody(head, 6), head, 6, true},
 		{"killed report counts as zero", mutationKilledReportBody(head), head, 0, true},
-		{"report for an older head", mutationReportBody("ffffffffffffffffffffffffffffffffffffffff", head), 0, false},
+		{"report for an older head", mutationReportBody("ffffffffffffffffffffffffffffffffffffffff", 6), head, 0, false},
 		{"pass note names no head", mutationReportMarker + "\n### Mutation testing\n\n✅ Resolved: no surviving or uncovered mutants in changed files on the current head.\n", head, 0, false},
 		{"budget ran out", mutationReportMarker + "\nHead `" + head + "`.\n\n⏱️ **The 600s mutation budget ran out**, so 2 package(s) were not fully mutated.\n\ngremlins found **1 surviving mutant(s)** in changed files.\n", head, 0, false},
 		{"errored package", mutationReportMarker + "\nHead `" + head + "`.\n\n❌ **gremlins did not produce a report for 1 package(s)**.\n\ngremlins found **1 surviving mutant(s)** in changed files.\n", head, 0, false},
