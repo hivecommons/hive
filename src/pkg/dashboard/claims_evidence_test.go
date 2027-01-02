@@ -106,6 +106,65 @@ func TestClaimEvidence_KeepsClaimInsideTheWindow(t *testing.T) {
 	}
 }
 
+// A large item — size/l, size/xl or size/xxl on the assigned task — runs on
+// governor.claims.no_evidence_release_large_s when the operator set one, so
+// heads-down work is not taken back at the plain window
+// (hivecommons/hive#28663 was, at exactly 30m, while its session was
+// actively writing).
+func TestClaimEvidence_LargeItemRunsOnItsOwnWindow(t *testing.T) {
+	t0 := time.Now()
+	plain := config.DefaultClaimNoEvidenceRelease
+	large := time.Hour
+	hub, s, l, conn := evidenceHub(t, 29473, t0, t0.Add(large+time.Minute))
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = int(large / time.Second)
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+
+	if n := hub.releaseEvidencelessClaims(t0.Add(plain + time.Minute)); n != 0 {
+		t.Fatalf("a size/xl item was released at the plain window %s, want kept for %s", plain, large)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 29473); !ok {
+		t.Fatal("the size/xl item's claim did not survive the plain window")
+	}
+	if n := hub.releaseEvidencelessClaims(t0.Add(large + time.Minute)); n != 1 {
+		t.Fatalf("no-evidence release released %d claims past the large window, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 29473); ok {
+		t.Fatal("the size/xl item's claim survived its own window")
+	}
+}
+
+// The large window needs both the override and the size: with no override
+// configured a large item runs on the plain window like any other, and with
+// one set an item that is not large still does.
+func TestClaimEvidence_LargeWindowNeedsBothTheOverrideAndTheSize(t *testing.T) {
+	t0 := time.Now()
+	plain := config.DefaultClaimNoEvidenceRelease
+	hub, _, l, conn := evidenceHub(t, 29473, t0, t0.Add(plain+time.Minute))
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+	if n := hub.releaseEvidencelessClaims(t0.Add(plain + time.Minute)); n != 1 {
+		t.Fatalf("an unset no_evidence_release_large_s changed the plain window: released %d, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 29473); ok {
+		t.Fatal("the claim survived the plain window with no large override set")
+	}
+
+	hub2, s2, l2, conn2 := evidenceHub(t, 28663, t0, t0.Add(plain+time.Minute))
+	s2.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = int(time.Hour / time.Second)
+	conn2.mu.Lock()
+	conn2.currentTask.Labels = []string{"size/s"}
+	conn2.mu.Unlock()
+	if n := hub2.releaseEvidencelessClaims(t0.Add(plain + time.Minute)); n != 1 {
+		t.Fatalf("a size/s item was held by the large window: released %d, want 1", n)
+	}
+	if _, ok := l2.Lookup("myorg/repo1", 28663); ok {
+		t.Fatal("a size/s item's claim survived the plain window")
+	}
+}
+
 // An open pull request by the holder that covers the issue is work: the claim
 // is kept however long it runs.
 func TestClaimEvidence_KeepsClaimBehindAnOpenCoveringPR(t *testing.T) {
@@ -221,19 +280,21 @@ func TestClaimEvidence_HolderActivityOnTheIssue(t *testing.T) {
 	}
 }
 
-// A relay pushes with a token of the hive's App, so GitHub names the App as the
-// one who referenced the issue from the commit. That commit is the holder's work
-// (hivecommons/hive#26946). The hive's own comments and links are not.
+// A relay pushes and opens task-lent pull requests with a token of the hive's
+// App, so GitHub names the App as the author. Those artifacts are the holder's
+// work (hivecommons/hive#26946, #29473); the hive's own comments are not.
 func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 	const bot = "hive-test[bot]"
 	window := config.DefaultClaimNoEvidenceRelease
 	for _, tc := range []struct {
-		name, event, actor string
-		released           int
+		name, event, actor, sourceAuthor, sourceRepo string
+		released                                     int
 	}{
 		{name: "a commit pushed with the hive's token", event: "referenced", actor: bot},
 		{name: "a comment by the hive", event: "commented", actor: bot, released: 1},
-		{name: "a link by the hive", event: "cross-referenced", actor: bot, released: 1},
+		{name: "a task-lent pull request opened and referenced by the hive", event: "cross-referenced", actor: bot, sourceAuthor: bot},
+		{name: "someone else's reference on the hive's pull request", event: "cross-referenced", actor: "bystander", sourceAuthor: bot, released: 1},
+		{name: "a task-lent pull request in another repository", event: "cross-referenced", actor: bot, sourceAuthor: bot, sourceRepo: "myorg/other", released: 1},
 		{name: "a commit by someone else", event: "referenced", actor: "bystander", released: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,10 +305,92 @@ func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 			t.Cleanup(api.Close)
 			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
 			s.deps.GHClient.SetAppBotLogin(bot)
-			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, At: now.Add(-20 * time.Minute)})
+			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, SourceAuthor: tc.sourceAuthor, SourceRepo: tc.sourceRepo, At: now.Add(-20 * time.Minute)})
 			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
 				t.Errorf("%s: released %d claims, want %d", tc.name, n, tc.released)
 			}
 		})
+	}
+}
+
+func TestClaimEvidence_LiveSessionGrowthKeepsTheClaim(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	for name, tc := range map[string]struct {
+		changed time.Duration
+		renewed time.Duration
+		keep    bool
+	}{
+		"fresh heartbeat and transcript growth":       {changed: time.Minute, renewed: time.Minute, keep: true},
+		"transcript growth without a fresh heartbeat": {changed: time.Minute, renewed: wsTaskTimeout + time.Minute},
+		"heartbeat without transcript growth":         {changed: window + time.Minute, renewed: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + 10*time.Minute)
+			hub, _, l, conn := evidenceHub(t, 29473, t0, now)
+			conn.mu.Lock()
+			conn.lastLeaseRenew = now.Add(-tc.renewed)
+			conn.tmuxOutputTask = conn.currentTask.TaskID
+			conn.tmuxOutput = []string{"working"}
+			conn.tmuxOutputAt = now.Add(-tc.changed)
+			conn.mu.Unlock()
+
+			hub.releaseEvidencelessClaims(now)
+			_, held := l.Lookup("myorg/repo1", 29473)
+			if held != tc.keep {
+				t.Fatalf("held = %v, want %v", held, tc.keep)
+			}
+		})
+	}
+}
+
+// The keep-alive is the relay's report about itself — the pane snapshot and
+// the heartbeat both come from the contributor-operated relay — so it is
+// bounded: past taskSessionActivityLimit the no-evidence rule proceeds
+// exactly as if the pane had gone quiet, and only a sign on the item keeps
+// the claim.
+func TestClaimEvidence_SessionActivityKeepAliveIsBounded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age     time.Duration
+		release bool
+	}{
+		"growth inside the limit": {age: taskSessionActivityLimit - time.Minute},
+		"growth past the limit":   {age: taskSessionActivityLimit + time.Minute, release: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(tc.age)
+			hub, _, l, conn := evidenceHub(t, 29473, t0, now)
+			conn.mu.Lock()
+			conn.lastLeaseRenew = now
+			conn.tmuxOutputTask = conn.currentTask.TaskID
+			conn.tmuxOutput = []string{"working"}
+			conn.tmuxOutputAt = now.Add(-time.Minute)
+			conn.mu.Unlock()
+
+			hub.releaseEvidencelessClaims(now)
+			_, held := l.Lookup("myorg/repo1", 29473)
+			if held == tc.release {
+				t.Fatalf("held = %v, want %v", held, !tc.release)
+			}
+		})
+	}
+}
+
+func TestClaimEvidence_SessionActivityTracksPaneGrowth(t *testing.T) {
+	conn := &ContributorConnection{}
+	first := time.Now().Add(-time.Minute)
+	conn.rememberTmuxOutputLocked("task-1", []string{"working"}, first)
+	if !conn.tmuxOutputAt.Equal(first) {
+		t.Fatalf("first output at = %v, want %v", conn.tmuxOutputAt, first)
+	}
+	conn.rememberTmuxOutputLocked("task-1", []string{"working"}, first.Add(10*time.Second))
+	if !conn.tmuxOutputAt.Equal(first) {
+		t.Fatal("an identical pane advanced session activity")
+	}
+	later := first.Add(time.Minute)
+	conn.rememberTmuxOutputLocked("task-1", []string{"working", "tool result"}, later)
+	if !conn.tmuxOutputAt.Equal(later) {
+		t.Fatalf("changed output at = %v, want %v", conn.tmuxOutputAt, later)
 	}
 }

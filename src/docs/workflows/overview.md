@@ -103,6 +103,11 @@ A model can declare:
 - **Derivation rules.** How hive works out an item's current state from facts it already
   observes. `hive-default` and ingested models use the built-in derivation; custom models use
   ordered rules.
+- **Release candidates.** A third kind of work next to issues and pull requests
+  ([#28730](https://github.com/hivecommons/hive/issues/28730)): one record per image digest or
+  tag, with the change requests it contains, its own states, gates and row. Test results belong
+  to the digest — a new digest starts again — and the hive promotes nothing by itself: a
+  promotion waits for a person at every ACMM level.
 
 You bind a model to a repository on Settings → **Repos** (the per-repository **Workflow**
 select). With **Derive stages from bound models** off (Settings → Workflows → Library), a

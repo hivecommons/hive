@@ -17,9 +17,18 @@ labels, comment replies, which agent profile gets an item with which instruction
 [#28661](https://github.com/hivecommons/hive/issues/28661) — which review perspectives its
 repositories are reviewed with (`spec.review.perspectives`; repositories on `hive-default` and
 workflows with an empty list keep the hive-wide `review.perspectives` setting, see
-[Review swarm](../review-swarm.md#perspectives)). Merge rules, worker lanes, cadences and role
-policies are still settings of the whole hive;
-[#28638](https://github.com/hivecommons/hive/issues/28638) tracks moving them into the workflow.
+[Review swarm](../review-swarm.md#perspectives)). Since
+[#28663](https://github.com/hivecommons/hive/issues/28663) a workflow may also declare its
+repositories' worker mode and hold/takeover clocks (`spec.worker`), agent cadences
+(`spec.cadences`) and role policies (`spec.rolePolicies`); every field the bundle leaves out
+falls back to the hive's own setting, so `hive-default` and workflows that declare none of them
+keep the hive-wide settings. A cadence or a role policy from a bundle never gives an agent more
+than its mode at the repository's ACMM level, the hive's budget limits stay above any bundle,
+and a workflow that names a role policy the hive does not have does not run for its repositories.
+The worker lanes themselves still read the hive-wide settings until they read the workflow's own
+answers ([#28659](https://github.com/hivecommons/hive/issues/28659)). Merge rules are still a
+setting of the whole hive; [#28638](https://github.com/hivecommons/hive/issues/28638) tracks
+moving them into the workflow.
 
 ## Start from hive-default
 

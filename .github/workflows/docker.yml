@@ -702,6 +702,73 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      # The hive runtime image crosses the classic overlay2 graphdriver's hard
+      # 128-layer chain limit (node:26-slim's 4 base layers + 126 runtime-stage
+      # layers = 130 after #29423 locked the npm dependency trees): every
+      # daemon import of the full image — the freshness probe's `--load` below
+      # and the SUID-inventory / CA-distrust checks that `docker run` it —
+      # fails on such daemons with "max depth exceeded". Docker 29 defaults to
+      # the containerd image store ("overlayfs" driver, no depth limit), but
+      # GitHub's ubuntu-24.04-arm image still ships Docker 28 on overlay2, so
+      # only the arm64 PR-build lane hits this. Switch ephemeral GitHub-hosted
+      # runners that still run overlay2 to the containerd image store before
+      # Buildx bootstraps its builder; self-hosted daemons are never restarted
+      # from a tenant job, and a driver that is not overlay2 needs nothing.
+      - name: Enable containerd image store on overlay2 daemons (layer-depth limit)
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -euo pipefail
+          if ! DRIVER="$(docker info --format '{{.Driver}}')"; then
+            echo "::error::cannot query the docker daemon; refusing to continue blindly" >&2
+            exit 1
+          fi
+          if [ "$DRIVER" != "overlay2" ]; then
+            echo "daemon storage driver is '$DRIVER' (no 128-layer chain limit); nothing to do"
+            exit 0
+          fi
+          echo "daemon uses overlay2 (128-layer chain limit); enabling the containerd image store"
+          CONF=/etc/docker/daemon.json
+          BACKUP="$CONF.pre-hive-layerdepth"
+          HAD_CONF=false
+          if [ -s "$CONF" ]; then
+            sudo cp "$CONF" "$BACKUP"
+            HAD_CONF=true
+          fi
+          TMP="$(mktemp)"
+          if [ "$HAD_CONF" = true ]; then
+            jq '.features = ((.features // {}) + {"containerd-snapshotter": true})' "$CONF" > "$TMP"
+          else
+            echo '{"features":{"containerd-snapshotter":true}}' > "$TMP"
+          fi
+          sudo install -m 0644 "$TMP" "$CONF"
+          rm -f "$TMP"
+          restore() {
+            if [ "$HAD_CONF" = true ]; then
+              sudo mv "$BACKUP" "$CONF" 2>/dev/null || true
+            else
+              sudo rm -f "$CONF"
+            fi
+            sudo systemctl restart docker || true
+          }
+          if ! sudo systemctl restart docker; then
+            echo "::error::docker did not restart after enabling the containerd image store" >&2
+            restore
+            exit 1
+          fi
+          DOCKER_WAIT_ATTEMPTS=30
+          DOCKER_WAIT_INTERVAL=2
+          for _ in $(seq 1 "$DOCKER_WAIT_ATTEMPTS"); do
+            docker info >/dev/null 2>&1 && break
+            sleep "$DOCKER_WAIT_INTERVAL"
+          done
+          NEW_DRIVER="$(docker info --format '{{.Driver}}' 2>/dev/null || true)"
+          if [ "$NEW_DRIVER" = "overlay2" ] || [ -z "$NEW_DRIVER" ]; then
+            echo "::error::containerd image store did not take effect (driver is '${NEW_DRIVER:-unreachable}'); this daemon cannot import the hive image's layer chain" >&2
+            restore
+            exit 1
+          fi
+          echo "daemon now uses the '$NEW_DRIVER' driver; deep image imports are unblocked"
+
       - name: Set up QEMU for arm64 emulation
         if: matrix.qemu && runner.arch != 'ARM64'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

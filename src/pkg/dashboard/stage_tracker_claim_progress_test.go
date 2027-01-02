@@ -41,6 +41,10 @@ func TestClaimProgressOf(t *testing.T) {
 			facts: claimProgressFacts{claimedAt: ago(2 * time.Hour), sign: ago(40 * time.Minute), window: claimProgressTestWindow},
 			state: claimProgressQuiet, text: "no comment, commit or pull request from the holder for 40m; the hive is asking the worker or taking the claim back.",
 			release: -10 * time.Minute},
+		{name: "an actively writing relay session",
+			facts: claimProgressFacts{claimedAt: ago(45 * time.Minute), report: ago(time.Minute), sessionActivity: ago(3 * time.Minute), window: claimProgressTestWindow},
+			state: claimProgressWorking, text: "the holder's live session is actively working: its transcript last changed 3m ago. Its relay last reported 1m ago.",
+			release: 27 * time.Minute},
 		{name: "a branch or pull request is recorded",
 			facts: claimProgressFacts{claimedAt: ago(3 * time.Hour), hasPR: true, window: claimProgressTestWindow},
 			state: claimProgressWorking, text: "the holder has a branch or pull request under way."},
@@ -62,6 +66,53 @@ func TestClaimProgressOf(t *testing.T) {
 		case tc.release != 0 && (got.ReleaseAt == nil || !got.ReleaseAt.Equal(now.Add(tc.release))):
 			t.Errorf("%s: release_at = %v, want %v", tc.name, got.ReleaseAt, now.Add(tc.release))
 		}
+	}
+}
+
+func TestClaimProgressSeesLiveSessionActivity(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	conn.tmuxOutputTask = conn.currentTask.TaskID
+	conn.tmuxOutput = []string{"working"}
+	conn.tmuxOutputAt = now.Add(-2 * time.Minute)
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressWorking || !p.Started ||
+		p.LastSessionActivityAt == nil || !p.LastSessionActivityAt.Equal(now.Add(-2*time.Minute)) {
+		t.Fatalf("work.claim = %+v", p)
+	}
+	if !strings.Contains(it.Caption, "live session is actively working") {
+		t.Fatalf("caption = %q", it.Caption)
+	}
+}
+
+// Past taskSessionActivityLimit the row stops counting the relay's own
+// output report as work, in step with the release rule that stops keeping
+// the claim for it: the same pane growth reads quiet, not working.
+func TestClaimProgressSessionActivityIsBounded(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(taskSessionActivityLimit + time.Minute)
+	_, s, _, conn := evidenceHub(t, 29473, t0, now)
+	conn.mu.Lock()
+	conn.lastLeaseRenew = now
+	conn.tmuxOutputTask = conn.currentTask.TaskID
+	conn.tmuxOutput = []string{"working"}
+	conn.tmuxOutputAt = now.Add(-2 * time.Minute)
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 29473, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	p := it.Work.Claim
+	if p == nil || p.State != claimProgressQuiet || p.LastSessionActivityAt != nil {
+		t.Fatalf("work.claim = %+v", p)
 	}
 }
 
@@ -139,6 +190,82 @@ func TestClaimProgressSeesAHoldersComment(t *testing.T) {
 	hub.releaseEvidencelessClaims(now.Add(claimSignLookEvery))
 	if reads != 2 {
 		t.Errorf("the issue was read %d times after %v, want 2", reads, claimSignLookEvery)
+	}
+}
+
+// The row reads the item's own window off the assigned task, the same labels
+// the release rule reads, so the caption a worker sees and the release the
+// hive makes cannot disagree: a task marked size/xl with
+// no_evidence_release_large_s set is promised the large window
+// (hivecommons/hive#29473).
+func TestClaimProgressCaptionReadsTheLargeWindow(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(12 * time.Minute)
+	large := time.Hour
+	_, s, _, conn := evidenceHub(t, 28663, t0, now)
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = int(large / time.Second)
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 28663, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	c := it.Work.Claim
+	if c == nil {
+		t.Fatalf("work.claim is nil; caption = %q", it.Caption)
+	}
+	if !strings.Contains(it.Caption, "the hive takes the claim back after 1h without one") {
+		t.Errorf("caption = %q, want the large window in it", it.Caption)
+	}
+	if c.ReleaseAt == nil || !c.ReleaseAt.Equal(t0.Add(large)) {
+		t.Errorf("release_at = %v, want %v", c.ReleaseAt, t0.Add(large))
+	}
+
+	// An item that is not large keeps the plain window on the row.
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/m"}
+	conn.mu.Unlock()
+	s.stageTrackerApplyClaimProgress(&it, now)
+	if c := it.Work.Claim; c == nil || c.ReleaseAt == nil || !c.ReleaseAt.Equal(t0.Add(config.DefaultClaimNoEvidenceRelease)) {
+		t.Errorf("a size/m row promises the large release: work.claim = %+v", c)
+	}
+}
+
+// The plain rule off turns the whole rule off, the large window included: a
+// size/xl item with no_evidence_release_large_s set is promised nothing on
+// the row while no_evidence_release_s is off, because the release never
+// comes — the caption and the release cannot disagree
+// (hivecommons/hive#29473).
+func TestClaimProgressCaptionPromisesNothingWhenTheRuleIsOff(t *testing.T) {
+	t0 := time.Now()
+	now := t0.Add(2 * time.Hour)
+	hub, s, l, conn := evidenceHub(t, 28664, t0, now)
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = -1
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseLargeS = 3600
+	conn.mu.Lock()
+	conn.currentTask.Labels = []string{"size/xl"}
+	conn.mu.Unlock()
+
+	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 28664, Stage: stagelabels.Claimed.Number(),
+		Caption: stageTrackerClaimedCaption, Work: &StageTrackerWork{Active: true}}
+	s.stageTrackerApplyClaimProgress(&it, now)
+	c := it.Work.Claim
+	if c == nil {
+		t.Fatalf("work.claim is nil; caption = %q", it.Caption)
+	}
+	if c.ReleaseAt != nil {
+		t.Errorf("release_at = %v with the rule off, want none promised", c.ReleaseAt)
+	}
+	if strings.Contains(it.Caption, "takes the claim back") {
+		t.Errorf("caption = %q with the rule off, want no take-back promised", it.Caption)
+	}
+	// The release agrees: past the plain window and past the large one, the
+	// claim stands.
+	if n := hub.releaseEvidencelessClaims(now); n != 0 {
+		t.Fatalf("no-evidence release released %d claims with the rule off, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 28664); !ok {
+		t.Fatal("the claim was released with the rule off")
 	}
 }
 

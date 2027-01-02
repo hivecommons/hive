@@ -3,8 +3,6 @@ package dashboard
 import (
 	"regexp"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -12,7 +10,6 @@ import (
 	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -203,166 +200,6 @@ type StageTrackerSettings struct {
 	View string `json:"view"`
 }
 
-// StageTrackerMerged is one recently merged pull request.
-type StageTrackerMerged struct {
-	Repo     string    `json:"repo"`
-	Number   int       `json:"number"`
-	MergedAt time.Time `json:"merged_at"`
-	// MergedBy is MergedByHive when the hive performed the merge, else the
-	// merger's GitHub login; "" when not (yet) known. The SPA's merge
-	// toast reads it ("merged by 🐝 hive" / "merged by @login").
-	MergedBy string `json:"merged_by,omitempty"`
-}
-
-// StageTrackerClosed is one recently closed, unmerged pull request.
-type StageTrackerClosed struct {
-	Repo     string    `json:"repo"`
-	Number   int       `json:"number"`
-	ClosedAt time.Time `json:"closed_at"`
-}
-
-// stageTrackerMergedWindow bounds RecentlyMerged (and RecentlyClosed). It is deliberately much
-// longer than the cache TTL plus the SPA's 30 s poll: a tab that missed a
-// few polls (throttled in the background) still sees the merge it was
-// watching for, and the SPA dedupes per PR so a longer list never replays.
-const stageTrackerMergedWindow = 30 * time.Minute
-
-// stageTrackerMergedDayWindow bounds Merged24h.
-const stageTrackerMergedDayWindow = 24 * time.Hour
-
-var stageTrackerAuditNumberRe = regexp.MustCompile(`(?:^|[,\s])number=(\d+)`)
-
-// stageTrackerRepoQualifier maps the short repo name a configured repo
-// goes by in audit entries (the PR poller's terminal observations record
-// `repo=hive`) to the owner/name Items carry (`hivecommons/hive`), so the
-// SPA's merge detector can match the two. Names already qualified, and
-// short names no configured repo accounts for, pass through unchanged.
-func stageTrackerRepoQualifier(status *StatusPayload) func(string) string {
-	full := map[string]string{}
-	if status != nil {
-		for _, repo := range status.Repos {
-			name := overviewRepoName(repo)
-			if short := name[strings.LastIndex(name, "/")+1:]; short != "" && short != name {
-				if prev, dup := full[short]; dup && prev != name {
-					full[short] = "" // ambiguous across owners: leave as is
-					continue
-				}
-				full[short] = name
-			}
-		}
-	}
-	return func(repo string) string {
-		if strings.Contains(repo, "/") {
-			return repo
-		}
-		if q := full[repo]; q != "" {
-			return q
-		}
-		return repo
-	}
-}
-
-// stageTrackerRecentlyMerged lists the PRs merged within
-// now-stageTrackerMergedWindow, by anyone: the pr_merged audit entries in
-// the in-memory ring united with the merged ledger's entries over the same
-// window, newest first, one entry per (repo, number) after qualify has
-// mapped short repo names onto the owner/name Items use. The ring holds
-// auditRingCap entries and is the only audit source consulted — a window
-// this short never needs the on-disk log, and reading files on every
-// tracker build would defeat its cache.
-func (s *Server) stageTrackerRecentlyMerged(now time.Time, qualify func(string) string) []StageTrackerMerged {
-	return s.stageTrackerMergedSince(now, stageTrackerMergedWindow, qualify)
-}
-
-// stageTrackerMergedSince is stageTrackerRecentlyMerged over any window.
-func (s *Server) stageTrackerMergedSince(now time.Time, window time.Duration, qualify func(string) string) []StageTrackerMerged {
-	if s == nil {
-		return nil
-	}
-	if qualify == nil {
-		qualify = func(repo string) string { return repo }
-	}
-	index := map[string]int{}
-	var out []StageTrackerMerged
-	key := func(repo string, number int) string { return strings.ToLower(repo) + "#" + strconv.Itoa(number) }
-	// An audit entry whose short repo name no configured repo accounts for
-	// stays short, while the ledger qualified the same merge with the
-	// configured org: match the two on the short name so one merge is
-	// listed once.
-	short := func(repo string) string { return strings.ToLower(repo[strings.LastIndex(repo, "/")+1:]) }
-	shortIndex := map[string]int{}
-	// Audit entries first: the hive's own merge writes one the instant the
-	// merge call returns, so its merged_at is the sharpest.
-	if s.audit != nil {
-		for _, e := range s.audit.RecentWithPrefixSince(now.Add(-window), github.AuditActionPRMerged) {
-			if e.Action != github.AuditActionPRMerged {
-				continue
-			}
-			repo, ok := collect.AuditEntryRepo(e)
-			if !ok {
-				continue
-			}
-			repo = qualify(repo)
-			attrs := parseAuditDetailAttrs(e.Detail)
-			number := e.Target
-			if number == 0 {
-				if m := stageTrackerAuditNumberRe.FindStringSubmatch(e.Detail); m != nil {
-					number, _ = strconv.Atoi(m[1])
-				}
-			}
-			if number <= 0 {
-				continue
-			}
-			k := key(repo, number)
-			if i, dup := index[k]; dup {
-				if out[i].MergedBy == "" {
-					out[i].MergedBy = mergedByFromAudit(attrs)
-				}
-				continue
-			}
-			at, err := time.Parse(time.RFC3339, e.Timestamp)
-			if err != nil {
-				at = now
-			}
-			index[k] = len(out)
-			if !strings.Contains(repo, "/") {
-				shortIndex[key(short(repo), number)] = len(out)
-			}
-			out = append(out, StageTrackerMerged{Repo: repo, Number: number, MergedAt: at.UTC(), MergedBy: mergedByFromAudit(attrs)})
-		}
-	}
-	// Then the ledger: a merge GitHub reported through a webhook, its
-	// confirming read or the closed sweep, by whoever performed it, is a
-	// terminal fact for the SPA the moment the row leaves — it must not
-	// wait for the PR poller's settle scan to write an audit line.
-	for _, e := range s.mergedLedger().Since(now.Add(-window), now) {
-		repo := qualify(e.Repo)
-		k := key(repo, e.Number)
-		i, dup := index[k]
-		if !dup {
-			i, dup = shortIndex[key(short(repo), e.Number)]
-		}
-		if dup {
-			if out[i].MergedBy == "" {
-				out[i].MergedBy = e.MergedBy
-			}
-			continue
-		}
-		index[k] = len(out)
-		out = append(out, StageTrackerMerged{Repo: repo, Number: e.Number, MergedAt: e.MergedAt.UTC(), MergedBy: e.MergedBy})
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if !out[i].MergedAt.Equal(out[j].MergedAt) {
-			return out[i].MergedAt.After(out[j].MergedAt)
-		}
-		if out[i].Repo != out[j].Repo {
-			return out[i].Repo < out[j].Repo
-		}
-		return out[i].Number < out[j].Number
-	})
-	return out
-}
-
 // StageTrackerStage is one row of stagelabels.Table as the strip needs it.
 type StageTrackerStage struct {
 	Number      int    `json:"number"`
@@ -499,7 +336,9 @@ type StageTrackerItem struct {
 	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
 	// AuthorKind is human / clanker / hive ("" = unknown) and
 	// AuthorKindSource says whether it came from an author/<kind> label
-	// ("label"), was inferred from the PR's hive markers ("inferred") or
+	// ("label"), was inferred from the PR's hive markers ("inferred"),
+	// from hub-verified relay evidence in the audit trail ("relay",
+	// which outranks the App login and stale author/* labels) or
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
@@ -529,6 +368,13 @@ type StageTrackerItem struct {
 	// those upstream, so the head cannot be superseded and its human route
 	// stands.
 	WorkflowPath bool `json:"workflow_path,omitempty"`
+	// AdoptFenced marks a head the hive already knows edits a fenced file
+	// (stageTrackerAdoptWorkflowFenced): adoption would refuse it, so Adopt
+	// now is offered disabled with the reason — on an Adoptable park row and
+	// on the 090 card's adopt-signed answer — while the takeover-free
+	// "Release to the fix queue" that rides Adoptable stays
+	// (hivecommons/hive#28704).
+	AdoptFenced bool `json:"adopt_fenced,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an
 	// adopt already queued for the sweep, or a head already adopted. Either
 	// leaves the "waiting on you" count immediately.
@@ -712,6 +558,13 @@ type StageTrackerItem struct {
 	// contributor is gone while somebody else takes it over: it asks nobody
 	// (simple_takeover.go).
 	takeoverDue bool
+	// forkTakeoverHeld is the fork takeover rule's held fact
+	// (stageTrackerForkTakeoverHeld): a hold a person stands behind, with
+	// the hive's own gate labels left out when the store proves the hive
+	// itself applied them (hivecommons/hive#29441). It is not the row's
+	// merge hold: a gate label still parks the row while the engine takes
+	// the fork over through it.
+	forkTakeoverHeld bool
 	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
 	// hive takes itself on its next sweep (lone_ask.go).
 	// retryAt is when, zero for at once.
@@ -1699,6 +1552,9 @@ const (
 	authorKindLabelPfx = "author/"
 	authorKindSrcLabel = "label"
 	authorKindSrcInfer = "inferred"
+	// authorKindSrcRelay is trusted relay evidence from the audit trail. It
+	// outranks a stale author/hive label and the App login on task-token PRs.
+	authorKindSrcRelay = "relay"
 	// authorKindSrcRegistry: the author has a contributor-hub profile on
 	// this hive, so its connected clanker pushed the item (authorkind rule
 	// "registry", the same one the stage engine applies).
@@ -1818,9 +1674,12 @@ func stageTrackerFallsTo(d stagelabels.Definition) []int {
 
 var trackerPRNumberRE = regexp.MustCompile(`#(\d+)`)
 
-// stageTrackerAuthorKind classifies the author from an explicit
-// author/<kind> label first, else from the hive markers the snapshot kept.
-func stageTrackerAuthorKind(labels []string, author string, appAuthored, hiveAttributed bool) (kind, source string) {
+// stageTrackerAuthorKind classifies relay evidence first, then an explicit
+// author/<kind> label, else from the hive markers the snapshot kept.
+func stageTrackerAuthorKind(labels []string, author string, appAuthored, hiveAttributed, relayPushed bool) (kind, source string) {
+	if relayPushed {
+		return authorKindClanker, authorKindSrcRelay
+	}
 	for _, l := range labels {
 		switch strings.ToLower(strings.TrimSpace(l)) {
 		case authorKindLabelPfx + authorKindHive:
@@ -1856,6 +1715,10 @@ func stageTrackerAuthorKind(labels []string, author string, appAuthored, hiveAtt
 		return "", ""
 	}
 	return authorKindHuman, authorKindSrcInfer
+}
+
+func stageTrackerRelayPushed(pr github.PullRequest) bool {
+	return pr.AppAuthored && github.OpenPRAuthorLookup("").Author(pr.Repo, pr.Number, pr.CreatedAt).RelayPushed()
 }
 
 // stageTrackerTier is the author/<tier> admission label without its prefix.

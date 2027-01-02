@@ -101,7 +101,7 @@
 828 pkg/dashboard/contribute_repo_push_hold.go
 3390 pkg/dashboard/contribute_select.go
 913 pkg/dashboard/contribute_sse.go
-1136 pkg/dashboard/contribute_task_prompt.go
+1076 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
 823 pkg/dashboard/contribute_withheld.go
 8674 pkg/dashboard/contribute_ws.go
@@ -119,10 +119,10 @@
 1182 pkg/dashboard/overview_export.go
 1775 pkg/dashboard/ownership.go
 850 pkg/dashboard/ownership_review_holds.go
-6914 pkg/dashboard/server.go
+6830 pkg/dashboard/server.go
 2345 pkg/dashboard/spek_hub_executor.go
 1647 pkg/dashboard/stage_leases.go
-1960 pkg/dashboard/stage_tracker.go
+1738 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
 812 pkg/dashboard/stage_tracker_ask_policy.go
 1676 pkg/dashboard/stage_tracker_build.go
@@ -217,7 +217,7 @@
 1761 pkg/hub/oauth.go
 995 pkg/hub/perhive_env_reconcile.go
 1043 pkg/hub/saas_access.go
-1588 pkg/hub/saas_auth.go
+1506 pkg/hub/saas_auth.go
 1200 pkg/hub/saas_cluster_health.go
 2555 pkg/hub/saas_hives_api.go
 4364 pkg/hub/saas_provision.go
@@ -226,7 +226,7 @@
 1853 pkg/hub/saas_upgrade.go
 909 pkg/hub/saas_users_admin.go
 1128 pkg/hub/selfservice_api.go
-6214 pkg/hub/server.go
+6203 pkg/hub/server.go
 997 pkg/hub/skinmarket.go
 1243 pkg/hub/skinmarket_store.go
 3474 pkg/hub/spoke/heartbeat.go

@@ -4544,8 +4544,15 @@ and write tokens and skips its fork-only guards, so a fork diff that edits
 any of them is still never published from the hive, a diff
 fence it trips (a test deletion) is carried in the copy's body so its merge
 stays a person's, and no sentinel alert, hold (a `hold`-class label, a
-configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a
-person (or a red check only the fork guard explains) stands. **Trade-off (owner decision, 2026-12-19,
+configured hold or a `hive-pause/<id>` pause; a gate label
+`ready-for-review`/`decision-needed` counts only when a person applied
+it — the hive's own gate does not hold its takeover, which only opens a
+copy PR that still goes through review, and one whose events cannot be
+read keeps counting (the takeover is re-read every pass, so a failed
+read fails closed),
+[#29441](https://github.com/hivecommons/hive/issues/29441)) or reviewer
+hand-off to a person (or a red check only the fork guard explains)
+stands. **Trade-off (owner decision, 2026-12-19,
 hivecommons/hive#25415):** the copy is a same-repository branch, so the
 fork's code runs with the repository's secrets and write tokens. What makes
 that acceptable is the recorded diff fence plus the carried-fence gate (a
