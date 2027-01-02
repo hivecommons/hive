@@ -105,6 +105,39 @@ else fail "check conclusions retained" "$out"; fi
 if [ "$(jq -r '.statusCheckRollup[1].name' <<<"$out")" = "legacy" ]; then pass "StatusContext .context normalised to .name"; else fail "StatusContext normalised" "$out"; fi
 if [ "$(jq -r 'has("comments")' <<<"$out")" = "false" ]; then pass "comments absent from compact output"; else fail "comments absent" "$out"; fi
 
+echo "=== statusCheckRollup folds to the newest attempt per check name (#29523) ==="
+# gh's raw rollup is a per-attempt union: a rerun leaves the older attempt in
+# place and a legacy status (tide) sits PENDING forever, which is how green
+# PRs read as stuck to a rollup consumer. The projection must fold the union
+# to the newest attempt per name (and per workflow: the same name in two
+# workflows is two checks, not two attempts) the way the hive's own card does.
+# The gate rerun carries NO startedAt and the zero-time completedAt GraphQL
+# serves on an in-flight run, so only the unresolved-outranks-resolved rule
+# keeps the QUEUED rerun visible over the stale FAILURE (#29613 review).
+ROLLUP_PR_FIXTURE='{"number":7,"title":"t","state":"OPEN","isDraft":false,"url":"u","author":{"login":"octo","is_bot":false},"headRefName":"feat","headRefOid":"abc123","baseRefName":"v6","labels":[],"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"APPROVED","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2027-01-02T07:19:38Z","completedAt":"2027-01-02T07:19:41Z"},{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2027-01-02T07:20:02Z","completedAt":"2027-01-02T07:20:47Z"},{"name":"gate","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2027-01-02T07:19:38Z","completedAt":"2027-01-02T07:19:40Z"},{"name":"gate","status":"QUEUED","conclusion":null,"completedAt":"0001-01-01T00:00:00Z"},{"name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2027-01-02T07:10:00Z","completedAt":"2027-01-02T07:19:00Z"},{"name":"build","workflowName":"Nightly E2E","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2027-01-02T07:22:00Z","completedAt":"2027-01-02T07:40:00Z"},{"context":"tide","state":"PENDING","startedAt":"2027-01-02T07:19:53Z"},{"context":"legacy","state":"SUCCESS","startedAt":"2027-01-02T07:19:38Z"}],"additions":1,"deletions":2,"changedFiles":1,"updatedAt":"x","body":"B"}'
+out="$(run "$ROLLUP_PR_FIXTURE" pr view 7 --repo o/r)"
+if [ "$(jq -r '.statusCheckRollup | length' <<<"$out")" = "6" ]; then
+  pass "rerun attempts of one check fold to a single row; same name in two workflows stays two rows (8 contexts, 6 rows)"
+else fail "rollup folded to newest attempt" "$out"; fi
+if [ "$(jq -r '[.statusCheckRollup[] | .name + "=" + (.conclusion // "null")] | join(",")' <<<"$out")" = "build=FAILURE,build=SUCCESS,ci=SUCCESS,gate=null,legacy=SUCCESS,tide=null" ]; then
+  pass "newest attempt wins: ci rerun SUCCESS over the stale FAILURE, tide PENDING is not a conclusion, the other workflow's build FAILURE is not hidden by the later SUCCESS"
+else fail "newest attempt per name" "$out"; fi
+if [ "$(jq -r '[.statusCheckRollup[] | select(.name == "gate") | .status] | join(",")' <<<"$out")" = "QUEUED" ]; then
+  pass "an in-progress rerun with no startedAt and a zero-time completedAt reads status QUEUED with conclusion null"
+else fail "in-progress rerun" "$out"; fi
+if [ "$(jq -r '[.statusCheckRollup[] | select(.name == "tide") | .status] | join(",")' <<<"$out")" = "PENDING" ]; then
+  pass "a forever-PENDING legacy status keeps status PENDING, conclusion null"
+else fail "pending legacy status" "$out"; fi
+if [ "$(jq -r '.statusCheckRollup[0] | keys | join(",")' <<<"$out")" = "conclusion,name,status" ]; then
+  pass "folded rows carry exactly name/status/conclusion (no attempt or workflow key leaks)"
+else fail "folded row shape" "$out"; fi
+
+NULL_ROLLUP_PR_FIXTURE='{"number":7,"title":"t","state":"OPEN","isDraft":false,"url":"u","author":{"login":"octo","is_bot":false},"headRefName":"feat","headRefOid":"abc123","baseRefName":"v6","labels":[],"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"APPROVED","statusCheckRollup":null,"additions":1,"deletions":2,"changedFiles":1,"updatedAt":"x","body":"B"}'
+out="$(run "$NULL_ROLLUP_PR_FIXTURE" pr view 7 --repo o/r)"
+if [ "$(jq -r 'try (.statusCheckRollup | length) catch "error"' <<<"$out")" = "0" ]; then
+  pass "a null rollup (head with no checks yet) folds to an empty array, not a jq error"
+else fail "null rollup" "$out"; fi
+
 out="$(run "$PR_LIST_FIXTURE" pr list --repo o/r --limit 5)"
 if [ "$(jq -r 'length' <<<"$out")" = "1" ] && [ "$(jq -r '.[0].labels[1]' <<<"$out")" = "hold" ]; then pass "pr list: array preserved (no rows dropped), labels flattened"; else fail "pr list reshaped" "$out"; fi
 fields="$(argv_after_json)"
