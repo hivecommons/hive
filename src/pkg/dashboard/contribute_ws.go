@@ -339,6 +339,10 @@ type ContributorConnection struct {
 	// reported for.
 	tmuxOutput     []string
 	tmuxOutputTask string
+	// tmuxOutputAt is the newest time the relay output snapshot changed for
+	// tmuxOutputTask. A progress heartbeat alone is presence; changing output
+	// plus a fresh heartbeat is in-flight session activity.
+	tmuxOutputAt time.Time
 	// tokenMintedAt is when the scoped GitHub token for currentTask was last
 	// minted. The heartbeat loop uses it to re-mint and push a token_refresh
 	// once wsTokenRefreshPeriod has elapsed, before the token expires. Zero when
@@ -3221,17 +3225,6 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 	rec.RunConfig = h.runConfigLocked(c, task.TaskID, false)
 	c.mu.Unlock()
 	h.appendTaskRun(rec)
-}
-
-// paneTailFor returns a bounded, redacted copy of the relay's last pane
-// snapshot if the relay reported it for taskID, and nil when the snapshot
-// belongs to another task (or there is none) — see tmuxOutputTask. The
-// caller holds c.mu.
-func (c *ContributorConnection) paneTailFor(taskID string) []string {
-	if taskID == "" || c.tmuxOutputTask != taskID {
-		return nil
-	}
-	return boundPaneTail(c.tmuxOutput)
 }
 
 // The operator YANK (the repurposed manual requeue, kubestellar/hive#2568 + follow-up)
@@ -6299,8 +6292,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// written before it recorded that time leaves the start unknown.
 			s.contributor.adoptedOnResume = true
 			s.contributor.resumedAssignedAt = lease.assignedAt
-			s.contributor.tmuxOutput = msg.TmuxOutput
-			s.contributor.tmuxOutputTask = lease.taskID
+			s.contributor.rememberTmuxOutputLocked(lease.taskID, msg.TmuxOutput, time.Now())
 			s.contributor.mu.Unlock()
 			if forgejoResume {
 				h.selectMu.Unlock()
@@ -6410,8 +6402,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			_ = s.contributor.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: msg.TaskID, Reason: "stale task generation; the task was released or reassigned"})
 			return
 		}
-		s.contributor.tmuxOutput = msg.TmuxOutput
-		s.contributor.tmuxOutputTask = msg.TaskID
+		s.contributor.rememberTmuxOutputLocked(msg.TaskID, msg.TmuxOutput, time.Now())
 		// #4117: the relay re-detects the running model from the CLI's own
 		// session transcript on every progress tick and piggybacks it here, so
 		// a mid-session model switch (claude `/model`) is reflected instead of
@@ -6808,8 +6799,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		// confused relay was doing when it reported the wrong task. Tagged
 		// with the task the relay NAMED, so a completion's final screen is
 		// never mistaken for the next assignment's (#7605).
-		s.contributor.tmuxOutput = msg.TmuxOutput
-		s.contributor.tmuxOutputTask = msg.TaskID
+		s.contributor.rememberTmuxOutputLocked(msg.TaskID, msg.TmuxOutput, time.Now())
 		s.contributor.mu.Unlock()
 
 		if hasTask {
