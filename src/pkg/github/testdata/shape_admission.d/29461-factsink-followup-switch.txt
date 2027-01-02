@@ -1,0 +1,3 @@
+fields +1
+set-methods +1
+The out-of-cycle stage FactSink builds its own reconciler, so the per-workflow follow-up rollback switch (workflow.follow_up_actions, hivecommons/hive#28727) must live on Client for it to read: without this field the claim hooks' writes through gh.StageFacts() keep running compiled bookkeeping actions with Run=true after an operator turned the switch off (the review of #29461). It mirrors the stageWorkflow lookup beside it in client.go (stage_model_owned.go), installed from boot and from StageReconciler's options exactly as that one is.
