@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -23,12 +24,15 @@ import (
 // selector (selectTaskPass, contribute_select.go) and the stale-claim
 // takeover (stalled_claim_lane.go) keep inline twins of the ladder's gates;
 // withholdsOffered below is the verdict gate's twin, so the dispatcher that
-// commits a claim answers what the ladder lists. The fix queue, the
-// scheduler's kicks and the workflow hand-outs do not read it yet (#28659),
-// and the owner's acceptance condition for the step — scenarios in the
-// conformance suite for who is offered an item and who is refused, for
-// every shipped workflow, naming the ACMM level and the opener the way
-// #28679's scenario table does (stated on #28659) — is deferred, not
+// commits a claim answers what the ladder lists. The fix queue reads the
+// verdict of the pull request's own row (fixVerdict below): the relay
+// hand-out (dispatchFixesHeld), the role-work lane's fix-queue rows and the
+// claim that reads them. The scheduler's kicks and the workflow hand-outs do
+// not read it yet (#28659), and the owner's acceptance condition for the
+// step — scenarios in the conformance suite for who is offered an item and
+// who is refused, for every shipped workflow, naming the ACMM level and
+// the opener the way #28679's scenario table does (stated on #28659) — is
+// deferred, not
 // delivered here: until they exist, nothing protects this behaviour from
 // an engine change, and `legacy` stays the default. What only the asking
 // worker can settle (its capabilities, its repository scope, its quota)
@@ -276,4 +280,118 @@ func workerVerdictModeOfHub(h *ContributeWSHub) string {
 		return config.WorkerVerdictLegacy
 	}
 	return workerVerdictMode(h.server)
+}
+
+// The fix queue reads the one verdict too (hivecommons/hive#28659). A queued
+// fix is the fix queue's to hand to a relay or a lane worker when the verdict
+// of the pull request's own board row hands the pull request to a fixing
+// worker the queue serves (stageengine.WorkerOffer.ToFixQueue: the hive's
+// fixer, or the contributor whose pull request it is). Under evaluate, a
+// queued fix the verdict gives to anyone else (a bound workflow's own agent
+// profile, the reviewer, the rebase, the person who wrote it) or to nobody
+// is withheld: it stays queued, so it is handed out as soon as a later
+// build's verdict agrees, and the relay takes ordinary work meanwhile.
+// Under report the queue's answer stands and each disagreement is logged
+// once per change, as the issue lanes do.
+//
+// The queue's answer stands, in every mode, when the verdict is no answer:
+// it abstained, the board has no row for the pull request, the build is
+// older than workerVerdictMaxAge, or the build predates the item's entry
+// into the queue (the queue has seen a failure or a change request the
+// build has not). A queued fix carrying the author's recorded direction, or
+// one a person rerouted to a relay, is left alone too: either is a person's
+// answer the verdict does not carry.
+
+// fixVerdict is the fix queue's read of the verdict for one pass.
+type fixVerdict struct {
+	mode   string
+	built  time.Time
+	offers map[string]stageengine.WorkerOffer
+}
+
+// newFixVerdict reads the setting and, unless it is legacy, the offers the
+// board's last build left on its pull request rows.
+func newFixVerdict(s *Server, now time.Time) fixVerdict {
+	mode := workerVerdictMode(s)
+	if mode == config.WorkerVerdictLegacy || s == nil {
+		return fixVerdict{mode: mode}
+	}
+	s.stageTrackerCacheMu.Lock()
+	defer s.stageTrackerCacheMu.Unlock()
+	built := s.stageTrackerCache.generatedAt
+	if built.IsZero() || now.Sub(built) > workerVerdictMaxAge {
+		return fixVerdict{mode: mode}
+	}
+	offers := map[string]stageengine.WorkerOffer{}
+	for i := range s.stageTrackerCache.items {
+		it := &s.stageTrackerCache.items[i]
+		if it.Kind != "pr" || it.workerOffer == nil || it.Number <= 0 {
+			continue
+		}
+		offers[workerVerdictKey(it.Repo, it.Number)] = *it.workerOffer
+	}
+	return fixVerdict{mode: mode, built: built, offers: offers}
+}
+
+// withholds reports whether the verdict withholds the queued fix it while
+// decisions.worker_verdict is evaluate, and the offer it read. A
+// disagreement is reported once per change in report and evaluate alike,
+// and forgotten when it no longer stands.
+func (v fixVerdict) withholds(h *ContributeWSHub, it fixqueue.Item) (stageengine.WorkerOffer, bool) {
+	if v.offers == nil || it.Number <= 0 || it.Cause.Signature == authorDirectionReason || it.RerouteFrom != "" {
+		return stageengine.WorkerOffer{}, false
+	}
+	offer, ok := v.offers[workerVerdictKey(it.Repo, it.Number)]
+	if !ok || !offer.Known {
+		return stageengine.WorkerOffer{}, false
+	}
+	if !it.EnqueuedAt.IsZero() && v.built.Before(it.EnqueuedAt) {
+		return stageengine.WorkerOffer{}, false
+	}
+	key := "fix-queue " + workerVerdictKey(it.Repo, it.Number)
+	if offer.ToFixQueue() {
+		workerVerdictForget(h, key)
+		return stageengine.WorkerOffer{}, false
+	}
+	workerVerdictReport(h, key, true, offer, admissionOutcome{})
+	if v.mode != config.WorkerVerdictEvaluate {
+		return stageengine.WorkerOffer{}, false
+	}
+	return offer, true
+}
+
+// withoutVerdictWithheldFixes drops from the relay's takeable fixes the
+// queued ones the verdict withholds. v is read before the dispatch lock.
+func (h *ContributeWSHub) withoutVerdictWithheldFixes(v fixVerdict, takeable map[string]fixTake, queued []fixqueue.Item) map[string]fixTake {
+	if h == nil || v.offers == nil || len(takeable) == 0 {
+		return takeable
+	}
+	for _, it := range queued {
+		if _, ok := takeable[it.Key()]; !ok {
+			continue
+		}
+		if _, withhold := v.withholds(h, it); withhold {
+			delete(takeable, it.Key())
+		}
+	}
+	return takeable
+}
+
+// fixLaneRowWithheld is the role-work lane's refusal of a queued fix by name:
+// a fixer already found nothing to push on its head (hivecommons/hive#25979),
+// or the verdict withholds it (fixVerdict.withholds), which the claim that
+// reads the lane (claimInFixQueueLane) then refuses too.
+func (s *Server) fixLaneRowWithheld(v fixVerdict, claims *clankerLaneClaimStore, it fixqueue.Item) (clankerRoleWorkWithheld, bool) {
+	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.HeadSHA, it.Title, it.URL); held {
+		return row, true
+	}
+	offer, withhold := v.withholds(s.contributeHub, it)
+	if !withhold {
+		return clankerRoleWorkWithheld{}, false
+	}
+	return clankerWithheldRow(AdmissionWithheldItem{
+		Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL,
+		Reason: withheldReasonVerdict,
+		Detail: workerVerdictDetail(offer),
+	}), true
 }

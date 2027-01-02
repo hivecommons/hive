@@ -614,8 +614,9 @@ read for whether an issue is offered to a contributor, and to whom
 that offers an issue to a contributor reads it: the websocket listing, the
 websocket task selector that hands a relay its task, the Operations
 ready-work queue, the role-work lanes, the claim check, the stale-claim
-takeover and the board's withheld rows. The fix queue, the scheduler's kicks
-and the workflow hand-outs do not read it yet.
+takeover and the board's withheld rows. The fix queue reads it for the pull
+requests it holds (below). The scheduler's kicks and the workflow hand-outs
+do not read it yet.
 
 | setting | default | meaning |
 |---|---|---|
@@ -634,6 +635,29 @@ claim. The setting is independent of `decisions.board_verdict`: with the
 board on `legacy` a row's own verdict fields stay as built, but the board's
 withheld rows carry the `worker_verdict` reason exactly as the lane's rows
 do.
+
+### The fix queue
+
+The fix queue reads the verdict of each queued pull request's own board row.
+A queued fix is the queue's to hand out when the verdict hands the pull
+request to a fixing worker the queue serves: the hive's fixer, for a pull
+request the hive opened, or the contributor whose pull request it is. Under
+`evaluate`, a queued fix the verdict gives to anyone else (a bound workflow's
+own agent profile, the reviewer, the rebase, the person who wrote the pull
+request) or to nobody is withheld on the three surfaces that hand out fixes:
+the relay hand-out, the role-work lane's fix-queue rows (`worker_verdict`)
+and the claim that reads them. The fix stays queued, so it is handed out as
+soon as a later build's verdict agrees, and the relay takes ordinary work
+meanwhile. Under `report` the queue's answer stands and each disagreement is
+logged once per change, with the item named `fix-queue <repo>#<number>`.
+
+The queue's answer stands in every mode when the verdict is no answer: it
+abstained, the board has no row for the pull request, the build is older
+than 15 minutes, or the build is older than the item's entry into the queue
+(the queue has seen a failure or a change request the build has not). A
+queued fix that carries the author's recorded direction, or that a person
+rerouted to a relay, is left alone too: either is a person's answer the
+verdict does not carry.
 
 The owner's acceptance condition for this step — scenarios in the
 conformance suite for who is offered an item and who is refused, for every

@@ -93,3 +93,43 @@ func TestWorkerOfferOf_HeldItemOffersNobodyEvenWhenDispatched(t *testing.T) {
 		t.Fatalf("WorkerOfferOf held = %+v, want offered to nobody for the hold", got)
 	}
 }
+
+// TestWorkerOffer_ToFixQueue: a red pull request is the fix queue's when the
+// verdict hands it to the hive's fixer or to its contributor; a person's own
+// pull request, one awaiting review, a workflow's own agent and nobody are
+// not (#28659).
+func TestWorkerOffer_ToFixQueue(t *testing.T) {
+	bundle := evalTestBundle(t)
+	prFacts := func(checks ChecksState, approved TriState) EvalFacts {
+		return EvalFacts{Kind: stagelabels.PRItem, Open: true, PR: &EvalPRFacts{
+			Checks: checks, Approved: approved, Conflicting: TriNo, Mergeable: TriYes,
+		}}
+	}
+	for _, tc := range []struct {
+		name   string
+		facts  EvalFacts
+		opener OpenerClass
+		worker string
+		want   bool
+	}{
+		{"hive's red PR", prFacts(ChecksFailed, TriUnknown), OpenerHive, WorkerFixer, true},
+		{"contributor's red PR", prFacts(ChecksFailed, TriUnknown), OpenerContributor, WorkerContributor, true},
+		{"person's red PR", prFacts(ChecksFailed, TriUnknown), OpenerPerson, "author", false},
+		{"green PR awaiting review", prFacts(ChecksPassed, TriUnknown), OpenerHive, "reviewer", false},
+	} {
+		v := Evaluate(bundle, tc.facts, Cap{Level: 6, Opener: Opener{Class: tc.opener, Trusted: true}})
+		got := WorkerOfferOf(bundle, stagelabels.PRItem, v)
+		if got.Worker != tc.worker || got.ToFixQueue() != tc.want {
+			t.Errorf("%s: offer = %+v, want worker %q and ToFixQueue %v", tc.name, got, tc.worker, tc.want)
+		}
+	}
+	for _, o := range []WorkerOffer{
+		{Known: true, Offered: true, Worker: WorkerFixer, Workflow: true},
+		{Known: true, Reason: "held"},
+		{Offered: true, Worker: WorkerFixer},
+	} {
+		if o.ToFixQueue() {
+			t.Errorf("%+v is the fix queue's, want not", o)
+		}
+	}
+}
