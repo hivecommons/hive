@@ -78,6 +78,13 @@ current="$(
 # First input is the baseline, second the current counts. Match on FILENAME,
 # not FNR == NR: with a zero-byte baseline NR never advances during it, and the
 # first current entry would be read as a baseline entry and grandfathered.
+# The current counts are keyed on the first blank only ($1 is the count, the
+# whole rest of the line the path): awk's default field splitting would
+# truncate a path that itself contains a blank to its first word, so a
+# directory named "pkg/dashboard scratch" would be keyed as pkg/dashboard and
+# borrow its baseline instead of facing the unlisted limit — and the
+# validator's NF != 2 rejects any baseline entry whose path contains a blank,
+# so such a directory can never be grandfathered either.
 # Errors and notices are GitHub annotations, so they also show on the PR diff.
 # Interpolated values are %-escaped for the workflow-command parser, which the
 # file ratchet does not do: a bare % or a CR would corrupt the annotation and
@@ -103,7 +110,7 @@ awk -v limit="$LIMIT" -v baseline="$BASELINE" '
   }
   NF == 0 { next }
   {
-    files = $1; path = $2; present[path] = 1
+    files = $1; path = substr($0, length($1) + 2); present[path] = 1
     if (path in base) {
       if (files > base[path]) {
         printf "::error file=%s::%s\n", prop(path), esc(sprintf("%s holds %d non-test Go files, over its ratchet baseline of %d. Extract a subpackage instead of adding files to this one.", path, files, base[path]))
