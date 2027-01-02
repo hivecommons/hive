@@ -31,8 +31,18 @@ const AICreditRewritePipeline = "git show FETCH_HEAD:bin/lib/ai-trailers.sh | ba
 
 // aiCreditSharedRewritePipeline is AICreditRewritePipeline for a repository
 // that has no bin/lib/ai-trailers.sh of its own: it runs the one of this
-// project's default branch, as AICreditCheck's failure message does.
-const aiCreditSharedRewritePipeline = "curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD" // #nosec G101 -- a public shell command
+// project's repository, as AICreditCheck's failure message does. The script is
+// fetched at an immutable commit (aiCreditSharedScriptRef), checked against the
+// digest held here (aiCreditSharedScriptSHA256) and only then run; it is never
+// piped from a moving ref into a shell (hivecommons/hive#29616). To move the
+// pin, change both constants together: the digest is the sha256 of
+// bin/lib/ai-trailers.sh at that commit.
+const aiCreditSharedRewritePipeline = "f=$(mktemp) && curl -fsSL -o \"$f\" https://raw.githubusercontent.com/hivecommons/hive/" + aiCreditSharedScriptRef + "/bin/lib/ai-trailers.sh && echo \"" + aiCreditSharedScriptSHA256 + "  $f\" | sha256sum -c - && bash \"$f\" rewrite FETCH_HEAD" // #nosec G101 -- a public shell command
+
+const (
+	aiCreditSharedScriptRef    = "a985d3a73e7a568db264484a75287592f9e8e704"
+	aiCreditSharedScriptSHA256 = "1c889eccd1da95172b756c24e7b55f530da012f45cf24379f0c691f959299edc" // #nosec G101 -- the public sha256 of bin/lib/ai-trailers.sh at aiCreditSharedScriptRef, an integrity digest, not a credential; "Credit" only looks like "cred"
+)
 
 // AICreditCheck is the check-run name of the shared workflow of
 // hivecommons/infra (reusable-ai-credit-check.yml). It fails a pull request

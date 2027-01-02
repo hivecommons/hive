@@ -1,0 +1,1 @@
+- The AI-credit repair note and the Forager install command no longer pipe a script from a moving branch ref into a shell: each fetches the script at a pinned commit, checks a sha256 held in the repository, then runs it, and an offline Go sweep now fails if a string constant reintroduces the shape. Refs #29616.

@@ -456,6 +456,13 @@ else
   fi
 fi
 
+# Scope note (#29616): this section stops at bin/hive.sh on purpose. The other
+# scripts under bin/ and src/deploy/ carry deliberate, documented `curl | bash`
+# lines (the Docker bootstrap scripts are themselves fetched that way, see
+# section 12, and pin what they fetch), so a blanket sweep here would need the
+# same per-line allowlist the Go sweep keeps. The commands the Go code EMITS are
+# swept offline by src/pkg/config/go_string_pipe_to_shell_redteam_test.go.
+
 # --- 12. Docker's APT signing key must be pinned before apt trusts it (#28541) ---
 # The three Docker bootstrap scripts used to curl the key straight into
 # /etc/apt/keyrings and then install Docker Engine from that repo as root.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -59,13 +60,20 @@ func TestMessageRewriteCheck(t *testing.T) {
 	}
 }
 
+// notePipeToShellRE matches a pipe into a shell interpreter. The pinned
+// pipeline pipes into sha256sum, not a shell, so the guard cannot be the
+// substring "| sh": that also matches "| sha256sum".
+var notePipeToShellRE = regexp.MustCompile(`\|\s*(sudo\s+(-\S+\s+)*)?(ba|z|da|k)?sh\b`)
+
 // A repository that runs the shared workflow has no bin/lib/ai-trailers.sh, so
 // its note must not read the script from the base branch.
 func TestAICreditRepairNoteForTheSharedCheck(t *testing.T) {
 	note := AICreditRepairNote(AICreditCheck, "https://github.com/org/r", "main")
 	for _, want := range []string{
 		`"ai-credit / No AI credit lines in commits" is red because a commit credits an AI tool`,
-		"git fetch https://github.com/org/r main && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD`",
+		"git fetch https://github.com/org/r main && " + aiCreditSharedRewritePipeline + "`",
+		"/" + aiCreditSharedScriptRef + "/bin/lib/ai-trailers.sh",
+		"sha256sum -c -",
 	} {
 		if !strings.Contains(note, want) {
 			t.Errorf("no %q in %q", want, note)
@@ -73,6 +81,9 @@ func TestAICreditRepairNoteForTheSharedCheck(t *testing.T) {
 	}
 	if strings.Contains(note, "git show FETCH_HEAD") || strings.Contains(note, "ai-attribution") || strings.Contains(note, "\n") {
 		t.Errorf("the note is not the one for the shared check: %q", note)
+	}
+	if strings.Contains(note, "/HEAD/") || notePipeToShellRE.MatchString(note) {
+		t.Errorf("the shared note pipes a moving ref into a shell: %q", note)
 	}
 	if note := AICreditRepairNote(AICreditCheck, "origin", "$(id)"); strings.Contains(note, "curl") {
 		t.Errorf("an unusual base built a command: %q", note)
