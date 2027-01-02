@@ -58,10 +58,18 @@ func (s *Server) OfferWithheldKickWork(agent string, refs []string, reason strin
 		// Reviewer, CI-maintainer and adjudicator work is PR-shaped and already
 		// has a direct role-work lane. It is not an issue admission-queue row;
 		// releaseWithheldNativeWork made the withheld native item available to
-		// that lane before this offer (hivecommons/hive#29504).
+		// that lane before this offer (hivecommons/hive#29504). A cadence lane
+		// holds no pending row and no adjudication hold, so nothing was
+		// released there: its due turns are simply served by the lane, and
+		// the log says "routed" rather than claim a release that did not
+		// happen.
 		if s.logger != nil {
-			s.logger.Info("[contribute-ws] withheld native kick released to clanker role-work lane",
-				"lane", strings.TrimSpace(agent), "cause", reason)
+			kind := resolveClankerLane(s.deps.Config, strings.ToLower(strings.TrimSpace(agent))).Kind
+			msg := "[contribute-ws] withheld native kick released to clanker role-work lane"
+			if kind == clankerLaneCadence {
+				msg = "[contribute-ws] withheld native kick routed to clanker cadence lane"
+			}
+			s.logger.Info(msg, "lane", strings.TrimSpace(agent), "lane_kind", string(kind), "cause", reason)
 		}
 		return
 	}

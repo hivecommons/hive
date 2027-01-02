@@ -815,15 +815,20 @@ work only from messages a provider-error, provider-budget or quota hold
 actually withheld, plus kicks whose delivery to the native agent failed. For
 issue lanes, matching is constrained to the target lane's admission rows and
 each offer takes at most one row. PR-shaped roles use their direct role-work
-lanes instead: review and CI pending rows are released only for the withheld
-kicks, and adjudication holds are released for the work the native kick
+lanes instead: review and CI pending rows are released only for the withheld or
+undeliverable kicks, and adjudication holds are released for the work the native kick
 carried — a hold only for the delivery that created it and only once that
 delivery's turn is classified over, so a failover never drops the holds of a
 turn the in-pod adjudicator is still working — so the existing claim, grant
-and verdict protocol takes over without an issue-shaped task. The shared
-dispatch tail preserves the same
-qualification and safety controls, while `auto_dispatch` remains independent
-and may stay off.
+and verdict protocol takes over without an issue-shaped task. On the
+issue-offer path the shared dispatch tail preserves the same qualification
+and safety controls. The direct role-work path does not pass through that
+tail: the standby mode ceiling, daily cap, suspension and item tiers do not
+govern it, and released work is claimable by whoever the role-work protocol's
+own gates admit (a verified identity holding the role through
+`hub.clanker_agent_roles` / `hub.clanker_agent_grants` at the role's trust
+floor, plus the claims ledger and per-worker claim capacity). `auto_dispatch`
+remains independent and may stay off.
 
 ## Test plan
 

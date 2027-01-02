@@ -140,7 +140,7 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	}
 	msg := scheduler.KickMessage{Agent: kick.Agent, Message: kick.Message, IssueRefs: []string{kick.PRRef}}
 	cfg := kickFailoverLaneConfig("reviewer", "reviewer-2")
-	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, nil, restoreTestLogger())
+	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, map[string]review.DispatchKick{reviewKickKey(msg): kick}, nil, nil, restoreTestLogger())
 
 	state, err := review.LoadDispatchState("")
 	if err != nil {
@@ -157,7 +157,7 @@ func TestReleaseWithheldNativeWorkPersistsOnlyTheProviderRelease(t *testing.T) {
 	// not reintroduce the provider-withheld row from the original plan. The
 	// replica's message resolves its lane through the base agent's switch.
 	keptMsg := scheduler.KickMessage{Agent: kept.Agent, Message: kept.Message, IssueRefs: []string{kept.PRRef}}
-	releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, nil, restoreTestLogger())
+	releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{keptMsg}, map[string]review.DispatchKick{reviewKickKey(keptMsg): kept}, nil, nil, restoreTestLogger())
 	state, err = review.LoadDispatchState("")
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestReleaseWithheldNativeWorkRequiresLaneOptIn(t *testing.T) {
 		"unknown lane name": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, nil, restoreTestLogger())
+			got := releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, nil, nil, restoreTestLogger())
 			if len(got.State.Pending) != 1 || got.State.Pending[0].Number != kick.Number {
 				t.Fatalf("pending = %+v, want the withheld row left pending without the switch", got.State.Pending)
 			}
@@ -229,7 +229,7 @@ func TestFailoverUndeliveredKickOccupiedLaneReleasesNothing(t *testing.T) {
 		"already running":  errors.New("agent already running"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := failoverUndeliveredKick(cfg, plan, nil, msg, err, byMessage, nil, restoreTestLogger())
+			got := failoverUndeliveredKick(cfg, plan, nil, msg, err, byMessage, nil, nil, restoreTestLogger())
 			if len(got.State.Pending) != 1 || got.State.Pending[0].Number != kick.Number {
 				t.Fatalf("occupied-lane release dropped pending rows: %+v", got.State.Pending)
 			}
@@ -240,7 +240,7 @@ func TestFailoverUndeliveredKickOccupiedLaneReleasesNothing(t *testing.T) {
 	}
 
 	// A real delivery failure — the lane is down — releases and offers.
-	got := failoverUndeliveredKick(cfg, plan, nil, msg, errors.New("send failed: pane closed"), byMessage, nil, restoreTestLogger())
+	got := failoverUndeliveredKick(cfg, plan, nil, msg, errors.New("send failed: pane closed"), byMessage, nil, nil, restoreTestLogger())
 	if len(got.State.Pending) != 0 {
 		t.Fatalf("down-lane release left pending rows: %+v", got.State.Pending)
 	}
@@ -250,5 +250,42 @@ func TestFailoverUndeliveredKickOccupiedLaneReleasesNothing(t *testing.T) {
 	}
 	if len(state.Pending) != 0 {
 		t.Fatalf("down-lane release was not persisted: %+v", state.Pending)
+	}
+}
+
+// TestFailoverUndeliveredKickKeepsEarlierDeliveriesConfirmed: a delivery
+// failure mid-pass persists the release on top of the deliveries the pass
+// already confirmed in progress, instead of writing plan.State bare — which
+// would transiently un-confirm a review kick a verdict relay may already be
+// binding to (#29507 review).
+func TestFailoverUndeliveredKickKeepsEarlierDeliveriesConfirmed(t *testing.T) {
+	redirectReviewPaths(t)
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	done := review.DispatchKick{Kind: "review", Agent: "reviewer", Repo: "alice/repo", Number: 7, HeadSHA: "delivered", Perspective: review.PerspectiveCorrectness, Message: "review delivered"}
+	failed := review.DispatchKick{Kind: "review", Agent: "reviewer", Repo: "alice/repo", Number: 8, HeadSHA: "down", Perspective: review.PerspectiveCorrectness, Message: "review down"}
+	plan := review.DispatchPlan{
+		ReviewKicks: []review.DispatchKick{done, failed},
+		State: review.DispatchState{GeneratedAt: now, Pending: []review.PendingReview{
+			{Agent: done.Agent, Repo: done.Repo, Number: done.Number, HeadSHA: done.HeadSHA, Perspective: done.Perspective, Dispatched: now},
+			{Agent: failed.Agent, Repo: failed.Repo, Number: failed.Number, HeadSHA: failed.HeadSHA, Perspective: failed.Perspective, Dispatched: now},
+		}},
+	}
+	msg := scheduler.KickMessage{Agent: failed.Agent, Message: failed.Message, IssueRefs: []string{failed.PRRef}}
+	byMessage := map[string]review.DispatchKick{reviewKickKey(msg): failed}
+	cfg := kickFailoverLaneConfig("reviewer")
+
+	got := failoverUndeliveredKick(cfg, plan, nil, msg, errors.New("send failed: pane closed"), byMessage, []review.DispatchKick{done}, nil, restoreTestLogger())
+	if len(got.State.Recent) != 0 {
+		t.Fatalf("in-memory plan state was confirmed; the end-of-pass persist owns that: %+v", got.State.Recent)
+	}
+	state, err := review.LoadDispatchState("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Pending) != 1 || state.Pending[0].Number != done.Number || state.Pending[0].Delivered.IsZero() {
+		t.Fatalf("pending = %+v, want only the delivered review, still marked delivered", state.Pending)
+	}
+	if len(state.Recent) != 1 || state.Recent[0].Number != done.Number {
+		t.Fatalf("recent = %+v, want the delivered review's confirmation kept", state.Recent)
 	}
 }

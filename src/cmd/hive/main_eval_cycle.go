@@ -1488,7 +1488,7 @@ func runEvalCycle(
 	kickGate, kickFailoverProviderBudgetMsgs := gateProviderBudgetKickFailover(messages, suppressKicks, providerBudgetLatched)
 	releaseProviderBudgetProbe := kickGate.ReleaseProbe
 	if suppressKicks && len(messages) > 0 {
-		logger.Warn("provider spending limit: withholding agent kicks",
+		logger.Warn(kickFailoverReasonProviderBudget,
 			"withheld", kickGate.Withheld, "rebuffs", providerBudgetRebuffs, "since", providerBudgetSince,
 			"next_probe_in", (providerBudgetProbeInterval - time.Since(providerBudgetProbe.Freshest(providerBudgetLastRebuff))).Truncate(time.Second))
 	} else if releaseProviderBudgetProbe {
@@ -1664,7 +1664,7 @@ func runEvalCycle(
 
 	// Kick failover (#29406, #29504): the withheld kicks' review and fix rows
 	// go to their direct role-work lanes, their work to standby clankers.
-	reviewPlan = releaseAndOfferWithheldKicks(cfg, reviewPlan, dashSrv, reviewKickByMessage, gov.KickTurnEnded, logger, kickFailoverProviderBackoffMsgs, kickFailoverProviderBudgetMsgs, kickFailoverQuotaMsgs)
+	reviewPlan = releaseAndOfferWithheldKicks(cfg, reviewPlan, dashSrv, reviewKickByMessage, gov.KickTurnEnded, logger, withheldKickBatches{backoff: kickFailoverProviderBackoffMsgs, budget: kickFailoverProviderBudgetMsgs, quota: kickFailoverQuotaMsgs})
 
 	// Advisory digest: build from beads (the source of truth).
 	primaryRepo := primaryAdvisoryRepo(cfg)
@@ -2050,7 +2050,7 @@ func runEvalCycle(
 				// delivery — failoverUndeliveredKick keeps an occupied
 				// lane and a live adjudication turn out of both effects
 				// (gov.KickTurnEnded).
-				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, gov.KickTurnEnded, logger)
+				reviewPlan = failoverUndeliveredKick(cfg, reviewPlan, dashSrv, msg, err, reviewKickByMessage, deliveredReviewKicks, gov.KickTurnEnded, logger)
 			},
 			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)

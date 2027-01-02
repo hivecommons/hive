@@ -95,7 +95,14 @@ func kickFailoverQuotaOffers(msgs, kept []scheduler.KickMessage, withheld []stri
 // bounds the adjudication-hold release: a hold ends only for the delivery
 // that created it and only once that delivery's turn is over
 // (scheduler.ReleaseReviewerLaneKick).
-func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msgs []scheduler.KickMessage, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger) review.DispatchPlan {
+//
+// delivered names the review kicks this pass has already delivered (empty
+// before the pass). The persist confirms them in-progress the way
+// onReviewDelivered's persist does, so a release made mid-pass does not write
+// plan.State bare and transiently un-confirm a delivery a verdict relay may be
+// binding to; plan.State itself stays unconfirmed, as the end-of-pass persist
+// expects.
+func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msgs []scheduler.KickMessage, byMessage map[string]review.DispatchKick, delivered []review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger) review.DispatchPlan {
 	if len(msgs) == 0 {
 		return plan
 	}
@@ -113,9 +120,7 @@ func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msg
 		return plan
 	}
 	plan.State = review.ReleaseUndelivered(plan.State, withheld)
-	writeReviewDispatchState(plan, func([]review.DispatchKick) review.DispatchState {
-		return plan.State
-	}, logger)
+	persistReviewDispatchStateInProgress(plan, delivered, logger)
 	return plan
 }
 
@@ -131,11 +136,11 @@ func releaseWithheldNativeWork(cfg *config.Config, plan review.DispatchPlan, msg
 // effects are gated per lane inside releaseWithheldNativeWork and the
 // dashboard, and the hold release ends only holds whose creating delivery's
 // turn is over (turnEnded, the governor's kick-outcome record).
-func failoverUndeliveredKick(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, msg scheduler.KickMessage, err error, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger) review.DispatchPlan {
+func failoverUndeliveredKick(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, msg scheduler.KickMessage, err error, byMessage map[string]review.DispatchKick, delivered []review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger) review.DispatchPlan {
 	if kickDeliveryFailoverReason(err) == "" {
 		return plan
 	}
-	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, turnEnded, logger)
+	plan = releaseWithheldNativeWork(cfg, plan, []scheduler.KickMessage{msg}, byMessage, delivered, turnEnded, logger)
 	offerFailedKickWork(dashSrv, msg, err)
 	return plan
 }
@@ -166,14 +171,24 @@ func offerKickFailoverWork(dashSrv *dashboard.Server, msgs []scheduler.KickMessa
 // every other refusal. A released provider-budget probe is in none of the
 // batches: it still belongs to the native lane. turnEnded bounds the
 // adjudication-hold release (scheduler.ReleaseReviewerLaneKick).
-func releaseAndOfferWithheldKicks(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger, backoff, budget, quota []scheduler.KickMessage) review.DispatchPlan {
-	withheld := make([]scheduler.KickMessage, 0, len(backoff)+len(budget)+len(quota))
-	withheld = append(withheld, backoff...)
-	withheld = append(withheld, budget...)
-	withheld = append(withheld, quota...)
-	plan = releaseWithheldNativeWork(cfg, plan, withheld, byMessage, turnEnded, logger)
-	offerKickFailoverWork(dashSrv, backoff, kickFailoverReasonProviderBackoff)
-	offerKickFailoverWork(dashSrv, budget, kickFailoverReasonProviderBudget)
-	offerKickFailoverWork(dashSrv, quota, kickFailoverReasonQuota)
+func releaseAndOfferWithheldKicks(cfg *config.Config, plan review.DispatchPlan, dashSrv *dashboard.Server, byMessage map[string]review.DispatchKick, turnEnded scheduler.ReviewerLaneTurnEnded, logger *slog.Logger, batches withheldKickBatches) review.DispatchPlan {
+	withheld := make([]scheduler.KickMessage, 0, len(batches.backoff)+len(batches.budget)+len(batches.quota))
+	withheld = append(withheld, batches.backoff...)
+	withheld = append(withheld, batches.budget...)
+	withheld = append(withheld, batches.quota...)
+	// Runs before the kick pass, so nothing is delivered yet.
+	plan = releaseWithheldNativeWork(cfg, plan, withheld, byMessage, nil, turnEnded, logger)
+	offerKickFailoverWork(dashSrv, batches.backoff, kickFailoverReasonProviderBackoff)
+	offerKickFailoverWork(dashSrv, batches.budget, kickFailoverReasonProviderBudget)
+	offerKickFailoverWork(dashSrv, batches.quota, kickFailoverReasonQuota)
 	return plan
+}
+
+// withheldKickBatches carries each provider gate's withheld messages under
+// its own name, so a call site cannot silently transpose two same-typed
+// slices and mislabel a failover's cause in the logs.
+type withheldKickBatches struct {
+	backoff []scheduler.KickMessage // provider-error backoff
+	budget  []scheduler.KickMessage // key-level provider spending limit
+	quota   []scheduler.KickMessage // per-agent provider quota hold
 }
