@@ -12,10 +12,12 @@
 # pkg/dashboard 1092 -> 1093 (stage_tracker_authorkind.go), and re-seeded on
 # the merge with v6 f1122d2587 (2027-01-02), where base drift had grown
 # pkg/dashboard 1093 -> 1095 (contribute_ws_session_identity.go,
-# contribute_ws_session_status.go). Re-verify the same way — count on the
-# merge head, never on the PR tree alone — if v6 moves again.
+# contribute_ws_session_status.go), and re-seeded on the merge with v6
+# f6b04abf58 (2027-01-02), where base drift had grown pkg/dashboard
+# 1095 -> 1096 (api_drill_funnel.go, #29581). Re-verify the same way — count
+# on the merge head, never on the PR tree alone — if v6 moves again.
 339 cmd/hive
 266 pkg/config
-1095 pkg/dashboard
+1096 pkg/dashboard
 644 pkg/github
 272 pkg/hub
