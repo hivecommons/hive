@@ -388,6 +388,57 @@ func clearOverlayHeldWrites() {
 	overlayHeldWrites = map[contentSum]bool{}
 }
 
+// adoptOverlayReview carries the dashboard overlay's review block onto cfg
+// (#18804), under the who-edited-last rule the generic carry got in
+// #20066/#20069 (#29504 gap 3).
+//
+// The dashboard saves the whole review block into the overlay, but a reload
+// that starts from the seed used to rebuild it from the seed alone, so
+// review.combined_perspectives, review.require_labels and
+// review.perspectives_source were silently dropped — the same shape as
+// #5632 and the work source. The block is adopted whole when the overlay
+// carries one, BEFORE the fullness guard so a short overlay still wins; an
+// overlay that says nothing leaves the seed's block untouched.
+//
+// Gap 3 of hivecommons/hive#29504: the adoption now holds only while the
+// config file still has the content the overlay's header recorded. An
+// operator's edit of the config file (the runtime config, the file
+// PersistedConfigPath names as the one to edit) after the last save used to
+// be silently reverted here — the overlay's older review block replaced the
+// edited one whole, and the next persist wrote the reverted block back to
+// disk. That is how review.reviewers.autoscale.max stayed 1 through the
+// 2027-01-01 outage (scale-up refused by at-max while the review queue
+// built to 30 items) while the scanner lane's top-level block, a
+// generic-carry block that already respected the rule, kept the same edit.
+// The #18804 flows are preserved: a dashboard save writes the config file
+// and the overlay together, and a save on a read-only config path re-anchors
+// the overlay header to the seed's content, so a reconciled overlay —
+// including a hand-edited one — still wins.
+func adoptOverlayReview(cfg *Config, decoded *decodedOverlay, path string, primaryData []byte) {
+	overlay := decoded.cfg
+	if reflect.DeepEqual(overlay.Review, ReviewConfig{}) {
+		return
+	}
+	if primaryData != nil && !overlayReconciledWith(decoded, primaryData) {
+		// The config file changed after the overlay was saved (or the
+		// overlay predates the header), so it holds the latest edit of
+		// the review block; the next save writes it to the overlay.
+		content, _ := yaml.Marshal(overlay.Review)
+		logOverlayOnce("older:review", content, slog.LevelInfo,
+			"[config] dashboard overlay %s block \"review\" differs from %s, which changed after the overlay was saved (or the overlay has no hive-overlay-base line); keeping the config file's review block, and the next save writes it to the overlay",
+			DashboardOverlayFile, path)
+		return
+	}
+	cfg.Review = overlay.Review
+	// The overlay carries the operator's saved review block, so re-apply
+	// the implications the seed got in applyDefaults; otherwise an overlay
+	// that keeps require_approval true with fan_out false (or an enforcing
+	// gate with review off) would skip them for the whole process
+	// (hivecommons/hive#22933, #23201).
+	cfg.ImplyReviewFanOut()
+	cfg.ImplyReviewDispatchForEnforcingGate()
+}
+
 // adoptOverlayBlocksGeneric carries every overlay block not covered by the
 // dedicated adoptions onto cfg (see the file comment for the rule).
 // primaryData is the config file content loadWithOverrides read; it is

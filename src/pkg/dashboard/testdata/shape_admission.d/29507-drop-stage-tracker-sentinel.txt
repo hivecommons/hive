@@ -1,0 +1,7 @@
+root-files -1
+The sentinel gate the branch carried in stage_tracker_sentinel.go to repair
+the base breakage is back in sentinel_details.go on v6 (0e1ae3d568, #29537),
+so the carried file is dropped ahead of the merge to keep each symbol
+declared once; the negative count keeps the ratchet tight against the
+29505-stage-tracker-sentinel.txt admission that no longer has a file
+(hivecommons/hive#29507).
