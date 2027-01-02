@@ -756,10 +756,10 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// hive bot for a relay too) says it was applied on purpose. The
 			// wait is a hold, not a block (hivecommons/hive#29179): it moves
 			// onto the hold label with its reason, so the row says whose
-			// turn it is and a person releases it by removing the label.
-			// Only a pass that read the comments moves it: the newest
-			// marker, not the row's reason, says what the item waits on.
-			if scanned && c.holdBlockedWait(ctx, t, BlockedKindOwnerAction, ownerReason, time.Time{}, &res, logger) {
+			// turn it is and a person releases it by removing the label;
+			// only a pass that read the comments moves it. A maintainer's
+			// soak checklist (ops-tracking) stays blocked (#13311).
+			if scanned && !t.opsTracking && c.holdBlockedWait(ctx, t, BlockedKindOwnerAction, ownerReason, time.Time{}, &res, logger) {
 				verdicts[i] = waitNo
 			}
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)

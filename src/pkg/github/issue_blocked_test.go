@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -849,9 +848,7 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 // rows that already carry the note for this deadline alone, and never posts
 // twice.
 func TestReconcileBlockedIssuesRecheckAfter(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
 	prev := blockedSweepNow
 	blockedSweepNow = func() time.Time { return now }
@@ -2280,9 +2277,7 @@ func TestBlockedOwnerMarkerRoundTrip(t *testing.T) {
 // block survives and the enumeration then reports the reason. (v6 handles a
 // marker-less hive-applied block by asking a human, covered elsewhere.)
 func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	var mu sync.Mutex
 	var calls []string
 	botLabeled := `[{"event":"labeled","created_at":"2026-10-20T10:05:00Z","label":{"name":"blocked"},"actor":{"login":"` + testBot + `","type":"Bot"}}]`

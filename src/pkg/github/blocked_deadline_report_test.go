@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +15,7 @@ import (
 // that date is answered (hivecommons/hive#27483). The dashboard reads that from
 // BlockerClosedAt, so the lift records the date there.
 func TestLiftingABlockOnItsRecheckDateAnswersTheReport(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	past := time.Date(2026, 12, 24, 13, 1, 37, 0, time.UTC)
 	future := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

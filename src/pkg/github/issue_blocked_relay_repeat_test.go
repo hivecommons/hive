@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,9 +20,7 @@ import (
 // recheck date must still lift the block. A relay marker posted much later is
 // a new wait and still wins.
 func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	now := time.Date(2026, 12, 26, 21, 0, 0, 0, time.UTC)
 	prev := blockedSweepNow
 	blockedSweepNow = func() time.Time { return now }

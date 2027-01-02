@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -110,9 +109,7 @@ func TestBlockedRecheckReadsOutsideEventMarker(t *testing.T) {
 // label (hivecommons/hive#29179), and the enumeration then reports the
 // reason.
 func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	var mu sync.Mutex
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,9 +198,7 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 // (hivecommons/hive#29179). A date that lives only in the comment marker
 // counts too.
 func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	prev := blockedSweepNow
 	blockedSweepNow = func() time.Time { return now }
@@ -303,9 +298,7 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 // blocker an older blocked-on marker named is dropped too: the block would
 // otherwise lift once it closed (hivecommons/hive#26816).
 func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T) {
-	oldWaits := HoldSourcesPath
-	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-	t.Cleanup(func() { HoldSourcesPath = oldWaits })
+	holdTestPath(t)
 	comments := map[string][]string{
 		// Owner-action first, outside-event newest.
 		"/repos/o/r/issues/94/comments": {

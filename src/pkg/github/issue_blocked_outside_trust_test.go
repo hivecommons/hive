@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +51,7 @@ func TestOutsideEventMarkerCountsOnlyFromTrustedAuthors(t *testing.T) {
 		}, false, blockedOwnerFilterReason("the owner to rotate the token")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			oldWaits := HoldSourcesPath
-			HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
-			t.Cleanup(func() { HoldSourcesPath = oldWaits })
+			holdTestPath(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
